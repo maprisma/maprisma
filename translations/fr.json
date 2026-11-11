@@ -3443,5 +3443,10 @@
  "Rounded ({0} px)": "Arrondis ({0} px)",
  "The screenshot could not be saved: {0}": "La capture n'a pas pu être enregistrée : {0}",
  "The note could not be saved: {0}": "La note n'a pas pu être enregistrée : {0}",
- "Corners of the window, its cards, the map's boxes and every control (buttons, choice boxes, fields). “Like windows” follows Hyprland's window rounding.": "Coins de la fenêtre, de ses cartes, des cases de la carte et de toutes les commandes (boutons, listes de choix, champs). « Comme les fenêtres » suit l'arrondi des fenêtres de Hyprland."
+ "Corners of the window, its cards, the map's boxes and every control (buttons, choice boxes, fields). “Like windows” follows Hyprland's window rounding.": "Coins de la fenêtre, de ses cartes, des cases de la carte et de toutes les commandes (boutons, listes de choix, champs). « Comme les fenêtres » suit l'arrondi des fenêtres de Hyprland.",
+ "Update available: {0}": "Mise à jour disponible : {0}",
+ "Update with AI…": "Mettre à jour avec l’IA…",
+ "Update now": "Mettre à jour maintenant",
+ "Use the new version…": "Utiliser la nouvelle version…",
+ "Program update tasks": "Tâches de mise à jour des programmes"
 }
