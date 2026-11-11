@@ -135,4 +135,68 @@ void main() {
       ),
     );
   });
+
+  test('an agent\'s Update (its page, Ask AI) runs what the check found', () {
+    final temp = Directory.systemTemp.createTempSync('maprisma-upd-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final bin = Directory('${temp.path}/bin')..createSync();
+    for (final command in ['claude', 'mise']) {
+      File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
+      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+    }
+    final core = CoreService(
+      environment: {
+        'HOME': temp.path,
+        'MAPRISMA_DESKTOP': 'generic',
+        'PATH': bin.path,
+        'MAPRISMA_SCAN_PROC': '${temp.path}/proc',
+        'MAPRISMA_SCAN_SYSTEM_ROOT': temp.path,
+      },
+    );
+    List commandsOf() => core.dispatch('agents.action_preview', {
+      'command': 'claude',
+      'action': 'update',
+    })['commands'];
+    core.lastUpdates = [
+      update(
+        'agent',
+        'claude',
+        'Claude Code',
+        '1.0.0',
+        '2.0.0',
+        command: ['claude', 'update'],
+      ),
+    ];
+    expect(commandsOf(), ['claude update']);
+    core.lastUpdates = [
+      update(
+        'agent',
+        'claude',
+        'Claude Code',
+        '1.0.0',
+        '2.0.0',
+        command: ['mise', 'upgrade', 'claude'],
+      ),
+    ];
+    expect(commandsOf(), ['env MISE_USE_VERSIONS_HOST=0 mise upgrade claude']);
+    // A command the check may not run is not taken over.
+    core.lastUpdates = [
+      update(
+        'agent',
+        'claude',
+        'Claude Code',
+        '1.0.0',
+        '2.0.0',
+        command: ['rm', '-rf', '/'],
+      ),
+    ];
+    final fallback = () {
+      try {
+        return commandsOf();
+      } on FormatException {
+        return const [];
+      }
+    }();
+    expect(fallback, isNot(contains('rm -rf /')));
+  });
 }

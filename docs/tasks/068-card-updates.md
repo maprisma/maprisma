@@ -18,6 +18,12 @@ all four kinds (agents, local LLMs, MCP servers, add-ons), AI first, the direct 
   else Maprisma's installer: look up what changed and stop before installing, the Update page installs it,
   SHA-256 checked there), and asks before every step that changes something.
 
+- Fix (Uwe, 2026-11-11): an agent's Update from its page or from Ask AI (`agents.action_preview` /
+  `agents.action_apply`, `map.smart_run`) built its own `mise --yes upgrade` with mise's version service, which
+  can lag behind a release: mise found nothing while the check had found Claude Code's new version (its
+  channel, `claude update`). Now it runs what `updates.check` found (allowed commands only, mise with
+  `MISE_USE_VERSIONS_HOST=0`), and the check asks again afterwards.
+
 ## UI
 - `map_editor.dart`: the badge beside the battery (`UpdateBadge` in `map_groups.dart`, tooltip
   "Update available: {0}"), and in the box's ⋮ menu, first: **Update with AI…**, **Update now** (agents and
@@ -33,4 +39,6 @@ all four kinds (agents, local LLMs, MCP servers, add-ons), AI first, the direct 
   its menu items; Update with AI… shows the prompt and starts `system.help_apply`; Update now calls
   `updates.run`. Core: `updates.task` refuses an unknown key, extra params, a helper the rules forbid, and
   never picks the agent being updated when another helper can take the task.
+- Core: an agent's Update plan is the found command (`claude update`; mise with MISE_USE_VERSIONS_HOST=0), a
+  command the check may not run is not taken over.
 - `tools/test-changed --base main` green.

@@ -4174,6 +4174,37 @@ final class CoreService {
     starter
       ..onRead = made.observe
       ..onStop = made.forget;
+    // An agent's Update (its page, Ask AI) runs what updates.check found,
+    // as the hint's Update does: mise's version service can lag behind a
+    // release, and an agent with its own channel updates with its updater.
+    made.foundUpdate = (command) {
+      final argv = [
+        for (final w
+            in lastUpdates
+                        .where(
+                          (u) => u['kind'] == 'agent' && u['key'] == command,
+                        )
+                        .firstOrNull?['command']
+                    as List? ??
+                const [])
+          '$w',
+      ];
+      if (argv.isEmpty ||
+          !allowedUpdate(argv, addons.adapters) ||
+          !argv.every(toolRe.hasMatch)) {
+        return null;
+      }
+      return [
+        if (argv.first == 'mise') ...['env', 'MISE_USE_VERSIONS_HOST=0'],
+        ...argv,
+      ];
+    };
+    made.onUpdated = (command) {
+      _forgetUpdates();
+      lastUpdates.removeWhere(
+        (u) => u['kind'] == 'agent' && u['key'] == command,
+      );
+    };
     return made;
   }();
   late final halt = AgentHalt(
