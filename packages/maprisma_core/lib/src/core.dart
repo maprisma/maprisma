@@ -166,6 +166,7 @@ const portedRoutes = {
   'health.report',
   'updates.check',
   'updates.run',
+  'updates.task',
   'models.slots_preview',
   'models.slots_reload',
   'limits.notify',
@@ -1735,6 +1736,7 @@ final class CoreService {
         switch (topic) {
           'fix' => 'smart-fix',
           'mcp-update' => 'mcp-update',
+          'update' => 'program-update',
           'smart-card' => 'smart-card',
           _ => 'setup-help',
         },
@@ -2969,6 +2971,20 @@ final class CoreService {
   /// The updates the last check found (updates.check), for updates.run.
   List<Map<String, dynamic>> lastUpdates = [];
 
+  /// updates.task's helper: Ask AI's (smart_helper) when it can take a task,
+  /// else the one "Do it with …" starts, else any; the agent being updated
+  /// only when no other can (its program is replaced under its feet).
+  String? _updateHelper(String key) {
+    final (_, taskers) = _aiHelpers();
+    final (_, fallback) = _checksAgents();
+    return updateHelper(
+      key,
+      taskers,
+      fallback,
+      '${settings.load()['smart_helper'] ?? ''}',
+    );
+  }
+
   /// updates.check / updates.run (agent_updates and the GTK hint area's
   /// "X is available (you have Y)" with Update).
   Map<String, dynamic> updatesRoute(
@@ -2995,6 +3011,30 @@ final class CoreService {
       );
     }
     final key = params['key'];
+    if (method == 'updates.task') {
+      final found = lastUpdates.where((u) => u['key'] == key).firstOrNull;
+      if (params.length != 1 || found == null) {
+        throw const FormatException('Unknown update');
+      }
+      final task = _updateHelper('$key');
+      if (task == null) throw const FormatException('Helper unavailable');
+      _enforce([ActionCheck('start', 'agents', task)]);
+      final prompt = taskPrompt(found);
+      final adapter = addons.adapters
+          .where((a) => a.command == task)
+          .firstOrNull;
+      final argv = taskArgv(
+        adapter,
+        task,
+        prompt,
+        identity.environment,
+        identity.home,
+      );
+      if (argv == null || argv.isEmpty) {
+        throw const FormatException('Guarded helper unavailable');
+      }
+      return helpPreviews.keep(task, _nameOf(task), prompt, argv, 'update');
+    }
     final runningOk = params['running_ok'] ?? false;
     final found = lastUpdates.where((u) => u['key'] == key).firstOrNull;
     if (found == null ||
@@ -4992,7 +5032,9 @@ final class CoreService {
     if (method == 'dictation.stop') return dictation.stop(params);
     if (method == 'dictation.run') return dictation.run(params);
     if (method.startsWith('map.smart_')) return smartRoute(method, params);
-    if (method == 'updates.check' || method == 'updates.run') {
+    if (method == 'updates.check' ||
+        method == 'updates.run' ||
+        method == 'updates.task') {
       return updatesRoute(method, params);
     }
     if (method == 'help.snapshot' || method == 'help.open_manual') {

@@ -61,4 +61,78 @@ void main() {
       ),
     );
   });
+
+  test('updates.task: the Ask AI helper, never the agent it updates', () {
+    expect(
+      updateHelper('codex', ['claude', 'codex'], 'claude', 'codex'),
+      'claude',
+    );
+    expect(
+      updateHelper('goose', ['claude', 'codex'], 'claude', 'codex'),
+      'codex',
+    );
+    expect(
+      updateHelper('goose', ['claude', 'codex'], 'codex', 'local-helper'),
+      'codex',
+    );
+    expect(updateHelper('goose', ['claude'], 'gone', ''), 'claude');
+    expect(updateHelper('codex', ['codex'], 'codex', 'codex'), 'codex');
+    expect(updateHelper('codex', [], null, 'codex'), isNull);
+  });
+
+  test('updates.task: the prompt says how, the route checks what', () {
+    final withCommand = taskPrompt(
+      update(
+        'agent',
+        'codex',
+        'Codex',
+        '1.0',
+        '1.1',
+        command: ['mise', 'upgrade', 'codex'],
+      ),
+    );
+    expect(
+      withCommand,
+      contains('env MISE_USE_VERSIONS_HOST=0 mise upgrade codex'),
+    );
+    expect(withCommand, contains('from 1.0 to 1.1'));
+    expect(withCommand, contains('after I agree'));
+    final page = taskPrompt(
+      update('runtime', 'll', 'llama.cpp', 'b1', 'b2', page: true),
+    );
+    expect(page, contains('Do not download, install or change anything'));
+    final temp = Directory.systemTemp.createTempSync('maprisma-upd-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final core = CoreService(
+      environment: {
+        'HOME': temp.path,
+        'MAPRISMA_DESKTOP': 'generic',
+        'PATH': '${temp.path}/bin',
+        'MAPRISMA_SCAN_PROC': '${temp.path}/proc',
+      },
+    );
+    core.lastUpdates = [update('agent', 'codex', 'Codex', '1', '2')];
+    for (final params in [
+      {'key': 'unknown'},
+      {'key': 'codex', 'x': 1},
+      <String, dynamic>{},
+    ]) {
+      expect(
+        () => core.dispatch('updates.task', params),
+        throwsFormatException,
+        reason: '$params',
+      );
+    }
+    // Known, but no agent here can take the task.
+    expect(
+      () => core.dispatch('updates.task', {'key': 'codex'}),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          'Helper unavailable',
+        ),
+      ),
+    );
+  });
 }
