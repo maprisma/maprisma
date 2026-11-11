@@ -2971,6 +2971,17 @@ final class CoreService {
   /// The updates the last check found (updates.check), for updates.run.
   List<Map<String, dynamic>> lastUpdates = [];
 
+  /// agent_updates.forget: ask again on the next check (after an update,
+  /// or one handed to a helper: a cancelled one is simply found again).
+  void _forgetUpdates() {
+    try {
+      final cache = File(p.join(identity.cacheDir, 'updates.json'));
+      if (cache.existsSync()) cache.deleteSync();
+    } on FileSystemException {
+      // Asked again after six hours at the latest.
+    }
+  }
+
   /// updates.task's helper: Ask AI's (smart_helper) when it can take a task,
   /// else the one "Do it with …" starts, else any; the agent being updated
   /// only when no other can (its program is replaced under its feet).
@@ -3033,6 +3044,7 @@ final class CoreService {
       if (argv == null || argv.isEmpty) {
         throw const FormatException('Guarded helper unavailable');
       }
+      _forgetUpdates();
       return helpPreviews.keep(task, _nameOf(task), prompt, argv, 'update');
     }
     final runningOk = params['running_ok'] ?? false;
@@ -3077,13 +3089,7 @@ final class CoreService {
     ], i18n.text('Done. Press Enter to close.'))) {
       throw const FormatException('No terminal available');
     }
-    // agent_updates.forget: ask again on the next check.
-    try {
-      final cache = File(p.join(identity.cacheDir, 'updates.json'));
-      if (cache.existsSync()) cache.deleteSync();
-    } on FileSystemException {
-      // Asked again after six hours at the latest.
-    }
+    _forgetUpdates();
     lastUpdates.remove(found);
     return {'started': true};
   }
