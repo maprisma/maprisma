@@ -40,6 +40,17 @@ MCP tools are `report_progress(step, done, total, note?)` (B) and
 The report delegates to `activitylog.report`. The progress tool writes only
 for the owning live instance.
 
+## Local commands
+
+The installed core executable is `lib/maprisma-core` in the app bundle.
+Run `maprisma-core activity-log --format json` for machine-readable history
+or use `--format text` for a plain-text page. Both accept
+`--from-day YYYY-MM-DD`, `--through-day YYYY-MM-DD` and `--cursor N`.
+Configure `activity-mcp` and `activity-log-mcp` as separate stdio servers.
+The history CLI, the history MCP server, and the Flutter history dialog
+use the same report and fall back to its heuristic topics when the selected
+local helper cannot classify them.
+
 ## UI
 
 Add “What is it doing?” to agent and instance menus. The live overlay shows
