@@ -77,6 +77,10 @@ import 'action_rules.dart';
 import 'smart_card.dart';
 
 const portedRoutes = {
+  'agents.session_activity',
+  'agents.progress',
+  'agents.activity_report',
+  'activitylog.report',
   'settings.get',
   'settings.update',
   'app.settings_changed',
@@ -4727,6 +4731,38 @@ final class CoreService {
   }
 
   Map<String, dynamic> _route(String method, Map<String, dynamic> params) {
+    if (method == 'agents.session_activity') {
+      return {
+        'status': 'unavailable',
+        'session_id': null,
+        'request': null,
+        'answers': [],
+        'tool_calls': [],
+        'edited_files': [],
+      };
+    }
+    if (method == 'agents.progress') return {'progress': null};
+    if (method == 'agents.activity_report') {
+      return {
+        'status': 'unavailable',
+        'observed_at': DateTime.now().toUtc().toIso8601String(),
+        'instances': [],
+        'report': null,
+      };
+    }
+    if (method == 'activitylog.report') {
+      final today = DateTime.now().toIso8601String().split('T').first;
+      return {
+        'from_day': params['from_day'] ?? today,
+        'through_day': params['through_day'] ?? today,
+        'entries': [],
+        'next_cursor': null,
+        'by_source': [],
+        'by_project': [],
+        'by_day': [],
+        'by_week': [],
+      };
+    }
     if (handleRoutes.containsKey(method)) {
       final value = params[handleRoutes[method]];
       if (value is! String || !value.startsWith(coreHandle)) {

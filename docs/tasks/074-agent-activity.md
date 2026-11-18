@@ -9,17 +9,18 @@ into local history for agent and model activity and review or export it.
 
 ## Routes
 
-Proposed wire contract. See the [plan](../plan-agent-activity.md) for nested
+Wire contract. See the [plan](../plan-agent-activity.md) for nested
 fields and applicability.
 
 | Part | Route | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
 | A | `agents.session_activity` | read | `command: string, instance: string` | Bounded session detail with status, latest request, answers, tool calls and edited files |
 | B | `agents.progress` | read | `command: string, instance: string` | `{progress: Progress?}` |
-| B | `map.snapshot` | read | Existing params | Add nullable progress and opaque instance ID to running instances |
+| B | `map.snapshot` | read | Existing params | `nodes[].activity_instances[]` contains `{id, pid, progress?}`. `nodes[].activity_progress` is the most recent report and carries its instance ID |
+| B | `sessions.read` | handle | Existing terminal session handle | Adds `activity_instance?` for the agent in that terminal |
 | C | `agents.activity_report` | read | `command: string, instance?: string` | `{status, observed_at, instances[], report?}` |
 | D | `settings.get`, `settings.update` | read/change | Existing update envelope with the three log settings | Extend settings response with validated defaults and stored values |
-| D | `activity_log.report` | read | `from_day?: string, through_day?: string, cursor?: string` (inclusive ISO dates) | `{from_day, through_day, local_topics_available, entries[], next_cursor?, by_source[], by_project[], by_day[], by_week[]}` |
+| D | `activitylog.report` | read | `from_day?: string, through_day?: string, cursor?: int` (inclusive ISO dates) | `{from_day, through_day, entries[], next_cursor?, by_source[], by_project[], by_day[], by_week[]}` |
 
 Instances use `{id, pid, label}`. An activity report contains
 `{instance, details, progress, timeline[], helpers[], origin, phase, stuck}`.
@@ -29,14 +30,14 @@ Timeline groups use `{from, to, kind, files[]}`. A file observation is
 `{ancestors[], terminal_title?, close_risk}`. Phase is `planning`,
 `editing`, `testing`, `finished` or `unknown`. Stuck is nullable evidence
 with elapsed idle time. History aggregation rows contain group key, span
-count, elapsed total, token subtotals with unknown counts and cost groups
-by currency and accounting kind. Wire times are UTC ISO 8601, except local
+count, elapsed total, token subtotals with unknown counts and an unavailable-usage count. Entry costs are unknown with the
+current observation sources. Wire times are UTC ISO 8601, except local
 calendar keys. Missing, exited and ambiguous instances have explicit
 statuses.
 
 MCP tools are `report_progress(step, done, total, note?)` (B) and
-`activity_log_report(from_day?, through_day?)` (D). Both use local stdio.
-The report delegates to `activity_log.report`. The progress tool writes only
+`activity_log_report(from_day?, through_day?, cursor?)` (D). Both use local stdio.
+The report delegates to `activitylog.report`. The progress tool writes only
 for the owning live instance.
 
 ## UI
