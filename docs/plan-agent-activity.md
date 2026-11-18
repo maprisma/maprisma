@@ -32,7 +32,8 @@ agent and an optional local history for agents and runtimes.
 ## A. Session details
 
 Add `[sessions]` to `adapters/agy.toml` with a reader form and a declared
-conversation root and filename pattern. Dispatch by form with optional text
+conversation root and filename pattern. Keep SQLite schema and wire decoding
+in the reader for that format, with adapter identities and paths in TOML. Dispatch by form with optional text
 support per adapter. Match an instance by an open database or a verified
 session ID. For file forms, reuse conservative cwd, start-time and sibling
 checks from the reference. Ambiguous matches yield unavailable details.
@@ -41,9 +42,10 @@ Schema-only inspection of one installed conversation database using
 `sqlite3 -readonly` with `immutable=1` found `trajectory_meta` and `steps`.
 The latter has primary key `idx`, integer `step_type`, `status`, and
 `step_format`, plus BLOBs including `step_payload`, `metadata`,
-`task_details`, and `render_info`. The payload encoding and enum values
-remain unverified. Determine those with a controlled synthetic conversation
-during A. Implement only verified types and encodings. Verify columns,
+`task_details`, and `render_info`. Three controlled conversations confirmed protobuf wire payloads in
+format 0 for types 14 (request), 15 (answer), and 132 (tool execution). The
+tool fixture included a harmless terminal invocation and a separate file
+creation. Treat other tool and edit forms as unknown until verified. Implement only verified types and encodings. Verify columns,
 bound row and blob sizes and decoding work, and return unavailable for
 unknown or corrupt schemas. Use a generated fixture with synthetic request,
 answers, tools and edited filenames, plus tests for schema drift and WAL.
@@ -68,8 +70,13 @@ MCP arguments. Validate bounded strings and integers with
 `0 <= done <= total` and `total > 0`. Acknowledge valid calls with
 `{accepted: true}`. Reject missing or expired instance bindings. The latest
 report per live instance is `{step, done, total, note?, at}`. Clear stale
-reports after exit and keep storage local and user-private if IPC requires
-a handoff between processes. Test simultaneous instances, PID reuse, limits
+reports after exit. Use private atomic files under the runtime directory
+for the handoff, including when the desktop is closed. On reads and writes,
+recheck boot and process identity and prune stale reports. Register the
+local stdio command through the existing MCP connection flow on user
+request. Walk ownership-checked parent identities through wrapper shells.
+Ship the server as a mode of the existing compiled Dart core and exercise
+it in the bundle gate. Test simultaneous instances, PID reuse, limits
 and disabled or expired bindings. Show the latest update in map and follow.
 
 ## C. Live activity report
@@ -81,7 +88,10 @@ empty state. The report has current work and progress from A and B along
 with the following evidence.
 
 - Timeline: bounded mtime scan of the instance's cwd and normalized
-  `--add-dir` roots (separate and equals forms). Skip hidden credential paths
+  extra roots declared by the adapter (e.g. `--add-dir` in separate or equals
+  form). Reject root and home as scan roots. Bound each scan to 4,000 visited
+  entries, eight directory levels and a 250 ms elapsed budget, checked between
+  filesystem calls. Run scans away from the Flutter UI. Skip hidden credential paths
   and the requested build/cache directories, never descend symlinks, inspect
   metadata only and deduplicate overlapping roots. Restrict observations to
   the identified turn or process lifetime. Group chronological observations
@@ -115,7 +125,9 @@ Register settings with the existing defaults and validator.
 | `ai_activity_log_days` | integer, 2 | Count local calendar dates including today (proposed range 1–365) |
 | `ai_activity_local_topics` | boolean, false | Offer only with a usable local inference endpoint and model |
 
-Write completed observed spans as private, versioned JSONL under
+Collect forward while the Maprisma core is running. Spans already active at
+startup begin at first observation unless their original start is verified.
+Persist only spans with an observed end. Write completed observed spans as private, versioned JSONL under
 `~/.local/share/maprisma/ai-log/`, by local end date. Respect the log toggle
 before sampling for history and before appending. Serialize appends and
 pruning across writers and deduplicate by stable observed event identity
@@ -138,38 +150,33 @@ through an existing local provider and falls back to the heuristic if
 unavailable. Revalidate the result before recording it. Record only
 attributable usage. Unknown quantities remain null. Keep estimated and
 billed amounts distinct, separate currencies, and prevent agent and runtime
-views of the same inference from inflating totals.
+views of the same inference from inflating totals. Keep runtime counters
+that may include agent traffic visible as separate, non-additive usage.
+Include independent runtime usage in combined totals only when its source
+proves it is distinct.
 
 Aggregate by agent/runtime, project, day and ISO week, preserving known
 subtotals and counts of unavailable values. Provide a review overlay with
 date range, topic, source, elapsed time, outcome, totals, copy and explicit
 user-selected plain-text or JSON export. CLI and local MCP read the same
-sanitized aggregates. Test permissions, sanitization, retention at day and
+sanitized aggregates. Bound detail pages with a cursor and return complete
+aggregates for the requested retained range. Test permissions, sanitization, retention at day and
 week boundaries, corruption, restart/retry, disabled collection, local
 provider fallback, and aggregation with missing data or duplicate sources.
 
-## Decision before implementation
+## External runtime coverage
 
-Existing runtime usage describes supported provider activity and, in some
-cases, aggregates matched from agent session usage. It cannot reliably
-identify each independent external client request or assign its topic,
-duration, token counts and cost to a project. Some agent adapters likewise
-offer aggregate usage only. The required coverage for external runtime
-clients affects the event model, settings and consent copy.
-
-Should history cover activity observable through existing readers, with
-unknown fields shown explicitly for unattributed work, or must it capture
-each independent external runtime request? The latter requires choosing
-whether Maprisma may instrument or proxy those clients' local requests and
-what request metadata users may permit it to inspect. The recommended scope
-uses existing observation paths. No instrumentation or proxy is assumed.
+Use existing provider and session observations with explicit unknown values.
+An independent external request may be visible only as aggregate runtime
+activity. The log scope does not include a client proxy or instrumentation.
 
 ## Delivery and verification
 
-Land this plan first and request Antigravity's read-only review. After the
-scope decision, implement A through D in order. For each part affecting the
+Land this plan first and request Antigravity's read-only review. Implement A through D in order. New routes are Dart-only. The existing
+parity suite continues to compare shared behavior where a reference exists. For each part affecting the
 wire contract, update the manual entries in `routes.json`, regenerate docs
-and client, then commit protocol, core and GUI in that order. Preserve
+and client, then commit protocol, core and GUI in that order. A protocol commit for a
+new route may include the minimal Dart handler needed by the protocol gate. Preserve
 compatibility with additive fields and fully type each touched route. Run
 `tools/test-changed` before every commit and
 `tools/test-changed --base main` before review. Save review rounds and

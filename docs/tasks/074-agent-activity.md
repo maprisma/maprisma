@@ -19,11 +19,12 @@ fields and applicability.
 | B | `map.snapshot` | read | Existing params | Add nullable progress and opaque instance ID to running instances |
 | C | `agents.activity_report` | read | `command: string, instance?: string` | `{status, observed_at, instances[], report?}` |
 | D | `settings.get`, `settings.update` | read/change | Existing update envelope with the three log settings | Extend settings response with validated defaults and stored values |
-| D | `activity_log.report` | read | `from_day?: string, through_day?: string` (inclusive ISO dates) | `{from_day, through_day, local_topics_available, entries[], by_source[], by_project[], by_day[], by_week[]}` |
+| D | `activity_log.report` | read | `from_day?: string, through_day?: string, cursor?: string` (inclusive ISO dates) | `{from_day, through_day, local_topics_available, entries[], next_cursor?, by_source[], by_project[], by_day[], by_week[]}` |
 
 Instances use `{id, pid, label}`. An activity report contains
 `{instance, details, progress, timeline[], helpers[], origin, phase, stuck}`.
-Timeline groups use `{from, to, kind, files[]}`, helpers use
+Timeline groups use `{from, to, kind, files[]}`. A file observation is
+`{path, at, attribution}` with attribution `verified` or `observed`. Helpers use
 `{pid, label, elapsed_ms}`, and origin uses
 `{ancestors[], terminal_title?, close_risk}`. Phase is `planning`,
 `editing`, `testing`, `finished` or `unknown`. Stuck is nullable evidence
@@ -70,5 +71,5 @@ and add a manual chapter covering evidence, settings and exports.
   both dialogs in light and dark. Report commits, test counts, schema
   assumptions and unresolved questions.
 
-Step 0 records the external runtime coverage decision in the plan. A–D
-await Uwe's choice after the read-only plan review.
+External runtime coverage uses existing observations and displays unknown
+values when attribution is unavailable.
