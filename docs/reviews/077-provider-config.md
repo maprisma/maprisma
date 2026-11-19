@@ -843,8 +843,14 @@ reconfigured; tests use private homes, process fixtures and injected effects.
    route tests cover llama.cpp, Jan, LM Studio and KoboldCpp without scanning or
    changing an installed provider.
 
-5. **A deleted draft model prevents reopening Configuration** — GUI fix and
-   regression recorded with the GUI commit below.
+5. **A deleted draft model prevents reopening Configuration** —
+   `main.dart:_readConfiguration` clears the stale model, edited values,
+   provenance, summary, reasons and sources, then retries exactly once without
+   the model. It handles both a failed read and a successful response whose
+   model list omits the saved selection. Profile and source-proposal tracking
+   survive, so the stale proposal is not copied back in. Two app widget cases
+   close/reopen around deletion or an unlisted response, check the one default
+   retry and cleaned draft, then reopen again without the stale request.
 
 ### Minor findings
 
@@ -859,22 +865,31 @@ reconfigured; tests use private homes, process fixtures and injected effects.
    next line. No preview is applied.
 
 7. **Stale Ask AI, model filtering and empty model selection** —
-   (a) GUI handling recorded below. (b) Call 1 now uses exactly
+   (a) `provider_config_view.dart` shows “Read the configuration again before
+   applying.” for immediate and task-result stale errors. It cancels pending
+   validation and disables Apply until Read again; both response shapes have
+   widget regressions. (b) Call 1 now uses exactly
    `chatModels(...).take(40)`, matching collection. A fake private worker captures
    the actual request; the old implementation sends 47 names, including two
    non-chat models, and the regression fails. (c) An empty model from the helper
    is treated as omitted in non-global scopes; two-call default selection is
    tested for llama.cpp and Jan.
 
-8. **Measure and tune borrows unrelated global Undo** — GUI fix and regression
-   recorded with the GUI commit below.
+8. **Measure and tune borrows unrelated global Undo** —
+   `_connectionPreview` passes its own apply result's Undo token explicitly to
+   the Configuration draft. `_configurationApplied` no longer reads global
+   `_connectionUndo`. App widget tests verify own Apply/Undo and that returning
+   from Measure and tune does not attach `undo-tuned` to Configuration. The
+   latter fails against the original source. Cancelled embedded tune retains
+   the unsaved draft, as before.
 
 9. **Empty research argv advertises web search** —
    `smartHasResearch` requires a nonempty list and is used by both helper
    catalogs and the worker's config-research path. Tests pin catalog refusal
    and prove a direct worker request returns `no_helper`, without collecting
    facts or making a second call. The worker test fails with the old null
-   assertion path. GUI checkbox coverage is recorded below.
+   assertion path. A widget regression also checks that switching from a web
+   helper to a local helper clears and disables web search and sends false.
 
 ### Nits
 
@@ -886,10 +901,20 @@ reconfigured; tests use private homes, process fixtures and injected effects.
     creating a file. (c) Utilization and GPU ratio are floored to hundredths
     before use in recommendations, JSON and snippets. The 23/33 utilization
     regression expects 0.69; the ratio regression checks the partial case.
-    (d) GUI state notification recorded below.
+    (d) `_validate` sets checking state through `setState` after initialization;
+    initialization uses its explicit no-rebuild path. A widget test checks
+    Apply immediately after typing and stepping, before the debounce expires.
+    This is defensive coverage: every current caller already rebuilt in the
+    same synchronous turn, so that assertion passed before the requested
+    state-notification fix. It is not claimed as a reproduced regression.
 
-11. **Misleading build strip and misplaced special-value chip** — GUI fixes
-    and layout regressions recorded with the GUI commit below.
+11. **Misleading build strip and misplaced special-value chip** —
+    (a) Build is shown only for llama.cpp with a known value, with readable
+    backend names. Widgets deliberately give vLLM and Ollama a foreign build
+    and check it is hidden, while llama.cpp shows Vulkan. (b) Special-value
+    chips share the editor row beside its field. Geometry regressions cover
+    the `all` chip at normal and narrow widths; other special values use the
+    same layout. Both old layouts fail the corresponding assertions.
 
 ### Validation and review follow-up
 
@@ -898,3 +923,27 @@ new acceptance cases also exposed the Ollama parallel-only rewrite and Hermes
 empty-value matcher defects. Logs are kept outside Git under
 `/tmp/maprisma-077-independent-*.log`. Final check counts, ordered commits and
 the independent follow-up reviews will be appended after verification.
+
+The first full native-Python run of these fixes executed **1,441 tests** in
+371 seconds and reproduced exactly the same **four failures and three errors**
+listed in the original implementation's validation above, with no additional
+failing methods. The standard-shell run is **1,441 OK (52 skipped)**, and type
+checking reports **0 errors, 0 warnings and 0 information diagnostics**. The
+standing baseline-failure exception applies; native-Python gates are not called
+green.
+
+The core fix commit is `16e7050`. Its staged-files `tools/test-changed` run
+passes formatting, both analyzers, **491 core tests** and **120 Flutter tests**.
+Its 16 selected Python checks contain only the two already authorized baseline
+errors (`test_dart_installers_parity` and `test_dart_model_removals_parity`).
+The six updated light/dark captures pass and are outside commits in
+`.flutter-previews/077-code-round-1-shots/`; the llama.cpp chip now shares the
+field row, and Ollama/vLLM show no foreign build label.
+
+Before the GUI fix commit, plain `tools/test-changed` passes both analyzers,
+formatting, **491 core tests**, **401 Flutter tests**, **69 differential cases**
+and the AOT transport check. Its **1,441 native Python tests** reproduce only
+the same **four failures and three errors** above. Generated service translation
+tables are included with the seven catalogs; all eight manual editions are
+updated. There are **44 additional Dart test cases** compared with the original
+460-core/388-widget implementation. DISPLAY was unset for every headless run.

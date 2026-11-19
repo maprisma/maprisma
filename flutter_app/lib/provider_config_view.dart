@@ -80,7 +80,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     if (draft.remove('_reload') == true) {
       unawaited(_load(model, profile));
     } else {
-      _validate();
+      _validate(rebuild: false);
     }
   }
 
@@ -232,10 +232,14 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   bool get _missingModel =>
       schema.firstOrNull?['scope'] == 'per_model' && model.isEmpty;
-  void _validate() {
+  void _validate({bool rebuild = true}) {
     _debounce?.cancel();
     final generation = ++_validation;
-    _checking = true;
+    if (rebuild) {
+      setState(() => _checking = true);
+    } else {
+      _checking = true;
+    }
     _debounce = Timer(const Duration(milliseconds: 250), () async {
       try {
         final result = await widget.client.modelsConfigCheck(
@@ -306,6 +310,10 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       );
       if (!mounted || generation != _generation) return;
       if (result['error'] != null) {
+        if (result['error'] == 'stale') {
+          _staleAsk();
+          return;
+        }
         setState(
           () =>
               _message = tr('The helper did not return a valid configuration.'),
@@ -325,18 +333,37 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         _syncEditors();
       });
       _validate();
-    } catch (_) {
+    } catch (error) {
       if (mounted && generation == _generation) {
-        setState(
-          () =>
-              _message = tr('The helper did not return a valid configuration.'),
-        );
+        if (error is StateError && error.message == 'stale') {
+          _staleAsk();
+        } else {
+          setState(
+            () => _message = tr(
+              'The helper did not return a valid configuration.',
+            ),
+          );
+        }
       }
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _working = false);
       }
     }
+  }
+
+  void _staleAsk() {
+    _debounce?.cancel();
+    ++_validation;
+    setState(() {
+      _checking = false;
+      _message = tr('Read the configuration again before applying.');
+      _check = {
+        'errors': [
+          {'text': 'Read the configuration again before applying.'},
+        ],
+      };
+    });
   }
 
   Future<void> _apply() async {
@@ -469,70 +496,69 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     } else {
       final special = s['special'] as List? ?? const [];
       final numeric = value is num ? value.toString() : '';
-      editor = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      editor = Row(
         children: [
-          TextFormField(
-            key: ValueKey('config-$id'),
-            controller: _editors.putIfAbsent(
-              id,
-              () => TextEditingController(text: numeric),
-            ),
-            enabled: enabled,
-            keyboardType: TextInputType.numberWithOptions(
-              decimal: s['type'] == 'float',
-              signed: special.any((v) => v is num && v < 0),
-            ),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: special.contains(value)
-                  ? '$value'
-                  : value == null
-                  ? tr('Default')
-                  : tr('Value'),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    key: ValueKey('decrease-$id'),
-                    tooltip: tr('Decrease'),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: enabled ? () => _step(s, -1) : null,
-                    icon: const Icon(Icons.remove, size: 16),
-                  ),
-                  IconButton(
-                    key: ValueKey('increase-$id'),
-                    tooltip: tr('Increase'),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: enabled ? () => _step(s, 1) : null,
-                    icon: const Icon(Icons.add, size: 16),
-                  ),
-                ],
+          Expanded(
+            child: TextFormField(
+              key: ValueKey('config-$id'),
+              controller: _editors.putIfAbsent(
+                id,
+                () => TextEditingController(text: numeric),
               ),
+              enabled: enabled,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: s['type'] == 'float',
+                signed: special.any((v) => v is num && v < 0),
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: special.contains(value)
+                    ? '$value'
+                    : value == null
+                    ? tr('Default')
+                    : tr('Value'),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: ValueKey('decrease-$id'),
+                      tooltip: tr('Decrease'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: enabled ? () => _step(s, -1) : null,
+                      icon: const Icon(Icons.remove, size: 16),
+                    ),
+                    IconButton(
+                      key: ValueKey('increase-$id'),
+                      tooltip: tr('Increase'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: enabled ? () => _step(s, 1) : null,
+                      icon: const Icon(Icons.add, size: 16),
+                    ),
+                  ],
+                ),
+              ),
+              onChanged: (text) {
+                final parsed = s['type'] == 'float'
+                    ? double.tryParse(text)
+                    : int.tryParse(text);
+                _edit(id, parsed ?? text);
+              },
             ),
-            onChanged: (text) {
-              final parsed = s['type'] == 'float'
-                  ? double.tryParse(text)
-                  : int.tryParse(text);
-              _edit(id, parsed ?? text);
-            },
           ),
-          if (special.isNotEmpty)
-            Wrap(
-              spacing: AppSpace.xs,
-              children: [
-                for (final v in special)
-                  ChoiceChip(
-                    label: Text('$v'),
-                    selected: value == v,
-                    onSelected: enabled
-                        ? (_) {
-                            _edit(id, v);
-                            _syncEditors();
-                          }
-                        : null,
-                  ),
-              ],
+          for (final v in special)
+            Padding(
+              padding: const EdgeInsets.only(left: AppSpace.xs),
+              child: ChoiceChip(
+                key: ValueKey('special-$id-$v'),
+                label: Text('$v'),
+                selected: value == v,
+                onSelected: enabled
+                    ? (_) {
+                        _edit(id, v);
+                        _syncEditors();
+                      }
+                    : null,
+              ),
             ),
         ],
       );
@@ -843,7 +869,11 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   Text(
                     '${tr('Physical cores')}: ${hardware['physical_cores'] ?? '—'}',
                   ),
-                  Text('${tr('Build')}: ${_facts['build'] ?? '—'}'),
+                  if (providerKey == 'llamacpp' &&
+                      '${_facts['build'] ?? ''}'.isNotEmpty)
+                    Text(
+                      '${tr('Build')}: ${const {'rocm': 'ROCm', 'vulkan': 'Vulkan', 'cuda': 'CUDA', 'cpu': 'CPU'}[_facts['build']] ?? _facts['build']}',
+                    ),
                 ],
               ),
             ),

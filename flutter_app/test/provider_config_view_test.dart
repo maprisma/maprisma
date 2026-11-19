@@ -301,6 +301,161 @@ void main() {
       isNull,
     );
   });
+  for (final immediate in [true, false]) {
+    testWidgets('stale AI ${immediate ? 'reply' : 'job'} asks to read again', (
+      tester,
+    ) async {
+      final base = client;
+      client = CoreClient.fromCall((method, params) async {
+        if (method == 'models.config_ask') {
+          return immediate ? {'error': 'stale'} : {'task': 'stale-ask'};
+        }
+        if (method == 'tasks.status' && params['task'] == 'stale-ask') {
+          return {
+            'state': 'done',
+            'result': {'error': 'stale'},
+          };
+        }
+        return base.transport.call(method, params);
+      });
+      await mount(tester);
+      await tap(tester, const ValueKey('config-recommended'));
+      await tap(tester, const ValueKey('config-ask'));
+      expect(
+        find.text('Read the configuration again before applying.'),
+        findsWidgets,
+      );
+      expect(
+        find.text('The helper did not return a valid configuration.'),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNull,
+      );
+      await tester.ensureVisible(find.text('Read again'));
+      await tester.tap(find.text('Read again'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Read the configuration again before applying.'),
+        findsNothing,
+      );
+    });
+  }
+  testWidgets('switching to a local helper clears and disables web research', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tap(tester, const ValueKey('config-web'));
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const ValueKey('config-web')))
+          .value,
+      true,
+    );
+    final chooser = find.byType(DropdownButton<String>).last;
+    await tester.ensureVisible(chooser);
+    await tester.tap(chooser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local helper').last);
+    await tester.pumpAndSettle();
+    final web = tester.widget<CheckboxListTile>(
+      find.byKey(const ValueKey('config-web')),
+    );
+    expect(web.value, false);
+    expect(web.onChanged, isNull);
+    await tap(tester, const ValueKey('config-ask'));
+    expect(
+      calls.lastWhere((c) => c.$1 == 'models.config_ask').$2['web_search'],
+      false,
+    );
+  });
+  testWidgets(
+    'Apply disables immediately during typed and stepper validation',
+    (tester) async {
+      await mount(tester);
+      await tap(tester, const ValueKey('config-recommended'));
+      final apply = find.byKey(const ValueKey('config-apply'));
+      expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+      final field = find.byKey(const ValueKey('config-ctx-size'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '16384');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+      await tester.tap(find.byKey(const ValueKey('increase-ctx-size')));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    },
+  );
+  for (final provider in ['llamacpp', 'vllm', 'ollama']) {
+    testWidgets('$provider shows only its own build information', (
+      tester,
+    ) async {
+      facts = {...configurationFixture(provider), 'build': 'vulkan'};
+      await mount(tester);
+      expect(
+        find.textContaining('Build:'),
+        provider == 'llamacpp' ? findsOneWidget : findsNothing,
+      );
+      if (provider == 'llamacpp') {
+        expect(find.text('Build: Vulkan'), findsOneWidget);
+      }
+    });
+  }
+  for (final width in [1050.0, 500.0]) {
+    testWidgets('special value stays beside its field at width $width', (
+      tester,
+    ) async {
+      await mount(tester, width: width);
+      final field = tester.getRect(
+        find.byKey(const ValueKey('config-gpu-layers')),
+      );
+      final chip = tester.getRect(find.widgetWithText(ChoiceChip, 'all'));
+      expect(chip.left, greaterThanOrEqualTo(field.right - 1));
+      expect(
+        (chip.center.dy - field.center.dy).abs(),
+        lessThan(field.height / 2),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('multiple special choices fit beside a field on a narrow page', (
+    tester,
+  ) async {
+    facts = configurationFixture('jan');
+    await mount(tester, width: 500);
+    var checked = 0;
+    for (final s in facts['schema'] as List) {
+      final specials = s['special'] as List? ?? const [];
+      if (specials.length < 2 || s['importance'] != 'main') continue;
+      checked++;
+      final field = find.byKey(ValueKey('config-${s['id']}'));
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      final fieldRect = tester.getRect(field);
+      for (final v in specials) {
+        final chipRect = tester.getRect(
+          find.byKey(ValueKey('special-${s['id']}-$v')),
+        );
+        expect(chipRect.left, greaterThanOrEqualTo(fieldRect.right - 1));
+        expect(
+          (chipRect.center.dy - fieldRect.center.dy).abs(),
+          lessThan(fieldRect.height / 2),
+        );
+      }
+    }
+    expect(checked, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('advice-only provider shows a copyable snippet and no Apply', (
     tester,
   ) async {

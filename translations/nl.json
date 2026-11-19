@@ -3669,5 +3669,8 @@
   "Choose a parallel request count when changing context.": "Kies bij het wijzigen van de context het aantal parallelle verzoeken.",
   "Files saved, but service definitions could not be reloaded. Undo is available.": "Bestanden opgeslagen, maar de servicedefinities konden niet opnieuw worden geladen. Ongedaan maken is beschikbaar.",
   "Files restored, but service definitions could not be reloaded.": "Bestanden hersteld, maar de servicedefinities konden niet opnieuw worden geladen.",
-  "This provider has global settings": "Deze provider heeft globale instellingen"
+  "This provider has global settings": "Deze provider heeft globale instellingen",
+  "Model too large for this GPU": "Het model is te groot voor deze GPU",
+  "Configuration exceeds this provider’s GPU memory budget": "De configuratie overschrijdt het GPU-geheugenbudget van deze provider",
+  "GPU cache placement is not verified; displayed KV is an upper bound.": "De plaatsing van de GPU-cache is niet geverifieerd; de getoonde KV-waarde is een bovengrens."
 }

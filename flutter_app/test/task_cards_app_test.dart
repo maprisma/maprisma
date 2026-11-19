@@ -50,8 +50,8 @@ nodes=[{'id':ident,'kind':kind,'column':column,'label':label,'detail':''}
  ('runtime:fixture','runtime',2,'Fixture provider'),('model:runtime:fixture:example-model','model',3,'example-model'),
  ('mcp:known-server','mcp',0,'Known server')]]
 def configuration(key,model='*',profile='balanced'):
- schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
- return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':[]}
+ schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'default' if Path('config_default').exists() else 'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
+ return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':[]}
 tasks={};slow_polls=[]
 for line in sys.stdin:
  q=json.loads(line);m=q['method'];p=q.get('params',{})
@@ -141,6 +141,7 @@ for line in sys.stdin:
     'publisher':{'kind':'','who':''},'options':[{'option':'opt-time','kind':'pypi','label':'pypi · mcp-server-time 1.0','runnable':True,'command':'uvx',
      'args':['mcp-server-time==1.0'],'env':[],'url':'','headers':[],'needs':[],'on_command_line':[]}]}}]}
   r={'task':'mcpcat'}
+ elif m=='models.config' and Path('model_gone').exists() and p.get('model')=='gone-model':r={'task':'config_gone'}
  elif m=='models.config':tasks['config']=configuration(p['key'],p.get('model','*'),p.get('profile','balanced'));tasks['tune_slow']=tasks['config'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'config'}
  elif m=='models.config_check':r={'errors':[],'warnings':[],'fit':configuration(p['key'])['fit']}
  elif m=='models.config_ask':tasks['config-ask']={'summary':'One thing.','values':{'mode':'b'},'reasons':{'mode':'Faster.'},'config_proposal':'config-ask'};r={'task':'config-ask'}
@@ -197,7 +198,7 @@ for line in sys.stdin:
  elif m=='map.smart_run':tasks['dl']={'ok':True};r={'task':'dl'}
  elif m=='map.smart_ask':tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'provider_config','title':'Fixture provider','subtitle':'Configure for this PC','reason':'','fit':'ok','size':0,'key':'fixture','profile':'balanced','model':'*','values':{'mode':'b'},'reasons':{},'writable':True,'config_proposal':'cfg-1','action':{'kind':'provider_config'}}]};r={'task':'sa'}
  elif m=='map.smart_helpers':r={'helpers':[{'command':'local-helper','name':'Local helper','local':True}] if Path('smart_helpers').exists() else []}
- elif m=='tasks.status':r=({'state':'failed'} if p['task']=='install' and install_fails else {'state':'running'} if p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
+ elif m=='tasks.status':r=({'state':'failed'} if p['task']=='config_gone' or p['task']=='install' and install_fails else {'state':'running'} if p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
  else:r={}
  with out:print(json.dumps({'id':q['id'],'result':r}),flush=True)
 ''';
@@ -1642,6 +1643,109 @@ void main() {
     await unmountApp(tester);
   });
 
+  for (final deleted in [true, false]) {
+    testWidgets(
+      'Configuration discards a ${deleted ? 'deleted' : 'unlisted'} model draft and reopens once',
+      (tester) async {
+        final dir = await mountApp(
+          tester,
+          beforeStart: (dir) {
+            File('${dir.path}/config_default').writeAsStringSync('');
+          },
+        );
+        await openFromHelp(tester, 'Providers and models');
+        await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+        await settleService(tester);
+        await tester.tap(find.byKey(const ValueKey('config-model-*')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('gone-model').last);
+        await settleService(tester);
+        await tester.tap(find.byKey(const ValueKey('config-mode')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('b').last);
+        await settleService(tester);
+        final ask = find.byKey(const ValueKey('config-ask'));
+        await tester.ensureVisible(ask);
+        await tester.pumpAndSettle();
+        await tester.tap(ask);
+        await settleService(tester);
+        expect(find.text('One thing.'), findsOneWidget);
+        tester.widget<PerformanceView>(find.byType(PerformanceView)).onClose();
+        await settleService(tester);
+        File(
+          '${dir.path}/${deleted ? 'model_gone' : 'model_unlisted'}',
+        ).writeAsStringSync('');
+        await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+        await settleService(tester);
+        final reads = requests(
+          dir,
+        ).where((q) => q['method'] == 'models.config').toList();
+        expect(reads[reads.length - 2]['params']['model'], 'gone-model');
+        expect((reads.last['params'] as Map).containsKey('model'), false);
+        expect(find.text('A mode'), findsOneWidget);
+        expect(find.text('One thing.'), findsNothing);
+        expect(find.text('From Ask AI'), findsNothing);
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+              .onPressed,
+          isNull,
+        );
+        tester.widget<PerformanceView>(find.byType(PerformanceView)).onClose();
+        await settleService(tester);
+        await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+        await settleService(tester);
+        expect(
+          requests(
+            dir,
+          ).lastWhere((q) => q['method'] == 'models.config')['params']['model'],
+          isNot('gone-model'),
+        );
+        expect(tester.takeException(), isNull);
+        await unmountApp(tester);
+      },
+    );
+  }
+
+  testWidgets('Configuration keeps only its own apply undo token', (
+    tester,
+  ) async {
+    final dir = await mountApp(tester);
+    await openFromHelp(tester, 'Providers and models');
+    await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('config-mode')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('b').last);
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('config-apply')));
+    await settleService(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await settleService(tester);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.byKey(const ValueKey('config-undo')));
+    await settleService(tester);
+    expect(
+      requests(
+        dir,
+      ).lastWhere((q) => q['method'] == 'connections.undo')['params'],
+      {'undo': 'undo-token'},
+    );
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+          .onPressed,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
   testWidgets('Measure and tune shows the measurement, then the preview', (
     tester,
   ) async {
@@ -1674,6 +1778,14 @@ void main() {
         dir,
       ).lastWhere((q) => q['method'] == 'connections.apply')['params'],
       {'plan': 'opaque-measure'},
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+          .onPressed,
+      isNull,
     );
     expect(tester.takeException(), isNull);
     await unmountApp(tester);

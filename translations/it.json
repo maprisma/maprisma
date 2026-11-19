@@ -3669,5 +3669,8 @@
   "Choose a parallel request count when changing context.": "Scegli il numero di richieste parallele quando cambi il contesto.",
   "Files saved, but service definitions could not be reloaded. Undo is available.": "File salvati, ma non è stato possibile ricaricare le definizioni dei servizi. Puoi annullare le modifiche.",
   "Files restored, but service definitions could not be reloaded.": "File ripristinati, ma non è stato possibile ricaricare le definizioni dei servizi.",
-  "This provider has global settings": "Questo provider usa impostazioni globali"
+  "This provider has global settings": "Questo provider usa impostazioni globali",
+  "Model too large for this GPU": "Il modello è troppo grande per questa GPU",
+  "Configuration exceeds this provider’s GPU memory budget": "La configurazione supera il budget di memoria GPU di questo provider",
+  "GPU cache placement is not verified; displayed KV is an upper bound.": "La posizione della cache GPU non è verificata; il valore KV mostrato è un limite superiore."
 }

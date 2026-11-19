@@ -1921,22 +1921,62 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<Map<String, dynamic>> _readConfiguration(String key, Map draft) async {
-    final facts = await _quietTask('models.config', {
+    Future<Map<String, dynamic>> read() => _quietTask('models.config', {
       'key': key,
       if (draft['model'] != null) 'model': draft['model'],
       if (draft['profile'] != null) 'profile': draft['profile'],
     });
+    void dropModel() {
+      for (final field in const [
+        'model',
+        'values',
+        'reasons',
+        'summary',
+        'sources',
+        'config_proposal',
+      ]) {
+        draft.remove(field);
+      }
+    }
+
+    Map<String, dynamic>? facts;
+    try {
+      facts = await read();
+    } catch (_) {
+      if (draft['model'] == null ||
+          !mounted ||
+          !(_backend?.isConnected ?? false)) {
+        rethrow;
+      }
+      dropModel();
+    }
+    if (facts != null && draft['model'] != null) {
+      final schema = facts['schema'] as List? ?? const [];
+      final scope = schema.firstOrNull is Map
+          ? (schema.first as Map)['scope']
+          : null;
+      final models = facts['scope_models'];
+      if (scope != 'global' &&
+          models is List &&
+          !models.contains(draft['model'])) {
+        dropModel();
+        facts = null;
+      }
+    }
+    // A saved model can disappear while this page is closed. Retry only once,
+    // without that draft, so the core can select the provider's current default.
+    facts ??= await read();
     draft['_facts'] = facts;
     return facts;
   }
 
-  void _configurationApplied(Map<String, dynamic> draft) {
+  void _configurationApplied(Map<String, dynamic> draft, {String? undo}) {
     final model = draft['model'], profile = draft['profile'];
     draft.clear();
     if (model != null) draft['model'] = model;
     if (profile != null) draft['profile'] = profile;
     draft['_reload'] = true;
-    if (_connectionUndo != null) draft['_undo'] = _connectionUndo;
+    if (undo != null) draft['_undo'] = undo;
   }
 
   Future<Widget> _performancePage(
@@ -1964,13 +2004,15 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onApply: (preview, options) async {
         aside(
           () => _reviewAside(() async {
+            String? applyUndo;
             if (await _connectionPreview(
               const {},
               method: 'models.config_preview',
               ready: preview,
               configuration: options,
+              onApplied: (undo) => applyUndo = undo,
             )) {
-              _configurationApplied(draft);
+              _configurationApplied(draft, undo: applyUndo);
             }
             return null;
           }),
@@ -2064,12 +2106,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       );
       if (!mounted) return;
       var refresh = false;
+      String? applyUndo;
       if (preview != null) {
         refresh = await _connectionPreview(
           const {},
           method: 'models.config_preview',
           ready: preview,
           configuration: options,
+          onApplied: (undo) => applyUndo = undo,
         );
       } else if (undo != null) {
         refresh = await _undoConnection(token: undo);
@@ -2081,7 +2125,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       }
       if (!mounted || !(_backend?.isConnected ?? false)) return;
       if (refresh) {
-        _configurationApplied(draft);
+        _configurationApplied(draft, undo: applyUndo);
         try {
           facts = await _readConfiguration(key, draft);
         } catch (error) {
@@ -4862,6 +4906,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String? mapLine,
     Map<String, dynamic>? ready,
     Map<String, dynamic>? configuration,
+    void Function(String? undo)? onApplied,
   }) async {
     setState(() => _busy = true);
     var applied = false, restartNow = false;
@@ -5043,6 +5088,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       // said again, with this apply's Undo.
       if (warning != null && mounted) _appliedMessage(undoToken, warning, true);
     }
+    if (applied) onApplied?.call(undoToken);
     return applied;
   }
 
