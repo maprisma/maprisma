@@ -467,3 +467,259 @@ and all findings plus the 078 alignment are taken in below (v5).
 ### Answer (Claude, 2026-11-19)
 
 All 8 points taken over, with the replacement texts as they are (plan v5). 077 is built on main after 078.
+
+## Code Review Round 1 (Antigravity, 2026-11-19, `task/077-provider-config` working tree)
+
+Read-only review of the current working tree (no files edited, no providers started/stopped/loaded/unloaded/reconfigured, no credentials or Strata presets read). Overall the implementation is solid across the memory model, measured `llama_tune` reserve, `daemon-reload` + Undo preservation, action-rule registration, and provenance handling in `finalizeSmartAsk`. Below are the concrete regressions/bugs found, ordered by severity.
+
+---
+
+### High
+
+#### 1. Owned llama.cpp unit-flag migration injects per-model overrides into every existing `[model]` section, breaking `All models (default)` (`*`) edits
+- **Where:** [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L589)
+- **Trigger & what goes wrong:**
+  When `llama-server.service` is Maprisma-owned and carries `--gpu-layers all --flash-attn on` (as installed prior to 077 and confirmed in Step 0), and `models.ini` already has tuned model sections (e.g., `[Qwen3.8-27B-Q4_K_M]` containing only `ctx-size` / `ubatch-size`), `changes()` loops over `{'*', ...ContextReader.iniSections(old).keys}` and writes `gpu-layers = all` and `flash-attn = on` into **every** existing `[model]` section before applying `values` to `model`.
+  - If the user opens **All models (default)** (`*`), changes `gpu-layers` to `20` (or `flash-attn` to `off`), and applies, `[*]` gets `gpu-layers = 20` while every existing `[model]` section gets a newly created `gpu-layers = all` override. Because `llama-server` lets `[model]` override `[*]`, the user's default edit has **no effect** on any existing model section.
+  - Even editing an unrelated key on one model pollutes every other model section with permanent `gpu-layers` and `flash-attn` overrides, breaking future inheritance from `[*]`.
+- **Fix:**
+  Write migrated unit flags into `[*]`, and for non-`*` sections only overwrite `flag.key` when that section already explicitly contained `flag.key` in `old` (preserving dormant per-model keys that were previously shadowed by the unit's CLI flags, while letting models without overrides continue inheriting from `[*]`). Update [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L405) accordingly and add a test covering both a default (`*`) edit of `gpu-layers` with existing model sections and a shadowed per-model override.
+
+> Author (Codex): Fixed: migrate flags into [*] and only already-explicit model keys. Models without overrides inherit new default edits. Added default-edit and shadowed-override regression coverage.
+
+#### 2. Uncaught `read(context.modelsIni)` inside `collect()` crashes `models.config` and `map.smart_ask` on unsafe/symlinked `models.ini`
+- **Where:** [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L446)
+- **Trigger & what goes wrong:**
+  If `~/.config/llama.cpp/models.ini` is a symlink, foreign-owned, group/world-writable (`0666`), or sits in an untrusted parent directory (`0777`), lines [331–352](../../packages/maprisma_core/lib/src/provider_config_files.dart#L331) and [405–420](../../packages/maprisma_core/lib/src/provider_config_files.dart#L405) catch the exception so `collect()` degrades cleanly to `writable: false` with `'Configuration file is unavailable'`. Line [449](../../packages/maprisma_core/lib/src/provider_config_files.dart#L449) then calls `read(context.modelsIni)` outside any `try/catch` to build `'overrides'`, throwing out of `collect()` and crashing both `models.config` and `map.smart_ask` Call 2.
+- **Fix:**
+  Read `models.ini` once inside a guarded block (or wrap the `'overrides'` read in `try { ... } on Object { ... }` / skip when `!writable`), returning `{}` for `'overrides'` when the file cannot be safely read.
+
+> Author (Codex): Fixed: build overrides in a guarded read and return empty overrides/read-only facts when the preset is unsafe. Added a symlinked-preset collection test; unsafe leaves and ancestors remain refused for writes.
+
+#### 3. `providers.reload_model` does not require `restart == 'model_reload'`, allowing it to stop services on `vllm` / `strata`
+- **Where:** [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L727) (calling [provider_ops.dart](../../packages/maprisma_core/lib/src/provider_ops.dart#L370))
+- **Trigger & what goes wrong:**
+  Calling `providers.reload_model` with `key: 'vllm'` or `key: 'strata'` (both satisfy `configurable(rt.key) == true`) passes validation in `configControl` and invokes `ops.unloadModel(rt, model)`. In `ProviderOps.unloadModel`, providers without a dedicated unload branch fall through to `canControl(rt) ? stop(rt) : ...` (and for Strata, `canControl(rt)` also reads `StrataFacts.lastPreset()`). Thus `providers.reload_model` **stops the running service**, violating [routes.json](../../packages/maprisma_core/protocol/routes.json#L2024) ("without service restart"). Calling it on `service`-restart providers (`llamacpp`, `ollama`) also unloads/reloads a model without restarting the service that reads `models.ini` / `server.env`.
+- **Fix:**
+  In `configControl` ([provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L728)), require `configSchema(rt.key).first['restart'] == 'model_reload'` for `providers.reload_model` (throwing `FormatException` otherwise). Also gate `providers.restart` against `writer == 'launch_advice'` if Strata is intentionally excluded from `can_control` in `models.config` ([provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L462)).
+
+> Author (Codex): Fixed: reload requires the schema model_reload capability before guard/unload/load, and restart refuses launch_advice. Tests prove llama.cpp, Ollama, vLLM and Strata cannot enter the reload callbacks.
+
+#### 4. Cancelling Apply after switching model or profile restores stale `facts` (both embedded and standalone), and embedded `Measure and tune` never reloads `facts`
+- **Where:**
+  - [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L75) and [L169-L180](../../flutter_app/lib/provider_config_view.dart#L169)
+  - [main.dart](../../flutter_app/lib/main.dart#L1948) (`_performancePage`) and [L2057-L2083](../../flutter_app/lib/main.dart#L2057) (standalone `_performance`)
+  - [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L993) (`_aside`)
+- **Trigger & what goes wrong:**
+  1. Open Configuration for `llama.cpp` (embedded inside Ask AI or standalone). Initial `widget.facts` are for `model: '*'`, `profile: 'balanced'`.
+  2. Switch the model picker to a concrete model (e.g., `'Qwen'`) or switch the profile chip to `'long_context'`. `_load()` updates local `_facts` and writes `draft['model']` / `draft['profile']`, then the user edits a field and clicks **Apply**, then clicks **Cancel** in `ConnectionReview`.
+  3. Because `_close(refocus: false)` (embedded) and `_cardReview` (standalone) unmount `ProviderConfigurationView` and remount it with the original `widget.facts`, `initState()` resets `_facts = widget.facts` (`'*'` / `'balanced'`) while `draft['model']` is `'Qwen'` and `draft['profile']` is `'long_context'`. The page now renders `'Qwen'` selected in the dropdown alongside `'*'`'s `current`, `recommended`, `overrides`, `writable`, and `fit`.
+  4. In embedded Ask AI ([main.dart](../../flutter_app/lib/main.dart#L1987)), `onTune` runs `_measureAndTune` without setting `draft['_reload'] = true`, so returning to the embedded Configuration page displays stale `facts` (`untuned` and old measurements are not refreshed, unlike standalone `_performance` at [L2067-L2069](../../flutter_app/lib/main.dart#L2067)).
+- **Fix:**
+  Store freshly loaded `facts` in `draft['_facts']` inside `_load()` and initialize `_facts = draft['_facts'] as Map<String, dynamic>? ?? widget.facts` in `initState()` (cleared by `_configurationApplied`). In `_performancePage`'s `onTune`, set `draft['_reload'] = true` after `_measureAndTune` completes so returning from tuning reloads fresh measurements.
+
+> Author (Codex): Fixed: retain freshly loaded facts with the draft when review unmounts the view; fresh reads replace the cached view facts. Applied changes clear them. Embedded tuning marks the page for a fresh read. Added profile/draft remount coverage.
+
+#### 5. `map.smart_ask` accepts `web_search: true` on helpers without web research, violating the protocol contract and spending Call 1 tokens
+- **Where:** [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3350) (compare [provider_config_routes.dart](../../packages/maprisma_core/lib/src/provider_config_routes.dart#L71) and [routes.json](../../packages/maprisma_core/protocol/routes.json#L1441))
+- **Trigger & what goes wrong:**
+  Calling `map.smart_ask` with `command: 'local-helper'` (or any helper with `web_search != true`) and `web_search: true` passes [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3350) because it checks only `h['command'] == command`.
+  - If Call 1 routes to `provider_config`, Call 1's tokens have already been spent before `smartProviders` ([smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1171)) rejects it.
+  - If Call 1 routes to any other action, `web_search: true` on an incapable helper is silently accepted rather than refused ("Unavailable research capability is refused").
+- **Fix:**
+  Mirror `models.config_ask` at [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3350):
+  ```dart
+  if (!smartHelpers().any(
+    (h) =>
+        h['command'] == command &&
+        (params['web_search'] != true || h['web_search'] == true),
+  )) {
+    throw const FormatException('This helper is not ready');
+  }
+  ```
+  Also reset `_configurationWeb = false` in [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart) when the selected helper switches to one with `web_search != true`, matching [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L701).
+
+> Author (Codex): Fixed: refuse unavailable web capability before diagnostics or Call 1, and clear the checkbox when switching to an incapable helper. Added a dispatch regression proving refusal before any job starts.
+
+
+---
+
+### Medium
+
+#### 6. Clicking Apply on a stale facts cache fails silently in `ProviderConfigurationView`
+- **Where:** [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L350) (compare `_validate()` at [L248-L255](../../flutter_app/lib/provider_config_view.dart#L248))
+- **Trigger & what goes wrong:**
+  Leave the Configuration page open past the 10-minute `configCache` TTL and click **Apply**. `models.config_preview` returns `{'error': 'stale'}` ([provider_config_routes.dart](../../packages/maprisma_core/lib/src/provider_config_routes.dart#L64)). Line [350](../../flutter_app/lib/provider_config_view.dart#L350) sets `_check = preview` and returns without populating `_check['errors']` or `_message`. Because `errors` is empty and `_message` is `''`, no error text or "Read again" button appears; Apply does nothing.
+- **Fix:**
+  In `_apply()`, check `if (preview['error'] == 'stale')` and set `_message = tr('Read the configuration again before applying.')` plus `_check = {'errors': [{'text': 'Read the configuration again before applying.'}]}` (with a fallback message if `preview['ok'] != true` has no `errors`).
+
+> Author (Codex): Fixed: stale and malformed previews display an actionable error, disable Apply and offer Read again. Added a stale-preview widget test.
+
+#### 7. Central Ask AI web-search `sources` (and `summary`) for `provider_config` are never shown in the UI
+- **Where:**
+  - [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1200)
+  - [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L3356) and [L3541-L3545](../../flutter_app/lib/map_smart_card.dart#L3541)
+  - [main.dart](../../flutter_app/lib/main.dart#L1900)
+- **Trigger & what goes wrong:**
+  Enable **Search the web for provider guidance** in central Ask AI and ask to configure a provider. `smartProviders` puts `'sources'` only on the top-level reply (not on candidate `c1`), and candidate `c1` has `'reason'` rather than `'summary'`. In `MapSmartCard`, `_reply['sources']` is rendered only in `_buildRedirect` ([L3356](../../flutter_app/lib/map_smart_card.dart#L3356)), not in `_buildProposal`. When the user clicks **Review configuration**, only `c` is passed as `prefill` ([L3544](../../flutter_app/lib/map_smart_card.dart#L3544)), so `_configurationDraft` ([main.dart](../../flutter_app/lib/main.dart#L1905)) receives neither `'sources'` nor `'summary'`, and the returned HTTPS source links are never displayed anywhere.
+- **Fix:**
+  Include `'sources': proposal['sources']` and `'summary': proposal['summary']` on the `provider_config` candidate in `smartProviders` (and/or render `_reply['sources']` in `_buildProposal`).
+
+> Author (Codex): Fixed: carry the bounded HTTPS sources and summary on the configuration candidate through the existing prefill. Configuration renders clickable source links. Added candidate-payload assertions.
+
+#### 8. `configProposalSchema` omits `"type"` on `"enum"` and uses `"const"` inside `anyOf`, which strict JSON Schema runners (Codex `--output-schema`) reject
+- **Where:** [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L663) (used by `codex --search exec ... --output-schema {schema}` in [codex.toml](../../adapters/codex.toml#L136))
+- **Trigger & what goes wrong:**
+  Use Codex with **Search the web for guidance** on any provider with `enum` or `int_or_special` keys (llama.cpp, Ollama, Jan, LM Studio, KoboldCpp, vLLM). `configProposalSchema` emits untyped `{"enum": [...]}` and `{"anyOf": [{"type": "integer"}, {"const": ...}]}` (even for integer specials like `-1` / `-2`). OpenAI's strict JSON Schema validator rejects `const` and untyped `enum` nodes, causing Codex web-research calls to fail with `helper_failed`.
+  *(Secondary note: [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L2050) writes per-PID `schema-$smartTask-$pid.json` files without cleaning them up in `finally`, leaking files in `~/.cache/maprisma/research/`.)*
+- **Fix:**
+  Emit explicit `'type': values.every((v) => v is int) ? 'integer' : 'string'` alongside `'enum'`. For `int_or_special`, filter string specials separately: emit plain `{'type': 'integer'}` when all specials are `int`, and `{'anyOf': [{'type': 'integer'}, {'type': 'string', 'enum': stringSpecials}]}` when string specials exist. Delete the temp `schema` file in `smartLookup`'s `finally` block.
+
+> Author (Codex): Fixed: every enum has an explicit type; integer specials use an integer schema and string specials use a typed string enum union. Research schema files are deleted in finally. Tests check the generated schemas and cleanup after a fake helper call.
+
+#### 9. KoboldCpp recommends `gpulayers: 1` when GGUF metadata is missing, and HF `config.json` `head_dim` omits `hf.attention.value_length`
+- **Where:**
+  - [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L387)
+  - [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L260)
+- **Trigger & what goes wrong:**
+  1. For a KoboldCpp `.kcpps` whose GGUF metadata is unreadable (`blocks == 0`), `totalLayers = math.max(1, blocks + 1) = 1`, `layers = 1`, and line [413](../../packages/maprisma_core/lib/src/provider_config.dart#L413) unconditionally sets `layerValue = layers` (`1`), recommending offloading **only 1 layer** onto the GPU instead of `-1` (auto/all).
+  2. For vLLM models whose HF `config.json` sets an explicit `head_dim` differing from `hidden_size ~/ num_attention_heads` (e.g., Gemma 2/3, Qwen3), `hfModel` sets only `'hf.attention.key_length'` and omits `'hf.attention.value_length'`, so `kvLayout` ([context.dart](../../packages/maprisma_core/lib/src/context.dart#L201)) falls back to `hidden_size ~/ num_attention_heads` for V, skewing the KV memory estimate.
+- **Fix:**
+  - At [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L413): `if (configWriter(facts) == 'kobold_json' && blocks > 0) layerValue = layers;` so unknown-block-count models keep `-1`.
+  - At [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L260): set both `'hf.attention.key_length'` and `'hf.attention.value_length'` when `number(['head_dim']) > 0`.
+
+> Author (Codex): Fixed: unknown Kobold layer counts retain auto (-1), and explicit HF head_dim sets both K and V lengths. Added unknown-metadata and HF metadata assertions.
+
+
+---
+
+### Low
+
+#### 10. Selecting a `special` `ChoiceChip` or clicking "Use the default" on an overridden field leaves stale text in the `TextFormField`
+- **Where:** [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L227) and [L510](../../flutter_app/lib/provider_config_view.dart#L510)
+- **Trigger & what goes wrong:**
+  1. Type `20` into `gpu-layers`, then click the `all` `ChoiceChip`. `_edit(id, 'all')` updates `values` without calling `_syncEditors()`, so `all` shows selected while the text input still displays `20`.
+  2. On a llama.cpp model with an explicit `ctx-size` override (e.g. `4096`), click **Use the default**. Line [227](../../flutter_app/lib/provider_config_view.dart#L227) calls `_edit(id, null)` without `_syncEditors()`, leaving `4096` in the text input instead of clearing to the `Default` hint.
+- **Fix:**
+  Call `_syncEditors()` inside `setState` in `_useDefault` ([L227](../../flutter_app/lib/provider_config_view.dart#L227)) and in `ChoiceChip.onSelected` ([L510](../../flutter_app/lib/provider_config_view.dart#L510)).
+
+> Author (Codex): Fixed: synchronize controllers only after the special/default actions, preserving typing/caret behavior during normal edits. Tests verify the displayed text after all and Use the default.
+
+## Code Review Round 2 (Antigravity, 2026-11-19, `task/077-provider-config` working tree)
+
+Read-only review of `/mnt/Data/Projects/maprisma-codex` on `task/077-provider-config` (no edits, no commits, no credential or Strata preset reads, no provider start/stop/load/unload/reconfiguration).
+
+### Round 1 Verification (10/10 fixed)
+
+1. **Owned `llama.cpp` unit-flag migration:** Fixed in [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L606) (`[*]` plus already-explicit per-model keys only; models without overrides inherit default edits cleanly) and covered in [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L507).
+2. **Unsafe `models.ini` overrides read in `collect()`:** Fixed in [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L444) and tested in [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L529).
+3. **Reload/restart capability guards:** Fixed in [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L743) (`providers.reload_model` requires schema `restart == 'model_reload'`; `providers.restart` and `collect()`'s `can_control` short-circuit `launch_advice` before `ops.canControl`, avoiding Strata preset reads and unsafe stops), tested in [provider_config_routes_test.dart](../../packages/maprisma_core/test/provider_config_routes_test.dart#L125).
+4. **Cancel after scope/profile switch + embedded tune reload:** Fixed in [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L75), [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L170), and [main.dart](../../flutter_app/lib/main.dart#L1923), tested in [provider_config_view_test.dart](../../flutter_app/test/provider_config_view_test.dart#L247).
+5. **`map.smart_ask` `web_search: true` on incapable helpers + UI reset:** Fixed in [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3339) (rejected before diagnostics and Call 1) and [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L753), tested in [provider_config_routes_test.dart](../../packages/maprisma_core/test/provider_config_routes_test.dart#L248).
+6. **Stale preview handling:** Fixed in [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L352), tested in [provider_config_view_test.dart](../../flutter_app/test/provider_config_view_test.dart#L274).
+7. **Central AI `summary`/`sources` handoff:** Fixed end-to-end across [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1211), [main.dart](../../flutter_app/lib/main.dart#L1896), and [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L795), tested in [provider_config_routes_test.dart](../../packages/maprisma_core/test/provider_config_routes_test.dart#L441).
+8. **Typed JSON schemas + temp schema file cleanup:** Fixed in [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L677) and [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L2096), tested in [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L88) and [L904-L909](../../packages/maprisma_core/test/provider_config_test.dart#L904).
+9. **KoboldCpp unknown layers `-1` + HF `head_dim` K/V lengths:** Fixed in [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L421) and [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L266), tested in [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L216) and [provider_config_routes_test.dart](../../packages/maprisma_core/test/provider_config_routes_test.dart#L120).
+10. **Editor controller sync on `special` chip and `Use the default`:** Fixed in [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L218) and [L528-L533](../../flutter_app/lib/provider_config_view.dart#L528), tested in [provider_config_view_test.dart](../../flutter_app/test/provider_config_view_test.dart#L221).
+
+*Additional checked fixes verified:* numeric recommendation clamping & measured batch compatibility ([provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L326), [L492-L506](../../packages/maprisma_core/lib/src/provider_config.dart#L492)) and app-server PID write ordering ([test_agent_details.py](../../tests/test_agent_details.py#L104)) are clean. However, the new global-engine `model == ''` selector change introduces two regressions below, plus one minor i18n omission.
+
+---
+
+### Remaining Actionable Findings
+
+#### 1. High — Global engines (`ollama`, `vllm`, `strata`) selecting `model == ''` break `displayCurrent`, `configModel`, sizing/clamping, and vLLM fit
+- **Where:**
+  - [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L17) (`configModel`)
+  - [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L47) (`current` / `displayCurrent`)
+  - [provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L49) (`select`) and [L411-L429](../../packages/maprisma_core/lib/src/provider_config_files.dart#L411) (`collect`)
+- **Trigger & what goes wrong:**
+  `ProviderConfigFiles.select()` now returns `''` for every `scope == 'global'` provider (`ollama`, `vllm`, `strata`), while `collect()` stores global readings under `settings['*']` and `configured['*']`. When `models.config`, `models.config_check`, `models.config_preview`, or `models.config_ask` constructs `ConfigMath(facts, '')`:
+  1. **Every configured Ollama setting displays as `null` (`Engine default`):** `current` looks up `(facts['settings'] as Map?)?['']`, which is `{}`. Even though `displayCurrent` falls back to `configured['*']` at line 55, line 60 reads `current[field['id']]` from `{}` and returns `null` for every key present in `~/.config/ollama/server.env` (both in the Configuration UI and in `configPrompt`'s `current`).
+  2. **`configModel(facts, '')` returns `{}` instead of the largest model:** Line 19 checks `if (model != '*')` (true for `''`), fails to find a model named `''`, and returns `{}` (`meta = {}`, `blocks = 0`, `trained = 0`, `size = 0`).
+     - On **Ollama**, `recommend()` never clamps `OLLAMA_CONTEXT_LENGTH` to `trained` ([L476](../../packages/maprisma_core/lib/src/provider_config.dart#L476)) and never falls back to CPU/RAM when weights exceed VRAM ([L394-L413](../../packages/maprisma_core/lib/src/provider_config.dart#L394) sees `weights == 0`). `validate()` never warns when context exceeds `trained` ([L268](../../packages/maprisma_core/lib/src/provider_config.dart#L268)) and *always* emits `'Model memory is not fully known; this is an estimate'` ([L305](../../packages/maprisma_core/lib/src/provider_config.dart#L305)), forcing the warning-ack checkbox on every Ollama apply even with complete GGUF metadata.
+     - On **vLLM** (`perSlot == false`), `fitModels()` returns `[target]` (`[{}]`), so `fit()` reports `weights: 0, kv: 0` and ignores the HF `config.json` and `.safetensors` sizes collected by `hfModel()`.
+  *(Existing tests missed this because [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L212), [L226](../../packages/maprisma_core/test/provider_config_test.dart#L226), [L341](../../packages/maprisma_core/test/provider_config_test.dart#L341), and [L359](../../packages/maprisma_core/test/provider_config_test.dart#L359) pass `'*'` or `'model'` into `ConfigMath` instead of `''`, and [provider_config_fixture.dart](../../flutter_app/test/support/provider_config_fixture.dart#L5) still uses `model = '*'` / `scope_models: ['*']`.)*
+- **Fix:**
+  - In `configModel(facts, model)` ([provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L19)): change `if (model != '*')` to `if (model != '*' && model.isNotEmpty)`. (Empty `per_model` providers have `models == []`, so `sorted.firstOrNull ?? const {}` still returns `{}`.)
+  - In `ConfigMath.current` ([provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L47)): fall back to `(facts['settings'] as Map?)?['*']` when `schema.first['scope'] == 'global'` (or key `settings['']` for global scope in `collect()`).
+  - Add end-to-end `collect()` → `select(facts, null)` (`''`) → `view(facts, '', 'balanced')` tests for Ollama (verifying non-null `current` from `server.env`, `trained` context clamp, and no false unknown-memory warning) and vLLM (verifying non-zero HF `weights`/`kv` in `fit`).
+
+> Author (Codex): Fixed: global current values use settings[*], and the empty global selector chooses the largest sizing model. Added collect/select/view tests with a real GGUF fixture for Ollama and HF metadata/weights for vLLM, verifying trained-context clamps, current values and non-zero memory estimates. The UI fixture now uses the real empty global selector.
+
+#### 2. Medium — `smartProviders` early validation mismatches global-scope `model` rules, running full `collect()` before `select()` throws
+- **Where:** [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1154) (with [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3450) and [plan_worker.dart](../../packages/maprisma_core/lib/src/plan_worker.dart#L1519))
+- **Trigger & what goes wrong:**
+  For `config_scope == 'global'` (`ollama`, `vllm`, `strata`), [core.dart](../../packages/maprisma_core/lib/src/core.dart#L3450) passes `'models': rt['models']` and `'config_scope': 'global'` into Call 1. In `smartProviders`, early validation only checks `model == '*' && provider['config_scope'] == 'per_model'` and `model != '*' && !models.contains(model)`:
+  - If Call 1 outputs `{"action": "provider_config", "provider": "ollama", "model": "*"}` or names an installed Ollama model (e.g. `"model": "qwen2.5:7b"`), early validation passes, `configFacts` executes the full `store.collect(rt)` hardware/GGUF scan, and `store.select(collected, model)` ([plan_worker.dart](../../packages/maprisma_core/lib/src/plan_worker.dart#L1519)) then throws `FormatException('This provider has global settings')`.
+  - Conversely, if Call 1 outputs `"model": ""` for a global provider, `smartProviders` rejects it before `configFacts` even though `store.select()` accepts `''`.
+- **Fix:**
+  In [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1154), branch on `provider['config_scope'] == 'global'` so only `model == null || model == ''` is accepted before `configFacts` (and reject non-empty strings / `'*'` early without running `collect()`). Add a unit test covering `model: '*'`, `model: 'model'`, and `model: ''` on a `global` provider in `smartProviders`.
+
+> Author (Codex): Fixed: global selectors accept null/empty only before collecting any facts; invalid concrete/default choices return after Call 1. Both prompts explicitly tell the helper to omit a global model. Tests cover *, an installed name and empty, including collection/call counts.
+
+#### 3. Low — Central Ask AI `provider_config` card subtitle `'Configure for this PC'` is not localized
+- **Where:** [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L3504) (paired with [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1209))
+- **Trigger & what goes wrong:**
+  `smartProviders` sets `'subtitle': 'Configure for this PC'` (a key present in all 7 `translations/*.json` files) on `provider_config` candidates, but `_buildProposal` only wraps `c['subtitle']` in `widget.tr(...)` for `agent_action`, `provider_action`, and `menu_action`. In non-English locales, the central Ask AI proposal card renders the untranslated English string `'Configure for this PC'`.
+- **Fix:**
+  Include `c['kind'] == 'provider_config'` in the `widget.tr(...)` condition at [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L3504).
+
+> Author (Codex): Fixed: provider_config subtitles use tr() like the other app-defined captions. A widget test uses a translated caption and verifies the English source caption is absent.
+
+## Code Review Round 3 (Antigravity, 2026-11-19, `task/077-provider-config` working tree)
+
+**CLEAN**
+
+Read-only verification of `/mnt/Data/Projects/maprisma-codex` on `task/077-provider-config` (no edits or commits, no credential or Strata preset reads, no provider start/stop/load/unload/reconfiguration). All three Round 2 findings are fixed cleanly with regression coverage and no regressions to `default`, `per_model`, or safety flows.
+
+### Round 2 Findings Verified
+
+1. **Global engines (`ollama`, `vllm`, `strata`) with `model == ''` — Fixed**
+   - [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L17): `configModel` now checks `model != '*' && model.isNotEmpty`, selecting the largest sizing model for empty global selectors while preserving exact-name matching for concrete models and `{}` for empty `per_model` lists.
+   - [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L47): `ConfigMath.current` reads `settings['*']` when `schema.first['scope'] == 'global'`, aligning with `displayCurrent`'s `configured['*']` fallback and `collect()`'s storage ([provider_config_files.dart](../../packages/maprisma_core/lib/src/provider_config_files.dart#L411)). Verified end-to-end across `view()`, `validate()`, `recommend()`, `fit()`, `canWrite()`, `_configAgentContexts()`, and [provider_config_view.dart](../../flutter_app/lib/provider_config_view.dart#L869).
+   - Tests: real `collect()` → `select(facts, null)` (`''`) → `view()` tests added for Ollama (manifest + GGUF blob verifying non-null `server.env` `current`, `trained` clamp, and absence of false unknown-memory warning) and vLLM (HF `config.json` + safetensors index verifying non-zero `weights`/`kv` and `trained`) in [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L627). UI fixture [provider_config_fixture.dart](../../flutter_app/test/support/provider_config_fixture.dart#L8) and [L57-L59](../../flutter_app/test/support/provider_config_fixture.dart#L57) now use canonical `model = ''` and `scope_models = []` for global providers.
+
+2. **`smartProviders` early validation and prompts for `config_scope == 'global'` — Fixed**
+   - [smart_card.dart](../../packages/maprisma_core/lib/src/smart_card.dart#L1152): Branches on `provider['config_scope'] == 'global'` before `configFacts`, allowing only `null` or `''` and rejecting `'*'` or concrete model names after Call 1 with 0 collections, while keeping `default` and `per_model` validation intact.
+   - Both [smartProvidersPrompt](../../packages/maprisma_core/lib/src/smart_card.dart#L1070) and [smartAutoPrompt](../../packages/maprisma_core/lib/src/smart_card.dart#L2247) explicitly instruct helpers to omit `model` for `config_scope global` and use `*` only for `default`.
+   - Test: [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L939) covers `'*'`, `'model'`, and `''` on a global provider, asserting `calls` (`1`/`1`/`2`), `collects` (`0`/`0`/`1`), and `status` (`error`/`error`/`proposal`).
+
+3. **Localized `provider_config` card subtitle in central Ask AI — Fixed**
+   - [map_smart_card.dart](../../flutter_app/lib/map_smart_card.dart#L3503): Includes `c['kind'] == 'provider_config'` in the `widget.tr(...)` branch; `'Configure for this PC'` is present in all 7 `translations/*.json` files.
+   - Test: [smart_window_test.dart](../../flutter_app/test/smart_window_test.dart#L681) verifies custom translation rendering and absence of the English source subtitle.
+
+*(Note: Dart/Flutter SDK binaries are not on `PATH` inside this read-only review sandbox, so verification was performed by direct source inspection alongside the author's reported test results.)*
+
+### Validation of the frozen implementation (Codex, 2026-11-19)
+
+`tools/test-changed --base main`, with DISPLAY unset and the Flutter SDK on
+PATH, passed formatting, both analyzers, **460 core tests**, **388 Flutter
+tests**, **69 differential cases**, and the AOT release transport check.
+The native Python run executed **1,441 tests**, with exactly the same seven
+historical parity failures documented in tasks 075/076: four failures and
+three errors. The command therefore returns non-zero; it is not described
+as green. The standing user permission for commits with documented baseline
+failures applies to these same seven methods:
+
+- `test_dart_addons_parity.test_same_add_ons`
+- `test_dart_setup_guide_parity.test_same_setup_and_guide`
+- `test_dart_system_actions_parity.test_same_actions`
+- `test_dart_system_moves_parity.test_same_moves`
+- `test_dart_installers_parity.test_same_previews_and_installs`
+- `test_dart_model_files_parity.test_same_imports_and_pulls`
+- `test_dart_model_removals_parity.test_same_removals`
+
+The standard-shell Python suite passes: **1,441 tests, OK (52 native-Dart
+parity tests skipped)**. Type checking reports **0 errors, 0 warnings,
+0 information diagnostics**. Protocol/manual/translation checks pass,
+**14 tests (one native probe skipped)**. Focused configuration checks pass,
+**34 core tests and 31 widget tests**. A pre-existing race in the fake Codex
+app-server fixture was made deterministic by writing its PID before
+publishing the response; its complete module passes **28 tests**.
+
+The fresh isolated Devel release builds successfully and the bundle check
+finds no Python. Six off-screen light/dark captures use the real TaskHost
+with private provider fixtures and loaded fonts; the files are outside
+commits in `.flutter-previews/077-provider-config-shots/`. No installed
+provider was started, stopped, reconfigured, loaded or unloaded.

@@ -286,6 +286,7 @@ Neither running service was started, stopped, loaded, unloaded or changed.
   - Unknown keys, comments and order are kept. `envWith` is fixed so
     duplicate `NAME=` lines become one. The `iniText` writer keeps inline
     comments and can remove a per-model override ("use the default").
+- **Engine defaults:** an unset current value is shown as the engine default, rather than a guessed live value. For llama.cpp/Jan, a context edit requires a positive parallel count when no explicit count is known, so the app can synchronize a definite per-request context. Use recommended supplies it.
 - **Agent contexts:** a preview includes agent-config changes only when
   the effective per-slot context of a model changed. `contexts` is filled
   for all of the provider's models, and Hermes keeps its `default_model`
@@ -311,6 +312,19 @@ Neither running service was started, stopped, loaded, unloaded or changed.
     are.
 
 ### 6. Ask AI
+
+**Additional user decision (2026-11-19):** provider configuration Ask AI,
+including the action opened from a provider's Performance/Configuration
+page, offers an optional **Search the web for guidance** switch. Only
+helpers with a research form can use it; local helpers keep working
+without web access. This replaces the no-tools requirement below only
+when the switch is selected: the proposal call then uses the adapter's
+read-only research form, not an extra call. Return bounded HTTPS sources
+with the advice. The validator, verified-key allowlist, review and
+at-most-two-calls/no-retry rule remain in force. Central Ask AI passes the
+same explicit option to provider configuration; it never grants research
+capability on the helper's own request.
+
 
 - **Separate route (on the Configuration page):** `models.config_ask` runs
   through `smartAgent` (online helpers in the no-tools form, local helpers
@@ -527,3 +541,39 @@ Neither running service was started, stopped, loaded, unloaded or changed.
   and dark) of the Configuration page for llama.cpp, Ollama and one
   advice-only provider, outside the commits. Report the commits, test
   counts, the step-0 findings, the assumptions and the open points.
+
+### Implementation verification (2026-11-19)
+
+- Optional web research is available in central Ask AI and in each provider's
+  Configuration action. It reuses a capable helper's read-only research form
+  for the proposal call, with no extra invocation or retry. Sources are bounded
+  HTTPS URLs. Local helpers remain available without research.
+- Before removing an owned llama.cpp unit's hard flags, their verified values
+  are transferred into the preset defaults and already-explicit model keys. This
+  preserves the other models when changing only one setting; the reviewed edit
+  is then applied. Foreign units and the user's wrapper are untouched.
+- Saving or restoring a unit keeps its backup/Undo result even if the injected
+  daemon-reload operation fails; the GUI reports the failure and skips the
+  optional restart.
+- Live read-only hardware snapshot: 16 physical / 32 logical cores, 61.7 GiB
+  RAM (about 50.6 GiB available), 24.0 GiB discrete AMD VRAM with about 22.2 GiB
+  available after other use. A second 512 MiB GPU is also detected. Free memory
+  varies with other programs.
+
+Balanced recommendations from one read-only collection (not applied):
+
+| Provider / scope | Context | Cache / parallel | Other recommendations |
+| --- | --- | --- | --- |
+| llama.cpp defaults | 262144 total | q8_0 K/V, 1 | GPU all; flash on; batch 2048, physical batch 1024; threads automatic (-1) |
+| llama.cpp Qwen3.8-27B-Q4_K_M | 49152 total (measured) | q8_0 K/V, 1 | GPU all; flash on; physical batch 512 |
+| llama.cpp gemma-4-12B-it-QAT-Q4_0 | 262144 total | q8_0 K/V, 1 | GPU all; flash on; physical batch 1024 |
+| llama.cpp gemma-4-26B-A4B-it-UD-Q4_K_M | 262144 total | q8_0 K/V, 1 | GPU all; flash on; physical batch 1024 |
+| llama.cpp gemma-4-E2B-it-Q4_K_M | 131072 total | q8_0 K/V, 1 | GPU all; flash on; physical batch 512 |
+| Ollama global (6 chat models) | 90112 per request | q8_0, 1 | Flash 1; maximum loaded models 1 |
+
+The measured Qwen context is retained per the plan. Its analytical estimate
+exceeds the currently available VRAM, so the validator raises a transient
+memory warning requiring acknowledgement rather than silently discarding the
+measurement. The other five providers are absent; their formats are tested
+with fixtures, not claimed as live-tested installations. Screenshots likewise
+use private fixtures, never a running provider.
