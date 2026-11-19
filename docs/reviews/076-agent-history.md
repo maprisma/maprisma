@@ -363,3 +363,36 @@ File/line references identify the snapshot supplied with this review.
    **Fix:** pass source keys to `_confirm(title, 'Switch on')`. A widget
    regression uses a non-idempotent translator and verifies the dialog text
    and action label are translated exactly once.
+
+### Code round 1 verification
+
+Antigravity's read-only follow-up on `454187f` (core) and `a1d8815` (GUI)
+returned **CLEAN** across all six fixes. No routes, protocol files or UI
+strings changed. The final documentation amendment records this result
+without changing the reviewed implementation.
+
+- Core changed-code gate: **419 core tests, 96 Flutter tests, 19 Python
+  checks**, all passed; formatting and analyzers clean.
+- GUI changed-code gate: **89 Flutter tests and 8 Python checks**, all passed.
+- Focused regressions: **34 history-import tests and 9 Reports widget tests**,
+  all passed.
+- Typecheck: **0 errors, 0 warnings, 0 informations**.
+- The documented `python3 -m unittest discover -s tests -q` command in the
+  default shell: **1,441 tests, OK (52 skipped)**. Native Dart is absent from
+  that shell's PATH, so the native-Dart parity cases are skipped.
+- With `/mnt/Data/flutter/bin` on PATH, those parity cases run. Before these
+  fixes, that run still reproduced the **same seven historical failures**
+  listed above (four failures, three errors). The SDK-enabled branch gate
+  exercises those cases too; its final result is recorded below. A green
+  SDK-free Python run should not be confused with native-Dart parity passing.
+
+Final `tools/test-changed --base main` result (SDK enabled, headless):
+**419 core + 370 Flutter tests and 69 differential cases passed**, as did
+formatting, analyzers and AOT release transport. Python ran **1,441 tests**
+with the same **four failures and three errors** as the pre-fix SDK-enabled
+run; compared all seven failing names, with no additions or changes. These
+remain covered by the earlier approved baseline exception. The selector
+stops before typecheck on that failure, so typecheck was run separately and
+passed with zero errors, warnings or informations. The documented SDK-free
+Python command independently passed with its **52 explicit skips**, as
+noted above.

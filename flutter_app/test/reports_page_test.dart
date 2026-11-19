@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/core_client.g.dart';
 import 'package:maprisma/reports_page.dart';
+import 'package:maprisma/activity_log_pane.dart';
 import 'package:maprisma/mic_button.dart';
 import 'package:maprisma/history_import_controller.dart';
 import 'package:flutter/services.dart';
@@ -476,4 +477,141 @@ void main() {
       },
     );
   }
+  testWidgets(
+    'activity log shows live and history rows and copies the shared export text',
+    (tester) async {
+      const topic = 'Imported request about a project';
+      final rows = [
+        for (final (origin, label, hour) in [
+          ('live', 'editing', '09'),
+          ('live', 'testing', '10'),
+          ('history', topic, '11'),
+        ])
+          {
+            'origin': origin,
+            'source': 'fixture',
+            'project': 'example',
+            'topic': label,
+            'started_at': '2026-11-19T$hour:00:00Z',
+            'duration_ms': 60000,
+          },
+      ];
+      final client = CoreClient.fromCall((method, _) async {
+        expect(method, 'activitylog.report');
+        return {
+          'from_day': '2026-11-13',
+          'through_day': '2026-11-19',
+          'entries': rows,
+        };
+      });
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ActivityLogPane(
+              client: client,
+              tr: (text) => text,
+              active: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final text in ['Editing', 'Writing or running tests', topic]) {
+        expect(find.textContaining(text), findsOneWidget);
+      }
+      final tooltip = find.byTooltip("From the agent's own history");
+      expect(tooltip, findsOneWidget);
+      expect(
+        find.descendant(of: tooltip, matching: find.byIcon(Icons.history)),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Copy'));
+      await tester.pumpAndSettle();
+      expect(copied, contains(topic));
+      expect(copied, contains('Editing'));
+      expect(copied, contains('Writing or running tests'));
+      expect(copied!.split('\n'), hasLength(4));
+      // Copy and TXT both consume _text(report); keep the topic in that text.
+      expect(find.widgetWithText(TextButton, 'TXT'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('collection confirmation translates each source key only once', (
+    tester,
+  ) async {
+    String tr(String text) {
+      expect(
+        text.startsWith('translated:'),
+        false,
+        reason: 'Already translated key: $text',
+      );
+      return 'translated:$text';
+    }
+
+    final client = CoreClient.fromCall((_, _) async => _emptyLog);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReportsPage(
+            client: client,
+            tr: tr,
+            tab: 0,
+            onTab: (_) {},
+            onBack: () {},
+            settings: const {
+              'ai_activity_log': false,
+              'ai_activity_import': true,
+            },
+            onUpdate: (_) async {},
+            localHelperReady: false,
+            active: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final collect = find.widgetWithText(
+      OutlinedButton,
+      'translated:Collect history',
+    );
+    await tester.ensureVisible(collect);
+    await tester.tap(collect);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('translated:AI activity log'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(FilledButton, 'translated:Switch on'),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'translated:Back'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -138,7 +138,7 @@ class ReportsPageState extends State<ReportsPage> {
       if (!mounted) return;
       if (widget.settings[key] == false ||
           key == 'ai_activity_log' && widget.settings[key] != true) {
-        if (!await _confirm(tr(title), tr('Switch on')) || !mounted) return;
+        if (!await _confirm(title, 'Switch on') || !mounted) return;
         try {
           await widget.onUpdate({key: true});
           if (!mounted) return;
