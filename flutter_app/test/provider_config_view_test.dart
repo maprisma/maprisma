@@ -1,0 +1,485 @@
+import 'dart:io';
+import 'dart:async';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:maprisma/core_client.g.dart';
+import 'package:maprisma/provider_config_view.dart';
+import 'package:maprisma/connections_view.dart';
+import 'package:maprisma/app_theme.dart';
+import 'package:maprisma/app_look.dart';
+import 'package:maprisma_core/src/provider_config.dart';
+import 'support/provider_config_fixture.dart';
+
+void main() {
+  final shots = Platform.environment['MAPRISMA_CONFIG_SHOTS'];
+  if (shots != null) {
+    setUpAll(() async {
+      final fonts = Platform.environment['MAPRISMA_SHOT_FONTS']!;
+      for (final (family, file) in [
+        ('Roboto', 'Roboto-Regular.ttf'),
+        ('MaterialIcons', 'MaterialIcons-Regular.otf'),
+      ]) {
+        final loader = FontLoader(family)
+          ..addFont(
+            File(
+              '$fonts/$file',
+            ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+          );
+        await loader.load();
+      }
+    });
+  }
+  late Map<String, dynamic> facts, draft;
+  late List<(String, Map<String, dynamic>)> calls;
+  late CoreClient client;
+  final jobs = <String, Map<String, dynamic>>{};
+  setUp(() {
+    facts = configurationFixture('llamacpp');
+    draft = {};
+    calls = [];
+    jobs.clear();
+    client = CoreClient.fromCall((method, params) async {
+      calls.add((method, Map.of(params)));
+      if (method == 'models.config_check') {
+        return {
+          ...ConfigMath(
+            facts,
+            '${params['model']}',
+          ).validate(params['values'] as Map),
+          if (facts['writable'] != true) 'snippet': facts['snippet'],
+        };
+      }
+      if (method == 'models.config_preview') {
+        return {
+          'ok': true,
+          'plan': 'preview',
+          'files': [],
+          'links_add': [],
+          'links_remove': [],
+        };
+      }
+      if (method == 'models.config') {
+        facts = configurationFixture(
+          '${facts['key']}',
+          model: '${params['model']}',
+          profile: '${params['profile']}',
+        );
+        jobs['read'] = facts;
+        return {'task': 'read'};
+      }
+      if (method == 'models.config_ask') {
+        jobs['ask'] = {
+          'summary': 'Fits this PC',
+          'values': {'ctx-size': 16384},
+          'reasons': {'ctx-size': 'Leaves headroom'},
+          'config_proposal': 'ai-handle',
+          'sources': ['https://example.com/provider-docs'],
+        };
+        return {'task': 'ask'};
+      }
+      if (method == 'tasks.status') {
+        return {'state': 'done', 'result': jobs[params['task']]};
+      }
+      if (method == 'tasks.cancel') return {'state': 'stopped'};
+      throw StateError(method);
+    });
+  });
+  Future<void> mount(
+    WidgetTester tester, {
+    Future<bool> Function(Map<String, dynamic>, Map<String, dynamic>)? apply,
+    double width = 1050,
+    Brightness brightness = Brightness.light,
+    GlobalKey? boundary,
+  }) async {
+    tester.view.resetPhysicalSize();
+    await tester.binding.setSurfaceSize(Size(width, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: appTheme(
+            brightness,
+            fonts: shots == null
+                ? const {}
+                : const {'ui': 'Roboto', 'mono': 'Roboto'},
+          ),
+          home: Scaffold(
+            body: Column(
+              children: [
+                WindowHeader(
+                  title: 'Configuration · ${facts['runtime']}',
+                  tr: (s) => s,
+                  onBack: () {},
+                ),
+                Expanded(
+                  child: ProviderConfigurationView(
+                    facts: facts,
+                    client: client,
+                    draft: draft,
+                    tr: (s) => s,
+                    onClose: () {},
+                    onApply: apply ?? (p, o) async => false,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, Key key) async {
+    await tester.ensureVisible(find.byKey(key));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(key));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('recommended values, typed edits and reset are validated', (
+    tester,
+  ) async {
+    await mount(tester);
+    final apply = find.byKey(const ValueKey('config-apply'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    await tap(tester, const ValueKey('config-recommended'));
+    expect(draft['values']['ctx-size'], 131072);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    final field = find.byKey(const ValueKey('config-ctx-size'));
+    await tester.enterText(field, '2048');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(draft['values']['ctx-size'], 2048);
+    expect(find.byKey(const ValueKey('config-ctx-size')), findsOneWidget);
+    await tap(tester, const ValueKey('config-reset'));
+    expect(draft['values'], isEmpty);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'AI web opt-in and exact provenance survive Cancel; edits drop it',
+    (tester) async {
+      final previews = <Map>[];
+      await mount(
+        tester,
+        apply: (p, o) async {
+          previews.add(p);
+          return false;
+        },
+      );
+      await tap(tester, const ValueKey('config-web'));
+      await tap(tester, const ValueKey('config-ask'));
+      expect(
+        calls.lastWhere((c) => c.$1 == 'models.config_ask').$2['web_search'],
+        true,
+      );
+      expect(draft['config_proposal'], 'ai-handle');
+      await tap(tester, const ValueKey('config-apply'));
+      expect(previews.length, 1);
+      expect(draft['config_proposal'], 'ai-handle');
+      expect(
+        calls.lastWhere((c) => c.$1 == 'models.config_preview').$2['values'],
+        {'ctx-size': 16384},
+      );
+      expect(
+        calls
+            .lastWhere((c) => c.$1 == 'models.config_preview')
+            .$2['config_proposal'],
+        'ai-handle',
+      );
+      final input = find.byKey(const ValueKey('config-ctx-size'));
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '24576');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(draft.containsKey('config_proposal'), false);
+      expect(find.text('From Ask AI'), findsNothing);
+    },
+  );
+  testWidgets('scope/profile edits refresh; advanced/default controls work', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tap(tester, const ValueKey('profile-long_context'));
+    expect(
+      calls.lastWhere((c) => c.$1 == 'models.config').$2['profile'],
+      'long_context',
+    );
+    final chooser = find.byKey(const ValueKey('config-model-*'));
+    await tester.ensureVisible(chooser);
+    await tester.tap(chooser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Qwen 7B Q4').last);
+    await tester.pumpAndSettle();
+    expect(draft['model'], 'Qwen 7B Q4');
+    await tap(tester, const ValueKey('default-ctx-size'));
+    expect(draft['values'].containsKey('ctx-size'), true);
+    expect(draft['values']['ctx-size'], isNull);
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const ValueKey('config-ctx-size')))
+          .controller!
+          .text,
+      '',
+    );
+    await tap(tester, const ValueKey('config-advanced'));
+    expect(find.byKey(const ValueKey('config-threads')), findsOneWidget);
+  });
+  testWidgets(
+    'special chip replaces numeric text without leaving a stale value',
+    (tester) async {
+      await mount(tester);
+      final input = find.byKey(const ValueKey('config-gpu-layers'));
+      await tester.enterText(input, '20');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'all'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(draft['values']['gpu-layers'], 'all');
+      expect(tester.widget<TextFormField>(input).controller!.text, '');
+    },
+  );
+  testWidgets(
+    'return from a cancelled review retains facts for the selected profile',
+    (tester) async {
+      await mount(tester);
+      await tap(tester, const ValueKey('profile-long_context'));
+      await tester.enterText(
+        find.byKey(const ValueKey('config-ctx-size')),
+        '24576',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpWidget(const SizedBox.shrink());
+      facts = configurationFixture('llamacpp');
+      await mount(tester);
+      expect(draft['profile'], 'long_context');
+      expect(draft['values']['ctx-size'], 24576);
+      expect(find.text('q4_0'), findsWidgets);
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('config-ctx-size')),
+            )
+            .controller!
+            .text,
+        '24576',
+      );
+    },
+  );
+  testWidgets('stale preview shows Read again and disables Apply', (
+    tester,
+  ) async {
+    final base = client;
+    client = CoreClient.fromCall(
+      (method, params) => method == 'models.config_preview'
+          ? Future.value({'error': 'stale'})
+          : base.transport.call(method, params),
+    );
+    await mount(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('config-ctx-size')),
+      '16384',
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tap(tester, const ValueKey('config-apply'));
+    await tester.ensureVisible(find.text('Read again'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Read the configuration again before applying.'),
+      findsWidgets,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+          .onPressed,
+      isNull,
+    );
+  });
+  testWidgets('advice-only provider shows a copyable snippet and no Apply', (
+    tester,
+  ) async {
+    facts = configurationFixture('vllm');
+    await mount(tester, width: 500);
+    expect(find.byKey(const ValueKey('config-apply')), findsNothing);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('copy-config-snippet')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('vllm serve'), findsOneWidget);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('copy-config-snippet')));
+    await tester.pumpAndSettle();
+    expect(copied, contains('vllm serve'));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('cancelled AI job ignores its late proposal', (tester) async {
+    final lateResult = Completer<Map<String, dynamic>>();
+    final base = client;
+    client = CoreClient.fromCall((method, params) async {
+      if (method == 'models.config_ask') return {'task': 'late'};
+      if (method == 'tasks.status' && params['task'] == 'late') {
+        return lateResult.future;
+      }
+      if (method == 'tasks.cancel') {
+        calls.add((method, params));
+        return {'ok': true};
+      }
+      return base.transport.call(method, params);
+    });
+    await mount(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('config-ask')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('config-ask')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.ensureVisible(find.text('Cancel'));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(calls.any((c) => c.$1 == 'tasks.cancel'), true);
+    lateResult.complete({
+      'state': 'done',
+      'result': {
+        'values': {'ctx-size': 16384},
+        'config_proposal': 'late-handle',
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(draft['values'], isEmpty);
+    expect(draft.containsKey('config_proposal'), false);
+  });
+  testWidgets(
+    'invalid values block Apply; transient warning stays reviewable',
+    (tester) async {
+      await mount(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('config-ctx-size')),
+        '-1',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('config-ctx-size')),
+        '16384',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+  testWidgets(
+    'warnings need acknowledgement and busy keeps both actions disabled',
+    (tester) async {
+      var confirmed = 0, restart = false;
+      final plan = <String, dynamic>{
+        'files': [],
+        'links_add': [],
+        'links_remove': [],
+        'restart': 'service',
+        'warnings': [
+          {'key': 'ctx', 'text': 'Memory warning'},
+        ],
+      };
+      Widget review(bool busy) => MaterialApp(
+        home: Scaffold(
+          body: ConnectionReview(
+            plan: plan,
+            tr: (s) => s,
+            busy: busy,
+            onConfirm: () => confirmed++,
+            onCancel: () {},
+            restartLabel: 'Restart now',
+            onRestartChanged: (v) => restart = v,
+          ),
+        ),
+      );
+      await tester.pumpWidget(review(false));
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('configuration-warning-ack')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('configuration-restart')));
+      await tester.pumpAndSettle();
+      expect(restart, true);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      expect(confirmed, 1);
+      await tester.pumpWidget(review(true));
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'))
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+  if (shots != null) {
+    for (final provider in ['llamacpp', 'ollama', 'vllm']) {
+      for (final mode in Brightness.values) {
+        testWidgets('capture $provider ${mode.name}', (tester) async {
+          facts = configurationFixture(provider);
+          final boundary = GlobalKey();
+          await mount(
+            tester,
+            boundary: boundary,
+            brightness: mode,
+            width: 1280,
+          );
+          await tester.runAsync(() async {
+            final image =
+                await (boundary.currentContext!.findRenderObject()
+                        as RenderRepaintBoundary)
+                    .toImage(pixelRatio: 1);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            Directory(shots).createSync(recursive: true);
+            File(
+              '$shots/configuration-$provider-${mode.name}.png',
+            ).writeAsBytesSync(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        });
+      }
+    }
+  }
+}

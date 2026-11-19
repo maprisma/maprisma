@@ -723,3 +723,71 @@ finds no Python. Six off-screen light/dark captures use the real TaskHost
 with private provider fixtures and loaded fonts; the files are outside
 commits in `.flutter-previews/077-provider-config-shots/`. No installed
 provider was started, stopped, reconfigured, loaded or unloaded.
+
+## Code review round 4 — focused parallel inheritance (Antigravity, 2026-11-19)
+
+A post-review edge-case check found that removing a parallel override could inherit an unknown automatic count while updating agent limits. The additional guard was reviewed separately.
+
+### Focused Findings
+
+#### 1. False rejection when clearing a non-positive per-model `parallel` override (`parallel: null`) together with a `context` edit while inheriting a known positive default
+- **Location:** [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L244)
+- **Trigger:** An `ini_defaults` model currently has an automatic/non-positive per-model override (e.g. `configured['model'] = ['ctx-size', 'parallel']`, `settings['model'] = {'ctx-size': 8192, 'parallel': 0}`), while the inherited `[*]` default is known and positive (`configured['*'] = ['parallel']`, `defaults['parallel'] = 2`). The user submits `{'parallel': null, 'ctx-size': 16384}` to remove the `parallel = 0` override (inheriting `2`) and update context in one save.
+- **What goes wrong:** `effective(input)['parallel']` resolves to the known positive inherited default `2` and `unknownInheritance` is `false`, yet the first disjunct `contextEdited && !knownCurrent && !positiveInput` evaluates to `true` and rejects the edit (`knownCurrent` checks the old `current['parallel']` of `0` that is being removed, and `positiveInput` is `false` for `null`). By contrast, `{'parallel': null}` alone is accepted in the exact same state, and `{'parallel': null, 'ctx-size': 16384}` is accepted if the old per-model override happened to be `1` instead of `0`.
+- **Suggested fix:** Check whether the *resulting* `parallel` value is known and positive rather than requiring `knownCurrent` when `parallelEdited && input[parallel] == null`:
+  ```dart
+  final knownInherited =
+      (configured['*'] as List? ?? const []).contains(parallel) &&
+      configInt((facts['defaults'] as Map?)?[parallel]) > 0;
+  final knownResult = parallelEdited
+      ? (input[parallel] == null ? knownInherited : positiveInput)
+      : knownCurrent;
+  if ((contextEdited || parallelEdited) &&
+      (!knownResult || configInt(v[parallel]) <= 0)) {
+    error(
+      parallel,
+      'Choose a parallel request count when changing context.',
+    );
+  }
+  ```
+- **Test gap:** [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L48) only checks `{'parallel': null}` when `defaults['parallel'] == 2` and keeps `settings['model']['parallel'] == 1`. Adding cases for:
+  1. `{'parallel': null, 'ctx-size': 16384}` with `settings['model']['parallel'] == 0` and `defaults['parallel'] == 2` (should pass), and
+  2. `{'parallel': null}` when `'*'` omits `'parallel'` from `configured['*']` while `defaults['parallel']` still holds the schema fallback `1` (should fail)
+  would cover both inheritance boundaries.
+
+### Verified No Regressions
+- **Positive explicit input (`{'ctx-size': 16384, 'parallel': 1}` / `{'parallel': 2}`):** Allowed for both `ini_defaults` and `jan_pair`.
+- **Known positive `current[parallel]` (per-model, inherited from `[*]`, or `model == '*'`):** `{'ctx-size': 16384}` allowed; `{'parallel': null}` on `model == '*'` or `jan_pair` (`scope: 'per_model'`) remains rejected earlier at lines 207–222.
+- **Unknown/non-positive inheritance (`defaults['parallel'] <= 0` or `'parallel'` absent from `configured['*']`):** Both `{'parallel': null}` and `{'parallel': null, 'ctx-size': 16384}` are rejected, preventing `_configAgentContexts` from dividing by a guessed `1`.
+- **Unrelated edits on existing automatic/unknown configurations (e.g. `{'threads': 4}`):** `contextEdited` and `parallelEdited` are both `false`, so unrelated edits remain allowed.
+
+> Author (Codex): Fixed the false rejection by checking the resulting count: explicit positive input, a known positive inherited default, or an unchanged known positive current value. Added simultaneous context edits with old automatic counts 0 and -1 inheriting default 2, plus the absent-default boundary. Unknown automatic inheritance is refused; unrelated edits are allowed.
+
+## Code review round 5 — parallel inheritance verified (Antigravity, 2026-11-19)
+
+**CLEAN**
+
+Focused read-only verification of Code Review Round 4 on `task/077-provider-config` in `/mnt/Data/Projects/maprisma-codex` (no edits, commits, credential/preset reads, external repo/worktree access, or provider actions).
+
+### Round 4 Finding Verified
+- **Guard logic — Fixed:** [provider_config.dart](../../packages/maprisma_core/lib/src/provider_config.dart#L237) computes `knownInherited` (`configured['*']` contains `parallel` and `defaults[parallel] > 0`) and `knownResult` (`input[parallel] == null ? knownInherited : positiveInput` when `parallelEdited`, else `knownCurrent`), refusing only when `(contextEdited || parallelEdited) && (!knownResult || configInt(v[parallel]) <= 0)`.
+  - Clearing a non-positive per-model `parallel` override (`0` / `-1`) alongside a `ctx-size` edit now succeeds when inheriting a known positive `[*]` default.
+  - Inheriting a non-positive `[*]` default (`0`) or an unconfigured `[*]` default (absent from `configured['*']` despite schema fallback `1`) is still refused.
+  - Explicit positive `parallel`, unchanged known positive `current[parallel]`, and unrelated edits (neither `contextEdited` nor `parallelEdited`) have no regressions.
+- **Test coverage — Verified:** [provider_config_test.dart](../../packages/maprisma_core/test/provider_config_test.dart#L28) exercises unknown current slots (refused), explicit `parallel: 1` (accepted), inherited `0` with and without `ctx-size` (refused), old per-model `parallel` `0` and `-1` with simultaneous `{'parallel': null, 'ctx-size': 16384}` inheriting `2` (accepted), and `configured['*']` omitting `'parallel'` despite `defaults['parallel'] == 1` (refused).
+- **Review record checked:** [077-provider-config.md](../../docs/reviews/077-provider-config.md#L727).
+
+### Ordered commit checks
+
+- `14997a8` — protocol. The complete frozen-tree gate above passed all Dart,
+  widget, differential and release checks, with only the seven authorized
+  native-Python baseline failures.
+- `79da872` — core. The full changed-tree run again reproduced only those
+  same seven baseline failures. After the final inheritance fix, a fresh
+  `tools/test-changed --files` run for the changed validator and regression
+  test is **green: 460 core tests, 107 Flutter tests, 10 Python checks**,
+  with clean formatting and analyzers. Code round 5 verifies that last fix.
+- GUI — the full changed-tree gate passes **460 core tests, 388 Flutter
+  tests, 69 differential cases and AOT transport checks**. The native Python
+  run again has exactly the same **seven historical baseline failures** and
+  no additional failing methods. Screenshot captures pass all six cases.
