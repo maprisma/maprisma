@@ -136,6 +136,26 @@ A key that is not verified is not written (`verified: false` shows it
 greyed out with "not verified on this PC"). Providers that aren't installed
 get fixtures from the documented formats.
 
+#### Step 0 findings (Codex, 2026-11-19)
+
+Read-only checks of PATH, application directories, package names, desktop
+entries, file ownership, unit text and the installed binaries' `--help`:
+
+| Provider | This PC | Verified format / startup |
+| --- | --- | --- |
+| llama.cpp | Installed, running; Vulkan `b12078` via the user's shell wrapper; ROCm `b11895` also on disk | `~/.config/llama.cpp/models.ini`, version 1, `[*]` and model sections. Installed help verifies `ctx-size`, `gpu-layers` (`all` or integer), `cache-type-k/v` (`f16`, `q8_0`, `q4_0`), `flash-attn` (`on/off/auto`), `parallel`, `batch-size`, `ubatch-size`, `threads`. The user unit is uid 1000, mode 0644, marked **installed by AI Agents Map** (recognized ownership marker), and has both `--gpu-layers all` and `--flash-attn on`. `models.ini` is uid 1000, 0600. The wrapper is user-owned and must stay untouched. |
+| Ollama | Installed, running; app-managed `v0.40.11`, no system Ollama package | `~/.local/bin/ollama` resolves into `/mnt/Data/Ai/ollama/v0.40.11`; its install marker exists. User unit marked **installed by AI Agents Map**, `ollama serve`, existing `~/.config/ollama/server.env` uid 1000, 0600. Installed `serve --help` verifies all five `OLLAMA_*` schema names. Environment wire values are strings; cache is `f16/q8_0/q4_0`, flash is `0/1`. |
+| LM Studio | Not installed (no app, CLI, root or desktop entry) | Documented fixture only: concrete defaults JSON `load.fields[{key,value}]`; `llm.load.contextLength`, `llm.load.llama.acceleration.offloadRatio` is a **fraction 0..1**, with `max/off` aliases, not a layer count. Flash is boolean. `kCacheQuantizationType` and `vCacheQuantizationType` are `{checked,value}`. Thread key is `llm.load.llama.cpuThreadPoolSize`. Verified in the [official schema](https://github.com/lmstudio-ai/lmstudio-js/blob/main/packages/lms-kv-config/src/schema.ts) and [value types](https://github.com/lmstudio-ai/lmstudio-js/blob/main/packages/lms-kv-config/src/valueTypes.ts). |
+| Jan | Not installed (no app, CLI, data root or desktop entry) | Documented fixture only: YAML `ctx_size`, **`n_gpu_layers`** (the UI calls it `ngl`), `flash_attn`, `cache_type_k/v`, `parallel`, `threads`; preset equivalents `ctx-size`, `n-gpu-layers`, `flash-attn`, `cache-type-k/v`, `parallel`, `threads`. Both existing files are changed together. This corrects the draft's YAML `ngl` spelling; see the [official mapping](https://github.com/janhq/jan/blob/main/extensions/llamacpp-extension/src/index.ts) and [preset generator](https://github.com/janhq/jan/blob/main/extensions/llamacpp-extension/src/preset.ts). |
+| KoboldCpp | Not installed (no binary, config root or desktop entry) | Documented fixture only: existing JSON `.kcpps`; `contextsize`, `gpulayers` (`-1` auto), `flashattention` boolean, `quantkv` legacy integers `0/1/2` (f16/q8/q4), `threads`, `blasbatchsize`. Upstream accepts those legacy spellings and values; newer files also have `noflashattention` and `batchsize`, which must be kept consistent when present. See [official source](https://github.com/LostRuins/koboldcpp/blob/concedo/koboldcpp.py). Reload is the admin reload-config API, never a service restart. |
+| vLLM | Not installed (no binary, environment root or unit) | Advice only. `vllm serve MODEL` arguments verified against [official engine arguments](https://docs.vllm.ai/en/latest/configuration/engine_args/): `max-model-len`, `gpu-memory-utilization`, `max-num-seqs`, `kv-cache-dtype`, `tensor-parallel-size`. No writable unit is assumed. |
+| Strata | Not installed (no CLI, terminal root, presets root or unit) | Advice only: Maprisma's verified integration starts its own terminal CLI with `launch --preset NAME --no-tui` and stops with `launch --stop`; the server is `-m serve.server`. No preset was read. No tuning key is verified, so configuration advice directs the user to `strata launch`; no guessed preset setting is written or sent to AI. |
+
+For absent providers, tests use the verified upstream formats above, not an
+assertion that these applications were exercised on this PC. Unknown keys
+remain disabled. Strata has no verified editable settings in this round.
+Neither running service was started, stopped, loaded, unloaded or changed.
+
 ### 2. Hardware facts (`pc_facts.dart`, Linux)
 
 - **VRAM:** total per card, from sysfs or `nvidia-smi`. The free baseline
