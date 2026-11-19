@@ -245,3 +245,23 @@ there is no repeating timer.
   Reports opens it (only once), and it is shown in all eight languages.
 - Branch checks, full suites and build as in AGENTS.md. Screenshots of the
   Log tab with history rows and of the help dialog, light and dark.
+
+## Step 0 schema check (Codex, 2026-11-19)
+
+Inspected one existing Antigravity CLI conversation database using
+`sqlite3 -readonly 'file:…/conversations/ead64663-d6a3-47c5-aa00-146aab4cd680.db?immutable=1'`.
+Only schema metadata and file metadata were queried.
+
+Tables are trajectory_meta, steps, gen_metadata, executor_metadata,
+parent_references, trajectory_metadata_blob and battle_mode_infos.
+The steps columns are idx, step_type, status, has_subtrajectory, metadata,
+error_details, permissions, task_details, render_info, step_payload and
+step_format. No table exposes a timestamp or cwd column. The auxiliary
+metadata and payloads are BLOBs whose timestamp/cwd encoding is unverified.
+The inspected file has a filesystem birth time and modification time.
+
+Implementation will use the reviewed fallback of one span per conversation,
+filesystem birth/modification times, unknown cwd/tokens, and status partial.
+Only verified format-0 request and edit protobuf fields will be decoded.
+Missing or invalid birth metadata must be reported as partial, with mtime
+as the conservative zero-duration fallback.

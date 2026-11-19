@@ -87,6 +87,7 @@ const portedRoutes = {
   'agents.progress',
   'agents.activity_report',
   'activitylog.report',
+  'activitylog.import',
   'reports.helpers',
   'reports.generate',
   'reports.save',
@@ -4873,6 +4874,8 @@ final class CoreService {
   }
 
   Map<String, dynamic> _route(String method, Map<String, dynamic> params) {
+    // The contract is registered before the importer and its settings land.
+    if (method == 'activitylog.import') throw ServiceError('import_off');
     if (method.startsWith('reports.')) {
       return _reportsRoute(method, params);
     }
