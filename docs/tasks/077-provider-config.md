@@ -180,7 +180,22 @@ Neither running service was started, stopped, loaded, unloaded or changed.
 - **Memory model** (it reuses `context.dart`'s `kvLayout`, extended to take
   `cacheK` and `cacheV` separately; the `fixed` term is always included):
   - `kv(ctx) = fixed + ctx × kv_per_token(cacheK, cacheV)`
-  - `need = weights_on_gpu + kv_total + reserve`. `reserve` is 1.5 GiB, as
+  - `need = weights_on_gpu + kv_on_gpu + reserve` for GPU fitting; CPU-only
+    fitting uses the full weights and `kv_total`. With full offload,
+    `kv_on_gpu = kv_total`. For a verified llama.cpp b12078 build
+    (`ini_defaults`, matching version and a nonempty build mark), partial
+    offload includes the output layer first: `gpu-layers = 1` has no GPU
+    KV, and the last `max(0, gpu-layers − 1)` repeating layers supply the
+    GPU KV. Sum those layers' actual metadata, including heterogeneous KV
+    heads and sliding-window fixed terms; do not scale the full cache by
+    an average fraction (verified against b12078's
+    [layer placement](https://github.com/ggml-org/llama.cpp/blob/b12078/src/llama-model.cpp)
+    and [KV allocation](https://github.com/ggml-org/llama.cpp/blob/b12078/src/llama-kv-cache.cpp)).
+    For other partial-offload builds, display full
+    KV as an explicitly labelled upper bound rather than claiming its
+    GPU residency is known. This assumes normal KV offload, without
+    foreign tensor-placement or no-KV-offload flags.
+  - `reserve` is 1.5 GiB, as
     in `context.dart`. With a valid llama.cpp record, the reserve is computed
     in `LlamaTuner._one()` (`llama_tune.dart`), where `weights`, `meta`,
     `cacheK`, `cacheV` and `used` are all known. `used` is the peak at the
@@ -205,14 +220,21 @@ Neither running service was started, stopped, loaded, unloaded or changed.
     model. With none installed, it stays conservative at 8192 with a note.
 - **Order** (this breaks the offload/context cycle):
   1. Try a full offload at the profile's target context.
-  2. If that doesn't fit, use partial offload:
-     `gpu-layers = floor((avail − kv_total(target) − reserve) / bytes_per_layer)`,
-     with a speed warning.
-  3. With weights alone above the available memory, the recommendation is
-     CPU only (layers 0, threads = physical cores), or "model too large for
-     this PC".
+  2. If that doesn't fit, only engines with a `gpu_layers` or `gpu_ratio`
+     key, or Ollama's per-slot runtime, may use partial offload. Select the
+     greatest layer count whose scaled weights, GPU KV (or its explicit
+     upper bound) and single reserve fit, with a speed warning.
+  3. For those offload-capable engines, weights above the available GPU
+     memory can lead to CPU only (layers 0, threads = physical cores), or
+     "model too large for this PC". vLLM has no offload key: it stays on
+     the GPU and sizes context against
+     `min(vram_available, utilization × vram_total)`. If even its weights
+     and reserve cannot fit, say "Model too large for this GPU" and keep
+     the recommendation invalid instead of substituting a RAM budget.
   4. Grow the context with the memory that is left, rounded down to a
-     multiple of 4096.
+     multiple of 4096. For the verified partial llama.cpp layout, also
+     bound context by the CPU-resident weights and cache against available
+     RAM. The reserve is included once in the selected fit basis.
   5. Clamp last: `min(trained, max(minContext, ctx))`, where minContext is
      never above trained.
 - **Other keys:**
@@ -223,6 +245,8 @@ Neither running service was started, stopped, loaded, unloaded or changed.
     CPU, otherwise the engine default.
   - **Batches:** batch 2048 and ubatch 512, or the measured winner.
   - **parallel:** 1, or 2–4 in the Several agents profile.
+  - **Fractions:** round recommended utilization and `gpu_ratio` down to
+    two decimal places before fitting and presenting values or snippets.
 - **llama.cpp measurements:** a record counts only when `record.mark` is
   the current build's mark and `ctx` and `ubatch` are present. Skipped rows
   are ignored. When the profile's `parallel` or KV cache type differs from
@@ -245,15 +269,25 @@ Neither running service was started, stopped, loaded, unloaded or changed.
   - gpu-layers ≤ blocks + 1, or `all` / `-1`;
   - threads ≤ logical cores;
   - ctx > trained gives a warning;
-  - vLLM: utilization × vram_total ≤ the free VRAM baseline, and
-    tensor-parallel-size ≤ GPU count.
+  - vLLM: utilization × vram_total above the free baseline gives a
+    transient-memory warning; tensor-parallel-size ≤ GPU count is a
+    capacity rule. Fit itself must stay within the utilization budget.
 - **Fit:**
-  - An **error** when `need > vram_total` with full offload, or
-    `need > MemTotal` on CPU only (hard limits, not transient free
-    memory).
+  - An **error** when GPU-resident weights + GPU KV + the single reserve
+    exceed `vram_total`, with full or verified partial offload. Partial
+    offload cannot make an impossible GPU allocation loadable. For an
+    unverified partial layout, weights + reserve alone above capacity is
+    an error; an overflowing full-KV upper bound is a warning, since the
+    unknown cache placement must not produce a false hard refusal.
+  - An **error** when `need > MemTotal` on CPU only. vLLM additionally
+    rejects need above `utilization × vram_total`, and never treats RAM
+    as an alternative GPU capacity. Missing GPU hardware is an error for
+    a GPU-only engine. These are capacity limits, not transient free
+    memory.
   - A **warning** when `need` is above the current free baseline, or with
-    partial offload. A model loaded by this provider itself doesn't count
-    against it.
+    partial offload (which can be slower even when it fits). Unknown GPU
+    cache placement has its own upper-bound warning. A model loaded by
+    this provider itself doesn't count against the free baseline.
 - **Result:** `{errors[{key, text}], warnings[{key, text}], fit}`.
 
 ### 5. Routes (`routes.json` first, `source: "manual"`, Dart only)

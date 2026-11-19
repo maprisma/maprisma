@@ -8,9 +8,7 @@ extension ProviderConfigurationRoutes on CoreService {
         'web_search':
             h['local'] != true &&
             addons.adapters.any(
-              (a) =>
-                  a.command == h['command'] &&
-                  a.table('research')['argv'] is List,
+              (a) => a.command == h['command'] && smartHasResearch(a),
             ),
       },
   ];
@@ -120,15 +118,15 @@ extension ProviderConfigurationRoutes on CoreService {
     }
     final check = ConfigMath(facts, model).validate(values);
     if (method == 'models.config_check') {
-      return {
-        ...check,
-        if (facts['writable'] != true && (check['errors'] as List).isEmpty)
-          'snippet': store.snippet(
-            facts,
-            model,
-            ConfigMath(facts, model).effective(values),
-          ),
-      };
+      final snippet =
+          facts['writable'] != true && (check['errors'] as List).isEmpty
+          ? store.snippet(
+              facts,
+              model,
+              ConfigMath(facts, model).effective(values),
+            )
+          : null;
+      return {...check, 'snippet': ?snippet};
     }
     final proposal = params['config_proposal'];
     if (proposal != null) {
@@ -166,12 +164,16 @@ extension ProviderConfigurationRoutes on CoreService {
     final parallelId = schema
         .where((s) => s['role'] == 'parallel')
         .firstOrNull?['id'];
+    final total =
+        configWriter(facts) == 'ini_defaults' ||
+        configWriter(facts) == 'jan_pair';
     if (!values.containsKey(contextId) &&
-        (parallelId == null || !values.containsKey(parallelId))) {
+        (!total || parallelId == null || !values.containsKey(parallelId))) {
       return;
     }
     final contexts = <String, int>{};
-    var changed = values.containsKey(parallelId) && facts['configured'] is Map;
+    var changed =
+        total && values.containsKey(parallelId) && facts['configured'] is Map;
     for (final m in (facts['models'] as List).cast<Map>()) {
       final name = '${m['name']}', math = ConfigMath(facts, name);
       final before = math.effective(const {});
@@ -185,9 +187,6 @@ extension ProviderConfigurationRoutes on CoreService {
           for (final e in values.entries)
             if (model != '*' || !overrides.contains(e.key)) e.key: e.value,
       });
-      final total =
-          configWriter(facts) == 'ini_defaults' ||
-          configWriter(facts) == 'jan_pair';
       int tokens(Map v) =>
           configInt(v[contextId]) ~/
           (total ? configInt(v[parallelId], 1).clamp(1, 256) : 1);

@@ -177,7 +177,12 @@ int _int(dynamic v) => v is bool
     : 0;
 
 /// context_ctl.kv_layout: (bytes per token of context, fixed sliding-window bytes).
-(int, int) kvLayout(Map<String, dynamic> meta, String cache, {String? cacheV}) {
+(int, int) kvLayout(
+  Map<String, dynamic> meta,
+  String cache, {
+  String? cacheV,
+  int firstLayer = 0,
+}) {
   final arch = meta['general.architecture'] ?? '';
   dynamic get(String key) => meta['$arch.$key'];
   final layersRaw = pyTruthy(get('block_count')) ? get('block_count') : 0;
@@ -226,7 +231,11 @@ int _int(dynamic v) => v is bool
   final kElement = cacheBytes[cache] ?? 2.0;
   final vElement = cacheBytes[cacheV ?? cache] ?? 2.0;
   var perToken = 0.0, fixed = 0.0;
-  for (var i = 0; i < perLayer.length && i < swa.length; i++) {
+  for (
+    var i = firstLayer.clamp(0, layers);
+    i < perLayer.length && i < swa.length;
+    i++
+  ) {
     if (swa[i] && window != 0) {
       fixed +=
           perLayer[i] * (kSwa * kElement + vSwa * vElement) * (window + ubatch);
@@ -418,7 +427,10 @@ final class ContextReader {
         value != null && !RegExp(r'^[A-Za-z0-9_.:+-]{1,40}$').hasMatch(value)) {
       throw const FormatException('bad section, key or value');
     }
-    if (old.isEmpty) old = 'version = 1\n';
+    if (old.isEmpty) {
+      if (value == null) return '';
+      old = 'version = 1\n';
+    }
     final lines = RegExp(
       r'[^\n]*\n|[^\n]+$',
     ).allMatches(old).map((m) => m[0]!).toList();
@@ -453,7 +465,10 @@ final class ContextReader {
         lines.removeAt(i);
       }
     }
-    if (value != null && !replaced) lines.insert(start + 1, '$key = $value\n');
+    if (value != null && !replaced) {
+      if (!lines[start].endsWith('\n')) lines[start] = '${lines[start]}\n';
+      lines.insert(start + 1, '$key = $value\n');
+    }
     return lines.join();
   }
 

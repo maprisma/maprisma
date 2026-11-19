@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'adapters.dart';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
 import 'context.dart';
 import 'installers.dart' show checkTrusted;
 import 'inventory.dart' show chatModels;
 import 'llama_tune.dart';
+import 'local_llm.dart';
 import 'model_guard.dart';
 import 'pc_facts.dart';
 import 'provider_config.dart';
@@ -337,7 +339,9 @@ final class ProviderConfigFiles {
       var size = 0;
       var modelWritable = writable;
       try {
-        final raw = readValues(schema, paths(rt, name), name);
+        final raw = writer == 'environment' && !writable
+            ? <String, dynamic>{}
+            : readValues(schema, paths(rt, name), name);
         if (writer == 'ini_defaults' && ownedUnit(unit)) {
           raw.addAll(unitFlags(unit));
         }
@@ -411,7 +415,9 @@ final class ProviderConfigFiles {
     final hasDefault = schema.first['scope'] != 'per_model';
     if (hasDefault) {
       try {
-        final raw = readValues(schema, paths(rt, '*'), '*');
+        final raw = writer == 'environment' && !writable
+            ? <String, dynamic>{}
+            : readValues(schema, paths(rt, '*'), '*');
         if (writer == 'ini_defaults' && ownedUnit(unit)) {
           raw.addAll(unitFlags(unit));
         }
@@ -575,7 +581,7 @@ final class ProviderConfigFiles {
     return flags;
   }
 
-  String snippet(Map facts, String model, Map values) {
+  String? snippet(Map facts, String model, Map values) {
     final writer = configWriter(facts);
     if (writer == 'environment') {
       return '[Service]\n${[for (final e in values.entries) 'Environment="${e.key}=${e.value}"'].join('\n')}\n';
@@ -583,7 +589,8 @@ final class ProviderConfigFiles {
     if (writer == 'command_advice') {
       return 'vllm serve <model> ${[for (final e in values.entries) '--${e.key} ${e.value}'].join(' ')}';
     }
-    return 'strata launch'; // No guessed or secret preset fields.
+    if (writer == 'launch_advice') return 'strata launch';
+    return null;
   }
 
   List<Change> changes(RuntimeRecord rt, String model, Map values) {
@@ -721,11 +728,27 @@ final class ProviderConfigFiles {
   }
 }
 
+List<String> configConnectedAgents(
+  ScanFiles files,
+  RuntimeRecord rt, {
+  List<Adapter>? adapters,
+}) {
+  final local = LocalLlm(files);
+  return {
+    ...rt.agents,
+    ...rt.activeAgents,
+    for (final adapter in adapters ?? builtinAdapters())
+      if (local.connected(adapter, rt.key)) adapter.command,
+  }.toList();
+}
+
 /// Control is separate from configuration writes and always guarded first.
 Future<Map<String, dynamic>> configControl(
   ProviderOps ops,
   String operation,
   Map params, {
+  List<String> agents = const [],
+  List<Adapter>? adapters,
   Future<void> Function(RuntimeRecord)? guard,
   RuntimeRecord Function(String)? runtime,
   Future<(bool, String)> Function(RuntimeRecord)? stop,
@@ -760,7 +783,11 @@ Future<Map<String, dynamic>> configControl(
   ].contains(operation)) {
     throw const FormatException('Invalid provider operation');
   }
-  await (guard ?? (r) => guardModel(ops.files, ops.providers, r, const []))(rt);
+  final users = {
+    ...agents,
+    ...configConnectedAgents(ops.files, rt, adapters: adapters),
+  }.toList();
+  await (guard ?? (r) => guardModel(ops.files, ops.providers, r, users))(rt);
   void require((bool, String) result) {
     if (!result.$1) {
       throw StateError(

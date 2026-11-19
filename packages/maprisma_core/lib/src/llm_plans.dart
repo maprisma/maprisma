@@ -106,7 +106,7 @@ String hermesLlmText(
       final body = text.substring(own.$1, own.$2);
       model =
           RegExp(
-            r'^\s+default_model:\s*(.+?)\s*$',
+            r'^[ \t]+default_model:[ \t]*(\S[^\n]*?)[ \t]*$',
             multiLine: true,
           ).firstMatch(body)?[1] ??
           '';

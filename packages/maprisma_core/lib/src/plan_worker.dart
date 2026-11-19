@@ -641,16 +641,29 @@ Future<int> runWorker(List<String> args) async {
           'providers.restart',
           'providers.reload_model',
         }.contains(request['operation'])) {
-      final files = ScanFiles(AppIdentity());
-      final ops = ProviderOps(files, ProviderScans(files));
-      send({
-        'type': 'result',
-        'result': await configControl(
-          ops,
-          request['operation'] as String,
-          request['params'] as Map,
-        ),
-      });
+      final service = CoreService(migrate: false);
+      try {
+        final files = service.reads.files;
+        final ops = ProviderOps(files, ProviderScans(files));
+        final params = request['params'] as Map;
+        final runtime = service.reads.inventory
+            .collect(service.reads.catalog.scan(), remember: false)
+            .runtimes
+            .where((r) => r.key == params['key'])
+            .firstOrNull;
+        send({
+          'type': 'result',
+          'result': await configControl(
+            ops,
+            request['operation'] as String,
+            params,
+            agents: [...?runtime?.agents, ...?runtime?.activeAgents],
+            adapters: service.addons.adapters,
+          ),
+        });
+      } finally {
+        service.dispose();
+      }
       return 0;
     }
     if (args.isEmpty && request['operation'] == 'models.tuning') {

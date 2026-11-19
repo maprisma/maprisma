@@ -3233,7 +3233,7 @@ final class CoreService {
             'name': _nameOf(c),
             'local': false,
             'web_search': addons.adapters.any(
-              (a) => a.command == c && a.table('research')['argv'] is List,
+              (a) => a.command == c && smartHasResearch(a),
             ),
           },
     ];
@@ -3449,7 +3449,9 @@ final class CoreService {
                   'start': rt['can_control'] == true && rt['running'] != true,
                   'stop': rt['can_control'] == true && rt['running'] == true,
                   'configurable': rt['configurable'] == true,
-                  'models': rt['models'],
+                  'models': chatModels([
+                    for (final m in rt['models'] as List? ?? const []) '$m',
+                  ]).take(40).toList(),
                   'config_scope': configSchema(
                     '${rt['key']}',
                   ).firstOrNull?['scope'],

@@ -791,3 +791,110 @@ Focused read-only verification of Code Review Round 4 on `task/077-provider-conf
   tests, 69 differential cases and AOT transport checks**. The native Python
   run again has exactly the same **seven historical baseline failures** and
   no additional failing methods. Screenshot captures pass all six cases.
+
+## Code review round 1 (independent)
+
+Antigravity's independent review, with the majors checked by Uwe. Implementation
+consultations were split between Antigravity (core, including the installed
+llama.cpp cache layout) and Claude (Configuration UI and widget regressions).
+These consultations are not CLEAN verdicts. No live provider was controlled or
+reconfigured; tests use private homes, process fixtures and injected effects.
+
+### Major findings
+
+1. **Restart/reload misses connected running agents** —
+   `provider_config_files.dart:configControl`, `plan_worker.dart`.
+   The guard now receives configured connections and the inventory's connected
+   and active agents, including enabled adapter facts. The worker collects the
+   inventory without remembering it or calling the map's watcher callback.
+   Four regressions exercise the default guard for restart/reload with CPU-only
+   and idle-GPU process fixtures: refusal precedes every injected effect, and
+   removing the agent process allows the operation.
+
+2. **Impossible partial GPU offload was only a warning** —
+   `provider_config.dart:validate`, `context.dart:kvLayout`.
+   GPU-resident weights plus verified GPU KV plus the single reserve are now a
+   hard limit even for partial offload. The speed warning remains. For the
+   verified llama.cpp b12078 build, cache follows the actual repeating layers:
+   `ngl = 1` offloads only the output, and `ngl = n` caches the last `n-1`
+   repeating layers. Per-layer KV heads and sliding-window fixed terms are
+   summed, not averaged. Unknown builds show the full cache as an explicitly
+   labelled upper bound; weights plus reserve alone can still prove an error,
+   but an uncertain cache upper bound does not cause a false refusal.
+   Regressions cover the reported 8/10 GiB case, a cache-driven overflow with
+   otherwise fitting weights, a fitting partial configuration, output-only
+   placement, heterogeneous/SWA layers and the unknown-placement boundary.
+   Task §3 and §4 describe these refined rules. This assumes normal KV offload;
+   foreign flags such as `--no-kv-offload` are outside this task's schema.
+
+3. **vLLM recommendations invented CPU/partial offload** —
+   `provider_config.dart:recommend`.
+   Offload selection is restricted to engines with a GPU-layer key, GPU ratio,
+   or Ollama's per-slot runtime. vLLM retains full GPU residency and uses
+   `min(vram_available, utilization * vram_total)` throughout context sizing and
+   fit. An oversized model says “Model too large for this GPU” and validation
+   refuses it; lack of a GPU is also an error. Regressions cover over-commit,
+   no GPU and fitting recommendations for all four profiles.
+
+4. **Unwritable file providers received `strata launch` advice** —
+   `provider_config_files.dart:snippet`, `provider_config_routes.dart`.
+   Only environment, command-advice and launch-advice writers return snippets.
+   File writers return null and `config_check` omits the field. Pure and cached
+   route tests cover llama.cpp, Jan, LM Studio and KoboldCpp without scanning or
+   changing an installed provider.
+
+5. **A deleted draft model prevents reopening Configuration** — GUI fix and
+   regression recorded with the GUI commit below.
+
+### Minor findings
+
+6. **Missing agent-context and Hermes acceptance coverage** —
+   `provider_config_contexts_test.dart` adds eight cases against preview plans:
+   every model gets the effective per-slot context, Ollama's context stays per
+   slot, explicit per-model context/parallel overrides survive a `*` edit, and
+   threads/batch edits produce no agent differences. Parallel-only Ollama edits
+   also no longer rewrite unrelated agent settings. Hermes retains both a
+   nonempty and an empty default model during context-only edits; the YAML
+   matcher now uses horizontal whitespace so an empty value cannot consume the
+   next line. No preview is applied.
+
+7. **Stale Ask AI, model filtering and empty model selection** —
+   (a) GUI handling recorded below. (b) Call 1 now uses exactly
+   `chatModels(...).take(40)`, matching collection. A fake private worker captures
+   the actual request; the old implementation sends 47 names, including two
+   non-chat models, and the regression fails. (c) An empty model from the helper
+   is treated as omitted in non-global scopes; two-call default selection is
+   tested for llama.cpp and Jan.
+
+8. **Measure and tune borrows unrelated global Undo** — GUI fix and regression
+   recorded with the GUI commit below.
+
+9. **Empty research argv advertises web search** —
+   `smartHasResearch` requires a nonempty list and is used by both helper
+   catalogs and the worker's config-research path. Tests pin catalog refusal
+   and prove a direct worker request returns `no_helper`, without collecting
+   facts or making a second call. The worker test fails with the old null
+   assertion path. GUI checkbox coverage is recorded below.
+
+### Nits
+
+10. **INI boundary, system Ollama, numeric precision, checking state** —
+    (a) Inserting after an unterminated section header first adds the newline;
+    deleting from an empty file returns empty text. Both are regression tested.
+    (b) Advice-only system Ollama skips anchored app-env reads and reports no
+    fictitious unreadable file; the missing-env fixture verifies this without
+    creating a file. (c) Utilization and GPU ratio are floored to hundredths
+    before use in recommendations, JSON and snippets. The 23/33 utilization
+    regression expects 0.69; the ratio regression checks the partial case.
+    (d) GUI state notification recorded below.
+
+11. **Misleading build strip and misplaced special-value chip** — GUI fixes
+    and layout regressions recorded with the GUI commit below.
+
+### Validation and review follow-up
+
+Core regressions were run before and after their corresponding fixes. The
+new acceptance cases also exposed the Ollama parallel-only rewrite and Hermes
+empty-value matcher defects. Logs are kept outside Git under
+`/tmp/maprisma-077-independent-*.log`. Final check counts, ordered commits and
+the independent follow-up reviews will be appended after verification.

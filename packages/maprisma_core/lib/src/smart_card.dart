@@ -36,6 +36,11 @@ const smartTask = 'smart-card';
 const smartMaxPicks = 3;
 const smartProposalMinutes = 30;
 
+bool smartHasResearch(Adapter adapter) {
+  final argv = adapter.table('research')['argv'];
+  return argv is List && argv.isNotEmpty;
+}
+
 /// Texts of the core; the core words them when it hands a result over.
 const smartNotYet = 'This column does not take requests yet.',
     smartNoModel = 'No model was found for this search.',
@@ -1146,7 +1151,10 @@ Future<Map<String, dynamic>> smartProviders(
           (p) => p['key'] == answer['provider'] && p['configurable'] == true,
         )
         .firstOrNull;
-    final profile = answer['profile'] ?? 'balanced', model = answer['model'];
+    final profile = answer['profile'] ?? 'balanced';
+    final model = answer['model'] == '' && provider?['config_scope'] != 'global'
+        ? null
+        : answer['model'];
     Map<String, dynamic> error(String message, [String code = 'bad_answer']) =>
         {'status': 'error', 'summary': message, 'code': code};
     if (provider == null ||
@@ -2380,9 +2388,7 @@ Future<Map<String, dynamic>> smartAsk(
           configFacts: configFacts,
           progress: progress,
           configResearch:
-              data['web_search'] == true &&
-                  !local &&
-                  adapter.table('research')['argv'] is List
+              data['web_search'] == true && !local && smartHasResearch(adapter)
               ? (prompt, collected) async {
                   progress?.call('Searching…');
                   return (smartLookup(

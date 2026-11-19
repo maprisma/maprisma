@@ -40,6 +40,17 @@ final class ConfigMath {
   late final String arch = '${meta['general.architecture'] ?? ''}';
   int get blocks => configInt(meta['$arch.block_count']);
   int get trained => configInt(meta['$arch.context_length']);
+  bool get canOffload =>
+      id('gpu_layers') != null || id('gpu_ratio') != null || perSlot;
+  bool get gpuOnly => !canOffload && id('context') != null;
+
+  // Verified against the installed release: b12078 maps its output layer to
+  // GPU first. The remaining offload units are the tail repeating layers.
+  // A wrapper's empty build mark never claims that exact placement is known.
+  bool get knownGpuCache =>
+      configWriter(facts) == 'ini_defaults' &&
+      facts['version'] == 'b12078' &&
+      '${facts['build_mark'] ?? ''}'.isNotEmpty;
   Map? field(String role) => schema.where((s) => s['role'] == role).firstOrNull;
   String? id(String role) => field(role)?['id'] as String?;
   dynamic role(Map values, String role, [dynamic fallback]) =>
@@ -105,19 +116,34 @@ final class ConfigMath {
     );
   }
 
-  int kv(Map model, int context, Map values) {
+  (int, int) cacheLayout(Map model, Map values, {int? offload}) {
     final (k, v) = caches(values);
-    final (per, fixed) = ctx.kvLayout(
-      Map<String, dynamic>.from(model['meta'] as Map? ?? const {}),
+    final metadata = Map<String, dynamic>.from(
+      model['meta'] as Map? ?? const {},
+    );
+    final count = configInt(
+      metadata['${metadata['general.architecture']}.block_count'],
+    );
+    return ctx.kvLayout(
+      metadata,
       k,
       cacheV: v,
+      firstLayer: offload != null && knownGpuCache
+          ? math.max(0, count + 1 - offload)
+          : 0,
     );
+  }
+
+  int kv(Map model, int context, Map values, {int? offload}) {
+    final (per, fixed) = cacheLayout(model, values, offload: offload);
     return fixed + context * per;
   }
 
   int layers(Map values) {
     if (id('gpu_ratio') != null) {
-      return ((role(values, 'gpu_ratio', 1) as num) * math.max(1, blocks + 1))
+      return (((role(values, 'gpu_ratio', 1) as num) *
+                  math.max(1, blocks + 1)) -
+              1e-9)
           .ceil();
     }
     if (perSlot) {
@@ -163,17 +189,44 @@ final class ConfigMath {
   }
 
   Map<String, dynamic> fit(Map input) {
+    return _fit(input);
+  }
+
+  int gpuAvailable(Map values) => gpuOnly
+      ? math.min(configInt(hardware['vram_available']), gpuCapacity(values))
+      : configInt(hardware['vram_available']);
+
+  int gpuCapacity(Map values) => gpuOnly && id('utilization') != null
+      ? ((role(values, 'utilization', .9) as num) *
+                configInt(hardware['vram_total']))
+            .floor()
+      : configInt(hardware['vram_total']);
+
+  Map<String, dynamic> _fit(
+    Map input, {
+    int? offloadOverride,
+    bool minimumCache = false,
+  }) {
     final values = effective(input);
     final count = math.max(1, blocks + 1),
-        offload = layers(values).clamp(0, count);
+        offload = (offloadOverride ?? layers(values)).clamp(0, count);
     final hasGpu = configInt(hardware['vram_total']) > 0;
-    final basis = hasGpu && offload > 0 ? 'vram' : 'ram';
+    final basis = gpuOnly || hasGpu && offload > 0 ? 'vram' : 'ram';
     final context = math.max(0, configInt(role(values, 'context'), 8192));
     final parallel = math.max(1, configInt(role(values, 'parallel'), 1));
     var weights = 0, cache = 0;
     for (final m in fitModels(values)) {
       weights += configInt(m['size']);
-      cache += kv(m, context, values) * (perSlot ? parallel : 1);
+      cache +=
+          (minimumCache && basis == 'vram' && offload < count && !knownGpuCache
+              ? 0
+              : kv(
+                  m,
+                  context,
+                  values,
+                  offload: basis == 'vram' ? offload : null,
+                )) *
+          (perSlot ? parallel : 1);
     }
     if (basis == 'vram') weights = (weights * offload / count).ceil();
     return {
@@ -181,12 +234,12 @@ final class ConfigMath {
       'kv': cache,
       'reserve': reserve,
       'total': weights + cache + reserve,
-      'available': configInt(
-        hardware[basis == 'vram' ? 'vram_available' : 'ram_available'],
-      ),
-      'capacity': configInt(
-        hardware[basis == 'vram' ? 'vram_total' : 'ram_total'],
-      ),
+      'available': basis == 'vram'
+          ? gpuAvailable(values)
+          : configInt(hardware['ram_available']),
+      'capacity': basis == 'vram'
+          ? gpuCapacity(values)
+          : configInt(hardware['ram_total']),
       'basis': basis,
     };
   }
@@ -301,8 +354,19 @@ final class ConfigMath {
         capacity = f['capacity'] as int,
         available = f['available'] as int;
     final full = layers(v) >= blocks + 1;
-    if (capacity > 0 && total > capacity && (full || f['basis'] == 'ram')) {
-      error('', 'Configuration exceeds this PC’s memory capacity');
+    final uncertainCache = f['basis'] == 'vram' && !full && !knownGpuCache;
+    final minimum = uncertainCache
+        ? _fit(v, minimumCache: true)['total'] as int
+        : total;
+    if (gpuOnly && configInt(hardware['vram_total']) <= 0) {
+      error('', 'No graphics card for local models');
+    } else if (capacity > 0 && minimum > capacity) {
+      error(
+        '',
+        gpuOnly
+            ? 'Configuration exceeds this provider’s GPU memory budget'
+            : 'Configuration exceeds this PC’s memory capacity',
+      );
     } else if (available > 0 && total > available) {
       warn('', 'Configuration exceeds currently available memory');
     }
@@ -311,6 +375,12 @@ final class ConfigMath {
         id('gpu_layers') ?? id('gpu_ratio') ?? '',
         'Partial GPU offload can be slower',
       );
+      if (uncertainCache) {
+        warn(
+          '',
+          'GPU cache placement is not verified; displayed KV is an upper bound.',
+        );
+      }
     }
     if (k == 'q4_0' || cacheV == 'q4_0') {
       warn(
@@ -399,7 +469,10 @@ final class ConfigMath {
     put(
       'utilization',
       configInt(hardware['vram_total']) > 0
-          ? (available / configInt(hardware['vram_total'])).clamp(0.5, 0.95)
+          ? ((available / configInt(hardware['vram_total'])).clamp(0.5, 0.95) *
+                        100)
+                    .floor() /
+                100
           : 0.5,
       'Leave room for the desktop and other programs',
     );
@@ -409,23 +482,27 @@ final class ConfigMath {
     if (trained > 0) targetContext = math.min(trained, targetContext);
     final weights = configInt(target['size']);
     final totalLayers = math.max(1, blocks + 1);
-    var layers = hasGpu ? totalLayers : 0;
-    if (hasGpu && weights > available) {
+    final gpuBudget = gpuAvailable(values);
+    final targetValues = {
+      ...values,
+      if (id('context') != null) id('context')!: targetContext,
+    };
+    var layers = hasGpu || gpuOnly ? totalLayers : 0;
+    if (canOffload && hasGpu && weights > gpuBudget) {
       layers = 0;
-    } else if (hasGpu &&
+    } else if (canOffload &&
+        hasGpu &&
         weights > 0 &&
-        weights +
-                kv(target, targetContext, values) * (perSlot ? parallel : 1) +
-                reserve >
-            available) {
-      layers =
-          ((available -
-                      kv(target, targetContext, values) *
-                          (perSlot ? parallel : 1) -
-                      reserve) /
-                  (weights / totalLayers))
-              .floor()
-              .clamp(0, totalLayers);
+        (_fit(targetValues, offloadOverride: totalLayers)['total'] as int) >
+            gpuBudget) {
+      layers = 0;
+      for (var candidate = totalLayers - 1; candidate > 0; candidate--) {
+        if ((_fit(targetValues, offloadOverride: candidate)['total'] as int) <=
+            gpuBudget) {
+          layers = candidate;
+          break;
+        }
+      }
     }
     dynamic layerValue = layers;
     if (layers == totalLayers) {
@@ -446,7 +523,7 @@ final class ConfigMath {
     );
     put(
       'gpu_ratio',
-      layers / totalLayers,
+      ((layers / totalLayers) * 100).floor() / 100,
       'Fraction of model layers that fits on the graphics card',
     );
     put(
@@ -464,26 +541,44 @@ final class ConfigMath {
     );
     put('batch', 2048, 'Read prompt tokens in batches');
     put('ubatch', 512, 'Keep the physical batch within the logical batch');
-    final basisAvailable = configInt(
-      hardware[layers > 0 ? 'vram_available' : 'ram_available'],
-    );
+    if (id('gpu_ratio') != null) {
+      layers = this.layers(values).clamp(0, totalLayers);
+    }
+    final basisAvailable = layers > 0 || gpuOnly
+        ? gpuAvailable(values)
+        : configInt(hardware['ram_available']);
     final fitTarget = fitModels(values);
-    var per = 0, fixed = 0, modelWeights = 0;
+    var per = 0, fixed = 0, modelWeights = 0, fullPer = 0, fullFixed = 0;
     final (k, v) = caches(values);
     for (final m in fitTarget) {
-      final (p, f) = ctx.kvLayout(
-        Map<String, dynamic>.from(m['meta'] as Map? ?? const {}),
-        k,
-        cacheV: v,
+      final (p, f) = cacheLayout(
+        m,
+        values,
+        offload: layers > 0 ? layers : null,
       );
+      final (pAll, fAll) = cacheLayout(m, values);
       per += p * (perSlot ? parallel : 1);
       fixed += f * (perSlot ? parallel : 1);
+      fullPer += pAll * (perSlot ? parallel : 1);
+      fullFixed += fAll * (perSlot ? parallel : 1);
       modelWeights += configInt(m['size']);
     }
+    final fullWeights = modelWeights;
     if (layers > 0) modelWeights = (modelWeights * layers / totalLayers).ceil();
-    var context = per > 0
+    int? maxContext = per > 0
         ? math.max(0, basisAvailable - modelWeights - fixed - reserve) ~/ per
-        : targetContext;
+        : null;
+    if (knownGpuCache && layers > 0 && layers < totalLayers && fullPer > per) {
+      final cpuRoom =
+          configInt(hardware['ram_available']) -
+          (fullWeights - modelWeights) -
+          (fullFixed - fixed);
+      final cpuContext = math.max(0, cpuRoom) ~/ (fullPer - per);
+      maxContext = maxContext == null
+          ? cpuContext
+          : math.min(maxContext, cpuContext);
+    }
+    var context = maxContext ?? targetContext;
     context = context ~/ ctx.step * ctx.step;
     final minimum = trained > 0
         ? math.min(ctx.minContext, trained)
@@ -520,6 +615,15 @@ final class ConfigMath {
         'Keep the physical batch within the logical batch',
       );
     }
+    final resultFit = fit(values);
+    if (gpuOnly &&
+        (resultFit['total'] as int) > (resultFit['available'] as int)) {
+      reasons[id(
+        'context',
+      )!] = (resultFit['total'] as int) > (resultFit['capacity'] as int)
+          ? 'Model too large for this GPU'
+          : 'Configuration exceeds currently available memory';
+    }
     return {
       'recommended': [
         for (final s in schema)
@@ -531,7 +635,7 @@ final class ConfigMath {
             'source': sources[s['id']] ?? 'default',
           },
       ],
-      'fit': fit(values),
+      'fit': resultFit,
       'values': values,
     };
   }

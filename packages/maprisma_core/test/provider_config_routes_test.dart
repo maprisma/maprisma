@@ -294,6 +294,30 @@ void main() {
       expect(reply['error']['message'], 'This proposal has expired');
     },
   );
+  test('config_check gives no snippet for an unsafe file-backed provider', () {
+    final service = CoreService(
+      environment: {
+        'HOME': home.path,
+        'PATH': '',
+        'MAPRISMA_DESKTOP': 'generic',
+      },
+      migrate: false,
+    );
+    addTearDown(service.dispose);
+    for (final key in ['llamacpp', 'jan', 'lmstudio', 'koboldcpp']) {
+      service.configCache.keep(
+        key,
+        configFixture(key: key)..['writable'] = false,
+      );
+      final check = service.configRoute('models.config_check', {
+        'key': key,
+        'model': 'model',
+        'values': <String, dynamic>{},
+      });
+      expect(check['errors'], isEmpty);
+      expect(check.containsKey('snippet'), false, reason: key);
+    }
+  });
   test(
     'delivery strips raw facts before proposal storage; deny mints no handle',
     () {
