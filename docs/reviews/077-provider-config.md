@@ -975,16 +975,123 @@ Git: `/tmp/maprisma-077-independent-agy-verify.md` and
 2. **Major, Claude — cancelling/refusing/failing Measure and tune loses the
    draft** (`main.dart:2037,2120`, `provider_config_view.dart:152`). The earlier
    preservation claim was incorrect: `_reload = true` re-entered `_load`,
-   which cleared the draft even without a tune apply. The follow-up GUI fix
-   and regressions are recorded below.
+   which cleared the draft even without a tune apply. `_measureAndTune` now
+   returns whether its review actually applied. An unapplied embedded tune
+   requests a facts-only reload which keeps values, provenance, reasons,
+   summary, sources, `_source_proposal` and own Undo. The standalone flow also
+   re-reads facts without clearing that draft. Applied tunes reset as before.
+   Six app widget regressions fail before the fix: cancelled, refused and
+   failed tunes in both flows. They check all the preserved draft fields.
 
 3. **Minor, Claude — refused or failed transport starts destroy a saved draft**
    (`main.dart:1945`). A `BackendError` before the configuration task starts
    must be rethrown while preserving the draft. Failed model-read tasks and
-   unlisted models still get the one clean default retry. Follow-up GUI fix
-   and regression recorded below.
+   unlisted models still get the one clean default retry. The catch now
+   explicitly rethrows `BackendError` and only falls back for the specific
+   failed `models.config` task state. A busy-start widget regression fails
+   before the fix (two requests and lost draft), then verifies the first
+   refusal makes one request and a later reopen preserves the complete draft.
 
 4. **Nit, Claude — reload fallback leaves web checked for a local helper**
    (`provider_config_view.dart:177`). Reload must clear the web choice when the
-   selected helper loses research capability. Follow-up GUI fix and regression
-   recorded below.
+   selected helper loses research capability. `_load` now clears the web choice
+   after selecting the fallback helper. A widget regression first enables web
+   on the online helper, then reloads with only a local helper and checks that
+   the disabled checkbox is unticked. It fails against the old implementation.
+
+All **eight additional GUI regressions** were reproduced before their fixes;
+the focused follow-up run passes **14 widget cases**, with a clean analyzer.
+The Strata follow-up's focused core/route run passes **59 cases**. Follow-up
+logs are `/tmp/maprisma-077-gui-followup-{red,green,analyze}.log` and
+`/tmp/maprisma-077-independent-strata-{red,green}.log`, outside Git.
+
+The follow-up core commit's staged-files `tools/test-changed` run is fully
+**green: 493 core tests, 128 selected widget tests and 10 Python checks**, with
+clean formatting and analyzers. This run includes the new Strata regressions
+and all eight new GUI regressions.
+
+That core follow-up is committed as `ce3eaf7`. The follow-up GUI commit's plain
+`tools/test-changed` is also fully **green: 118 selected widget tests and eight
+Python protocol checks**, with clean formatting and analyzer. Fresh captures
+from the follow-up source pass all six cases in the same private screenshot
+directory. A new full branch gate and focused re-review follow these commits.
+
+### Follow-up verification, 2026-11-20
+
+The new full `tools/test-changed --base main` run passes **493 core tests**,
+**409 Flutter tests**, **69 differential cases**, AOT transport, formatting and
+both analyzers. Native Python runs **1,441 tests** with exactly the same seven
+authorized baseline failures (four failures, three errors). The final
+standard-shell Python run is **1,441 OK (52 skipped)**; typecheck again reports
+**0 errors, 0 warnings, 0 information diagnostics**. All runs are headless.
+
+**Antigravity: CLEAN for the assigned core follow-up scope.** The reviewer
+checked all seven schemas, GPU placement, context sizing, Strata's empty-value
+advice and snippets, the new regressions, and that vLLM and all five offloading
+providers retain their previous branches. This is read-only source inspection;
+the reviewer ran no tests, builds, provider operations or credential/preset
+reads. Full output: `/tmp/maprisma-077-independent-agy-followup-verify.md`.
+
+**Claude: all three GUI follow-ups verified; one remaining nit.** Cancelled,
+refused and failed tunes preserve drafts in both flows, busy/transport starts
+do not destroy them, and helper fallback clears web selection. The reviewer
+found that `_configurationApplied` also cleared `_source_proposal`, so returning
+from an applied embedded tune and reopening the same Ask AI candidate copied
+the old proposal back over the newly tuned state. The same stale prefill could
+reappear after other apply/Undo paths. Correction and regression are recorded
+below. Full read-only output:
+`/tmp/maprisma-077-independent-claude-followup-verify.md`.
+
+The final nit is fixed by retaining `_source_proposal` alongside model and
+profile in `_configurationApplied`. Actual proposal values, provenance and
+Undo are still cleared after an applied tune; the retained private marker
+prevents copying the same consumed prefill again. A new app widget regression
+first failed with restored `{'mode': 'b'}`. It now applies an embedded tune,
+returns to Ask AI, reopens the same candidate and verifies a fresh facts read,
+empty edited values, no old handle or “From Ask AI” label, and no unrelated
+tune Undo. The focused **nine widget cases pass**, with a clean analyzer.
+Evidence: `/tmp/maprisma-077-gui-source-proposal-{red,green,analyze}.log`.
+
+The final nit's plain `tools/test-changed` run is fully **green: 92 selected
+widget tests and eight Python protocol checks**, with clean formatting and
+analyzer. It is included in the existing GUI follow-up commit; the next full
+branch run covers the amended source before Claude's final verification.
+
+### Final code review — CLEAN (2026-11-20)
+
+**Antigravity core: CLEAN. Claude GUI: CLEAN.** All eleven independent round-1
+findings and the five issues found during the split follow-ups are addressed.
+Antigravity's core source remains unchanged since its CLEAN verification.
+Claude's final read-only review confirms the consumed-source marker fix,
+successful config/Undo/tune callers, preservation on unapplied tunes, fresh
+proposal replacement and the new real-app regression. Full final GUI output:
+`/tmp/maprisma-077-independent-claude-final-nit-verify.md`. Neither reviewer ran
+tests or controlled providers; these are source-inspection verdicts.
+
+Final verification on the amended source, with DISPLAY unset:
+
+- `tools/test-changed --base main`: formatting and both analyzers clean;
+  **493 core tests**, **410 Flutter tests**, **69 differential cases** and AOT
+  transport pass. The **1,441 native Python tests** reproduce exactly the
+  seven authorized baseline methods listed above: **four failures and three
+  errors**, with no new failing methods. That command is not called green.
+- Standard-shell Python: **1,441 tests, OK (52 native-Dart checks skipped)**.
+  `UV_OFFLINE=1 tools/typecheck.sh`: **0 errors, 0 warnings, 0 information
+  diagnostics**.
+- **55 additional Dart test cases** over the original 460-core/388-widget
+  implementation: 33 core and 22 widget cases. The checking-state change in
+  finding 10d remains documented as defensive coverage, not a claimed
+  reproduced behavior regression.
+- All **six** fresh light/dark captures pass, outside Git in
+  `.flutter-previews/077-code-round-1-shots/`, named
+  `configuration-{llamacpp,ollama,vllm}-{light,dark}.png`. Provider operations
+  used private fixtures and injected hooks; no running provider was changed.
+
+Logs: `/tmp/maprisma-077-independent-complete-branch-gate.log`,
+`/tmp/maprisma-077-independent-python-complete.log`,
+`/tmp/maprisma-077-independent-typecheck-complete.log` and
+`/tmp/maprisma-077-independent-screenshots-complete.log`.
+
+The final amendment adds only this review documentation. Executable and test
+trees match the validated source. The pre-existing untracked
+`docs/plan-maprisma-experience.md` is untouched and excluded from every commit.

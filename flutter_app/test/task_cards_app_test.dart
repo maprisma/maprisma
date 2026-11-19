@@ -51,7 +51,7 @@ nodes=[{'id':ident,'kind':kind,'column':column,'label':label,'detail':''}
  ('mcp:known-server','mcp',0,'Known server')]]
 def configuration(key,model='*',profile='balanced'):
  schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'default' if Path('config_default').exists() else 'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
- return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':[]}
+ return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':['Freshly measured configuration'] if Path('tune_applied').exists() else []}
 tasks={};slow_polls=[]
 for line in sys.stdin:
  q=json.loads(line);m=q['method'];p=q.get('params',{})
@@ -101,7 +101,7 @@ for line in sys.stdin:
   'command':'test','item':'known-server','remove':False,'focus':['agent:test','mcp:known-server']}
  elif m=='connections.move_preview':r={'plan':'opaque-remove','empty':False,'files':[],'links_add':[],'links_remove':[],'focus':['agent:test','mcp:known-server']}
  elif m=='connections.undo':connected=False;r={'restored':['fixture'],'choice_failures':1 if Path('choice_fails').exists() else 0}
- elif m=='connections.apply' and p['plan']=='opaque-measure':Path('tuned').touch();tasks['connect']={'ok':True,'undo':'undo-tuned'};r={'task':'connect'}
+ elif m=='connections.apply' and p['plan']=='opaque-measure':Path('tuned').touch();Path('tune_applied').touch();tasks['connect']={'ok':True,'undo':'undo-tuned'};r={'task':'connect'}
  elif m=='connections.apply':connected=p['plan']!='opaque-remove';tasks['connect']={'ok':True,'undo':'undo-token','choice_failures':1 if Path('choice_fails').exists() else 0};r={'task':'connect'}
  elif m=='providers.run':
   op=p['operation'];tasks[op]=({'repos':[{'id':'owner/repo'}]} if op=='models.search' else
@@ -141,6 +141,7 @@ for line in sys.stdin:
     'publisher':{'kind':'','who':''},'options':[{'option':'opt-time','kind':'pypi','label':'pypi · mcp-server-time 1.0','runnable':True,'command':'uvx',
      'args':['mcp-server-time==1.0'],'env':[],'url':'','headers':[],'needs':[],'on_command_line':[]}]}}]}
   r={'task':'mcpcat'}
+ elif m=='models.config' and Path('config_busy').exists():print(json.dumps({'id':q['id'],'error':{'code':'busy'}}),flush=True);continue
  elif m=='models.config' and Path('model_gone').exists() and p.get('model')=='gone-model':r={'task':'config_gone'}
  elif m=='models.config':tasks['config']=configuration(p['key'],p.get('model','*'),p.get('profile','balanced'));tasks['tune_slow']=tasks['config'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'config'}
  elif m=='models.config_check':r={'errors':[],'warnings':[],'fit':configuration(p['key'])['fit']}
@@ -196,9 +197,9 @@ for line in sys.stdin:
  elif m=='map.smart_ask' and Path('smart_download').exists():tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','title':'qwen','subtitle':'a/qwen','reason':'','fit':'ok','size':1,'connect':[{'command':'pi','name':'Pi'}]}]};r={'task':'sa'}
  elif m=='map.smart_review':r={'title':'qwen','subtitle':'a/qwen','size':1,'fit':'ok','runtime':'Fixture provider'}
  elif m=='map.smart_run':tasks['dl']={'ok':True};r={'task':'dl'}
- elif m=='map.smart_ask':tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'provider_config','title':'Fixture provider','subtitle':'Configure for this PC','reason':'','fit':'ok','size':0,'key':'fixture','profile':'balanced','model':'*','values':{'mode':'b'},'reasons':{},'writable':True,'config_proposal':'cfg-1','action':{'kind':'provider_config'}}]};r={'task':'sa'}
+ elif m=='map.smart_ask':tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'provider_config','title':'Fixture provider','subtitle':'Configure for this PC','reason':'','fit':'ok','size':0,'key':'llamacpp' if Path('smart_llama').exists() else 'fixture','profile':'balanced','model':'*','values':{'mode':'b'},'reasons':{},'writable':True,'config_proposal':'cfg-1','action':{'kind':'provider_config'}}]};r={'task':'sa'}
  elif m=='map.smart_helpers':r={'helpers':[{'command':'local-helper','name':'Local helper','local':True}] if Path('smart_helpers').exists() else []}
- elif m=='tasks.status':r=({'state':'failed'} if p['task']=='config_gone' or p['task']=='install' and install_fails else {'state':'running'} if p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
+ elif m=='tasks.status':r=({'state':'failed'} if p['task']=='config_gone' or p['task']=='measure' and Path('tune_failed').exists() or p['task']=='install' and install_fails else {'state':'running'} if p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
  else:r={}
  with out:print(json.dumps({'id':q['id'],'result':r}),flush=True)
 ''';
@@ -280,6 +281,20 @@ Future<void> openFromHelp(WidgetTester tester, String tab) async {
   await tester.tap(find.byKey(const ValueKey('help-open')));
   await settleService(tester);
   await tester.tap(find.byKey(ValueKey('help-tab-$tab')));
+  await settleService(tester);
+}
+
+Future<void> askAi(WidgetTester tester, String request) async {
+  await tester.tap(find.byKey(const ValueKey('ask-ai-open')));
+  await settleService(tester);
+  await tester.enterText(
+    find.descendant(
+      of: find.byKey(const ValueKey('smart-card')),
+      matching: find.byType(TextField),
+    ),
+    request,
+  );
+  await tester.testTextInput.receiveAction(TextInputAction.send);
   await settleService(tester);
 }
 
@@ -1745,6 +1760,140 @@ void main() {
     expect(tester.takeException(), isNull);
     await unmountApp(tester);
   });
+  testWidgets('a refused Configuration start preserves the saved draft', (
+    tester,
+  ) async {
+    final dir = await mountApp(tester);
+    await openFromHelp(tester, 'Providers and models');
+    await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+    await settleService(tester);
+    final page = tester.widget<PerformanceView>(find.byType(PerformanceView));
+    page.draft!.addAll({
+      'model': '*',
+      'values': <String, dynamic>{'mode': 'b'},
+      'config_proposal': 'saved-handle',
+      'summary': 'Saved proposal',
+      'reasons': {'mode': 'Keep this'},
+      'sources': ['https://example.com/saved'],
+    });
+    page.onClose();
+    await settleService(tester);
+    File('${dir.path}/config_busy').writeAsStringSync('');
+    final before = requests(
+      dir,
+    ).where((q) => q['method'] == 'models.config').length;
+    await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+    await settleService(tester);
+    expect(
+      requests(dir).where((q) => q['method'] == 'models.config').length,
+      before + 1,
+    );
+    File('${dir.path}/config_busy').deleteSync();
+    await tester.tap(find.byKey(const ValueKey('performance-fixture')));
+    await settleService(tester);
+    final draft = tester
+        .widget<PerformanceView>(find.byType(PerformanceView))
+        .draft!;
+    expect(draft['values'], {'mode': 'b'});
+    expect(draft['config_proposal'], 'saved-handle');
+    expect(find.text('Saved proposal'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+  for (final embedded in [false, true]) {
+    for (final outcome in ['cancelled', 'refused', 'failed']) {
+      testWidgets(
+        '${embedded ? 'embedded' : 'standalone'} unapplied $outcome tune preserves the whole draft',
+        (tester) async {
+          final dir = await mountApp(
+            tester,
+            beforeStart: (dir) {
+              for (final flag in [
+                'llama',
+                'tuned',
+                if (embedded) ...['smart_helpers', 'smart_llama'],
+                if (outcome == 'refused') 'card_busy',
+                if (outcome == 'failed') 'tune_failed',
+              ]) {
+                File('${dir.path}/$flag').writeAsStringSync('');
+              }
+            },
+          );
+          if (embedded) {
+            await askAi(tester, 'Configure llama.cpp');
+            await tester.tap(find.byKey(const ValueKey('smart-review-c1')));
+            await settleService(tester);
+          } else {
+            await openFromHelp(tester, 'Providers and models');
+            await tester.tap(
+              find.byKey(const ValueKey('performance-llamacpp')),
+            );
+            await settleService(tester);
+          }
+          final page = tester.widget<PerformanceView>(
+            find.byType(PerformanceView),
+          );
+          page.draft!.addAll({
+            'values': <String, dynamic>{'mode': 'b'},
+            'config_proposal': 'unsaved-handle',
+            'reasons': {'mode': 'Keep my choice'},
+            'summary': 'Unsaved proposal',
+            'sources': ['https://example.com/unsaved'],
+            '_undo': 'own-config-undo',
+          });
+          final expected = {
+            for (final key in [
+              'values',
+              'config_proposal',
+              'reasons',
+              'summary',
+              'sources',
+              '_undo',
+              '_source_proposal',
+            ])
+              key: page.draft![key],
+          };
+          await tester.ensureVisible(find.byKey(const ValueKey('tune-all')));
+          await tester.tap(find.byKey(const ValueKey('tune-all')));
+          await settleService(tester);
+          if (outcome == 'cancelled') {
+            expect(find.byType(ConnectionReview), findsOneWidget);
+            await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+          } else {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          }
+          for (
+            var i = 0;
+            i < 5 && find.byType(PerformanceView).evaluate().isEmpty;
+            i++
+          ) {
+            await settleService(tester);
+          }
+          await settleService(tester);
+          final restored = tester
+              .widget<PerformanceView>(find.byType(PerformanceView))
+              .draft!;
+          for (final key in expected.keys) {
+            expect(restored[key], expected[key], reason: key);
+          }
+          expect(find.text('Unsaved proposal'), findsOneWidget);
+          expect(find.text('From Ask AI'), findsOneWidget);
+          expect(
+            tester
+                .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+                .onPressed,
+            isNotNull,
+          );
+          expect(
+            requests(dir).where((q) => q['method'] == 'connections.apply'),
+            isEmpty,
+          );
+          expect(tester.takeException(), isNull);
+          await unmountApp(tester);
+        },
+      );
+    }
+  }
 
   testWidgets('Measure and tune shows the measurement, then the preview', (
     tester,
@@ -1790,6 +1939,81 @@ void main() {
     expect(tester.takeException(), isNull);
     await unmountApp(tester);
   });
+
+  testWidgets(
+    'reopening an applied embedded tune keeps the old proposal consumed',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final flag in [
+            'llama',
+            'tuned',
+            'smart_helpers',
+            'smart_llama',
+          ]) {
+            File('${dir.path}/$flag').writeAsStringSync('');
+          }
+        },
+      );
+      await askAi(tester, 'Configure llama.cpp');
+      await tester.tap(find.byKey(const ValueKey('smart-review-c1')));
+      await settleService(tester);
+      final initial = tester
+          .widget<PerformanceView>(find.byType(PerformanceView))
+          .draft!;
+      expect(initial['config_proposal'], 'cfg-1');
+      expect(find.text('From Ask AI'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('tune-all')));
+      await tester.tap(find.byKey(const ValueKey('tune-all')));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await settleService(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.text('Freshly measured configuration'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('smart-back')));
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('smart-review-c1')), findsOneWidget);
+      final readsBefore = requests(
+        dir,
+      ).where((q) => q['method'] == 'models.config').length;
+      await tester.tap(find.byKey(const ValueKey('smart-review-c1')));
+      await settleService(tester);
+      final restored = tester
+          .widget<PerformanceView>(find.byType(PerformanceView))
+          .draft!;
+      expect(restored['values'], isEmpty);
+      expect(restored.containsKey('config_proposal'), false);
+      expect(restored['_source_proposal'], 'cfg-1');
+      expect(find.text('From Ask AI'), findsNothing);
+      expect(find.text('Freshly measured configuration'), findsOneWidget);
+      expect(
+        requests(dir).where((q) => q['method'] == 'models.config').length,
+        greaterThan(readsBefore),
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(const ValueKey('config-undo')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        requests(
+          dir,
+        ).lastWhere((q) => q['method'] == 'connections.apply')['params'],
+        {'plan': 'opaque-measure'},
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
 
   testWidgets(
     'tips from an agent are asked and one is applied',
@@ -3127,20 +3351,6 @@ void main() {
       await unmountApp(tester);
     },
   );
-
-  Future<void> askAi(WidgetTester tester, String request) async {
-    await tester.tap(find.byKey(const ValueKey('ask-ai-open')));
-    await settleService(tester);
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const ValueKey('smart-card')),
-        matching: find.byType(TextField),
-      ),
-      request,
-    );
-    await tester.testTextInput.receiveAction(TextInputAction.send);
-    await settleService(tester);
-  }
 
   testWidgets(
     'an Ask AI menu action opens the manual step: a local LLM\'s model',

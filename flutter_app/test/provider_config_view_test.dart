@@ -373,6 +373,47 @@ void main() {
       false,
     );
   });
+  testWidgets('facts reload clears web opt-in when its helper is unavailable', (
+    tester,
+  ) async {
+    final base = client;
+    client = CoreClient.fromCall((method, params) async {
+      if (method == 'models.config_ask') return {'error': 'stale'};
+      if (method == 'models.config') {
+        jobs['read-local'] = {
+          ...configurationFixture('llamacpp'),
+          'helpers': [
+            {
+              'command': 'local-helper',
+              'name': 'Local helper',
+              'local': true,
+              'web_search': false,
+            },
+          ],
+        };
+        return {'task': 'read-local'};
+      }
+      return base.transport.call(method, params);
+    });
+    await mount(tester);
+    await tap(tester, const ValueKey('config-web'));
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const ValueKey('config-web')))
+          .value,
+      true,
+    );
+    await tap(tester, const ValueKey('config-ask'));
+    await tester.ensureVisible(find.text('Read again'));
+    await tester.tap(find.text('Read again'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final web = tester.widget<CheckboxListTile>(
+      find.byKey(const ValueKey('config-web')),
+    );
+    expect(web.onChanged, isNull);
+    expect(web.value, false);
+  });
   testWidgets(
     'Apply disables immediately during typed and stepper validation',
     (tester) async {

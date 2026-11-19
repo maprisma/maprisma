@@ -77,8 +77,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     draft['values'] = Map<String, dynamic>.from(draft['values'] as Map);
     _helper = helpers.firstOrNull?['command'] as String?;
     _voiceStatus();
-    if (draft.remove('_reload') == true) {
-      unawaited(_load(model, profile));
+    final reload = draft.remove('_reload');
+    if (reload == true || reload == 'facts') {
+      unawaited(_load(model, profile, preserveDraft: reload == 'facts'));
     } else {
       _validate(rebuild: false);
     }
@@ -149,9 +150,13 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     if (mounted) setState(() => _working = false);
   }
 
-  Future<void> _load(String nextModel, String nextProfile) async {
+  Future<void> _load(
+    String nextModel,
+    String nextProfile, {
+    bool preserveDraft = false,
+  }) async {
     final generation = ++_generation;
-    _dropProposal();
+    if (!preserveDraft) _dropProposal();
     setState(() {
       _working = true;
       _message = '';
@@ -171,12 +176,15 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         draft['_facts'] = facts;
         draft['model'] = facts['model'];
         draft['profile'] = nextProfile;
-        draft['values'] = <String, dynamic>{};
-        draft.remove('reasons');
+        if (!preserveDraft) {
+          draft['values'] = <String, dynamic>{};
+          draft.remove('reasons');
+        }
         _check = {};
         _helper = helpers.any((h) => h['command'] == _helper)
             ? _helper
             : helpers.firstOrNull?['command'] as String?;
+        if (helper['web_search'] != true) _web = false;
         _syncEditors();
       });
       _validate();

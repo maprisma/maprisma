@@ -1942,8 +1942,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     Map<String, dynamic>? facts;
     try {
       facts = await read();
-    } catch (_) {
-      if (draft['model'] == null ||
+    } on BackendError {
+      rethrow;
+    } catch (error) {
+      if (error is! StateError ||
+          error.message != 'models.config failed' ||
+          draft['model'] == null ||
           !mounted ||
           !(_backend?.isConnected ?? false)) {
         rethrow;
@@ -1971,10 +1975,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   void _configurationApplied(Map<String, dynamic> draft, {String? undo}) {
-    final model = draft['model'], profile = draft['profile'];
+    final model = draft['model'],
+        profile = draft['profile'],
+        source = draft['_source_proposal'];
     draft.clear();
     if (model != null) draft['model'] = model;
     if (profile != null) draft['profile'] = profile;
+    if (source != null) draft['_source_proposal'] = source;
     draft['_reload'] = true;
     if (undo != null) draft['_undo'] = undo;
   }
@@ -2033,8 +2040,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onTune: key == 'llamacpp'
           ? (models) => aside(
               () => _reviewAside(() async {
-                await _measureAndTune(key, models);
-                draft['_reload'] = true;
+                if (await _measureAndTune(key, models)) {
+                  _configurationApplied(draft);
+                } else {
+                  draft['_reload'] = 'facts';
+                }
                 return null;
               }),
             )
@@ -2105,7 +2115,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
       );
       if (!mounted) return;
-      var refresh = false;
+      var refresh = false, preserveDraft = false;
       String? applyUndo;
       if (preview != null) {
         refresh = await _connectionPreview(
@@ -2118,14 +2128,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       } else if (undo != null) {
         refresh = await _undoConnection(token: undo);
       } else if (tuneAsked) {
-        await _reviewAside(() => _measureAndTune(key, tune));
+        await _reviewAside(() async {
+          preserveDraft = !await _measureAndTune(key, tune);
+          return null;
+        });
         refresh = true;
       } else {
         return;
       }
       if (!mounted || !(_backend?.isConnected ?? false)) return;
       if (refresh) {
-        _configurationApplied(draft, undo: applyUndo);
+        if (!preserveDraft) _configurationApplied(draft, undo: applyUndo);
         try {
           facts = await _readConfiguration(key, draft);
         } catch (error) {
@@ -4329,14 +4342,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Measure and tune, asked for in the Performance view: the measurement
   /// runs with its progress shown, then the preview to apply (backup, Undo).
-  Future<void> _measureAndTune(String key, List<String>? models) async {
-    if (_busy) return;
+  Future<bool> _measureAndTune(String key, List<String>? models) async {
+    if (_busy) return false;
     final title = tr('Measure and tune');
     Map<String, dynamic>? plan;
     setState(() => _busy = true);
     try {
       final started = await _client.modelsTune(key: key, models: models);
-      if (!mounted) return;
+      if (!mounted) return false;
       plan = await _runTask(
         operation: 'models.tune',
         existingTask: started['task'] as String,
@@ -4344,11 +4357,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       );
     } catch (_) {
       if (mounted) _actionFailed();
-      return;
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (!mounted || plan == null) return;
+    if (!mounted || plan == null) return false;
     if (plan['refused'] is String) {
       // The card is in use, no llama-bench, …: why, and nothing changed.
       ScaffoldMessenger.of(_navigator.currentContext!).showSnackBar(
@@ -4357,10 +4370,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           content: Text(tr(plan['refused'] as String)),
         ),
       );
-      return;
+      return false;
     }
-    if (plan['plan'] is! String) return;
-    await _connectionPreview(
+    if (plan['plan'] is! String) return false;
+    return _connectionPreview(
       const {},
       ready: {
         ...plan,
