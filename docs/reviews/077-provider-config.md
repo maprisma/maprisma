@@ -1,0 +1,469 @@
+## Round 1 (Antigravity, 2026-11-19, plan draft)
+
+### 1. Critical — Fit math has four technical bugs that will over-recommend context (OOM) or double-penalize `parallel`
+- **Where:** Plan §2 (lines 118–134), §3 (lines 141–147); code: `packages/maprisma_core/lib/src/context.dart:14, 178-234, 254-268`, `packages/maprisma_core/lib/src/llama_tune.dart:22, 463`.
+- **What goes wrong and when:**
+  1. **`parallel × ctx` is wrong for llama.cpp/Jan:** In llama.cpp (`--parallel N`), `ctx-size` is the *total* KV cache divided across `N` slots (`slot_ctx = ctx_size / parallel`), whereas in Ollama `OLLAMA_CONTEXT_LENGTH` is *per-slot* (`total_kv = ctx × parallel`). Applying `KV per token × parallel` to llama.cpp double-counts `parallel`, cutting recommended context by 2×–4× and causing the validator to reject valid configs.
+  2. **Missing sliding-window `fixed` KV term and under-sized `512 MiB` overhead:** `context.dart:124, 260-262` subtracts both `fixed` (hybrid sliding-window layers in Gemma 3/4, Mistral) and `reserve = 1.5 GiB` (covering compute-graph buffers and desktop VRAM). `llama_tune.dart:22, 463` only uses `512 MiB` *after* subtracting real measured peak `used` + live `before` VRAM. Using `512 MiB` analytically without `fixed` will systematically OOM on 8–12 GiB cards and contradict `context.dart`'s existing `fits` numbers.
+  3. **Ambiguous VRAM baseline & circular offload/context order:** §2 reads both `total VRAM` and `VRAM free now`, then formulas only say `VRAM`. Subtracting raw `vram_free` while *this* provider already holds a loaded model causes the recommender to think almost no VRAM is available and recommend CPU offload (and causes the validator's hard error to block Apply while the model is loaded). Also, full-vs-partial offload depends on `weights + KV`, which needs a target context before choosing `gpu-layers`, and clamping `at least 4096` can exceed `trained` context on smaller-context models or fail when weights alone exceed VRAM.
+  4. **Single-cache `kvLayout`, `OLLAMA_MAX_LOADED_MODELS`, and `gpu-layers` off-by-one:** `context.dart:178` assumes symmetric K/V cache types, so editing `cache-type-v` independently will not update the fit bar or validator. For Ollama, `OLLAMA_MAX_LOADED_MODELS > 1` is missing from fit math, and no rule defines which installed model sizes global `OLLAMA_CONTEXT_LENGTH` (or what happens with 0 models). In §3 line 142, `gpu-layers <= block_count` rejects `block_count + 1` (needed in llama.cpp to offload `output.weight` when not using `all`).
+- **Concrete fix:**
+  - Make the KV slot multiplier engine-specific (`1` for llama.cpp/Jan total `ctx-size`; `parallel` for Ollama per-slot `OLLAMA_CONTEXT_LENGTH`).
+  - Extend `kvLayout` to take `(cacheK, cacheV)` separately and always subtract `fixed` (× slot multiplier where per-slot).
+  - Define available VRAM explicitly: `vram_total - max(analytical_reserve, other_vram + compute_overhead)` (separating this provider's own loaded VRAM via `GpuUsage`, with NVIDIA fallback to `vram_total - reserve` since `procVram` at `model_guard.dart:150` is amdgpu-DRM-only). Gate hard OOM *errors* on `vram_total` (or total RAM on CPU-only), not transient `vram_free`, and warn instead of blocking when `gpu-layers == 0` spills or exceeds `vram_free`.
+  - Break the offload/context cycle with an explicit profile minimum target context (e.g., 8192/16384), compute partial offload layers from remaining VRAM after target KV + overhead, and clamp `min(trained, ...)` last. Allow `gpu-layers <= block_count + 1` (plus `all` / `-1`), and document how global `OLLAMA_CONTEXT_LENGTH` picks its sizing model (e.g., largest chat model or conservative default when 0 models are installed) and accounts for `OLLAMA_MAX_LOADED_MODELS`.
+
+### 2. Critical — Provider config keys, types, and ownership have factual errors against the real engines and existing Maprisma installers
+- **Where:** Plan §1 (lines 62–100), §2 (lines 108–109, 126), §3 (lines 141, 148); code: `packages/maprisma_core/lib/src/context.dart:615-825`, `packages/maprisma_core/lib/src/installers.dart:1050, 1277-1289, 1482, 1838`, `install_ctl.py:1148-1215`, `jan_ctl.py:3-88`, `provider_ollama.py:107-145, 181`, `provider_lmstudio.py:72`, `provider_koboldcpp.py:28, 79`, `provider_strata.py:118-120`, `packages/maprisma_core/lib/src/strata.dart:116-146`.
+- **What goes wrong and when:**
+  - **Schema `type` (`int | enum | bool`, line 68) cannot represent real keys:** `vLLM`'s `gpu-memory-utilization` is a `float` (`0.5–0.95`, §3 line 148); `llama.cpp`'s `gpu-layers` is `"all"` or `0..N` (`provider_llamacpp.py:71`); `KoboldCpp`'s `gpulayers` is `-1` (auto/all) or `0..N` (`installers.dart:1280`); `LM Studio`'s `gpuOffload` is a ratio/float or object, and its KV cache keys (`llm.load.llama.kCacheQuantizationType`, `context.dart:633-637`) store nested `{"checked": bool, "value": "..."}` objects rather than bare strings.
+  - **Jan key name and writer target are wrong (line 84):** Jan's `model.yml` uses `ctx_size` (`context.dart:721`, `jan_ctl.py:53`), not `ctx_len`. More importantly, Maprisma's headless Jan service (`installers.dart:1482`) runs `jan-llama-worker --preset .../llamacpp/router.preset.ini` and **does not read `model.yml`**. Writing only `model.yml` will have zero effect on the running service unless `router.preset.ini` is updated in the same backup (as `janContextChanges` at `context.dart:755-774` does).
+  - **llama.cpp `ExecStart` CLI flags can override `models.ini` (line 81):** `LlamaCppInstaller.unitText` (`installers.dart:1050`) hardcodes `--gpu-layers all --flash-attn on` on `ExecStart`. Changing `gpu-layers` or `flash-attn` in `models.ini` may be overridden by those unit flags (the exact hazard `model_slots.dart:362-370` had to strip `--models-max` for).
+  - **System-installed Ollama is read-only, and flash-attention validation is too narrow (lines 82, 141):** Ollama installed via `pacman -S ollama` (`provider_ollama.py:181`) has no `~/.config/ollama/server.env` (`llm_tuning.dart:168, 203`) and must be `writable: false` with systemd drop-in advice, not just vLLM/Strata. Also Ollama has one combined `OLLAMA_KV_CACHE_TYPE` (so *any* quantized KV—`q8_0` or `q4_0`—requires `OLLAMA_FLASH_ATTENTION=1`), and KoboldCpp (`quantkv`: integer `0|1|2`, where `> 0` needs `flashattention: true`), LM Studio, and Jan all need flash-attention cross-key checks too.
+  - **vLLM is not GGUF-based and has no Dart installer (lines 86, 108–109, 126):** `installers.dart:1838` registers vLLM as `RefusedInstaller`. vLLM serves Hugging Face safetensors (`VLLM_MODEL`), not `.gguf` files, so `readGguf` cannot size it; its `--kv-cache-dtype` takes `auto|fp8` (not `q8_0`/`q4_0`); `tensor-parallel-size` needs the GPU count (`detectGpu` only returns one GPU); and `gpu-memory-utilization` crashes vLLM on startup if `util × vram_total > vram_free` on a desktop GPU.
+  - **Strata preset files may contain API keys (line 87):** `provider_strata.py:120` and `strata.dart:117` warn that `~/.config/strata/launch-presets/*.json` may hold an API key. Reading or forwarding preset contents into prompts/diffs risks violating `AGENTS.md`'s credential rule.
+- **Concrete fix:**
+  - Extend schema `type` to include `float` and `int_or_special` (e.g., `special: ["all"]` or `[-1]`) plus explicit per-key wire format metadata (`"0"|"1"`, `"on"|"off"|"auto"`, nested `{checked, value}`, integer enum `0|1|2`).
+  - Fix Jan to `ctx_size` and dual-write `router.preset.ini` + `model.yml` (verifying every key in Step 0).
+  - In llama.cpp, detect `--gpu-layers`/`--flash-attn` on `ExecStart`: strip them from Maprisma-owned `llama-server.service` (with `daemon-reload`) when overridden in `models.ini`, or emit a warning on foreign units/scripts.
+  - Mark non-Maprisma Ollama as `writable: false` with drop-in advice; apply flash-attention checks to llama.cpp, Ollama, KoboldCpp, LM Studio, and Jan.
+  - Scope vLLM to hardware-only (or HF `config.json`) sizing, `auto|fp8`, multi-GPU count check, and `vram_free / vram_total` headroom validation.
+  - Keep Strata strictly allowlisted to non-secret fields or advice-only so API keys are never read, diffed, or sent to Ask AI.
+
+### 3. Critical — Route contract gaps: synchronous `_dispatch`, stripped validation errors, `proposal` contradiction, and missing response fields
+- **Where:** Plan §4 (lines 152–171); code: `packages/maprisma_core/lib/src/core.dart:2432-2565, 5264-5314`, `packages/maprisma_core/lib/src/protocol.dart:4-5`, `packages/maprisma_core/lib/src/core_tasks.dart:58`, `packages/maprisma_core/protocol/routes.json:1782-1828`, `tools/protocol.py:130-136`.
+- **What goes wrong and when:**
+  - **Validator `errors[]` cannot be returned on refusal (line 158):** `core.dart:5280-5305` turns `FormatException` into bare `{"error": {"code": "invalid_request"}}` (no message, no `errors[]`), and `ServiceError` carries only one plain string. Refusing `models.config_preview` by throwing loses field-level validator errors.
+  - **Synchronous `_dispatch` cannot run async hardware/GPU probes:** `core.dart:5278` dispatches synchronously. `models.config_check` ("fast, no task") and `models.config_preview` cannot `await` `detectGpu()`, `GpuUsage`, or `LlamaTuner`, and calling `Process.runSync('nvidia-smi', ...)` or parsing GGUF headers on every edit would stall the core event loop. There is no mention of a cached snapshot (like `tuningFacts` at `core.dart:2448`) or what happens when Ask AI triggers a preview before `models.config` has populated the cache.
+  - **Missing fields & `proposal` type mismatch:** `models.config`'s result omits `focus` (returned by `models.tuning`/`models.tune` in `routes.json:1790-1810`), `helpers[]` (needed for the Ask AI helper dropdown), `can_control` / `running` (needed for "Restart now"), and `untuned` / `measured` (needed for llama.cpp's "Measure and tune"). Meanwhile, `models.config_ask` returns `proposal: {values{}, reasons{}}` (an object with no handle id), contradicting `models.config_preview`'s `proposal?` param and §5 line 179 ("the proposal id travels with the step").
+  - **Unbounded model list & request size:** Unlike `llm_tuning.dart:352` (`rt.models.take(40)`), the plan sets no model cap or `focus` length limit, risking the 64 KiB `maxRequest` (`protocol.dart:4`), 1 MiB `maxFrame`/`maxResponse` (`core_tasks.dart:58`, `protocol.dart:5`), and 256 KiB worker stdin (`core.dart:2520`) limits.
+  - **Inaccurate `tools/protocol.py` step (line 168):** `tools/protocol.py` has no registration list for RPC routes (`GUI_NON_ROUTES` is only for `providers.run` worker ops); routes are discovered from `core.dart` (`portedRoutes` + `_dispatch`) + `route_probe.dart`, and `kind()` (`tools/protocol.py:130-136`) already maps `config`, `config_check`, `config_ask` to `read` and `config_preview` to `preview`.
+- **Concrete fix:**
+  - Make `models.config_preview` return `{ok: false, errors: [...], warnings: [...]}` (with no `plan` handle) on validator errors, while still throwing `FormatException` for malformed wire params.
+  - Cache bounded per-provider facts (`rt.models.take(40)`) in the core when `models.config` finishes (with expiry, as `tuningFacts` does) so `models.config_check` and `models.config_preview` run pure synchronous math against cached facts; specify a clean `stale` error if the cache is missing/expired.
+  - Add `focus`, `helpers[]`, `can_control`, `running`, `untuned` to `models.config` in `routes.json` (`source: "manual"`), cap `focus` (e.g. ≤ 500 chars) and `values` entries, and separate the opaque `proposal` handle string from `{values, reasons}` in `models.config_ask`'s result.
+
+### 4. High — Action rules refer to a nonexistent `maprisma.provider_config` toggle instead of `action_rules`, leaving Ask AI candidates unchecked
+- **Where:** Plan §5 (lines 179–182), §4 (lines 169–170); code: `packages/maprisma_core/lib/src/action_rules.dart:6-16, 283-285`, `packages/maprisma_core/lib/src/smart_card.dart:168-175`, `packages/maprisma_core/lib/src/core.dart:4459-4507`, `packages/maprisma_core/test/action_rules_test.dart:233-250`.
+- **What goes wrong and when:** Maprisma has no `maprisma.provider_config` action id and no `maprisma-settings` toggle mechanism; every permission check uses `settings.json['action_rules']` with `{effect, action, category, item, agent}` (`action_rules.dart:6-73`). Because `smartCandidateChecks` (`smart_card.dart:168`) returns `const []` for `performance`, adding `provider_config` without mapping it in `smartCandidateChecks` lets `_dropRefused` (`core.dart:4459`) pass config-changing candidates even when the user has denied provider updates. Additionally, `action_rules_test.dart:233-246` requires every `preview` route in `routes.json` to be in `actionChecks` or `rulesExempt`.
+- **Concrete fix:** Remove the nonexistent `maprisma.provider_config` / `maprisma-settings` item. Add `'models.config_preview'` to `actionChecks` (`action_rules.dart:283-285`) returning `[ActionCheck('update', 'providers', text('key'))]`, add `'provider_config'` to `smartCandidateChecks` returning the same `ActionCheck`, and add a test entry in `action_rules_test.dart`.
+
+### 5. High — Ask AI (`map.smart_ask` & `models.config_ask`) conflicts with `smart_card.dart`'s pipeline and no-retry token rule
+- **Where:** Plan §5 (lines 172–194); code: `packages/maprisma_core/lib/src/smart_card.dart:26-32, 1049-1157, 1997-2090, 2172-2190, 2280-2324`, `packages/maprisma_core/lib/src/core.dart:3165-3175, 3284-3299`.
+- **What goes wrong and when:**
+  - **`smartProviders` has none of the facts required to build `provider_config`:** `core.dart:3284-3299` sends only `{key, name, installed, running, install, update, start, stop, performance}` to `map.smart_ask` in the Providers column—no hardware, models, GGUF metadata, config schema, or recommender output. The plan claims `map.smart_ask` builds a prefilled `provider_config` candidate from `models.config_ask`, without specifying how the `smartAsk` worker (`smart_card.dart:2172`) runs a two-step collect + recommend + propose pipeline.
+  - **Silent retry violates `smart_card.dart:30-31`:** `smart_card.dart` enforces *"one click on Ask, at most two answers for it, never a retry."* Plan §5 line 186 adds an automatic retry on invalid JSON; inside a two-step `map.smart_ask` flow that becomes up to 3 LLM calls per click.
+  - **Provenance of `proposal?` is undefined:** Because `models.config_preview` accepts arbitrary `values{}` for manual edits, the plan never defines what passing `proposal?` enforces (e.g., core-side validation against a proposal store, what happens when the user edits one field from Ask AI, or expiry).
+  - **Helper runner mismatch:** `models.tuning_ask` uses `research` (`llm_tuning.dart:608`) and `_aiHelpers()`, whereas `smartHelpers()` (`core.dart:3165`) uses `closed` + `rewrite` (`smartAgent`).
+- **Concrete fix:** Define the explicit two-step `smartProviders` worker flow (step 1: pick `{action: "provider_config", provider, model?, profile?, focus?}`; step 2: collect + recommend + single config-proposal prompt via `smartAgent`, ≤ 2 calls total, **no automatic retry**; return `bad_answer` immediately on invalid JSON). Have `models.config` return `smartHelpers()` and run `models.config_ask` through `smartAgent` (no tools). Define `proposal` as a core-issued provenance handle stored with expiry and cleared by the UI whenever the user modifies a proposed value.
+
+### 6. High — "Restart now" and writer safety rules have missing protocol support and internal contradictions
+- **Where:** Plan §4 (lines 161–163), §6 (lines 224–225), Acceptance (lines 250–256); code: `packages/maprisma_core/lib/src/connect_apply.dart:130-158, 222-279, 389-391`, `packages/maprisma_core/lib/src/provider_ops.dart:161-171, 277-295`, `packages/maprisma_core/lib/src/model_guard.dart:405-416`, `packages/maprisma_core/lib/src/llm_tuning.dart:237-243`, `packages/maprisma_core/lib/src/system_actions.dart:185-193`, `flutter_app/lib/connections_view.dart:510-606`.
+- **What goes wrong and when:**
+  - **"Restart now" has no execution path and misses safety checks:** `ConnectionReview` (`connections_view.dart:510-606`) has neither a warning-acknowledgment checkbox nor a "Restart now" toggle. `ProviderOps` (`provider_ops.dart:161-171`) has no `runtime.restart` operation; running `runtime.stop` + `runtime.start` must still pass `action_rules` (`stop`/`start` on `providers`), warn/guard when an agent is actively generating (`guardModel`, `model_guard.dart:405`), and run `systemctl --user daemon-reload` whenever a `.service` unit file changed (`connections.apply` never reloads systemd). For `restart: "model_reload"` providers (LM Studio, KoboldCpp with `stays_up: true`), restarting the service is wrong—unloading/reloading the model is what applies changes.
+  - **"Missing file is refused" contradicts creatable per-model files:** Acceptance line 254 requires refusing missing files, yet LM Studio has no `<ident>.json` until the first write (`context.dart:846`), and `models.ini` may not exist yet (`context.dart:416`). Also note `ConfigFiles.read` (`connect_apply.dart:145`) returns `""` on `ENOENT` instead of throwing, whereas `LlmTuning._read` (`llm_tuning.dart:237`) uses raw `File.readAsStringSync()` (bypassing `O_NOFOLLOW` and `uid` checks!).
+  - **Existing writers can drop comments or leave duplicate keys:** `envWith` (`system_actions.dart:191`) only replaces the *first* `NAME=...` line (leaving a later duplicate that wins in systemd); `iniText` (`context.dart:443`) drops inline comments and cannot unset a per-model override.
+- **Concrete fix:** Specify the review-dialog extension (`warnings[]` tick + optional post-apply action: `daemon-reload` if a unit changed, `stop`+`start` gated on `can_control`/`action_rules`/`guardModel` for `restart: service`, or model unload for `restart: model_reload`). Use `ConfigFiles.read` (never `LlmTuning._read`) plus ancestor symlink/ownership checks (`checkTrusted`) on all writers; separate must-exist ownership anchors (`ollama/server.env`, existing `.kcpps`, `model.yml`, `vllm.service`) from creatable override files (LM Studio `<ident>.json`, Maprisma `models.ini`). Fix `envWith` to handle duplicate keys cleanly.
+
+### 7. High — "All models (default)" picker and agent-context sync break on per-model providers and Hermes
+- **Where:** Plan §4 (line 158), §6 (line 208); code: `packages/maprisma_core/lib/src/context.dart:580-825`, `packages/maprisma_core/lib/src/core.dart:2378-2411`, `packages/maprisma_core/lib/src/llm_plans.dart:90-122, 492-586`.
+- **What goes wrong and when:**
+  - §6 line 208 offers `"All models (default)"` for every per-model provider, but only llama.cpp (`models.ini` `[*]`) has a shared defaults section. LM Studio, KoboldCpp, and Jan (`model.yml`) only have per-model files where each model has different sizes, layer counts, and KV bytes/token—there is no shared file to write and no single fit estimate across heterogeneous models.
+  - In `models.config_preview` (line 158), updating connected agents via `llm.transform(adapter.command, old, rt, '', false, false, contexts)` (`core.dart:2398`) will wipe out `context_length`/`contextWindow` for every *other* model of that provider if `contexts` only contains the single edited model, and for Hermes (`llm_plans.dart:106`) passing `model = ''` overwrites `default_model:` with an empty value.
+- **Concrete fix:** Only show `"All models (default)"` (`model: "*"`) when the provider schema supports global/default entries (llama.cpp); for strictly per-model providers (LM Studio, Jan, KoboldCpp), require selecting a concrete model (defaulting to the first/active model). Only include agent-config changes in `models.config_preview` when an effective context value changed, populate `contexts` with the effective context of *all* models of `rt`, and preserve Hermes's existing `default_model` instead of passing `''`.
+
+### 8. Medium — Compatibility gaps in `tools/adapter-assets.py`, `providers.snapshot`, `llm-tuning.json`, and Linux hardware probes
+- **Where:** Plan Decisions (line 18), Inventory (line 33), §1 (lines 76–77), §2 (lines 104–112), §4 (lines 164–167), §6 (lines 197–204); code: `tools/adapter-assets.py:23`, `packages/maprisma_core/lib/src/read_service.dart:358-359`, `packages/maprisma_core/lib/src/provider_facts.dart:16-68`, `packages/maprisma_core/lib/src/llama_tune.dart:509-562`, `packages/maprisma_core/lib/src/health_report.dart:144-175`, `packages/maprisma_core/lib/src/context.dart:29-41`, `provider_llamacpp.py:67-76`, `flutter_app/lib/providers_view.dart:169`, `flutter_app/lib/main.dart:1488-1580, 1852-1951, 2474-2494, 4237-4246`.
+- **What goes wrong and when:**
+  - **`tools/adapter-assets.py:23` does not export `config`:** Plan line 76 states *"the generator already carries them"*, which is false—line 23 explicitly lists engine keys (`tuning`, `tuning_per_model`, etc.) and must be updated. Also, `provider_facts.dart` only toggles built-in provider visibility; third-party provider add-ons cannot declare arbitrary Dart writers or runtime `config` schemas yet (Decisions line 18).
+  - **`providers.snapshot` (`read_service.dart:358`) still only emits `tunable`:** Plan §4 only changes `performance` → `configurable` in `map.smart_ask`, omitting `providers.snapshot` (which gates `ProvidersView` at `providers_view.dart:169` and the map box button at `main.dart:2474-2484, 4237`). Also note `_nodeMenu` (`main.dart:1488-1580`) opens `_addonMenu` (which currently has no Performance/Configure action), while the map box uses an inline `Icons.speed` button (`main.dart:4237`).
+  - **`llm-tuning.json` precedence ignores `mark`, skipped rows, and profile overrides:** `llama_tune.dart:509-549` stores `{mark, ctx, ubatch, pp, tg}` at `parallel=1` (or `{mark, reason}` when skipped). Letting any record win unconditionally (§2 line 111) will apply stale measurements after a llama.cpp build change, fail on skipped rows lacking `ctx`, or ignore `parallel > 1` / `q4_0` in non-default profiles.
+  - **Linux RAM/CPU/GGUF reader gaps:** `health_report.dart:148-172` only reads `MemTotal` and logical cores (`Platform.numberOfProcessors`). Reading `/proc/meminfo`'s `MemFree` instead of `MemAvailable` severely under-reports usable RAM on Linux; physical cores require `/sys/devices/system/cpu/cpu*/topology` (or `/proc/cpuinfo` unique `(physical id, core id)`) with a logical-core fallback. `context.dart:29-41` (`readGguf`) does not yet read `general.file_type` (quantization). (Minor inventory nit: `provider_llamacpp.py:67-76` has 8 tuning keys, not 7.)
+- **Concrete fix:** Update `tools/adapter-assets.py:23` to serialize `engine.config`, add `configurable` to `providers.snapshot` (keeping `tunable` for compatibility) and its `routes.json` shape, wire the Configure entry into both the map box/menu (`_addonMenu` + `Icons.speed`) and `ProvidersView`/`MapSmartCard`, and clarify add-on scope in Decisions. Only let `llm-tuning.json` win when `record['mark'] == currentBuild.mark` and `ctx`/`ubatch` are present, recomputing `ctx` when profile `parallel` or KV cache differs. Use `MemAvailable`, parse physical CPU topology with fallback, and add `general.file_type` to `readGguf`.
+
+### Answers (Claude, 2026-11-19)
+
+I checked in the code: Jan uses `ctx_size`, the unit has hard-coded flags (`installers.dart:1050`), the 1.5 GiB reserve (`context.dart:14`), vLLM is a RefusedInstaller, the no-retry rule (`smart_card.dart:30`), only MemTotal is read. All 8 are **accepted**; the plan is rewritten as v2:
+
+1. Memory model: llama.cpp/Jan total vs Ollama per slot, fixed term, 1.5 GiB reserve, separate K/V types, an explicit free baseline, the offload order with target contexts, clamps, blocks+1, MAX_LOADED_MODELS.
+2. Schema types float and int_or_special, wire formats. Jan is ctx_size plus the preset. llama.cpp unit flags. System Ollama is read-only. Flash-attention rules for every provider. vLLM and Strata are advice-only, and Strata uses an allowlist (no secrets).
+3. `{ok:false, errors}` instead of a throw; check and preview run against the cache with `stale`; new result fields; the proposal handle is separate; bounds; the protocol.py step corrected.
+4. No `maprisma.provider_config`: action_rules with actionChecks and smartCandidateChecks.
+5. Two-step map.smart_ask with at most 2 calls and no retry; smartAgent and smartHelpers; proposal provenance defined.
+6. `providers.restart` with rules, guardModel and daemon-reload; ConnectionReview with a warning tick; anchor vs override files; ConfigFiles.read with checkTrusted; envWith and iniText fixed.
+7. The model picker follows the schema scope; agent contexts are complete; Hermes keeps default_model.
+8. adapter-assets exports config; `configurable` in providers.snapshot; both map entry points; the validity of llm-tuning.json records; MemAvailable, physical cores, file_type.
+
+## Round 2 (Antigravity, 2026-11-19, plan v2)
+
+All 8 round-1 findings were incorporated into v2, but the v2 design introduces 4 concrete contract/logic bugs against `main` that block implementation:
+
+### 1. Critical — `providers.restart` omits `{task}`, breaks `daemon-reload` wiring (including on Undo), and leaves `model_reload` unimplemented for KoboldCpp
+- **Where:** Plan §5 (lines 214, 216, 241–243), §7 (lines 298–303); code: `packages/maprisma_core/lib/src/core.dart:2911-2915, 4355-4378, 4739, 5159-5178, 5278`, `packages/maprisma_core/lib/src/provider_ops.dart:161-171, 267-295, 323-359`, `packages/maprisma_core/lib/src/plan_worker.dart:233-286`, `packages/maprisma_core/lib/src/core_tasks.dart:320-342`, `provider_koboldcpp.py:64-68`, `tools/protocol.py:41-43`, `packages/maprisma_core/test/action_rules_test.dart:247-254`.
+- **What goes wrong:**
+  1. **Async work in synchronous `_dispatch`:** `core.dart:5278` dispatches synchronously, while `ProviderOps.stop()` / `start()` (`provider_ops.dart:267-295`) and `guardModel()` (`model_guard.dart:405`) are `Future`-based subprocess/HTTP calls (up to 30–90 s). Unlike `models.config` and `models.config_ask` (lines 212, 215), §5 line 216 omits `{task}` for `providers.restart`. Running stop+start synchronously would stall the core RPC loop, and synchronous `guardModel` (`core.dart:4355`) spawns a blocking subprocess.
+  2. **Broken `reload_units` / `daemon-reload` path:** `models.config_preview` returns `reload_units` (line 214), but `providers.restart` accepts only `key` (line 216) and never receives `reload_units` (nor does `connections.apply` record a per-provider dirty flag). Worse, if the user applies a llama.cpp unit edit and skips "Restart now" (or restarts later via `providers.run`, or reverts the `.service` file with `connections.undo`), `systemctl --user daemon-reload` never runs and systemd keeps the stale unit in memory.
+  3. **Undefined `model_reload` action (KoboldCpp vs LM Studio):** §7 line 302 offers `"Reload the model"` for `restart: model_reload` (LM Studio, KoboldCpp) without naming a route/operation. In `provider_ops.dart:324, 358`, KoboldCpp refuses `model.load`, and `ProviderOps.unloadModel` falls through to `stop(rt)` instead of calling `/api/admin/reload_config` (`{"filename": "unload_model"}`, `provider_koboldcpp.py:67`).
+- **Fix:**
+  - Make `providers.restart` return `{task}` (running `guardModel`, optional `daemon-reload`, `stop`, and `start` in the worker, like `providers.run`), add `restart` to `CHANGE` in `tools/protocol.py:41`, and add an explicit test in `action_rules_test.dart` covering **both** `stop` and `start` checks (line 248 only asserts `.first`).
+  - Run `systemctl --user daemon-reload` automatically inside `connections.apply` (`plan_worker.dart:applyPlan`) and `connections.undo` whenever a `.service` file is written or restored (or expose an explicit reload step like `models.slots_reload` that runs immediately after apply/undo regardless of restart).
+  - Specify what `"Reload the model"` does: either add KoboldCpp's `/api/admin/reload_config` unload to `ProviderOps.unloadModel` and run guarded `model.unload` (with optional `model.load` where `can_load` is true), or make `model_reload` an informational hint rather than an active button for providers without reload support.
+
+### 2. Critical — `map.smart_ask` → `provider_config` breaks across the worker/core boundary and contradicts `proposal` provenance
+- **Where:** Plan §5 (lines 212–215), §6 (lines 247–266); code: `packages/maprisma_core/lib/src/core.dart:3284-3299, 3366-3466, 3643-3720, 4734-4735`, `packages/maprisma_core/lib/src/smart_card.dart:168, 1060, 1126-1157, 2172-2190, 2280-2324`, `packages/maprisma_core/lib/src/action_rules.dart:6-16, 228-382`, `flutter_app/lib/map_smart_card.dart:2885-2925`.
+- **What goes wrong:**
+  1. **Cross-process cache & handle gap, plus undefined click flow:** `map.smart_ask` executes in a separate worker process (`core.dart:3366`), which has no access to the core process's in-memory facts cache or proposal handle store. If the worker emits a `provider_config` candidate `{key, model?, profile, values{}, reasons{}, proposal}` (line 259–260) without returning the collected facts to `core.dart`'s finalize callback (`core.dart:3369`) to populate the core facts cache and mint the handle, calling `models.config_preview` will fail with `{error: "stale"}` or unknown proposal. Moreover, `SmartProposals.keep` (`smart_card.dart:2286-2310`) already attaches a top-level `'proposal'` handle to `map.smart_ask` results and strips `'action'`, and the plan never specifies what clicking Review on a `provider_config` candidate in `map_smart_card.dart:2891` does (open the Configuration page prefilled with the proposal vs call `models.config_preview` directly—and how advice-only providers like vLLM, Strata, and system Ollama are handled).
+  2. **`smartProviders` action/key mismatch:** Changing `smartProviders` from `'performance'` to `'configurable'` (`core.dart:3297`, Plan lines 260–261) breaks `smart_card.dart:1127` (`p[action] == true`), since the LLM outputs `action: "provider_config"` while the fact key is `"configurable"`.
+  3. **Self-contradictory `proposal` binding & nonexistent "AI step" rules (lines 262–266):** `proposal` is a single handle bound to `{key, model, values}`, yet line 265 says editing a proposed value *"drops the proposal from those keys (they become manual)"*. If the GUI still passes `proposal` alongside modified `values`, the `{key, model, values}` binding check will refuse the preview. In addition, `action_rules.dart` has no separate rule dimension for "an AI step" (`ActionCheck.agent` is the target agent, not the helper); `_dispatch` enforces the same `actionChecks('models.config_preview', ...)` (`ActionCheck('update', 'providers', key)`) regardless of `proposal`.
+- **Fix:**
+  - Have the `map.smart_ask` worker return the collected facts with the `provider_config` candidate so `core.dart`'s finalize callback populates the core facts cache and mints the config proposal handle (distinct from `SmartProposals`'s top-level `proposal`), and specify that clicking Review opens the Configuration page prefilled with `{model, profile, values, reasons, config_proposal}` (which naturally supports advice-only providers too).
+  - In `smartProviders`, map `action == 'provider_config'` explicitly to `p['configurable'] == true` (updating `smartProvidersPrompt`, `smartCandidateChecks`, and `map_smart_card.dart:2892`).
+  - Resolve the provenance rule: either drop `proposal` entirely on any manual edit (so any edited preview becomes manual), or define partial-match validation for unchanged keys only; remove *"and the `action_rules` of an AI step"* and rely on `actionChecks('models.config_preview', ...)` and `smartCandidateChecks('provider_config')`.
+
+### 3. High — Fit math in v2 relies on a nonexistent "measured reserve" in `llm-tuning.json` and double-subtracts `1.5 GiB` on NVIDIA
+- **Where:** Plan §2 (lines 123–126), §3 (lines 143–144, 175–179); code: `packages/maprisma_core/lib/src/llama_tune.dart:470-480, 509-549`, `packages/maprisma_core/lib/src/model_guard.dart:150-180`.
+- **What goes wrong:**
+  1. **`llm-tuning.json` does not store a measured reserve:** §3 lines 144 and 177–179 use a "measured reserve" from `llm-tuning.json` to recalculate context when `parallel` or KV cache differs from the record. However, `withMeasurement` (`llama_tune.dart:540-544`) discards `used`, `cache`, `flash`, and `batch`, saving only `{mark, build_path, version, kind, date, ctx, ubatch, pp, tg}` (as Plan Inventory lines 53–54 already notes). Existing `llm-tuning.json` files have no reserve field.
+  2. **Double-subtracting `reserve` on NVIDIA:** §2 lines 123–126 defines the free baseline as `vram_total − other_used` with *"on NVIDIA and others the fallback is a fixed reserve (see below)"*, and §3 line 143 adds `+ reserve` (`1.5 GiB`) into `need`. Because `procVram` (`model_guard.dart:150-180`) is amdgpu-only and returns `0` on NVIDIA, subtracting `1.5 GiB` in `avail` *and* adding `1.5 GiB` in `need` deducts **3.0 GiB** on NVIDIA cards (severely undersizing the 8 GiB NVIDIA acceptance fixture).
+- **Fix:**
+  - Either extend `withMeasurement` to also persist `used` (or derived `reserve`) **and** define the fallback for existing records without it (e.g., `1.5 GiB`, or back-calculate from `vram_total − weights − kv(record.ctx, q8_0)` clamped `>= 512 MiB`), or state the back-calculation formula explicitly.
+  - Define the NVIDIA/non-amdgpu baseline as `other_used = 0` (`avail = vram_total`), so the single `reserve = 1.5 GiB` in `need` is subtracted once.
+
+### 4. Medium — `checkTrusted` rejects config file paths (directories only) and follows non-leaf symlinks; llama.cpp foreign-unit writability is contradictory
+- **Where:** Plan §1 (line 99), §5 (lines 223–226), Acceptance (line 333); code: `packages/maprisma_core/lib/src/installers.dart:350-418`, `packages/maprisma_core/lib/src/connect_apply.dart:130-158`.
+- **What goes wrong:**
+  1. **`checkTrusted` throws on files:** `installers.dart:368-370, 415` asserts the final component is a directory (`mode & typeMask != dirType` → `StateError('$where is not a folder')`). Passing a config file path directly to `checkTrusted` will fail on every real config file. In addition, `checkTrusted` (`installers.dart:402-414`) *follows* symlinks in non-leaf ancestors (checking owner/permissions) and only rejects a symlink at the leaf, which conflicts with Acceptance line 333 if a test expects non-leaf symlink ancestors to be refused.
+  2. **llama.cpp writability contradiction:** §1 line 99 states both *"A foreign unit or script gives a warning: 'the unit's flags win'"* and *"Writable when: `models.ini` may be created; the unit must be Maprisma's own"*, while §5 line 226 lists *"the llama.cpp unit"* as a required anchor file. It is contradictory whether a foreign/unitless llama.cpp installation can still write `models.ini` (with a warning, without editing the unit) or is read-only.
+- **Fix:**
+  - Specify `checkTrusted(p.dirname(path))` on the parent directory plus `ConfigFiles.read(path)` (`O_NOFOLLOW` + `uid` on the leaf file), and clarify whether trusted ancestor symlinks are allowed (matching `checkTrusted`) or strictly rejected by a dedicated helper.
+  - Clarify §1 line 99 and §5 line 226: `models.ini` is writable for any installed llama.cpp (with a warning when a foreign unit/script sets overriding flags); only editing `ExecStart` requires a Maprisma-owned unit to exist as an anchor.
+
+### Answers (Claude, 2026-11-19)
+
+All 4 **accepted**, plan v3:
+
+1. `providers.restart` and the new `providers.reload_model` return `{task}`. `daemon-reload` runs inside `connections.apply`/`undo`. KoboldCpp unloads through reload_config. CHANGE and the test assert both checks.
+2. The worker returns the facts, finalize fills the cache and mints `config_proposal`. Review opens the prefilled page. configurable is mapped to provider_config. Any edit drops the proposal; there is no separate AI-step rule.
+3. `withMeasurement` stores used and reserve, old records use 1.5 GiB. NVIDIA: other_used = 0, so the reserve is deducted once.
+4. checkTrusted on the parent folder, and ConfigFiles.read for the leaf file. models.ini is writable for every llama.cpp; the unit is needed only for ExecStart.
+
+## Round 3 (Antigravity, 2026-11-19, plan v3)
+
+Round-2 findings 1, 2, and 4 are resolved. Finding 3's NVIDIA double-subtraction is resolved, but the new formula added for the measured llama.cpp `reserve` introduces one blocking math/wiring bug:
+
+### 1. High — Derived llama.cpp `reserve` subtracts `kv(record.ctx, q8_0)` from `llama-bench`'s 2064-token `used` VRAM and omits `tuneMargin`
+- **Where:** Plan §3 (lines 146–149, 182–184); code: `packages/maprisma_core/lib/src/llama_tune.dart:21-22, 372-378, 460-480, 526-549`.
+- **What goes wrong:**
+  1. In `llama_tune.dart:460-464`, `used = peak - before` is the peak VRAM delta of the short `llama-bench` run at `tokens = tunePrompt + tuneMemGen` (`2048 + 16 = 2064` tokens, line 21 & 462), **not** at `record.ctx` (the extrapolated max context that fills the card, e.g. 65536–131072 tokens). Evaluating `used − weights − kv(record.ctx, q8_0)` yields a large negative number whenever `record.ctx > 2064`, so clamping to `≥ 512 MiB` collapses `reserve` to `512 MiB` on almost every model and discards the real compute-graph/runtime overhead.
+  2. Even using `tunePrompt + tuneMemGen`, `used − weights − kv(2064, ...)` is only the raw runtime overhead without `tuneMargin` (`512 MiB`, `llama_tune.dart:22, 463`). Omitting `+ tuneMargin` makes recalculated context over-allocate by `512 MiB` relative to `llama_tune.dart:463-464` (and OOM on models whose runtime overhead exceeds `512 MiB`).
+  3. `withMeasurement(record, measured, now)` (`llama_tune.dart:526-549`) has neither `weights` nor GGUF metadata, and `_one()` (`llama_tune.dart:372-378, 470-480`) measures with `cacheK`/`cacheV` from `models.ini` rather than hardcoded `q8_0`.
+- **Fix:** Compute `reserve` inside `LlamaTuner._one()` (where `file` size/`weights`, `meta`, `cacheK`, `cacheV`, and `used` are available):
+  - `overhead = max(0, used − weights − kv(tunePrompt + tuneMemGen, cacheK, cacheV))`
+  - `reserve = overhead + tuneMargin` (already `≥ 512 MiB`, and reproduces `llama_tune.dart:463-464` exactly when recalculated at the measured profile).
+  - Return `reserve` (plus `cache_k` / `cache_v`) from `_one()` so `withMeasurement` persists `{used, reserve, cache_k, cache_v}` directly. Old records without `reserve` keep the `1.5 GiB` fallback (and assume `q8_0`).
+
+### Optional notes (non-blocking)
+- **`connections.undo` location (§5 lines 246–249):** `connections.apply` runs in `plan_worker.dart` (`applyPlan`), while `connections.undo` runs synchronously in `packages/maprisma_core/lib/src/core_tasks.dart:401` (`Connections.undo` → `ConfigFiles.undo`). Give `Connections` (and `applyPlan`) an injectable `daemon-reload` hook so unit tests can assert it without invoking real `systemctl`.
+- **Strip internal facts in `map.smart_ask` finalize (§6 lines 276–280):** `SmartProposals.keep` (`smart_card.dart:2299-2309`) forwards every result/candidate field except `candidate['action']` to the GUI. Either carry the worker's collected facts inside `candidate['action']` or remove the internal facts field in `core.dart:3369` after filling the core cache.
+- **Minor §5 wording & `reload_model` rule (lines 253–260):** Line 254 correctly adds both `restart` and `reload_model` to `CHANGE` in `tools/protocol.py:41` (`reload` is `$`-anchored, so `reload_model` needs its own entry); drop the leftover *"so only `restart` needs a look"* on line 259–260. Also consider checking `ActionCheck('stop', 'models', model)` / `ActionCheck('start', 'models', model)` on `providers.reload_model` to match `action_rules.dart:164-165` (`model.unload`/`model.load`).
+
+### Answers (Claude, 2026-11-19)
+
+All accepted, plan v4: the reserve is computed in `_one()` from the bench token count plus `tuneMargin`, with cache_k/v stored. Injectable daemon-reload hook for apply and undo. Internal facts are removed before the GUI sees them. The protocol.py wording is cleaned up. reload_model checks stop/start on models. The finding was concrete and its fix is taken over exactly, so no round 4.
+
+## 077 vs 078 (Antigravity, 2026-11-19)
+
+### 1. Concrete conflicts and outdated assumptions in 077
+
+1. **Auto-routing (`column: "auto"`) and `smartAutoPrompt` are missing from 077**
+   - In 078, the central Ask AI composer (`showBar: false`) always sends `column: 'auto'` with optional `context` (`flutter_app/lib/map_smart_card.dart:1175-1183`, `packages/maprisma_core/protocol/routes.json:1398-1416`, `packages/maprisma_core/lib/src/core.dart:3282-3305`).
+   - `smartAsk` calls `smartAutoPrompt(facts)` (`packages/maprisma_core/lib/src/smart_card.dart:2131-2152`, invoked at `2242-2245`), NOT `smartProvidersPrompt`. `smartAutoPrompt` currently hard-codes `Use provider:key with install, update, start, stop, performance. Performance checks slow local models and tuning.` (`smart_card.dart:2144-2145`).
+   - 077 section 6 (`077-provider-config.md:283-284, 300`) specifies `{action: "provider_config", provider, model?, profile?, focus?}` without `"area": "providers"` and only mentions updating `smartProvidersPrompt`. In `smartAsk` (`smart_card.dart:2244, 2268-2291`), any action not caught before the `switch (area)` requires `area == 'providers'` or throws `FormatException('Unknown operation')` (`smart_card.dart:2290`). Both `smartAutoPrompt` and `smartProvidersPrompt` must advertise `provider_config` (with `"area": "providers"` in `smartAutoPrompt`), and `smartAsk` must also route `action == 'provider_config'` to `smartProviders` directly if `"area"` is omitted (matching `addon` at `smart_card.dart:2263-2264`), normalizing `area = 'providers'`.
+
+2. **`provider_config` candidate shape breaks `smartCandidateChecks`, `_buildProposal`, and follow-up evidence (security + UI bug)**
+   - 077 (`077-provider-config.md:293-294`) defines the candidate as `{key, model?, profile, values{}, reasons{}, config_proposal}`.
+   - **Rule-bypass bug:** `smartCandidateChecks` (`packages/maprisma_core/lib/src/smart_card.dart:135-137`) starts with `final action = candidate['action']; if (action is! Map) return const [];`. In `_dropRefused` (`packages/maprisma_core/lib/src/core.dart:4635`), `smartCandidateChecks(c).every(ok)` evaluates `[].every(ok) == true`, so omitting `action: {'kind': 'provider_config', ...}` silently bypasses `action_rules` deny rules.
+   - **UI & handle requirements:** `SmartProposals.candidate` (`smart_card.dart:2406`) and `_buildProposal` (`flutter_app/lib/map_smart_card.dart:3445-3495`) require `id`, `kind: 'provider_config'`, `title`, `subtitle`, `reason`, `fit: 'ok'`, `size: 0` (plus `proposal` from `SmartProposals.keep`, which strips `action` at `smart_card.dart:2391`). Without `title`, `_responseField` (`map_smart_card.dart:2686`) also emits `'null '` into follow-up context.
+
+3. **`finalizeSmartAsk` pipeline location, order, and facts/handle lifecycle**
+   - 077 (`077-provider-config.md:289`) cites `core.dart:3369`. In 078, `tasks.startPrivate('map.smart_ask', body, finalizeSmartAsk)` is at `packages/maprisma_core/lib/src/core.dart:3494`, and `finalizeSmartAsk` is at `core.dart:4585-4586`:
+     `smartProposals.keep(smartWorded(_dropRefused(result), i18n.text))`.
+   - Because `_dropRefused` (`core.dart:4590-4656`) runs first and `SmartProposals.keep` (`smart_card.dart:2371-2395`) forwards every candidate key except `'action'`, carrying internal collected facts inside `candidate['action']['facts']` and processing them **after** `_dropRefused` (before `smartProposals.keep`) ensures: (a) denied candidates never populate the facts cache or mint a `config_proposal` handle, (b) `'facts'` is removed from `action` before `keep` so `SmartProposals` never retains raw facts in memory for 30 minutes and never leaks them to the GUI, and (c) if every candidate is denied, `_dropRefused` preserves `helper` and `local` (`core.dart:4647-4648`) so follow-up helper-switch logic stays accurate.
+
+4. **Two-call rule, worker collector plumbing, progress stages, and `summary` propagation**
+   - The two-call rule comment is still at `packages/maprisma_core/lib/src/smart_card.dart:30-31`. In 078 `column: 'auto'`, Call 1 is `smartAutoPrompt` (`smart_card.dart:2243`) and `smartAsk` passes `decision: decision` into `smartProviders(facts, agent, decision: decision)` (`smart_card.dart:2270`, consumed at `1090-1091`), so `smartProviders` makes zero classification calls in `auto` mode and at most one proposal call (Call 2) for `provider_config` — keeping the total at ≤ 2 helper calls in both `auto` and explicit `providers` modes.
+   - `smartProviders` (`smart_card.dart:1084-1088`) and `smartAsk` (`smart_card.dart:2156-2165`) currently take no config-facts collector callback. Like `hub` and `mcpSearch`, `smartAsk` needs an injectable collector callback wired in `packages/maprisma_core/lib/src/plan_worker.dart:1329-1349` (where `identity` and `registry` already exist), emitting `progress?.call('Checking…')` before collecting facts (`plan_worker.dart:1337-1340`; `agent(...)` already emits `'Ask AI'` at `smart_card.dart:2236`).
+   - Validate `provider` (`p['configurable'] == true`), `profile`, and `model` (and check `ruleAllows` on `facts['action_rules']` for `ActionCheck('update', 'providers', key)` if denied) **before** collecting facts or making Call 2 so an invalid or denied request never spends Call 2 tokens.
+   - Call 2 must never return `status: 'lookup'` (which would trigger a 3rd call in `smartFinish`, `smart_card.dart:2294-2300`), must return `status: 'error'` on `bad_answer` (never `redirect`, which `auto` converts to `status: 'answer'` at `smart_card.dart:2301-2309`), and must return a non-empty `summary` from the real facts/recommender (otherwise `smart_card.dart:2314-2317` falls back to Call 1's pre-facts `decision['summary']`).
+
+5. **Replacing `performance` with `configurable` / `provider_config` affects `core.dart`, `smart_card.dart`, `map_smart_card.dart`, `main.dart`, and 078 tests**
+   - `core.dart:3399-3413` (not `3284`) builds `'providers'` for `auto || column == 'providers'`, with `'performance': rt['installed'] == true` at `core.dart:3411`. Replace `'performance'` with `'configurable'` (true only when the provider is installed and has a config schema).
+   - `smart_card.dart:1138-1150` (`smartProviders`) checks `p[action] == true` for `'install', 'update', 'start', 'stop', 'performance'`. Remove `'performance'` and handle `action == 'provider_config'` in its own branch checking `p['configurable'] == true` (not `p['provider_config']`).
+   - `smart_card.dart:170` (`smartCandidateChecks`) removes `'provider_action' when candidate['step'] == 'performance' => const []` and adds `'provider_config' => [ActionCheck('update', 'providers', '${candidate['key']}')]`. (Note: keeping this uniform matches 077's rule that `models.config_preview` and `provider_config` share the same permission; if an `update` deny rule applies to an advice-only provider, the candidate is also refused.)
+   - `smart_card.dart:919` (`smartStepNames`) replaces `'performance': 'Performance'` with `'provider_config': 'Configure for this PC'` (or `'Configuration'`).
+   - `packages/maprisma_core/test/smart_card_test.dart:1016, 1093` and `flutter_app/test/smart_window_test.dart:605-690` assert `'performance'` in 078 and must be updated to `'configurable'` / `'provider_config'`.
+
+6. **Review handoff and Configuration page inside the Ask AI overlay (`map_smart_card.dart` & `main.dart`)**
+   - 077 (`077-provider-config.md:295`) cites `map_smart_card.dart:2891`. In 078, `_buildProposal` is at `flutter_app/lib/map_smart_card.dart:3394-3554`, the Review button handler at `3495-3525`, and auto-mode effect-specific labels at `3526-3543` (`'Open Performance'` at `3532-3533`).
+   - Without updating `map_smart_card.dart:3495-3543`, a `kind: 'provider_config'` candidate falls into the `else` branch `_openReview(proposal, c)` (`3523`) → `map.smart_review` → `Invalid request` (`core.dart:3589`).
+   - In 078, Performance opens **inside** the Ask AI overlay (`_SmartStep.performance`, `map_smart_card.dart:529, 582-587, 948-1005, 3867-3882`) via `widget.performancePage` → `main.dart:1894-1925` (`_performancePage`), which currently takes only `(String key, {aside, back})`, rejects `runtime['tunable'] != true` (`main.dart:1900`), and calls `_readTuning(key)`.
+   - `performancePage` (or renamed `configPage`) must accept optional prefill `{model?, profile?, values{}, reasons{}, config_proposal}`, check `runtime['configurable'] == true`, load `models.config`, and prefill "your value" with the "from Ask AI" badge (showing the snippet for advice-only providers). In `_aside` (`map_smart_card.dart:985-997`), only reload fresh (dropping prefill) after an actual apply; cancelling the Apply review must return to the Configuration page with the user's prefilled/edited values intact (matching 078's Back/Cancel preservation rule). Also update `_smartProvider` (`main.dart:2400-2408`) for the non-embedded fallback.
+
+7. **Follow-up context (`_responseField`) in 078 is unaccounted for in 077**
+   - In 078, auto mode renders `_responseField()` (`"Ask a follow-up…"`) below every proposal (`flutter_app/lib/map_smart_card.dart:3915-3919`, implemented at `2671-2761`).
+   - Currently `evidence` (`map_smart_card.dart:2681-2691`) only includes `_prompt.text`, `_lastClarification`, `_reply['summary']`, and `'${c['title']} ${c['reason'] ?? ''}'`. For `provider_config` candidates, follow-ups like `"Why 16k context?"` or `"Use q4_0 instead"` need `key`, `model`, `profile`, and a compact `values` summary included in `evidence` (bounded within 3,000 chars), while **never** putting `config_proposal`, file paths, or secrets into `_previousContext`.
+   - Call 2's prompt must also receive `facts['context']` (wrapped via `_request(facts)` / `_data(...)`, `smart_card.dart:79-85`), while always re-collecting fresh hardware/provider facts and re-validating. Explanation follow-ups (`"Why q8_0?"`) can be answered by Call 1 via `{"action": "answer", "summary": "..."}` in 1 call; refinement follow-ups run Call 2 and mint a new `config_proposal`. Helper-switch consent (`map_smart_card.dart:2704-2715`) works automatically as long as `helper` and `local` stay on `_reply`.
+
+8. **Composer, dictation, error forwarding, and shifted line references outside section 6**
+   - **Unified composer & starter examples:** Central Ask AI uses `_unifiedComposer` (`map_smart_card.dart:2503-2660`) with `MicButton` (`mic_button.dart`) + `_voiceNotice()` (online dictation notice before recording) and starter example `'Why are answers slow on this PC?'` (`map_smart_card.dart:2596`), plus `onNodeAsk` (`main.dart:6232-6240`). Built-in presets at `map_smart_card.dart:119-129` (`'Why is my local LLM slow?'`, `'Check GPU and context settings'`) remain; remember tests index the first 8 (`map_smart_card.dart:91-92`).
+   - **`_invalidRequest` message forwarding:** 077 line 55-56 says validation errors leave the core as bare `invalid_request`. In 078, `_invalidRequest` (`core.dart:5523-5531`) forwards localized `'message'` for allowlisted `FormatException`s, already including `'This proposal has expired'` and `'This helper is not ready'`. Reusing `FormatException('This proposal has expired')` for expired `config_proposal` handles gives localized GUI errors automatically.
+   - **`ConnectionReview` gained `busy`:** `flutter_app/lib/connections_view.dart:510-519, 601-608` added `busy` (spinner + disabled Cancel/Apply) in 078; 077 must preserve it when adding the warning tick and restart option.
+   - **Shifted line references & base branch:**
+     - Base branch (`077-provider-config.md:3-4`): now starts from `task/078-unified-ask-ai` (or `main` after 078), not `task/076-agent-history`.
+     - `tuningRoute`: `core.dart:2442` (was `2432`).
+     - `Connections.undo`: `packages/maprisma_core/lib/src/core_tasks.dart:413` (was `401`, shifted by `CoreTasks.completed` at `103-112`).
+     - Map box speed icon: `flutter_app/lib/main.dart:4321-4330` (was `4237`), gated by `_tunable(node)` (`main.dart:2516-2526`, which must switch to `configurable`).
+     - `routes.json:1401`: `map.smart_ask` note must also be updated (and `docs/protocol.md` / `core_client.g.dart` regenerated) to document `provider_config` candidates and `config_proposal`.
+
+---
+
+### 2. Exact replacement text for 077
+
+#### Header (replaces lines 3–6)
+
+```markdown
+Author: Codex · Reviewer: Antigravity · Branch: task/077-provider-config
+(started from `task/078-unified-ask-ai` / `main` after 078). Plan review
+rounds 1–3 are in [reviews/077-provider-config.md](../reviews/077-provider-config.md),
+and all findings plus the 078 alignment are taken in below (v5).
+```
+
+#### Inventory bullets under `## What exists` (replaces lines 50–74)
+
+```markdown
+- **Routes:**
+  - `tuningRoute` (`core.dart:2442`) refuses every provider without tuning
+    keys. `models.tuning` caches its facts (`tuningFacts`, 10 min).
+    `models.tune` measures llama.cpp (029) and stores `{mark, ctx, ubatch,
+    pp, tg}` or `{mark, reason}` at parallel 1 in `llm-tuning.json`.
+  - `_dispatch` is synchronous. `_invalidRequest` (`core.dart:5523-5531`)
+    returns bare `invalid_request` except for an allowlist of localized
+    messages (including `'This proposal has expired'` and `'This helper is
+    not ready'`).
+- **Memory sizing:** `context.dart` uses a 1.5 GiB reserve, a `fixed` KV term
+  for sliding-window layers, and one cache type for K and V.
+  `health_report.dart` reads only `MemTotal` and logical cores. `readGguf`
+  doesn't read `general.file_type`.
+- **Ask AI (078 unified Ask AI):**
+  - Central Ask AI (`map_smart_card.dart:1175-1183, 2503-2660`) uses a single
+    composer (`_unifiedComposer`, `MicButton` + `_voiceNotice`), sends
+    `map.smart_ask` with `column: "auto"` and optional bounded `context`
+    (≤ 3,000 chars) for follow-ups (`_responseField`, `2671-2761`), and
+    supports `status: "answer"` with optional HTTPS `sources`.
+  - `smartRoute` (`core.dart:3399-3413`) builds `'providers'` for
+    `auto || column == 'providers'`, with `'performance': rt['installed'] == true`
+    (the page fails for 5 providers).
+  - `smartAsk` (`smart_card.dart:2240-2292`) calls `smartAutoPrompt`
+    (`smart_card.dart:2131-2152`) first in `auto` mode, passes `decision` to
+    `smartProviders` (`smart_card.dart:1084`), emits progress stages
+    (`plan_worker.dart:1337-1340`), and finalizes through `finalizeSmartAsk`
+    (`core.dart:4585-4586`: `_dropRefused` → `smartWorded` → `smartProposals.keep`).
+  - `smartCandidateChecks` (`smart_card.dart:135-183`) returns `const []`
+    when `candidate['action']` is not a `Map`, and returns no checks for
+    `performance` (`smart_card.dart:170`).
+  - The rule is "one click, at most two answers, never a retry"
+    (`smart_card.dart:30-31`).
+  - Permissions come from `settings.json['action_rules']` (`action_rules.dart`);
+    `_rulesForHelper('auto')` (`core.dart:4554-4561`) passes all categories.
+- **GUI:**
+  - `performance_view.dart` shows number keys read-only and has no
+    per-model editing. Inside Ask AI, Performance opens embedded via
+    `performancePage` (`main.dart:1894-1925`, `map_smart_card.dart:948-1005,
+    3867-3882`), gated on `runtime['tunable'] == true`.
+  - `ConnectionReview` (`connections_view.dart:510-519, 601-608`) has `busy`
+    handling (keep it), but no warning tick and no restart option.
+  - `ProviderOps` has no restart, and `connections.apply` never runs
+    `daemon-reload`.
+```
+
+#### Section 5 additions/updates (in `### 5. Routes`)
+
+- Add one row to the Routes table (after `providers.snapshot`, line 231):
+
+```markdown
+| `map.smart_ask` | read | unchanged (`column`, `command`, `request`, `answer?`, `context?`) | update `routes.json:1401` note to document `provider_config` candidates (`{id, kind, title, subtitle, reason, fit, size, key, model?, profile, values{}, reasons{}, writable, config_proposal}`) alongside 078's `auto`, `context`, `answer` and `sources` |
+```
+
+- Replace line 257 (`core_tasks.dart:401` → `core_tasks.dart:413`):
+
+```markdown
+  write or restore a `.service` file or drop-in. `connections.undo` runs in
+  `core_tasks.dart:413` (`Connections.undo` → `ConfigFiles.undo`), so both
+```
+
+#### Section 6 replacement (replaces lines 274–314)
+
+```markdown
+### 6. Ask AI
+
+- **Separate route (on the Configuration page):** `models.config_ask` runs
+  through `smartAgent` (online helpers in the no-tools form, local helpers
+  through `adviseArgv`), using `smartHelpers()`. The prompt gets the cached
+  facts, the schema, the current values and the recommender's values with
+  reasons (for Strata, allowlisted non-secret fields only), and the AI may
+  return only schema keys. The validator runs on the answer, and an invalid
+  answer gives `bad_answer`. **One call, no automatic retry.**
+- **Through `map.smart_ask` (`column: "auto"` and explicit `column: "providers"`):**
+  at most **two** helper calls per click, never a retry, and never `lookup`
+  from the second call:
+  1. **Call 1 (routing):** in `auto` mode, `smartAutoPrompt`
+     (`smart_card.dart:2131-2152`) asks the helper to return
+     `{"area": "providers", "action": "provider_config", "provider": "<key>", "model": "<optional>", "profile": "<balanced|long_context|fast|several_agents, optional>", "focus": "<optional>"}`
+     (replacing `performance`). `smartProvidersPrompt` (`smart_card.dart:1056`)
+     gets the same `provider_config` choice for explicit `column: "providers"`
+     callers. In `smartAsk` (`smart_card.dart:2263-2270`), route
+     `action == 'provider_config'` to `smartProviders` even when the model
+     omits `"area"` (matching `addon`), normalizing `area = 'providers'`.
+  2. **Validation before Call 2:** inside `smartProviders`
+     (`smart_card.dart:1084`), handle `action == 'provider_config'` in its own
+     branch (before the `p[action] == true` lookup), checking
+     `p['configurable'] == true`, valid `profile` (if given), and valid
+     `model` (if given), plus `ruleAllows` against `facts['action_rules']` for
+     `ActionCheck('update', 'providers', key)` so an invalid or denied request
+     never spends Call 2 tokens.
+  3. **Call 2 (config proposal):** `smartAsk` (`smart_card.dart:2156-2165`)
+     and `smartProviders` take an injectable config-facts collector callback
+     (like `hub` and `mcpSearch`, wired in `plan_worker.dart:1329-1349`). The
+     worker emits `progress?.call('Checking…')`, collects fresh hardware and
+     provider config facts, runs the deterministic recommender, and makes
+     **one** proposal call via `agent(...)` (which emits `'Ask AI'`), passing
+     `facts['context']` (via `_request(facts)`) when present. The shared
+     validator checks the answer; an invalid answer returns `status: 'error'`
+     (`bad_answer`), never `redirect` and never a retry. The second call's
+     non-empty `summary` is returned on the proposal (so `smart_card.dart:2314-2317`
+     does not fall back to Call 1's pre-facts summary).
+- **Candidate shape, `finalizeSmartAsk`, and `SmartProposals.keep`:**
+  - The worker returns a full candidate:
+    `{id: 'c1', kind: 'provider_config', title, subtitle, reason, fit: 'ok', size: 0, key, model?, profile, values{}, reasons{}, writable, action: {'kind': 'provider_config', 'key': key, 'model': model, 'values': values, 'facts': collectedFacts}}`.
+    Including the `action` map is mandatory so `smartCandidateChecks`
+    (`smart_card.dart:135-137`) runs and `_dropRefused` cannot be bypassed.
+  - In `finalizeSmartAsk` (`core.dart:4585-4586`), run `_dropRefused` first;
+    then, for each surviving `provider_config` candidate, store
+    `action.remove('facts')` in the core facts cache (so `SmartProposals` never
+    holds raw facts for 30 min and never sends them to the GUI) and mint a
+    `config_proposal` handle on the candidate (separate from `SmartProposals`'
+    top-level `proposal`), then run `smartWorded` and `smartProposals.keep`
+    (which strips `'action'` at `smart_card.dart:2391`). Denied candidates
+    never populate the cache or mint a handle, and `_dropRefused` preserves
+    `helper` and `local` (`core.dart:4647-4648`).
+- **`smartProviders` facts and `smartCandidateChecks`:**
+  - In `smartRoute` (`core.dart:3399-3413`), replace
+    `'performance': rt['installed'] == true` (`3411`) with `'configurable'`
+    (true only for installed local providers with a config schema).
+  - In `smartCandidateChecks` (`smart_card.dart:170`), remove the
+    `performance` empty-checks case and add
+    `'provider_config' => [ActionCheck('update', 'providers', '${candidate['key']}')]`.
+  - In `smartStepNames` (`smart_card.dart:919`), replace `'performance'` with
+    `'provider_config': 'Configure for this PC'`.
+  - Update the existing 078 tests that assert `performance`:
+    `packages/maprisma_core/test/smart_card_test.dart:1016, 1093` and
+    `flutter_app/test/smart_window_test.dart:605-690`.
+- **Review handoff and embedded Configuration page (`map_smart_card.dart` & `main.dart`):**
+  - In `_buildProposal` (`map_smart_card.dart:3495-3543`), handle
+    `c['kind'] == 'provider_config'` explicitly (never fall through to
+    `_openReview` / `map.smart_review`). Use auto-mode effect labels:
+    `'Review configuration'` when `c['writable'] == true`, `'Open Configuration'`
+    when advice-only (replacing `'Open Performance'` at `3532-3533`).
+  - Extend `performancePage` (`map_smart_card.dart:582-587, 948-1005`,
+    `main.dart:1894-1925`) to accept optional prefill
+    `{model?, profile?, values{}, reasons{}, config_proposal}`, check
+    `runtime['configurable'] == true`, load `models.config`, and open the
+    Configuration page inside the Ask AI overlay prefilled with the proposal
+    (advice-only providers show their snippet there). Update `_smartProvider`
+    (`main.dart:2400-2408`) for the non-embedded fallback.
+  - In `_aside` (`map_smart_card.dart:985-997`), reload fresh (dropping
+    prefill) only after an applied change; cancelling the review returns to
+    the Configuration page with the prefilled/edited values preserved.
+- **Follow-ups (`_responseField`, `map_smart_card.dart:2671-2761, 3915-3919`):**
+  - In `_responseField`'s `evidence` builder (`map_smart_card.dart:2681-2691`),
+    include a compact summary of a `provider_config` candidate's `key`,
+    `model`, `profile` and `values{}` (bounded within 3,000 chars), and
+    **never** include `config_proposal`, file paths or secrets in
+    `_previousContext`.
+  - An explanation follow-up (e.g. "Why 16k context?") is answered by Call 1
+    with `{"action": "answer", "summary": "..."}` in **1 call**; a refinement
+    follow-up (e.g. "Use q4_0 instead") runs Call 2 against freshly collected
+    facts and mints a new `config_proposal`. Helper-switch consent
+    (`map_smart_card.dart:2704-2715`) works automatically via `helper`/`local`.
+- **Provenance:** `config_proposal` is a core handle (random, in memory,
+  30 min expiry) bound to `{key, model, values}`.
+  - `models.config_preview` with a proposal checks that `values` match the
+    binding exactly.
+  - As soon as the user changes **any** value, the GUI drops the proposal
+    and the whole preview becomes manual.
+  - An unknown or expired proposal is refused with
+    `FormatException('This proposal has expired')`, which `_invalidRequest`
+    (`core.dart:5523-5531`) already forwards localized to the GUI.
+  - Permissions are the same in both cases: `actionChecks('models.config_preview')`
+    and `smartCandidateChecks('provider_config')`. There is no separate
+    rule for "an AI step".
+- **Examples:** "Configure Ollama for long context", "Make llama.cpp as fast
+  as possible", "Set up LM Studio for two agents at once", and 078's existing
+  starter example "Why are answers slow on this PC?" (`map_smart_card.dart:2596`).
+```
+
+#### Section 7 updates (lines 317–323, 343–353)
+
+- Replace lines 317–323:
+
+```markdown
+- **"Configure for this PC"** (only for configurable providers):
+  - the map box's speed icon (`main.dart:4321-4330`, gated by `_tunable` at
+    `main.dart:2516-2526` switched to `configurable`) becomes the Configure
+    action, also in the box menu (`_addonMenu`);
+  - the Providers page (`providers_view.dart:169`);
+  - Ask AI's `provider_config` proposals (opened embedded inside Ask AI via
+    `performancePage`, `main.dart:1894-1925`).
+
+  It opens the Performance page, renamed **"Configuration"**.
+```
+
+- Replace line 343 and line 352–353:
+
+```markdown
+  - **Apply:** opens `ConnectionReview` (preserving 078's `busy` state),
+    extended with a list of warnings to tick and a post-apply step:
+```
+
+```markdown
+  - **Ask AI:** helper dropdown and a focus line using the shared `MicButton`
+    and online dictation notice (as in 075/078). It fills your value with a
+    badge "from Ask AI".
+```
+
+#### Acceptance updates (replaces lines 391–397)
+
+```markdown
+- **Ask AI:**
+  - `column: "auto"` routing (both with and without `"area": "providers"`) and
+    explicit `column: "providers"` route to `provider_config`, making at most
+    2 helper calls (1 on explanation follow-up or early validation/rule refusal);
+  - a fake helper's proposal: unknown keys are dropped, an invalid answer
+    gives `bad_answer` (`status: "error"`) with no retry and never triggers
+    `lookup`, and internal `facts` never reach the GUI or stay in
+    `SmartProposals`;
+  - follow-up context carries provider/model/profile/values (never
+    `config_proposal`, file paths or secrets), preserves helper-switch consent,
+    and re-collects fresh facts on refinement;
+  - the `config_proposal` handle is bound and expires with a localized
+    message (`_invalidRequest`), and any edited value drops it;
+  - `action_rules` deny is enforced in `finalizeSmartAsk` (and before Call 2)
+    without minting a handle or populating the cache, `configurable` is false
+    without a schema, and 078's `performance` tests in `smart_card_test.dart`
+    and `smart_window_test.dart` are updated to `provider_config` (including
+    embedded review and Cancel-without-apply preserving prefilled values).
+```
+
+### Answer (Claude, 2026-11-19)
+
+All 8 points taken over, with the replacement texts as they are (plan v5). 077 is built on main after 078.
