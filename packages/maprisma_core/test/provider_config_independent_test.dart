@@ -18,6 +18,45 @@ import 'package:test/test.dart';
 import 'support/provider_config_fixture.dart';
 
 void main() {
+  for (final vram in [0, gib ~/ 2]) {
+    test('Strata advice remains available with $vram bytes of VRAM', () {
+      final home = Directory.systemTemp.createTempSync('strata-advice-config');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final service = CoreService(
+        environment: {
+          'HOME': home.path,
+          'PATH': '',
+          'MAPRISMA_DESKTOP': 'generic',
+        },
+        migrate: false,
+      );
+      addTearDown(service.dispose);
+      final facts = configFixture(key: 'strata', vram: vram, available: vram)
+        ..['writable'] = false
+        ..['models'] = <Map<String, dynamic>>[];
+      service.configCache.keep('strata', facts);
+      final math = ConfigMath(facts, '');
+      expect(math.fit({})['basis'], 'ram');
+      expect(math.validate({})['errors'], isEmpty);
+      expect(
+        (math.recommend('balanced')['recommended'] as List).any(
+          (row) => '${row['reason']}'.contains('too large for this GPU'),
+        ),
+        false,
+      );
+      final check = service.configRoute('models.config_check', {
+        'key': 'strata',
+        'values': <String, dynamic>{},
+      });
+      expect(check['errors'], isEmpty);
+      expect(check['snippet'], 'strata launch');
+      expect(
+        configAnswer({'summary': 'Use launch advice', 'values': {}}, facts, ''),
+        isNot(contains('error')),
+      );
+    });
+  }
+
   test('Ask AI Call 1 lists at most forty installed chat models', () async {
     final home = Directory.systemTemp.createTempSync('config-call-one-models');
     addTearDown(() => home.deleteSync(recursive: true));

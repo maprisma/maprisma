@@ -880,8 +880,9 @@ reconfigured; tests use private homes, process fixtures and injected effects.
    the Configuration draft. `_configurationApplied` no longer reads global
    `_connectionUndo`. App widget tests verify own Apply/Undo and that returning
    from Measure and tune does not attach `undo-tuned` to Configuration. The
-   latter fails against the original source. Cancelled embedded tune retains
-   the unsaved draft, as before.
+   latter fails against the original source. The split follow-up review below
+   found that the existing tune reload also discarded cancelled drafts; that
+   requires a separate preservation fix in both flows.
 
 9. **Empty research argv advertises web search** —
    `smartHasResearch` requires a nonempty list and is used by both helper
@@ -947,3 +948,43 @@ the same **four failures and three errors** above. Generated service translation
 tables are included with the seven catalogs; all eight manual editions are
 updated. There are **44 additional Dart test cases** compared with the original
 460-core/388-widget implementation. DISPLAY was unset for every headless run.
+
+### Split follow-up review (Antigravity and Claude, 2026-11-20)
+
+The first `tools/test-changed --base main` run of the committed fixes again
+passes **491 core**, **401 Flutter**, **69 differential cases**, AOT transport
+and both analyzers. Its **1,441 native Python tests** reproduce exactly the
+seven authorized baseline failures, with no additional failing methods. The
+separate final standard-shell Python run is **1,441 OK (52 skipped)** and
+typecheck is **0 errors, 0 warnings, 0 information diagnostics**.
+
+Both CLI reviewers inspected the committed source read-only, after that gate.
+Their first follow-up was **not CLEAN**. No reviewer ran tests, edited files,
+read credentials/presets or controlled a provider. Complete outputs are outside
+Git: `/tmp/maprisma-077-independent-agy-verify.md` and
+`/tmp/maprisma-077-independent-claude-verify.md`.
+
+1. **Medium, Antigravity — Strata incorrectly classified as GPU only**
+   (`provider_config.dart:43`). The GPU-only predicate now requires the GPU
+   budget role, rather than any context field without offload. An advice-only
+   launch schema does not select a GPU fit basis or GPU context budget. Two
+   regressions fail before the fix on CPU-only and 512 MiB GPU fixtures, and
+   verify RAM estimation, error-free empty-value advice, preserved
+   `strata launch` from `config_check`, and no false too-large-GPU reason.
+
+2. **Major, Claude — cancelling/refusing/failing Measure and tune loses the
+   draft** (`main.dart:2037,2120`, `provider_config_view.dart:152`). The earlier
+   preservation claim was incorrect: `_reload = true` re-entered `_load`,
+   which cleared the draft even without a tune apply. The follow-up GUI fix
+   and regressions are recorded below.
+
+3. **Minor, Claude — refused or failed transport starts destroy a saved draft**
+   (`main.dart:1945`). A `BackendError` before the configuration task starts
+   must be rethrown while preserving the draft. Failed model-read tasks and
+   unlisted models still get the one clean default retry. Follow-up GUI fix
+   and regression recorded below.
+
+4. **Nit, Claude — reload fallback leaves web checked for a local helper**
+   (`provider_config_view.dart:177`). Reload must clear the web choice when the
+   selected helper loses research capability. Follow-up GUI fix and regression
+   recorded below.

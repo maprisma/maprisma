@@ -42,7 +42,8 @@ final class ConfigMath {
   int get trained => configInt(meta['$arch.context_length']);
   bool get canOffload =>
       id('gpu_layers') != null || id('gpu_ratio') != null || perSlot;
-  bool get gpuOnly => !canOffload && id('context') != null;
+  // A GPU budget declares GPU-only placement; launch advice does not.
+  bool get gpuOnly => !canOffload && id('utilization') != null;
 
   // Verified against the installed release: b12078 maps its output layer to
   // GPU first. The remaining offload units are the tail repeating layers.
@@ -211,7 +212,9 @@ final class ConfigMath {
     final count = math.max(1, blocks + 1),
         offload = (offloadOverride ?? layers(values)).clamp(0, count);
     final hasGpu = configInt(hardware['vram_total']) > 0;
-    final basis = gpuOnly || hasGpu && offload > 0 ? 'vram' : 'ram';
+    final basis = gpuOnly || canOffload && hasGpu && offload > 0
+        ? 'vram'
+        : 'ram';
     final context = math.max(0, configInt(role(values, 'context'), 8192));
     final parallel = math.max(1, configInt(role(values, 'parallel'), 1));
     var weights = 0, cache = 0;
@@ -487,7 +490,7 @@ final class ConfigMath {
       ...values,
       if (id('context') != null) id('context')!: targetContext,
     };
-    var layers = hasGpu || gpuOnly ? totalLayers : 0;
+    var layers = canOffload && hasGpu || gpuOnly ? totalLayers : 0;
     if (canOffload && hasGpu && weights > gpuBudget) {
       layers = 0;
     } else if (canOffload &&
