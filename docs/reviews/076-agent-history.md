@@ -136,3 +136,148 @@ Optional notes for implementation:
 ### Answers (Claude, 2026-11-19)
 
 Note 1 fixed (header and wording). Note 2 taken in: the Reports page loads `import_sources` when it opens, also with the log off.
+
+## Code review round 1 — Antigravity
+
+Reviewed read-only with `agy --mode plan --sandbox`. Findings below were
+checked against the working tree; no agent history was modified.
+
+1. **HIGH — Unbounded history SQLite reads** (`history_import.dart:55`,
+   `reports_sqlite.dart:71`). The guarded image loader did not activate the
+   configured progress handler and limits.
+   **Answer:** activate `restrictReads(budget)` before returning the database,
+   and close the connection if setup fails. A recursive-query regression
+   verifies that a five-millisecond budget interrupts excessive work.
+2. **HIGH — Topic sanitizer leaks and damaged paths** (`history_topic.dart:16`).
+   Prefixed environment assignments and padded base64 escaped redaction;
+   ordinary URLs, relative paths and case-sensitive provider prefixes were
+   mishandled.
+   **Answer:** cover prefixed assignments and padded token boundaries,
+   sanitize URL components separately, preserve relative paths, and match
+   provider prefixes case-sensitively. Added regressions for these examples.
+3. **HIGH — Noncanonical metadata breaks re-import** (`history_import.dart:223`,
+   `ai_activity_log.dart:395`). Rejected labels were written and subsequently
+   removed on read, causing endless updates.
+   **Answer:** use the activity log's canonical label validator before
+   storage and normalize each incoming row before comparison. A regression
+   checks the raw stored data and an unchanged second import.
+4. **HIGH — Tail fragments shrink stored totals and replace metadata**
+   (`history_import.dart:494`, `ai_activity_log.dart:395`).
+   **Answer:** leading fragments have unknown tokens for every JSONL form;
+   merges preserve their original metadata and totals, take the larger
+   totals for complete spans, and detect growth in the union of file names.
+   Tests cover a real sparse tail fixture and metadata/file-union merges.
+5. **MEDIUM — Undecodable trajectory steps and invalid birth timestamps**
+   (`history_import.dart:604`, `posix_ffi.dart:148`).
+   **Answer:** ignore undecodable individual step text while retaining the
+   partial timing span; reject invalid or out-of-range birth timestamps so
+   modification time is used. Added a malformed-step fixture regression.
+6. **MEDIUM — Modal F1 and unmounted collection dialogs** (`main.dart:5676`,
+   `reports_page.dart:131`).
+   **Answer:** Reports F1 respects `_keysBlocked`; manual collection checks
+   `mounted` before each dialog and after both asynchronous operations.
+7. **LOW — Codex context assigned to the previous span**
+   (`history_import.dart:430`).
+   **Answer:** retain the pending context model and apply it on actual span
+   activity. Removed the unreachable duplicate branch; a two-span fixture
+   verifies that each model belongs to the correct span.
+
+### Baseline exception
+
+Uwe approved ordered commits with the seven existing Python parity failures
+recorded in the 075 review, provided focused checks pass and every additional
+failure is investigated. The protocol and initial core/branch checks each ran
+1,441 Python tests with exactly four failures and three errors, in
+`test_same_add_ons`, `test_same_setup_and_guide`, `test_same_actions`,
+`test_same_moves`, `test_same_previews_and_installs`,
+`test_same_imports_and_pulls`, and `test_same_removals`.
+
+### Real import and screenshots
+
+A fresh seven-day import read the actual installed adapters and histories,
+using the normal home only as a read source. Its settings and output were
+redirected into `/tmp/maprisma-history-real-QGORGD/maprisma/ai-log/`.
+
+| Source | Sessions | Added spans | Updated | Skipped | Status |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Claude Code | 32 | 37 | 0 | 2 | ok |
+| Codex | 18 | 17 | 0 | 5 | ok |
+| Gemini CLI | 0 | 0 | 0 | 0 | unsupported |
+| Pi | 0 | 0 | 0 | 0 | ok (supported, no sessions) |
+| Antigravity CLI | 59 | 58 | 0 | 1 | partial |
+| Total | 109 | 112 | 0 | 8 | |
+
+Antigravity's inspected schema supplies no verified timestamp or cwd column;
+its spans use the documented birth/mtime fallback, with unknown cwd and
+usage. These are approximations, not measured active durations. Other loaded
+history formats remain explicitly unsupported. The existing
+`maprisma.activity_log_online` Maprisma Settings follow-up from 075 remains
+outside this task.
+
+Screenshots use synthetic history rows and app themes, without personal
+request text. Files stay outside the commits in
+`.flutter-previews/task-076-history/`: `log-light.png`, `log-dark.png`,
+`help-light.png`, and `help-dark.png`.
+
+## Code review round 2 — Antigravity
+
+1. **HIGH — Further sanitizer URL and assignment edge cases**
+   (`history_topic.dart:19`). Fragments, non-HTTP credential URLs, camelCase
+   assignments and long tokens following `=` could escape redaction; long
+   multi-segment URL paths could be mistaken for a single token.
+   **Answer:** sanitize fragments, decoded path segments and query values;
+   cover URI schemes generally and reject credentialed URLs; cover prefixed
+   camelCase names and hyphenated query names; allow `=` before a token.
+   Regressions cover each reported example and preserve ordinary URL paths.
+2. **MEDIUM — Partial-span matching and fixtures use different clocks**
+   (`ai_activity_log.dart:332`, `history_import.dart:250`, tests).
+   **Answer:** pass the import clock into partial-span matching; inject it
+   into the generator fixture, and make the actual-worker fixture relative
+   to its real execution time. Fixed-date fixture behavior no longer depends
+   on the date on which the tests run.
+3. **MEDIUM — Full day files repeatedly rewrite and requeue overflow**
+   (`ai_activity_log.dart:190`).
+   **Answer:** write only when a row was appended. The existing 2 MiB daily
+   storage limit remains terminal for overflow entries, distinct from lock
+   contention, which still buffers finished spans. A full day no longer
+   builds an impossible-to-flush queue or gets rewritten on every tick.
+   A regression checks that the file's modification time remains unchanged.
+4. **MEDIUM — Reports F1 can stack over Reports' own modal dialogs**
+   (`reports_page.dart:120`).
+   **Answer:** check that the containing route is current both before and
+   after asynchronous source loading. A widget regression invokes help while
+   the switch-on dialog is open and verifies that no help dialog is stacked.
+5. **LOW — Oversized first JSONL line discards readable tail spans**
+   (`history_import.dart:558`).
+   **Answer:** an incomplete head on a large file is partial, not corrupt;
+   readable resumed Claude/Pi spans are retained. A Codex file whose bounded
+   head cannot establish session metadata is conservatively left partial
+   without importing it, because its subagent status is unknown. A sparse
+   fixture verifies both behaviors.
+
+Additional boundedness check: a 50,000-character hyphenated request exposed
+quadratic regex retries (over eight seconds). Token boundaries now prevent
+restarting inside the same identifier, and unfinished PEM blocks are removed
+in one match. The same fixture takes about 16 ms locally; a 500,000-character
+regression covers ordinary identifiers and an unfinished PEM block.
+
+## Code review round 3 — Antigravity
+
+The reviewer confirmed all round-2 fixes, including the sanitizer's bounded
+regex behavior, injected clocks, daily-cap handling, modal F1 guards and
+oversized-header handling. One finding remained:
+
+1. **HIGH — Query names and nested credentialed URLs bypass redaction**
+   (`history_topic.dart:49`). A valueless query such as `?sk-…`, a long token,
+   JWT or email used as a query name, or a credentialed URL inside a decoded
+   query value or fragment could survive URL protection and reach the log.
+   **Answer:** reject the outer URL when a query name changes under the shared
+   secret redactor. The redactor also consumes whole nested URI tokens and
+   removes credential markers, including percent-encoded `@`, before other
+   secret patterns run. This avoids another repeated-scan regex. Extended
+   fixtures verify all six concrete examples from the review; all 28 history
+   import tests pass, including the long-input performance regression.
+
+Review file/line references identify the snapshot reviewed in each round;
+core filenames are under `packages/maprisma_core/lib/src/`, GUI filenames
+under `flutter_app/lib/`.
