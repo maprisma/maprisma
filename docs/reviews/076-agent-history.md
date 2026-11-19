@@ -194,18 +194,18 @@ failure is investigated. The protocol and initial core/branch checks each ran
 
 ### Real import and screenshots
 
-A fresh seven-day import read the actual installed adapters and histories,
-using the normal home only as a read source. Its settings and output were
-redirected into `/tmp/maprisma-history-real-QGORGD/maprisma/ai-log/`.
+A fresh seven-day import of the final code read the actual adapters and
+histories, using the normal home only as a read source. Its settings and
+output were redirected into `/tmp/maprisma-history-real-UVTEPB/maprisma/ai-log/`.
 
 | Source | Sessions | Added spans | Updated | Skipped | Status |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Claude Code | 32 | 37 | 0 | 2 | ok |
+| Claude Code | 32 | 38 | 0 | 1 | ok |
 | Codex | 18 | 17 | 0 | 5 | ok |
 | Gemini CLI | 0 | 0 | 0 | 0 | unsupported |
 | Pi | 0 | 0 | 0 | 0 | ok (supported, no sessions) |
-| Antigravity CLI | 59 | 58 | 0 | 1 | partial |
-| Total | 109 | 112 | 0 | 8 | |
+| Antigravity CLI | 61 | 60 | 0 | 1 | partial |
+| Total | 111 | 115 | 0 | 7 | |
 
 Antigravity's inspected schema supplies no verified timestamp or cwd column;
 its spans use the documented birth/mtime fallback, with unknown cwd and
@@ -281,3 +281,45 @@ oversized-header handling. One finding remained:
 Review file/line references identify the snapshot reviewed in each round;
 core filenames are under `packages/maprisma_core/lib/src/`, GUI filenames
 under `flutter_app/lib/`.
+
+## Code review round 4 — Antigravity
+
+**CLEAN** — no concrete remaining findings. Reviewed read-only on the final
+implementation, in order `fa43875` protocol, `d6436e1` core and `87f4633` GUI.
+The reviewer confirmed that query names and nested credentialed URLs now go
+through the shared redactor, all six round-3 cases have regressions, and the
+prior rounds' SQLite, locking, merge, clock, bounds and modal-dialog fixes
+remain intact.
+
+The final GUI commit also records this result and the completed verification
+counts; its final documentation amendment does not change the reviewed code.
+
+## Final validation
+
+All suites and captures ran headlessly with `DISPLAY` unset. The final
+`tools/test-changed --base main` run includes the complete Flutter and Python
+suites. Offline package/typecheck flags were set.
+
+- Core: **413 tests passed**, analyzer and formatting clean.
+- Flutter: **368 tests passed**, analyzer and formatting clean.
+- Differential: **69 cases passed**; AOT release transport passed and refuses
+  unported routes without a Python fallback.
+- Python: **1,441 tests**, exactly the approved **four failures and three
+  errors** listed in the baseline exception above. Compared the failing test
+  names with the isolated baseline gate: identical, with no additional
+  failures. The full selector stops here, so the typecheck ran separately.
+- `UV_OFFLINE=1 tools/typecheck.sh`: **0 errors, 0 warnings, 0 informations**.
+- Final development build and `tools/check-bundle.py`: passed, no Python in
+  the bundle or app sources.
+- Core's final changed-code gate: **413 core + 96 Flutter + 8 Python tests**,
+  all passed. Earlier core checks also passed the 21 selected Python checks.
+- GUI's changed-code gate: **116 Flutter + 14 Python tests**, all passed.
+- Selected Python checks use `PYTHONPATH` pointing to this repository so the
+  reference modules can be imported when the launcher runs from `tests/`.
+- Screenshot fixture: **1 test passed**, producing all four light/dark
+  screenshots outside the commits; all four were inspected visually.
+
+The unrelated `docs/plan-maprisma-experience.md` remains untracked and was not
+changed or included. No push, publication, signing or agent-folder writes
+were performed by the importer; the real import's output is isolated as
+recorded above.
