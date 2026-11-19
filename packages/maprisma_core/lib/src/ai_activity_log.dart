@@ -168,9 +168,7 @@ final class AiActivityLog {
         for (final row in entry.value) {
           if (rows.any((r) => r['id'] == row['id'])) continue;
           final priorDay = activityDay(
-            DateTime.parse(
-              row['started_at'],
-            ).toLocal().subtract(const Duration(days: 1)),
+            _date(DateTime.parse(row['started_at']).toLocal(), -1),
           );
           final history = [
             ...rows,
@@ -450,10 +448,15 @@ final class AiActivityLog {
       if (utf8.encode(rows.map(jsonEncode).join('\n')).length + 1 > _maxFile) {
         return (status: 'skipped', row: null);
       }
-      void supersede(List<Map<String, dynamic>> target) {
+      bool supersede(List<Map<String, dynamic>> target) {
+        var changed = false;
         for (final live in target) {
-          if (_overlaps(live, row)) live['superseded_by'] = row['id'];
+          if (_overlaps(live, row) && live['superseded_by'] != row['id']) {
+            live['superseded_by'] = row['id'];
+            changed = true;
+          }
         }
+        return changed;
       }
 
       supersede(rows);
@@ -466,8 +469,7 @@ final class AiActivityLog {
         final otherRows = _rows(
           files.text(other, limit: _maxFile) ?? '',
         ).toList();
-        supersede(otherRows);
-        if (otherRows.isNotEmpty &&
+        if (supersede(otherRows) &&
             utf8.encode(otherRows.map(jsonEncode).join('\n')).length + 1 <=
                 _maxFile) {
           _writeRows(other, otherRows);

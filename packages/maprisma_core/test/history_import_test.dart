@@ -1059,4 +1059,113 @@ void main() {
       expect(clock.elapsedMilliseconds, lessThan(2000));
     },
   );
+  test(
+    'observe finds the previous calendar day after the Berlin spring DST change',
+    () async {
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        [
+          '--packages=${Directory.current.path}/.dart_tool/package_config.json',
+          'test/support/activity_log_dst.dart',
+          home.path,
+        ],
+        environment: {...Platform.environment, 'TZ': 'Europe/Berlin'},
+        includeParentEnvironment: false,
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(jsonDecode(result.stdout as String), {
+        'superseded': true,
+        'entries': 1,
+      });
+    },
+  );
+
+  for (final includeCorrupt in [false, true]) {
+    test(
+      'source errors cannot be downgraded by older files, corrupt=$includeCorrupt',
+      () async {
+        final root = Directory('${home.path}/sessions')..createSync();
+        if (includeCorrupt) {
+          File('${root.path}/newest.db')
+            ..writeAsStringSync('broken SQLite file')
+            ..setLastModifiedSync(now);
+        }
+        final unavailable = ReportsSqlite('${root.path}/unavailable.db');
+        unavailable.exec('CREATE TABLE unrelated (value INTEGER)');
+        unavailable.close();
+        File(
+          '${root.path}/unavailable.db',
+        ).setLastModifiedSync(now.subtract(const Duration(minutes: 1)));
+        final partial = ReportsSqlite('${root.path}/partial.db');
+        partial.exec(
+          'CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)',
+        );
+        partial.close();
+        File(
+          '${root.path}/partial.db',
+        ).setLastModifiedSync(now.subtract(const Duration(minutes: 2)));
+        final result = await importer('trajectory-sqlite').run();
+        expect(
+          result['sources'].single['status'],
+          includeCorrupt ? 'corrupt' : 'unavailable',
+        );
+      },
+    );
+  }
+
+  test(
+    'invalid numeric timestamps skip only their records and mark the file partial',
+    () async {
+      session([
+        user('2026-11-19T09:00:00Z', 'Valid request'),
+        for (final bad in [1763553600000000000, 1e30, -1, 'not a timestamp'])
+          {
+            ...user('2026-11-19T09:01:00Z', 'Invalid request'),
+            'timestamp': bad,
+          },
+        assistant('2026-11-19T09:05:00Z', 10),
+      ], name: 'project/main.jsonl');
+      final result = await importer('claude-files').run();
+      expect(result['added'], 1);
+      expect(result['sources'].single['status'], 'partial');
+      final row = report()['entries'].single;
+      expect(row['topic'], 'Valid request');
+      expect(row['tokens_in'], 10);
+      expect(row['ended_at'], '2026-11-19T09:05:00.000Z');
+    },
+  );
+
+  for (final alreadySuperseded in [false, true]) {
+    test(
+      'a growing midnight span leaves unchanged end-day files untouched, superseded=$alreadySuperseded',
+      () async {
+        final source = alreadySuperseded ? 'agent:fixture' : 'agent:other';
+        log.observe({source}, observedAt: DateTime(2026, 11, 19, 0, 1));
+        log.observe({}, observedAt: DateTime(2026, 11, 19, 0, 2));
+        final start = DateTime(2026, 11, 18, 23, 50),
+            end = DateTime(2026, 11, 19, 0, 10);
+        final file = session([
+          user(start.toUtc().toIso8601String(), 'Midnight work'),
+          assistant(end.toUtc().toIso8601String(), 10),
+        ], name: 'project/main.jsonl');
+        await importer('claude-files').run();
+        final other = File('${log.directory}/2026-11-19.jsonl');
+        final contents = other.readAsStringSync();
+        expect(
+          jsonDecode(contents.trim())['superseded_by'] != null,
+          alreadySuperseded,
+        );
+        final fixedTime = DateTime.utc(2000);
+        other.setLastModifiedSync(fixedTime);
+        file.writeAsStringSync(
+          '\n${jsonEncode(assistant(end.add(const Duration(minutes: 1)).toUtc().toIso8601String(), 5))}',
+          mode: FileMode.append,
+        );
+        file.setLastModifiedSync(now);
+        expect((await importer('claude-files').run())['updated'], 1);
+        expect(other.readAsStringSync(), contents);
+        expect(other.lastModifiedSync().toUtc(), fixedTime);
+      },
+    );
+  }
 }

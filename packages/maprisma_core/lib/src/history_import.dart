@@ -123,6 +123,13 @@ final class HistoryImporter {
     }
   }
 
+  void _raiseStatus(Map<String, dynamic> result, String status) {
+    const severity = {'ok': 0, 'partial': 1, 'unavailable': 2, 'corrupt': 3};
+    if (severity[status]! > severity[result['status']]!) {
+      result['status'] = status;
+    }
+  }
+
   bool throttled() {
     final data = files.json(p.join(log.directory, '.import-state.json'));
     final at = DateTime.tryParse('${data['completed_at']}');
@@ -186,14 +193,14 @@ final class HistoryImporter {
         }
         final root = historyRoot(a, files);
         if (root == null || !files.exists(root)) {
-          result['status'] = 'unavailable';
+          _raiseStatus(result, 'unavailable');
           continue;
         }
         final candidates = _candidates(root, historyForm(a), cutoff);
-        if (candidates.$2) result['status'] = 'partial';
+        if (candidates.$2) _raiseStatus(result, 'partial');
         for (final path in candidates.$1) {
           if (_expired) {
-            result['status'] = 'partial';
+            _raiseStatus(result, 'partial');
             break;
           }
           validate();
@@ -206,10 +213,10 @@ final class HistoryImporter {
               continue;
             }
             result['sessions']++;
-            if (parsed.partial) result['status'] = 'partial';
+            if (parsed.partial) _raiseStatus(result, 'partial');
             for (final span in parsed.spans) {
               if (_expired) {
-                result['status'] = 'partial';
+                _raiseStatus(result, 'partial');
                 break;
               }
               if (span.start.toLocal().isBefore(cutoff) ||
@@ -260,24 +267,27 @@ final class HistoryImporter {
                   result['updated']++;
                 case 'skipped':
                   result['skipped']++;
-                  result['status'] = 'partial';
+                  _raiseStatus(result, 'partial');
               }
             }
           } on ServiceError catch (e) {
             if (['log_off', 'import_off', 'import_running'].contains(e.code)) {
               rethrow;
             }
-            result['status'] = _expired
-                ? 'partial'
-                : e.code == 'reports_db_corrupt'
-                ? 'corrupt'
-                : 'unavailable';
+            _raiseStatus(
+              result,
+              _expired
+                  ? 'partial'
+                  : e.code == 'reports_db_corrupt'
+                  ? 'corrupt'
+                  : 'unavailable',
+            );
           } on FormatException {
-            result['status'] = 'corrupt';
+            _raiseStatus(result, 'corrupt');
           } on FileSystemException {
-            result['status'] = 'unavailable';
+            _raiseStatus(result, 'unavailable');
           } on ArgumentError {
-            result['status'] = 'unavailable';
+            _raiseStatus(result, 'unavailable');
           }
           await Future<void>.delayed(Duration.zero);
         }
@@ -439,8 +449,18 @@ final class HistoryImporter {
         }
         final payload = r['payload'] is Map ? r['payload'] as Map : const {};
         final message = r['message'] is Map ? r['message'] as Map : const {};
-        final at = epoch(r['timestamp'] ?? message['timestamp']);
-        if (at == null) continue;
+        final timestamp = r['timestamp'] ?? message['timestamp'];
+        final at = epoch(timestamp);
+        if (at == null) {
+          if (timestamp != null) parsed.partial = true;
+          continue;
+        }
+        // Seconds since 1970, through the four-digit ISO year range. This
+        // rejects mis-scaled nanoseconds and keeps conversion safely bounded.
+        if (at < 0 || at >= 253402300800) {
+          parsed.partial = true;
+          continue;
+        }
         final time = DateTime.fromMicrosecondsSinceEpoch(
           (at * 1000000).round(),
           isUtc: true,

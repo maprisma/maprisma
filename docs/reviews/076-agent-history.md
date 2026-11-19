@@ -323,3 +323,43 @@ The unrelated `docs/plan-maprisma-experience.md` remains untracked and was not
 changed or included. No push, publication, signing or agent-folder writes
 were performed by the importer; the real import's output is isolated as
 recorded above.
+
+## Code round 1 — Antigravity, verified by Claude
+
+No blockers or majors. The reviewer reported green full suites (413 core,
+368 Flutter, 1,441 Python tests and typecheck 0) and the following six items.
+File/line references identify the snapshot supplied with this review.
+
+1. **Minor — DST previous-day lookup** (`ai_activity_log.dart:170`).
+   Subtracting 24 hours after a 23-hour DST day could skip the previous
+   calendar day's history file.
+   **Fix:** use `_date(localStart, -1)`. A subprocess regression explicitly
+   sets `TZ=Europe/Berlin`, verifies that 29 March 2026 has 23 hours, and
+   checks a 30 March 00:15 live span against the preceding day's history.
+2. **Minor — Source error status can be downgraded** (`history_import.dart:193`).
+   An older partial or unavailable file could mask an earlier corrupt file.
+   **Fix:** one helper raises status monotonically through
+   `ok < partial < unavailable < corrupt`; unsupported sources stay separate.
+   Ordered database fixtures verify corrupt→unavailable→partial and
+   unavailable→partial without losing the more severe result.
+3. **Minor — Invalid timestamps discard whole sessions** (`history_import.dart:442`).
+   Finite but mis-scaled or garbage numeric timestamps could overflow the
+   DateTime conversion and discard valid records in the same file.
+   **Fix:** bound epochs to nonnegative seconds within the four-digit ISO
+   year range before conversion. Skip invalid records and mark the file
+   partial; retain neighboring valid records. Regression covers nanoseconds,
+   `1e30`, negative values and malformed text.
+4. **Minor — Missing history-row widget coverage** (`reports_page_test.dart`).
+   **Fix:** mount ActivityLogPane with live editing/testing rows and a history
+   row carrying a free-text request topic. Verify all rows, the history icon
+   and its tooltip, and copied text containing the topic and translated
+   heuristic labels. Copy and TXT continue to share `_text(report)`.
+5. **Nit — Unchanged end-day file rewritten** (`ai_activity_log.dart:464`).
+   **Fix:** `supersede()` returns whether a marker actually changed. Write
+   the end-day file only in that case. Re-import tests preserve its bytes and
+   modification time both for a different source and for an already marked
+   overlapping live row when the historical span grows.
+6. **Nit — Collection confirmation translates twice** (`reports_page.dart:141`).
+   **Fix:** pass source keys to `_confirm(title, 'Switch on')`. A widget
+   regression uses a non-idempotent translator and verifies the dialog text
+   and action label are translated exactly once.
