@@ -1095,3 +1095,62 @@ Logs: `/tmp/maprisma-077-independent-complete-branch-gate.log`,
 The final amendment adds only this review documentation. Executable and test
 trees match the validated source. The pre-existing untracked
 `docs/plan-maprisma-experience.md` is untouched and excluded from every commit.
+
+## Code review round 2 (independent)
+
+Antigravity's independent round 2 confirms all eleven original findings are
+fixed with tests and raises four further points. Changes use private provider
+fixtures; no running provider is started, stopped or reconfigured.
+
+1. **Major — partial offload does not validate CPU-resident memory**
+   (`provider_config.dart:352`). Validation now also compares full model
+   weights minus GPU weights, plus full KV minus GPU KV for verified cache
+   placement, against total and available RAM. Unverified CPU KV contributes
+   zero, so uncertain placement cannot produce a false refusal. The GPU-side
+   reserve is counted once. Capacity errors and the available-memory warning
+   are deduplicated when both sides exceed their respective limits.
+
+   Ten new core/route cases cover the 20 GiB model on an 8 GiB GPU and 16 GiB
+   RAM, output-only GPU offload with huge CPU cache, unverified CPU weights,
+   unknown-cache lower bounds, available/zero-available RAM, warning
+   deduplication, exact RAM equality without a second reserve, sliding-window
+   fixed memory, and rejection by both preview and `configAnswer`. Seven fail
+   against the pre-fix source; the other three pin uncertainty and boundary
+   behavior. All ten pass after the fix. Task §4 and all eight manuals explain
+   the RAM constraint. Existing translated messages are reused.
+
+2. **Minor — Strata misclassified as GPU-only**
+   (`provider_config.dart:45`). This was already fixed by `ce3eaf7` before this
+   round: GPU-only placement requires the utilization role, and launch advice
+   selects RAM rather than GPU sizing. The quoted context-based predicate is
+   absent from the current branch. Both existing Strata regressions (CPU-only
+   and 512 MiB GPU) were verified again. Temporarily restoring the old
+   predicate makes both fail; restoring the current predicate makes them pass.
+   They exercise fit, errors, recommendation, `strata launch` from
+   `models.config_check`, and empty-value AI advice. No duplicate production
+   fix or redundant test was added.
+
+3. **Nit — duplicate draft lookup** (`main.dart:1999`). `_performancePage`
+   passes its existing `draft` to `_readConfiguration`, removing the second
+   `_configurationDraft` call. The current lookup is idempotent, so the eight
+   real-app draft/consumed-proposal checks pass both before and after this
+   cleanup. There is no claimed behavioral red test for this nit; counting
+   private calls or source text would only mirror the implementation.
+
+4. **Nit — Jan's two GPU-layer chips crowd the wide-layout editor**
+   (`provider_config_view.dart:671`). Rows now use the table layout only when
+   its editor column has room for text, both steppers and the section's
+   special-value chips; otherwise they stack. The six width cases cover 500,
+   680, 700, 720, 1050 and 1400 px. Before the fix, 720 px produces a 56 px
+   overflow and no editable text width; 1050 px leaves only 30.3 px for text.
+   After the fix, every case has at least 64 px of actual `RenderEditable`
+   width, both chips are reachable, and typing, stepping and selecting -2/-1
+   work without overflow. The focused configuration/performance run passes
+   32 widget cases, and the eight real-app draft cases pass.
+
+Red/green evidence is outside Git under `/tmp/maprisma-077-r2-*`: core
+regressions, Strata mutation verification and Jan layout checks. The duplicate
+lookup's before/after app logs are `gui-draft-before.log` and
+`gui-draft-green.log`. Ordered commit gates and final suite/review results are
+recorded below after verification. The standing exception for the seven native
+Python parity baseline failures still applies; they will not be called green.

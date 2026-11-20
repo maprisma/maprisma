@@ -361,6 +361,8 @@ final class ConfigMath {
     final minimum = uncertainCache
         ? _fit(v, minimumCache: true)['total'] as int
         : total;
+    const capacityText = 'Configuration exceeds this PC’s memory capacity';
+    const availableText = 'Configuration exceeds currently available memory';
     if (gpuOnly && configInt(hardware['vram_total']) <= 0) {
       error('', 'No graphics card for local models');
     } else if (capacity > 0 && minimum > capacity) {
@@ -368,10 +370,37 @@ final class ConfigMath {
         '',
         gpuOnly
             ? 'Configuration exceeds this provider’s GPU memory budget'
-            : 'Configuration exceeds this PC’s memory capacity',
+            : capacityText,
       );
     } else if (available > 0 && total > available) {
-      warn('', 'Configuration exceeds currently available memory');
+      warn('', availableText);
+    }
+    if (f['basis'] == 'vram' && !full) {
+      var fullWeights = 0, fullCache = 0;
+      for (final m in fitModels(v)) {
+        fullWeights += configInt(m['size']);
+        if (knownGpuCache) {
+          fullCache +=
+              kv(m, configInt(role(v, 'context'), 8192), v) *
+              (perSlot ? configInt(role(v, 'parallel'), 1).clamp(1, 256) : 1);
+        }
+      }
+      final cpuNeed =
+          math.max(0, fullWeights - (f['weights'] as int)) +
+          (knownGpuCache ? math.max(0, fullCache - (f['kv'] as int)) : 0);
+      final ramTotal = configInt(hardware['ram_total']);
+      final ramAvailable = hardware['ram_available'];
+      if (ramTotal > 0 && cpuNeed > ramTotal) {
+        if (!errors.any((e) => e['text'] == capacityText)) {
+          error('', capacityText);
+        }
+      } else if (ramAvailable is num &&
+          ramAvailable.isFinite &&
+          ramAvailable >= 0 &&
+          cpuNeed > ramAvailable &&
+          !warnings.any((w) => w['text'] == availableText)) {
+        warn('', availableText);
+      }
     }
     if (layers(v) > 0 && !full) {
       warn(

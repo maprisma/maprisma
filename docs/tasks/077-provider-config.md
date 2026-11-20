@@ -284,6 +284,14 @@ Neither running service was started, stopped, loaded, unloaded or changed.
     as an alternative GPU capacity. Missing GPU hardware is an error for
     a GPU-only engine. These are capacity limits, not transient free
     memory.
+  - Partial offload also checks the CPU-resident allocation:
+    `cpuWeights = fullWeights − gpuWeights`, plus
+    `cpuKv = fullKv − gpuKv` when GPU cache placement is verified. Unknown
+    placement contributes zero CPU KV to this lower-bound check, avoiding
+    false refusals. `cpuWeights + cpuKv > MemTotal` is an **error**; above
+    `MemAvailable` is a **warning**. Keep only one available-memory warning
+    when both GPU and CPU allocations exceed their free baselines. The
+    reserve is already counted in the GPU basis and is not added again.
   - A **warning** when `need` is above the current free baseline, or with
     partial offload (which can be slower even when it fits). Unknown GPU
     cache placement has its own upper-bound warning. A model loaded by
