@@ -3073,26 +3073,51 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// running check: its answer is not wanted, and opening the guide again
   /// checks anew.
   ///
-  /// A pending return to the guide lives only while a page the guide opened is
-  /// on screen: on the plain map it ends (checked a frame later, so a page's
-  /// Back that passes the map on its way to the guide still returns).
+  /// A pending return to the guide belongs to the screen the guide opened (and
+  /// agent details opened from its group page): on any other screen it ends.
+  /// Checked a frame later, so a page's Back that passes the map on its way to
+  /// the guide still returns.
   @override
   void setState(VoidCallback fn) {
     final guideShown = _showGuide;
     super.setState(fn);
     if (guideShown && !_showGuide && _guide.loading) _guide.cancelPending();
-    if (_guideReturn && _onPlainMap) {
+    if (!_guideReturn) {
+      _guideFrom = null;
+      return;
+    }
+    final screen = _guideScreenNow;
+    if (screen == 'guide') return;
+    _guideFrom ??= screen;
+    if (!_guideScreen(screen)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _onPlainMap) _guideReturn = false;
+        if (mounted && _guideReturn && !_guideScreen(_guideScreenNow)) {
+          _guideReturn = false;
+          _guideFrom = null;
+        }
       });
     }
   }
 
-  bool get _onPlainMap =>
-      _showMap &&
-      !_pageOpen &&
-      _focusCategory == null &&
-      _visibleTerminal == null;
+  /// The screen a guide step opened, which returns to the guide when left.
+  String? _guideFrom;
+
+  bool _guideScreen(String screen) =>
+      screen == 'guide' ||
+      screen == _guideFrom ||
+      screen == 'details' && (_guideFrom?.startsWith('group:') ?? false);
+
+  String get _guideScreenNow {
+    if (_showGuide) return 'guide';
+    if (_showReports) return 'reports';
+    if (_showSettings) return 'settings';
+    if (_showProviders) return 'providers';
+    if (_showConnections) return 'connections';
+    if (_visibleTerminal != null) return 'terminal';
+    if (!_showMap) return _selected != null ? 'details' : 'agents';
+    if (_focusCategory != null) return 'group:$_focusCategory';
+    return 'map';
+  }
 
   /// A page back to what lay under it; an agent's details or the list back
   /// to the map, the main page.
@@ -3110,6 +3135,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _guide.cancelPending();
       _guideReturn = false;
     }
+    // Agent details over a group page: back to that page (and from there to
+    // the guide, if the guide opened it).
+    final toGroup = !_pageOpen && !_showMap && _focusCategory != null;
     setState(() {
       if (!_pageOpen) {
         _selected = null;
@@ -3120,7 +3148,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _showConnections = false;
       _showGuide = false;
     });
-    _backToGuideIfFromIt();
+    if (!toGroup) _backToGuideIfFromIt();
   }
 
   /// Ctrl+Plus / Ctrl+Minus / Ctrl+0: the map in view zoomed in, out, or fit
@@ -4108,6 +4136,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     _connectionCommand = command.isEmpty ? null : command;
     final fromGuide = _showGuide || _guideReturn && _focusCategory != null;
     _guideReturn = fromGuide && action != 'addons' && action != 'existing';
+    _guideFrom = null; // the page this step opens returns to the guide
     if (action == 'addons') {
       unawaited(_openGuideAddons());
       return;
@@ -5628,6 +5657,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   Future<void> _openGroups({int category = 1, bool fromGuide = false}) async {
     if (_busy) return;
     _guideReturn = fromGuide;
+    _guideFrom = null; // the group page opened here returns to the guide
     setState(() {
       _focusCategory = category;
       _showMap = true;

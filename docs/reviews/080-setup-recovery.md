@@ -223,3 +223,25 @@ Every new test was checked to fail without its fix.
    cleared it).
    > Author: confirmed. The test now also opens agent details from the map and presses Esc, which
    > fails without the clear.
+
+## Round 8 (Codex and Antigravity, 2026-11-20, task branch at 484a8da against 2eb027d)
+
+1. **Medium** (both) `main.dart:3373`. On a guide step, Help → "What you can do with it" →
+   a use case (Add skills) opened Connections, which inherited the return: its Back opened the
+   guide.
+   > Author: confirmed. The return now belongs to the screen the guide step opened
+   > (`_guideFrom`, set by the first screen after the step; a new step or group page from the
+   > guide starts it over). Any other screen still showing a frame later ends it; only agent
+   > details opened from the guide's group page keep it. This replaces round 7's plain-map
+   > rule and covers this path, the welcome banner's use cases and the earlier ones. Test: "a use
+   > case chosen in Help on a guide step ends its return" (fails without the rule).
+2. **Low** (Antigravity) `main.dart:3123`. Esc on agent details opened from the guide's Agents
+   group page skipped that page and opened the guide.
+   > Author: confirmed. `_goBack` from details over a group page goes back to the group page; the
+   > next Esc returns to the guide. Test: "details from the guide's group page go back to it,
+   > then to the guide" (fails without it).
+3. **Low** (Codex) The round 7 claim that the AI Map test fails without the AI Map button's clear
+   no longer held once the plain-map rule also cleared it.
+   > Author: agreed; the record above was too narrow. The AI Map path is now covered by two
+   > things, the button's own clear and the screen rule, and the test checks the behaviour (map →
+   > details → Esc stays on the map), which fails only when both are removed.

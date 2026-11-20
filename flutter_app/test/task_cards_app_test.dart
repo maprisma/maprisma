@@ -10,6 +10,7 @@ import 'package:maprisma/agent_map.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/main.dart';
+import 'package:maprisma/map_welcome.dart' show UseCaseCards;
 import 'package:maprisma/connections_view.dart';
 import 'package:maprisma/test_shots.dart';
 import 'package:maprisma/map_addons_focus.dart';
@@ -2838,6 +2839,53 @@ void main() {
     expect(tester.takeException(), isNull);
     await unmountApp(tester);
   });
+
+  testWidgets('a use case chosen in Help on a guide step ends its return', (
+    tester,
+  ) async {
+    await mountApp(tester);
+    await openFromHelp(tester, 'Your first agent');
+    await tester.tap(find.text('Providers and models').first);
+    await settleService(tester);
+    await openFromHelp(tester, 'What you can do with it');
+    tester.widget<UseCaseCards>(find.byType(UseCaseCards)).onAction!(const [
+      'addskills',
+    ]);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    await tester.tap(find.text('Back').first);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets(
+    'details from the guide\'s group page go back to it, then to the guide',
+    (tester) async {
+      await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(ListTile, 'Agents'));
+      await settleService(tester);
+      tester.widget<MapAddonsFocus>(find.byType(MapAddonsFocus)).onNode({
+        'id': 'agent:test',
+        'kind': 'agent',
+      });
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsOneWidget);
+      expect(find.byType(FirstAgentView), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(FirstAgentView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
 
   testWidgets('Esc on agent details opened from a group page returns to it', (
     tester,
