@@ -200,3 +200,26 @@ Both reviewers found 1–3; Antigravity also found 4 and the local poll stop in 
    > step left by the AI Map button no longer returns to it".
 
 Every new test was checked to fail without its fix.
+
+## Round 7 (Codex and Antigravity, 2026-11-20, task branch at 73ad81c against 2eb027d)
+
+1. **Medium** (Codex) `main.dart:3345`. Round 6 cleared `_guideReturn` as soon as "What you can
+   do with it" opened; closing it without a choice left the guide's Providers page on screen
+   without its return.
+   > Author: confirmed. `_openUses` no longer clears it; Open problems and Ask AI clear it only in
+   > the state change that leaves the page (not before a refused Reports leave or a busy return).
+   > Test: "closing Help on a guide step keeps its return to the guide".
+2. **Low** (Codex) The leaving test did not exercise the local poll stop (the fake's cancel always
+   worked).
+   > Author: confirmed. The fake can ignore `tasks.cancel`; test "a guide check whose cancel is
+   > ignored stops polling anyway" fails without `_awaitTask(stopped:)`.
+3. **Low** (Antigravity) `main.dart:5736`. `_finishSetup` from the guide's add-on page left
+   `_guideReturn` set; agent details → Esc later jumped into the guide.
+   > Author: confirmed. Instead of one more clear, one rule: a pending return lives only while a
+   > page the guide opened is on screen. `setState` ends it when the plain map is still showing a
+   > frame later (a page's Back passes the map on its way to the guide within the same call).
+   > Test: "finishing setup from the guide's add-on page ends its return" (fails without the rule).
+4. **Low** (Antigravity) The AI Map test passed without the AI Map clear (the group expand also
+   cleared it).
+   > Author: confirmed. The test now also opens agent details from the map and presses Esc, which
+   > fails without the clear.

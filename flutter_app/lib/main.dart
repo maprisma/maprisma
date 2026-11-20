@@ -3072,12 +3072,27 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// Whatever hides the guide (Esc, the menu, a step's page) stops its
   /// running check: its answer is not wanted, and opening the guide again
   /// checks anew.
+  ///
+  /// A pending return to the guide lives only while a page the guide opened is
+  /// on screen: on the plain map it ends (checked a frame later, so a page's
+  /// Back that passes the map on its way to the guide still returns).
   @override
   void setState(VoidCallback fn) {
     final guideShown = _showGuide;
     super.setState(fn);
     if (guideShown && !_showGuide && _guide.loading) _guide.cancelPending();
+    if (_guideReturn && _onPlainMap) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _onPlainMap) _guideReturn = false;
+      });
+    }
   }
+
+  bool get _onPlainMap =>
+      _showMap &&
+      !_pageOpen &&
+      _focusCategory == null &&
+      _visibleTerminal == null;
 
   /// A page back to what lay under it; an agent's details or the list back
   /// to the map, the main page.
@@ -3196,11 +3211,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _openProblems([String? column]) async {
-    _guideReturn = false; // a page of its own, not a guide step
     if (_busy || _showReports && !await _leaveReports()) return;
     final targetCol = column ?? _smartStatusData.firstConcernedColumn;
     final updatedLayers = _neededLayersForColumn(targetCol);
     setState(() {
+      _guideReturn = false; // a page of its own, not a guide step
       _card = null;
       _browser = null;
       _focusCategory = null;
@@ -3251,7 +3266,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   void _openAskAi([String? column, String? initialPrompt]) {
     if (_busy) return;
-    _guideReturn = false; // a page of its own, not a guide step
     if (_showReports) {
       unawaited(
         _leaveReports().then((left) {
@@ -3262,6 +3276,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     final targetCol = column ?? _askColumn;
     setState(() {
+      _guideReturn = false; // a page of its own, not a guide step
       _card = null;
       _browser = null;
       _focusCategory = null;
@@ -3342,7 +3357,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Help's use cases: the welcome page's, also after it has gone.
   Future<void> _openUses() async {
-    _guideReturn = false; // a page of its own, not a guide step
     await _cardReview(
       tr('What you can do with it'),
       (yes, no) => Column(

@@ -120,7 +120,9 @@ for line in sys.stdin:
  elif m=='guide.choose':
   if Path('guide_choice_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
   guide_selected=p['route'];r={'ok':True}
- elif m=='tasks.cancel':cancelled.add(p['task']);r={'ok':True}
+ elif m=='tasks.cancel':
+  if not Path('cancel_ignored').exists():cancelled.add(p['task'])
+  r={'ok':True}
  elif m=='tasks.status' and p['task'] in cancelled:r={'state':'cancelled'}
  elif m=='tasks.status' and p['task']=='guide' and Path('guide_status_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='guide.snapshot':
@@ -2706,6 +2708,46 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets('a guide check whose cancel is ignored stops polling anyway', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        File('${dir.path}/guide_wait').createSync();
+        File('${dir.path}/cancel_ignored').createSync();
+      },
+    );
+    await openFromHelp(tester, 'Your first agent');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    for (var i = 0; i < 5; i++) {
+      await settleService(tester); // several poll intervals
+    }
+    expectGuideStopped(dir);
+    File('${dir.path}/guide_wait').deleteSync();
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets('closing Help on a guide step keeps its return to the guide', (
+    tester,
+  ) async {
+    await mountApp(tester);
+    await openFromHelp(tester, 'Your first agent');
+    await tester.tap(find.text('Providers and models').first);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    await openFromHelp(tester, 'What you can do with it');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    await tester.tap(find.text('Back').first);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
   testWidgets('the menu hiding a running guide check stops it too', (
     tester,
   ) async {
@@ -2753,6 +2795,15 @@ void main() {
       expect(find.byType(FirstAgentView), findsNothing);
       await tester.tap(find.byKey(const ValueKey('ai-map-open')));
       await settleService(tester);
+      // Agent details from the map, then Esc: the map, not the guide.
+      tester.widget<AgentMap>(find.byType(AgentMap)).onAgent('test');
+      await settleService(tester);
+      expect(find.byType(MapGroupCard), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(FirstAgentView), findsNothing);
+      expect(find.byType(MapGroupCard), findsWidgets);
+      // A group page opened from the map, then Esc: the map again.
       tester.widget<MapGroupCard>(find.byType(MapGroupCard).first).onExpand();
       await settleService(tester);
       expect(find.byType(MapAddonsFocus), findsOneWidget);
@@ -2765,6 +2816,28 @@ void main() {
       await unmountApp(tester);
     },
   );
+
+  testWidgets('finishing setup from the guide\'s add-on page ends its return', (
+    tester,
+  ) async {
+    await mountApp(tester, welcome: true);
+    await openFromHelp(tester, 'Your first agent');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+    await settleService(tester);
+    await tester.tap(find.widgetWithText(ListTile, 'Agents'));
+    await settleService(tester);
+    tester.widget<MapAddonsFocus>(find.byType(MapAddonsFocus)).onLater!();
+    await settleService(tester);
+    expect(find.byType(MapAddonsFocus), findsNothing);
+    tester.widget<AgentMap>(find.byType(AgentMap)).onAgent('test');
+    await settleService(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    expect(find.byType(MapGroupCard), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
 
   testWidgets('Esc on agent details opened from a group page returns to it', (
     tester,
