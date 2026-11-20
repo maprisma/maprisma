@@ -2564,6 +2564,36 @@ void main() {
   );
 
   testWidgets(
+    'guide add-on recovery can open Agents and Esc returns to the guide',
+    (tester) async {
+      final dir = await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(ListTile, 'Agents'));
+      await settleService(tester);
+      expect(
+        tester.widget<MapAddonsFocus>(find.byType(MapAddonsFocus)).category,
+        1,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'local',
+      );
+      expect(
+        requests(dir).where((q) => q['method'] == 'guide.snapshot'),
+        hasLength(2),
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
     'cancelling a guided install retains the selected route and explicit next step',
     (tester) async {
       final dir = await mountApp(tester);

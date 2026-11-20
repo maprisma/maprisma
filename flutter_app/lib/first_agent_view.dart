@@ -224,7 +224,10 @@ class FirstAgentView extends StatelessWidget {
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Text(step['detail'] as String),
                           ),
-                        if (step['done'] != true &&
+                        // Only the next step can need manual work now; later steps
+                        // without an action are waiting for it (an agent not yet
+                        // installed can't be signed in or asked a test question).
+                        if (identical(step, next) &&
                             !labels.containsKey(step['action']))
                           Text(
                             tr(

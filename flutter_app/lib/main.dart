@@ -3396,6 +3396,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               () => setState(() {
                 _guideReturn = false;
                 _showMap = false;
+                // The agent list replaces an add-on group page: no hidden group
+                // focus left for the first Esc to clear without visible effect.
+                _focusCategory = null;
                 _showConnections = false;
                 _showSettings = false;
                 _showGuide = false;

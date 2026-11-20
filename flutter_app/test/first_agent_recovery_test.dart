@@ -201,6 +201,40 @@ void main() {
     },
   );
 
+  testWidgets('steps waiting for an earlier step are not called manual setup', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      view(
+        data: {
+          'routes': [
+            {
+              ...route,
+              'steps': [
+                {
+                  'title': 'Fixture agent',
+                  'done': false,
+                  'detail': '',
+                  'action': 'install',
+                },
+                {'title': 'Sign in', 'done': false, 'detail': '', 'action': ''},
+                {
+                  'title': 'A test question',
+                  'done': false,
+                  'detail': '',
+                  'action': '',
+                },
+              ],
+            },
+          ],
+          'selected': 'fixture',
+        },
+      ),
+    );
+    expect(find.text('Next step: Fixture agent'), findsOneWidget);
+    expect(find.textContaining('This step needs manual setup'), findsNothing);
+  });
+
   testWidgets('malformed saved route does not prevent choosing a route', (
     tester,
   ) async {

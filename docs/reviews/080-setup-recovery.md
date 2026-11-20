@@ -108,3 +108,42 @@ review; the subsequent matrix strengthening changes test coverage only.
 Only related checks are in scope. No full suites were run by the reviewer;
 Uwe's policy reserves full suites for before a push. No push, release, live
 provider operation, protocol change or core change is part of this task.
+
+## Round 4 (Claude, 2026-11-20, task branch at daf2b55 against 2eb027d)
+
+Reviewed read-only first (implementation and tests before the earlier rounds); Uwe then asked the
+same session to fix the findings, so the answers below are the author's in that session and the
+fixes still need an independent round.
+
+1. **Medium** `flutter_app/lib/first_agent_view.dart:227-233`. Every unfinished step without a
+   button said "This step needs manual setup", but the core sends no action for steps that only
+   wait for an earlier one (sign-in and the test question while the agent is not installed,
+   `first_agent.dart:358`/`:446`; Node.js while mise is missing, `:336`). On a fresh online route
+   the guide told the user to do by hand what it offers one step later.
+   > Author: the hint is shown only for the next step (the first unfinished one). Test: "steps
+   > waiting for an earlier step are not called manual setup".
+2. **Low (concern)** `main.dart:3546`, `:3908`. A `guide.snapshot` or `guide.choose` that never
+   answers kept the guide busy; after a choice `_busy` also blocked navigation and closing.
+   > Author: `FirstAgentController.timeout` (90 s) ends a hung save or check as a failed one
+   > with Retry; a late answer is ignored like any stale one. Test: "a hung check or save ends as
+   > a failed one with Retry".
+3. **Low** `main.dart:3039`, `:3078`. Esc/Backspace now leave an add-on group page for every
+   caller; the menu's Agents item left `_focusCategory` set, so the first Esc on the agent list
+   did nothing visible.
+   > Author: the Agents item clears `_focusCategory`. The new keys match the manual's "go back
+   > from a page". Test: "guide add-on recovery can open Agents and Esc returns to the guide".
+4. **Low (concern)** `first_agent_controller.dart:43`. Only `routes` being a list of maps was
+   checked; the view hard-casts title, access, detail, action, target, starter and command.
+   > Author: `validGuideSnapshot` checks every field the view reads (with its type, and target /
+   > starter / command where a button needs them); a malformed row is a failed check. Tests:
+   > "rows the view could not show are a failed check", "a malformed row keeps the last snapshot
+   > and says it could not be checked".
+5. **Low** `first_agent_controller.dart`. Refresh after a failed save dropped the unsaved choice
+   without a word.
+   > Author: Refresh keeps it with its Retry and the save message; only a new open of the guide
+   > (`replace`) starts over. Test: "refresh after a failed save keeps the unsaved choice and its
+   > Retry".
+
+Coverage added: leaving while a choice is being saved ("leaving while a choice is being saved
+ignores its late result"), Add-ons → Agents → back. Still open: Find existing AI → reopen the
+guide → the saved choice is used.
