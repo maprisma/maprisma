@@ -53,7 +53,7 @@ nodes=[{'id':ident,'kind':kind,'column':column,'label':label,'detail':''}
 def configuration(key,model='*',profile='balanced'):
  schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'default' if Path('config_default').exists() else 'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
  return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':['Freshly measured configuration'] if Path('tune_applied').exists() else []}
-tasks={};slow_polls=[]
+tasks={};slow_polls=[];cancelled=set()
 for line in sys.stdin:
  q=json.loads(line);m=q['method'];p=q.get('params',{})
  with open('requests.jsonl','a') as log:log.write(json.dumps(q)+'\n')
@@ -120,7 +120,11 @@ for line in sys.stdin:
  elif m=='guide.choose':
   if Path('guide_choice_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
   guide_selected=p['route'];r={'ok':True}
+ elif m=='tasks.cancel':cancelled.add(p['task']);r={'ok':True}
+ elif m=='tasks.status' and p['task'] in cancelled:r={'state':'cancelled'}
+ elif m=='tasks.status' and p['task']=='guide' and Path('guide_status_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='guide.snapshot':
+  cancelled.discard('guide')
   if Path('guide_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
   guides=sum(1 for l in open('requests.jsonl') if '"guide.snapshot"' in l)
   steps=[{'title':'llama.cpp','done':installed_runtime,'detail':'','action':'providers' if installed_runtime else 'install-runtime','target':'llamacpp'},
@@ -283,6 +287,31 @@ int forcedScans(Directory dir) => requests(dir)
     .length;
 int snapshots(Directory dir) =>
     requests(dir).where((q) => q['method'] == 'app.snapshot').length;
+
+/// The guide check's task was cancelled once and polled no more after it.
+void expectGuideStopped(Directory dir) {
+  final all = requests(dir);
+  final cancel = all.indexWhere(
+    (q) => q['method'] == 'tasks.cancel' && q['params']['task'] == 'guide',
+  );
+  expect(cancel, isNot(-1), reason: 'guide task cancelled');
+  expect(
+    all.where(
+      (q) => q['method'] == 'tasks.cancel' && q['params']['task'] == 'guide',
+    ),
+    hasLength(1),
+  );
+  expect(
+    all
+        .skip(cancel + 1)
+        .where(
+          (q) =>
+              q['method'] == 'tasks.status' && q['params']['task'] == 'guide',
+        )
+        .length,
+    lessThanOrEqualTo(1), // at most the poll already on its way
+  );
+}
 
 Future<void> openFromHelp(WidgetTester tester, String tab) async {
   await tester.tap(find.byKey(const ValueKey('help-open')));
@@ -2669,13 +2698,90 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleService(tester);
     expect(find.byType(FirstAgentView), findsNothing);
-    expect(
-      requests(dir).where(
-        (q) => q['method'] == 'tasks.cancel' && q['params']['task'] == 'guide',
-      ),
-      hasLength(1),
-    );
+    expectGuideStopped(dir);
+    await settleService(tester);
+    expectGuideStopped(dir); // no poll after the cancel
     File('${dir.path}/guide_wait').deleteSync();
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets('the menu hiding a running guide check stops it too', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/guide_wait').createSync(),
+    );
+    await openFromHelp(tester, 'Your first agent');
+    expect(find.text('Checking your setup…'), findsOneWidget);
+    await openFromHelp(tester, 'Agents');
+    expect(find.byType(FirstAgentView), findsNothing);
+    expectGuideStopped(dir);
+    await settleService(tester);
+    expectGuideStopped(dir);
+    File('${dir.path}/guide_wait').deleteSync();
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets('a failing status poll cancels the guide check\'s task', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/guide_status_fail').createSync(),
+    );
+    await openFromHelp(tester, 'Your first agent');
+    expect(
+      find.text('Your setup could not be checked. Your last choices are kept.'),
+      findsOneWidget,
+    );
+    expectGuideStopped(dir);
+    File('${dir.path}/guide_status_fail').deleteSync();
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets(
+    'a guide step left by the AI Map button no longer returns to it',
+    (tester) async {
+      await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.text('Providers and models').first);
+      await settleService(tester);
+      expect(find.byType(FirstAgentView), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ai-map-open')));
+      await settleService(tester);
+      tester.widget<MapGroupCard>(find.byType(MapGroupCard).first).onExpand();
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsNothing);
+      expect(find.byType(FirstAgentView), findsNothing);
+      expect(find.byType(MapGroupCard), findsWidgets);
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets('Esc on agent details opened from a group page returns to it', (
+    tester,
+  ) async {
+    await mountApp(tester);
+    await settleService(tester);
+    tester.widget<MapGroupCard>(find.byType(MapGroupCard).first).onExpand();
+    await settleService(tester);
+    tester.widget<MapAddonsFocus>(find.byType(MapAddonsFocus)).onNode({
+      'id': 'agent:test',
+      'kind': 'agent',
+    });
+    await settleService(tester);
+    expect(find.byType(MapAddonsFocus), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(find.byType(MapAddonsFocus), findsOneWidget);
     expect(tester.takeException(), isNull);
     await unmountApp(tester);
   });

@@ -169,3 +169,34 @@ guide → the saved choice is used.
    where `_focusCategory` is cleared.
    > Author: confirmed. Test "Help → Agents from an add-on group page: the first Esc shows the
    > map".
+
+## Round 6 (Codex and Antigravity, 2026-11-20, task branch at ab1a98f against 2eb027d)
+
+Both reviewers found 1–3; Antigravity also found 4 and the local poll stop in 1.
+
+1. **Medium** `main.dart:3566`. A failing `tasks.status` call ended the poll and dropped the task
+   id in `finally`, so the core task kept its slot; and a poll whose cancel did not get through
+   kept polling.
+   > Author: confirmed. `_readGuide` cancels its task when the poll fails (unless it was
+   > abandoned, and cancelled, already), and `_awaitTask(stopped:)` stops polling once the read
+   > is left or replaced. The test fake now implements `tasks.cancel` (its task reports
+   > `cancelled`). Tests: "a failing status poll cancels the guide check's task"; the leaving test
+   > asserts one cancel and no further poll.
+2. **Medium** `main.dart:3405` and every other menu path. Hiding the guide through the menu,
+   AI Map, Settings, Reports, Open problems or Ask AI did not stop a running check.
+   > Author: confirmed. `setState` stops the guide's running check whenever the guide goes from
+   > shown to hidden, one place for every path. Test: "the menu hiding a running guide check stops
+   > it too".
+3. **Low** `main.dart:3079`. Esc on agent details opened from a group page cleared the hidden
+   group focus without leaving the details.
+   > Author: confirmed. The group branch of `_goBack` needs the group page on screen
+   > (`_showMap`); details go back to the group page. Test: "Esc on agent details opened from a
+   > group page returns to it".
+4. **Medium** (Antigravity) `main.dart:6101`, `:6583`. After a guide step page left by AI Map,
+   Open problems, Ask AI or "What you can do with it", `_guideReturn` stayed set, and closing a
+   group page opened later from the map jumped into the guide.
+   > Author: confirmed. These entry points and opening a group from the map clear
+   > `_guideReturn` (a central clear would also fire inside `_closeGroupFocus`). Test: "a guide
+   > step left by the AI Map button no longer returns to it".
+
+Every new test was checked to fail without its fix.

@@ -3069,6 +3069,16 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     unawaited(_popup ? windowManager.hide() : windowManager.close());
   }
 
+  /// Whatever hides the guide (Esc, the menu, a step's page) stops its
+  /// running check: its answer is not wanted, and opening the guide again
+  /// checks anew.
+  @override
+  void setState(VoidCallback fn) {
+    final guideShown = _showGuide;
+    super.setState(fn);
+    if (guideShown && !_showGuide && _guide.loading) _guide.cancelPending();
+  }
+
   /// A page back to what lay under it; an agent's details or the list back
   /// to the map, the main page.
   void _goBack() {
@@ -3076,7 +3086,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       unawaited(_leaveReports());
       return;
     }
-    if (!_pageOpen && _focusCategory != null) {
+    // Only a group page on screen; agent details opened from one go back to it.
+    if (!_pageOpen && _showMap && _focusCategory != null) {
       _closeGroupFocus();
       return;
     }
@@ -3185,6 +3196,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _openProblems([String? column]) async {
+    _guideReturn = false; // a page of its own, not a guide step
     if (_busy || _showReports && !await _leaveReports()) return;
     final targetCol = column ?? _smartStatusData.firstConcernedColumn;
     final updatedLayers = _neededLayersForColumn(targetCol);
@@ -3239,6 +3251,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   void _openAskAi([String? column, String? initialPrompt]) {
     if (_busy) return;
+    _guideReturn = false; // a page of its own, not a guide step
     if (_showReports) {
       unawaited(
         _leaveReports().then((left) {
@@ -3329,6 +3342,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Help's use cases: the welcome page's, also after it has gone.
   Future<void> _openUses() async {
+    _guideReturn = false; // a page of its own, not a guide step
     await _cardReview(
       tr('What you can do with it'),
       (yes, no) => Column(
@@ -3562,7 +3576,16 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     if (task is String) _guideTask = task;
     try {
-      return await _awaitTask('guide.snapshot', started);
+      return await _awaitTask(
+        'guide.snapshot',
+        started,
+        stopped: () => run != _guideReadRun,
+      );
+    } catch (_) {
+      // A failed or timed-out status call ends the poll, not the core task.
+      // (A task abandoned already was cancelled then.)
+      if (task is String && _guideTask == task) unawaited(_cancelTask(task));
+      rethrow;
     } finally {
       if (_guideTask == task) _guideTask = null;
     }
@@ -3592,8 +3615,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   Future<Map<String, dynamic>> _awaitTask(
     String method,
-    Map<String, dynamic> started,
-  ) async {
+    Map<String, dynamic> started, {
+    bool Function()? stopped,
+  }) async {
     if (started['task'] is! String) throw StateError('$method started no task');
     while (true) {
       final status = await _client.tasksStatus(task: started['task'] as String);
@@ -3604,6 +3628,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         throw StateError('$method failed');
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      // Left or replaced: stop polling even if the cancel did not get through.
+      if (stopped?.call() ?? false) throw StateError('$method left');
     }
   }
 
@@ -6098,6 +6124,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                         ? null
                         : () async {
                             if (_showReports && !await _leaveReports()) return;
+                            // Chosen here: no later page returns to the guide.
+                            _guideReturn = false;
                             setState(() {
                               _card = null;
                               _browser = null;
@@ -6580,9 +6608,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                                 found: _groupFound,
                                                 available: _groupAvailable,
                                               ),
-                                              onExpandGroup: (col) => setState(
-                                                () => _focusCategory = col,
-                                              ),
+                                              onExpandGroup: (col) =>
+                                                  setState(() {
+                                                    // Opened from the map, not
+                                                    // by the guide.
+                                                    _guideReturn = false;
+                                                    _focusCategory = col;
+                                                  }),
                                               onMissing: _missingAction,
                                               onAdd: (kind, target) =>
                                                   _openAdd(kind, target),
