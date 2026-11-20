@@ -3099,6 +3099,15 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
   }
 
+  /// An action the user chose from a use case or a problem, not a guide step:
+  /// the page it opens (even the one the guide opened) no longer returns to the
+  /// guide.
+  void _chosenAction(List<String> action) {
+    _guideReturn = false;
+    _guideFrom = null;
+    _healthAction(action);
+  }
+
   /// The screen a guide step opened, which returns to the guide when left.
   String? _guideFrom;
 
@@ -3198,7 +3207,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     addonHints: [..._foundHints, ..._addonHints],
     mcpUpdates: _mcpUpdates,
     mcpTaskAgent: _mcpChecks?['task_agent'] as String?,
-    onAction: _healthAction,
+    onAction: _chosenAction,
     onUpdate: _runUpdate,
     onAddonHint: (line, action) {
       switch (action) {
@@ -3403,7 +3412,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     _showGuide = false;
                     _visibleTerminal = null;
                   });
-                  _healthAction(action);
+                  _chosenAction(action);
                 },
               ),
             ),
@@ -6313,7 +6322,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     onSkip: () => setState(() => _skipWelcomeSearch = true),
                     onAgents: () => _openGroups(),
                     uses: _uses,
-                    onAction: _healthAction,
+                    onAction: _chosenAction,
                   ),
                 if (!_showReports &&
                     _terminals.isNotEmpty &&

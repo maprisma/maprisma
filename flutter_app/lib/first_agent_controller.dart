@@ -70,7 +70,8 @@ class FirstAgentController extends ChangeNotifier {
       if (!current()) return; // a stale read never stops the current one
       if (error is TimeoutException && !saving) abandonRead?.call();
       _retryRoute = saving ? route : unsaved;
-      errorKey = saving
+      // A choice still unsaved keeps its message: Try again saves it first.
+      errorKey = _retryRoute != null
           ? 'Your setup choice could not be saved. Try again.'
           : 'Your setup could not be checked. Your last choices are kept.';
     } finally {

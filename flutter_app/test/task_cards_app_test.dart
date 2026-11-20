@@ -2860,6 +2860,26 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets('a use case opening the guide step\'s own page ends its return', (
+    tester,
+  ) async {
+    await mountApp(tester);
+    await openFromHelp(tester, 'Your first agent');
+    await tester.tap(find.text('Providers and models').first);
+    await settleService(tester);
+    await openFromHelp(tester, 'What you can do with it');
+    tester.widget<UseCaseCards>(find.byType(UseCaseCards)).onAction!(const [
+      'models',
+    ]);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    await tester.tap(find.text('Back').first);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
   testWidgets(
     'details from the guide\'s group page go back to it, then to the guide',
     (tester) async {

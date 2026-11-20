@@ -245,3 +245,18 @@ Every new test was checked to fail without its fix.
    > Author: agreed; the record above was too narrow. The AI Map path is now covered by two
    > things, the button's own clear and the screen rule, and the test checks the behaviour (map →
    > details → Esc stays on the map), which fails only when both are removed.
+
+## Round 9 (Codex and Antigravity, 2026-11-20, task branch at b25b89f against 2eb027d)
+
+Both reviewers found the same two points.
+
+1. **Medium/Low** `main.dart:3107`, `:3398`. A Help use case leading to the guide step's own
+   screen (Connections → Add skills, Providers → Models, group page → details) kept the return.
+   > Author: confirmed. Actions the user chooses from Help's use cases, the welcome banner and
+   > Open problems go through `_chosenAction`, which ends the return first; the guide's own add-on
+   > page keeps calling `_healthAction` directly. Test: "a use case opening the guide step's own
+   > page ends its return" (fails without it).
+2. **Low** `first_agent_controller.dart:73`. A failed Refresh after a failed save showed the
+   check message while Try again would save the choice.
+   > Author: confirmed. While a choice is unsaved its message stays. Test: "a failed refresh
+   > after a failed save still says the choice is unsaved" (fails without it).

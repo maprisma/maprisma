@@ -280,6 +280,33 @@ void main() {
     },
   );
 
+  test(
+    'a failed refresh after a failed save still says the choice is unsaved',
+    () async {
+      var readFails = false;
+      final saved = <String>[];
+      var saveFails = true;
+      final guide = FirstAgentController(
+        read: () async => readFails ? throw StateError('no') : original,
+        saveChoice: (route) async {
+          if (saveFails) throw StateError('no');
+          saved.add(route);
+        },
+      );
+      addTearDown(guide.dispose);
+      await guide.choose('local');
+      readFails = true;
+      await guide.refresh();
+      expect(guide.choiceFailed, isTrue);
+      expect(guide.errorKey, contains('could not be saved'));
+      readFails = false;
+      saveFails = false;
+      await guide.retry();
+      expect(saved, ['local']);
+      expect(guide.errorKey, isNull);
+    },
+  );
+
   test('a read that timed out, was replaced or was left is stopped', () async {
     var abandoned = 0;
     final guide = FirstAgentController(
