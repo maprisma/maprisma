@@ -260,3 +260,7 @@ Both reviewers found the same two points.
    check message while Try again would save the choice.
    > Author: confirmed. While a choice is unsaved its message stays. Test: "a failed refresh
    > after a failed save still says the choice is unsaved" (fails without it).
+
+## Round 10 (Codex and Antigravity, 2026-11-20, task branch at 36edb45 against 2eb027d)
+
+**CLEAN** (both). Both round 9 fixes are correct, and their tests fail without them. No new finding.
