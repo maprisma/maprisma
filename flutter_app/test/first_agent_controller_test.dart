@@ -280,6 +280,33 @@ void main() {
     },
   );
 
+  test('a read that timed out, was replaced or was left is stopped', () async {
+    var abandoned = 0;
+    final guide = FirstAgentController(
+      read: () => Completer<Map<String, dynamic>>().future,
+      saveChoice: (_) => Completer<void>().future,
+      abandonRead: () => abandoned++,
+      timeout: const Duration(milliseconds: 20),
+    );
+    await guide.refresh();
+    expect(abandoned, 1); // timed out
+    unawaited(guide.refresh());
+    unawaited(guide.refresh(replace: true));
+    expect(abandoned, 2); // replaced while running
+    guide.cancelPending();
+    expect(abandoned, 3); // left
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(abandoned, 3); // the left reads' late timeouts stop nothing
+    guide.cancelPending();
+    expect(abandoned, 3); // nothing running: nothing to stop
+    final saveAbandoned = abandoned;
+    await guide.choose('online');
+    expect(abandoned, saveAbandoned); // a hung save started no read
+    unawaited(guide.refresh());
+    guide.dispose();
+    expect(abandoned, saveAbandoned + 1);
+  });
+
   test('a hung check or save ends as a failed one with Retry', () async {
     final never = Completer<Map<String, dynamic>>();
     final guide = FirstAgentController(

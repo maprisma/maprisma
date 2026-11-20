@@ -337,7 +337,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   bool _skipWelcomeSearch = false;
   bool _detectionComplete = false;
   late final _guide = FirstAgentController(
-    read: () => _quietTask('guide.snapshot', const {}),
+    read: _readGuide,
+    abandonRead: _abandonGuideRead,
     saveChoice: (route) async {
       final result = await _client.guideChoose(route: route);
       if (result['ok'] != true) throw StateError('Guide choice not saved');
@@ -3546,6 +3547,44 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// A service task started and waited for without a task card (the view
   /// that asked shows its own progress).
+  // The guide check's core task: one that timed out or was left is cancelled,
+  // so a hung check does not keep polling or hold one of the core's task slots.
+  int _guideReadRun = 0;
+  String? _guideTask;
+
+  Future<Map<String, dynamic>> _readGuide() async {
+    final run = ++_guideReadRun;
+    final started = await _client.guideSnapshot();
+    final task = started['task'];
+    if (task is String && run != _guideReadRun) {
+      unawaited(_cancelTask(task));
+      throw StateError('guide.snapshot left');
+    }
+    if (task is String) _guideTask = task;
+    try {
+      return await _awaitTask('guide.snapshot', started);
+    } finally {
+      if (_guideTask == task) _guideTask = null;
+    }
+  }
+
+  void _abandonGuideRead() {
+    _guideReadRun++;
+    final task = _guideTask;
+    _guideTask = null;
+    if (task != null) unawaited(_cancelTask(task));
+  }
+
+  Future<void> _cancelTask(String task) =>
+      _client.tasksCancel(task: task).then((_) {}, onError: (_) {});
+
+  /// The guide's own Refresh: a new check that keeps a failed choice and its
+  /// Retry (opening the guide again starts over).
+  Future<void> _refreshGuide() async {
+    if (!mounted || _busy || _guide.loading) return;
+    await _guide.refresh();
+  }
+
   Future<Map<String, dynamic>> _quietTask(
     String method,
     Map<String, dynamic> params,
@@ -6295,7 +6334,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                           onAction: _guideAction,
                                           onStarter: _downloadStarter,
                                           onBack: _leaveGuide,
-                                          onRefresh: _openGuide,
+                                          onRefresh: _refreshGuide,
                                         ),
                                       ),
                                       _leaveGuide,

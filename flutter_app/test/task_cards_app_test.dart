@@ -2594,6 +2594,93 @@ void main() {
   );
 
   testWidgets(
+    'Help → Agents from an add-on group page: the first Esc shows the map',
+    (tester) async {
+      await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(ListTile, 'Agents'));
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsOneWidget);
+      await openFromHelp(tester, 'Agents');
+      expect(find.byType(MapAddonsFocus), findsNothing);
+      expect(find.byType(MapGroupCard), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(MapAddonsFocus), findsNothing);
+      expect(find.byType(MapGroupCard), findsWidgets);
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'the guide Refresh keeps a failed choice and its Retry saves it',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          File('${dir.path}/guide_choices').createSync();
+          File('${dir.path}/guide_choice_fail').createSync();
+        },
+      );
+      await openFromHelp(tester, 'Your first agent');
+      await tester.ensureVisible(find.text('Online route'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Online route'));
+      await settleService(tester);
+      File('${dir.path}/guide_choice_fail').deleteSync();
+      await tester.tap(find.widgetWithText(TextButton, 'Refresh'));
+      await settleService(tester);
+      expect(
+        find.text('Your setup choice could not be saved. Try again.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Try again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again'));
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'online',
+      );
+      expect(
+        requests(dir)
+            .where((q) => q['method'] == 'guide.choose')
+            .map((q) => q['params']['route']),
+        ['online', 'online'],
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets('leaving a running guide check cancels its core task', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/guide_wait').createSync(),
+    );
+    await openFromHelp(tester, 'Your first agent');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(find.byType(FirstAgentView), findsNothing);
+    expect(
+      requests(dir).where(
+        (q) => q['method'] == 'tasks.cancel' && q['params']['task'] == 'guide',
+      ),
+      hasLength(1),
+    );
+    File('${dir.path}/guide_wait').deleteSync();
+    expect(tester.takeException(), isNull);
+    await unmountApp(tester);
+  });
+
+  testWidgets(
     'cancelling a guided install retains the selected route and explicit next step',
     (tester) async {
       final dir = await mountApp(tester);

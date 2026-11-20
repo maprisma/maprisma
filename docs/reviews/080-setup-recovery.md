@@ -147,3 +147,25 @@ fixes still need an independent round.
 Coverage added: leaving while a choice is being saved ("leaving while a choice is being saved
 ignores its late result"), Add-ons → Agents → back. Still open: Find existing AI → reopen the
 guide → the saved choice is used.
+
+## Round 5 (Codex, 2026-11-20, task branch at bdcddd1 against 2eb027d)
+
+1. **Medium** `first_agent_controller.dart:51`. The round 4 timeout stopped waiting, but the
+   `guide.snapshot` task kept polling and running; repeated Retry on a hung check could fill the
+   core's four active-operation slots (`core_tasks.dart:88`), and leaving the guide left it too.
+   > Author: confirmed. `FirstAgentController.abandonRead` stops the read that timed out, was
+   > replaced or was left (`cancelPending`, `dispose`); the app cancels its core task
+   > (`tasks.cancel`, which also ends the poll), and a task id that arrives after leaving is
+   > cancelled at once. A stale read's late timeout stops nothing (found by the new test). Tests:
+   > "a read that timed out, was replaced or was left is stopped", "leaving a running guide check
+   > cancels its core task".
+2. **Medium** `main.dart:3908`, `:6298`. The page's Refresh was wired to `_openGuide`, which
+   replaces the state, so a failed choice and its Retry were still dropped; the round 4 test
+   used the controller's plain `refresh()`.
+   > Author: confirmed. The page's Refresh is `_refreshGuide` (plain `refresh()`); opening the
+   > guide again still starts over. App test: "the guide Refresh keeps a failed choice and its
+   > Retry saves it" (Retry saves `online` both times).
+3. **Low** `task_cards_app_test.dart:2573`. The round 4 test never went through Help → Agents,
+   where `_focusCategory` is cleared.
+   > Author: confirmed. Test "Help → Agents from an add-on group page: the first Esc shows the
+   > map".

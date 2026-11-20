@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 /// Presentation state for the existing guide read and route-selection calls.
@@ -6,11 +8,16 @@ class FirstAgentController extends ChangeNotifier {
   FirstAgentController({
     required this.read,
     required this.saveChoice,
+    this.abandonRead,
     this.timeout = const Duration(seconds: 90),
   });
 
   final Future<Map<String, dynamic>> Function() read;
   final Future<void> Function(String route) saveChoice;
+
+  /// Stops the work behind a read whose answer is no longer wanted (timed out,
+  /// replaced or left), so it does not keep running.
+  final void Function()? abandonRead;
 
   /// A save or check that hangs ends as a failed one (Retry, and the page can be left) instead
   /// of keeping the guide busy; a late answer is ignored like any stale one.
@@ -31,6 +38,7 @@ class FirstAgentController extends ChangeNotifier {
 
   Future<void> _load(String? route, {bool replace = false}) async {
     if (_disposed || loading && !replace) return;
+    if (loading) abandonRead?.call();
     final revision = ++_revision;
     // Refresh after a failed save: the check runs, but the unsaved choice and its Retry stay
     // (only a new open of the guide, `replace`, starts over).
@@ -58,8 +66,9 @@ class FirstAgentController extends ChangeNotifier {
         _retryRoute = unsaved;
         errorKey = 'Your setup choice could not be saved. Try again.';
       }
-    } catch (_) {
-      if (!current()) return;
+    } catch (error) {
+      if (!current()) return; // a stale read never stops the current one
+      if (error is TimeoutException && !saving) abandonRead?.call();
       _retryRoute = saving ? route : unsaved;
       errorKey = saving
           ? 'Your setup choice could not be saved. Try again.'
@@ -75,6 +84,7 @@ class FirstAgentController extends ChangeNotifier {
   /// Ignore an outstanding read when leaving; it must not replace a later one.
   void cancelPending() {
     if (_disposed) return;
+    if (loading) abandonRead?.call();
     _revision++;
     loading = false;
     notifyListeners();
@@ -82,6 +92,7 @@ class FirstAgentController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (loading) abandonRead?.call();
     _disposed = true;
     _revision++;
     super.dispose();
