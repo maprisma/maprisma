@@ -36,6 +36,7 @@ interrupted=False
 installed=False
 installed_runtime=False
 catalog_loads=0
+guide_selected='local'
 settings={'map_scan_interval':6,'map_light_fps':20,'flutter_theme_mode':'system','map_layers':['agents','online','local','models','mcp','skills'],'system_map_columns':['pc','disks','programs','tools','folders'],'language':'en'}
 if Path('start-settings.json').exists():settings.update(json.loads(Path('start-settings.json').read_text()))
 if Path('window_popup').exists():settings['window_mode']='popup'
@@ -116,11 +117,17 @@ for line in sys.stdin:
  elif m=='addons.install':
   installed=not install_fails
   tasks['install']={'ok':True};r={'task':'install'}
+ elif m=='guide.choose':
+  if Path('guide_choice_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
+  guide_selected=p['route'];r={'ok':True}
  elif m=='guide.snapshot':
+  if Path('guide_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
   guides=sum(1 for l in open('requests.jsonl') if '"guide.snapshot"' in l)
   steps=[{'title':'llama.cpp','done':installed_runtime,'detail':'','action':'providers' if installed_runtime else 'install-runtime','target':'llamacpp'},
          {'title':'Connections','done':False,'detail':'','action':'providers'}]
-  tasks['guide']={'routes':[{'id':'local','kind':'local','title':'Local route','access':'On this PC','command':'test','name':'Test agent','verified':False,'steps':steps}],'selected':'local','loads':guides}
+  routes=[{'id':'local','kind':'local','title':'Local route','access':'On this PC','command':'test','name':'Test agent','verified':False,'steps':steps}]
+  if Path('guide_choices').exists():routes.append({**routes[0],'id':'online','kind':'online','title':'Online route'})
+  tasks['guide']={'routes':[] if Path('guide_empty').exists() else routes,'selected':guide_selected,'loads':guides}
   r={'task':'guide'}
  elif m=='installers.preview':
   tasks['ipreview']={'installer':'inst-1','kind':p['kind'],'key':p['key'],'name':'llama.cpp','version':'b9000-'+p.get('build','vulkan'),'size':10,
@@ -199,7 +206,7 @@ for line in sys.stdin:
  elif m=='map.smart_run':tasks['dl']={'ok':True};r={'task':'dl'}
  elif m=='map.smart_ask':tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'provider_config','title':'Fixture provider','subtitle':'Configure for this PC','reason':'','fit':'ok','size':0,'key':'llamacpp' if Path('smart_llama').exists() else 'fixture','profile':'balanced','model':'*','values':{'mode':'b'},'reasons':{},'writable':True,'config_proposal':'cfg-1','action':{'kind':'provider_config'}}]};r={'task':'sa'}
  elif m=='map.smart_helpers':r={'helpers':[{'command':'local-helper','name':'Local helper','local':True}] if Path('smart_helpers').exists() else []}
- elif m=='tasks.status':r=({'state':'failed'} if p['task']=='config_gone' or p['task']=='measure' and Path('tune_failed').exists() or p['task']=='install' and install_fails else {'state':'running'} if p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
+ elif m=='tasks.status':r=({'state':'failed'} if p['task']=='config_gone' or p['task']=='measure' and Path('tune_failed').exists() or p['task']=='install' and install_fails else {'state':'running'} if p['task']=='guide' and Path('guide_wait').exists() or p['task']=='tune_slow' and slow_polls.append(1) is None and len(slow_polls) <= 15 else {'state':'done','result':tasks[p['task']]})
  else:r={}
  with out:print(json.dumps({'id':q['id'],'result':r}),flush=True)
 ''';
@@ -2403,6 +2410,183 @@ void main() {
     expect(tester.takeException(), isNull);
     await unmountApp(tester);
   });
+
+  testWidgets(
+    'guide read failure has in-page retry and retains its choice on refresh failure',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/guide_fail').createSync(),
+      );
+      await openFromHelp(tester, 'Your first agent');
+      expect(find.byType(FirstAgentView), findsOneWidget);
+      expect(
+        find.text(
+          'Your setup could not be checked. Your last choices are kept.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No setup options'), findsNothing);
+      File('${dir.path}/guide_fail').deleteSync();
+      await tester.tap(find.text('Try again'));
+      await settleService(tester);
+      expect(find.text('Local route'), findsOneWidget);
+      File('${dir.path}/guide_fail').createSync();
+      await tester.tap(find.widgetWithText(TextButton, 'Refresh'));
+      await settleService(tester);
+      expect(find.text('Local route'), findsOneWidget);
+      expect(
+        find.text(
+          'Your setup could not be checked. Your last choices are kept.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'leaving a pending guide check does not reopen it after completion',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/guide_wait').createSync(),
+      );
+      await openFromHelp(tester, 'Your first agent');
+      expect(find.text('Checking your setup…'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byType(FirstAgentView), findsNothing);
+      File('${dir.path}/guide_wait').deleteSync();
+      await settleService(tester);
+      expect(find.byType(FirstAgentView), findsNothing);
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'guide choice failure retains selection and retries the requested choice',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          File('${dir.path}/guide_choices').createSync();
+          File('${dir.path}/guide_choice_fail').createSync();
+        },
+      );
+      await openFromHelp(tester, 'Your first agent');
+      await tester.ensureVisible(find.text('Online route'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Online route'));
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'local',
+      );
+      expect(
+        find.text('Your setup choice could not be saved. Try again.'),
+        findsOneWidget,
+      );
+      File('${dir.path}/guide_choice_fail').deleteSync();
+      await tester.ensureVisible(find.text('Try again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again'));
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'online',
+      );
+      expect(
+        requests(dir)
+            .where((q) => q['method'] == 'guide.choose')
+            .map((q) => q['params']['route']),
+        ['online', 'online'],
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'guide add-on recovery can open Providers and return with its route',
+    (tester) async {
+      final dir = await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+      await settleService(tester);
+      expect(find.text('Choose the add-ons to check.'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'Providers'));
+      await settleService(tester);
+      expect(
+        tester.widget<MapAddonsFocus>(find.byType(MapAddonsFocus)).category,
+        2,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'local',
+      );
+      expect(
+        requests(dir).where((q) => q['method'] == 'guide.snapshot'),
+        hasLength(2),
+      );
+      // Keep the guide return when its add-on page opens another setup page.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add-ons'));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(ListTile, 'Providers'));
+      await settleService(tester);
+      await tester.tap(find.text('Providers and models').last);
+      await settleService(tester);
+      await tester.tap(find.text('Back').last);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'local',
+      );
+      expect(
+        requests(dir).where((q) => q['method'] == 'guide.snapshot'),
+        hasLength(3),
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'cancelling a guided install retains the selected route and explicit next step',
+    (tester) async {
+      final dir = await mountApp(tester);
+      await openFromHelp(tester, 'Your first agent');
+      await tester.tap(find.text('Install llama.cpp…'));
+      await settleService(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<FirstAgentView>(find.byType(FirstAgentView))
+            .data['selected'],
+        'local',
+      );
+      expect(find.text('Next step: llama.cpp'), findsOneWidget);
+      expect(
+        requests(dir).where((q) => q['method'] == 'installers.install'),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      await unmountApp(tester);
+    },
+  );
 
   testWidgets('add-on suggestions and updates in Open problems', (
     tester,

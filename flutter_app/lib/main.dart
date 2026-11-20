@@ -40,6 +40,7 @@ import 'map_groups.dart';
 import 'map_welcome.dart';
 import 'map_addons_focus.dart';
 import 'first_agent_view.dart';
+import 'first_agent_controller.dart';
 import 'installer_review.dart';
 import 'agent_security_view.dart';
 import 'api_key_review.dart';
@@ -335,7 +336,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   bool _welcome = false;
   bool _skipWelcomeSearch = false;
   bool _detectionComplete = false;
-  Map<String, dynamic> _guide = {};
+  late final _guide = FirstAgentController(
+    read: () => _quietTask('guide.snapshot', const {}),
+    saveChoice: (route) async {
+      final result = await _client.guideChoose(route: route);
+      if (result['ok'] != true) throw StateError('Guide choice not saved');
+    },
+  );
   bool _setupDetecting = false;
   bool _setupDetectionFailed = false;
   int _setupRevision = 0;
@@ -1503,7 +1510,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onDetect: _detectSetup,
       onApply: _finishSetup,
       onLater: () => _finishSetup(null),
-      onBack: () => setState(() => _focusCategory = null),
+      onBack: _closeGroupFocus,
       onToggle: _toggleAddon,
       onFile: _installAddonFile,
       onCatalog: _loadAddonCatalog,
@@ -3029,7 +3036,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _card == null &&
       _browser == null &&
       _visibleTerminal == null &&
-      (_pageOpen || !_showMap);
+      (_pageOpen || _focusCategory != null || !_showMap);
 
   bool get _pageOpen =>
       _showReports ||
@@ -3068,7 +3075,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       unawaited(_leaveReports());
       return;
     }
-    if (_showGuide) _guideReturn = false;
+    if (!_pageOpen && _focusCategory != null) {
+      _closeGroupFocus();
+      return;
+    }
+    if (_showGuide) {
+      _guide.cancelPending();
+      _guideReturn = false;
+    }
     setState(() {
       if (!_pageOpen) {
         _selected = null;
@@ -3877,30 +3891,39 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _openGuide() async {
-    final result = await _addonOperation('guide.snapshot', const {});
-    if (!mounted || result == null) return;
+    if (!mounted || _busy || _showGuide && _guide.loading) return;
     _guideReturn = false;
     setState(() {
-      _guide = result;
       _showGuide = true;
+      _focusCategory = null;
+      _browser = null;
       _showProviders = false;
       _showConnections = false;
       _showSettings = false;
       _visibleTerminal = null;
     });
+    await _guide.refresh(replace: true);
   }
 
   Future<void> _chooseGuide(String route) async {
-    if (_busy) return;
+    if (_busy || _guide.loading) return;
     setState(() => _busy = true);
     try {
-      await _client.guideChoose(route: route);
-    } catch (_) {
-      _actionFailed();
+      await _guide.choose(route);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (mounted) await _openGuide();
+  }
+
+  Future<void> _retryGuide() async {
+    if (_busy || _guide.loading) return;
+    final saving = _guide.choiceFailed;
+    if (saving) setState(() => _busy = true);
+    try {
+      await _guide.retry();
+    } finally {
+      if (mounted && saving) setState(() => _busy = false);
+    }
   }
 
   /// A step that ended on the guide has nothing to return from.
@@ -3909,10 +3932,53 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     if (_showGuide) _guideReturn = false;
   }
 
-  void _leaveGuide() => setState(() {
-    _showGuide = false;
-    _guideReturn = false;
-  });
+  void _leaveGuide() {
+    _guide.cancelPending();
+    setState(() {
+      _showGuide = false;
+      _guideReturn = false;
+    });
+  }
+
+  void _finishGuide() {
+    _leaveGuide();
+    setState(() => _showMap = true);
+  }
+
+  void _closeGroupFocus() {
+    setState(() => _focusCategory = null);
+    _backToGuideIfFromIt();
+  }
+
+  Future<void> _openGuideAddons() async {
+    if (_busy) return;
+    int? category;
+    final fromGuide = _showGuide;
+    final chosen = await _cardReview(
+      tr('Add-ons'),
+      (yes, no) => TaskReview(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(tr('Choose the add-ons to check.')),
+            for (final entry in const [(1, 'Agents'), (2, 'Providers')])
+              ListTile(
+                title: Text(tr(entry.$2)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  category = entry.$1;
+                  yes();
+                },
+              ),
+          ],
+        ),
+        actions: [TextButton(onPressed: no, child: Text(tr('Cancel')))],
+      ),
+    );
+    if (!mounted || !chosen || category == null) return;
+    setState(() => _card = null);
+    await _openGroups(category: category!, fromGuide: fromGuide);
+  }
 
   /// A map add card, or the same action on a column's own page: the MCP
   /// catalog, the skills search, or the model download of the local LLM
@@ -3958,9 +4024,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   void _guideAction(String command, String action) {
     _connectionCommand = command.isEmpty ? null : command;
-    _guideReturn = _showGuide && action != 'addons' && action != 'existing';
+    final fromGuide = _showGuide || _guideReturn && _focusCategory != null;
+    _guideReturn = fromGuide && action != 'addons' && action != 'existing';
     if (action == 'addons') {
-      _openGroups();
+      unawaited(_openGuideAddons());
       return;
     }
     if (action == 'existing') {
@@ -5476,8 +5543,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
   }
 
-  Future<void> _openGroups({int category = 1}) async {
+  Future<void> _openGroups({int category = 1, bool fromGuide = false}) async {
     if (_busy) return;
+    _guideReturn = fromGuide;
     setState(() {
       _focusCategory = category;
       _showMap = true;
@@ -5826,6 +5894,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   @override
   void dispose() {
+    _guide.dispose();
     _historyImport.dispose();
     _endAsideWait();
     _terminalKeys.dispose();
@@ -6208,16 +6277,23 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                   : _showGuide
                                   ? _viewHost(
                                       'Your first agent',
-                                      FirstAgentView(
-                                        hosted: true,
-                                        data: _guide,
-                                        busy: _busy,
-                                        tr: tr,
-                                        onChoose: _chooseGuide,
-                                        onAction: _guideAction,
-                                        onStarter: _downloadStarter,
-                                        onBack: _leaveGuide,
-                                        onRefresh: _openGuide,
+                                      AnimatedBuilder(
+                                        animation: _guide,
+                                        builder: (context, _) => FirstAgentView(
+                                          hosted: true,
+                                          data: _guide.data,
+                                          busy: _busy,
+                                          loading: _guide.loading,
+                                          errorKey: _guide.errorKey,
+                                          onRetry: _retryGuide,
+                                          onFinish: _finishGuide,
+                                          tr: tr,
+                                          onChoose: _chooseGuide,
+                                          onAction: _guideAction,
+                                          onStarter: _downloadStarter,
+                                          onBack: _leaveGuide,
+                                          onRefresh: _openGuide,
+                                        ),
                                       ),
                                       _leaveGuide,
                                     )
@@ -6478,9 +6554,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                                 'Models',
                                               ][_focusCategory!],
                                               _groupFocus(),
-                                              () => setState(
-                                                () => _focusCategory = null,
-                                              ),
+                                              _closeGroupFocus,
                                             ),
                                     )
                                   : LayoutBuilder(

@@ -1,0 +1,110 @@
+# 080 Setup recovery states
+
+Independent reviewer: Codex. Source review of the working tree on
+`task/080-setup-recovery`, based on `2eb027d`. Task 079 is independent and is
+not part of this task's base or review. The reviewer ran no tests or suites
+and made no source changes.
+
+External reviews remain unavailable: Claude's CLI reported API/DNS
+`EAI_AGAIN`, and Antigravity (`agy`) could not start its local socket server
+(`EPERM`, operation not permitted). Neither external agent supplied a review
+verdict. The CLEAN verdict below belongs to Codex only.
+
+## Contract inventory (Codex, 2026-11-20)
+
+The existing asynchronous `guide.snapshot` and persisted `guide.choose`
+operations support this GUI-only recovery work. Loading and retry state can
+remain in the frontend; route rows already provide checklist details and
+named actions. No protocol or Dart core changes are required.
+
+The review identified limits retained in the implementation and task document:
+catalog routes have a bundled fallback, so a failed read does not establish
+an offline catalog; verification is historical and cannot establish current
+readiness when prerequisites are incomplete; test output remains in the
+existing terminal. The contract does not supply persisted inline answers,
+selected-model identity or authentication-validity facts.
+
+## Round 1 (Codex, 2026-11-20, working tree based on 2eb027d)
+
+1. **Medium** `flutter_app/lib/main.dart:3918`, choice retry.
+   The initial direct call to the controller's retry method could replay a
+   failed save without the global mutation busy guard, permitting navigation
+   while the choice was being saved. The author had also identified this
+   concern before review.
+   > Author: Route retries through `_retryGuide`. A failed-choice retry sets
+   > global busy state and restores it in `finally`; read-only retry retains
+   > local loading behavior.
+2. **Medium** `flutter_app/lib/main.dart:3953`, missing provider add-on recovery.
+   Every guide Add-ons action initially opened category 1 (Agents), including
+   the core's action for a missing local-provider add-on. The offered page
+   could not expose the provider needing activation.
+   > Author: Offer translated Agents/Providers destinations through the
+   > existing `TaskReview`, then open the chosen category with guide-return
+   > provenance. Added a real-app fixture for provider recovery and return.
+3. **Low** `flutter_app/lib/first_agent_view.dart:140`, malformed saved choice.
+   The new missing-choice explanation cast `selected` to `String?`. The core
+   passes through the saved route value and validates its enclosing setting
+   only as a map. A numeric saved route previously showed the choices, but
+   the new cast would throw.
+   > Author: Remove the unsafe cast and keep available routes visible. Added
+   > a widget fixture with saved selection `42`.
+
+The controller's revision guards correctly discard superseded read results,
+including completion after leaving or disposal. Read failure preserves the
+last checklist; confirmed choice followed by read failure retains the new
+selection without repeating the save. Readiness requires both recorded
+verification and a complete, nonempty checklist.
+
+## Round 2 (Codex, 2026-11-20, working tree)
+
+The round-1 findings are addressed.
+
+1. **Medium** `flutter_app/lib/main.dart:4027`, nested add-on handoff.
+   Guide → Add-ons → Providers → Providers and models invoked `_guideAction`
+   while the guide itself was hidden. Unconditionally deriving return state
+   from `_showGuide` cleared the guided provenance. Returning from the nested
+   page and closing the add-on page no longer returned to the refreshed guide.
+   > Author: Preserve return provenance while a guided add-on page is active,
+   > using `_showGuide || _guideReturn && _focusCategory != null`. Extend the
+   > provider recovery fixture through the nested Providers and models handoff
+   > and verify the selected route and additional guide refresh on return.
+
+## Round 3 (Codex, 2026-11-20, working tree)
+
+**CLEAN — Codex source review.** All reported findings are addressed. The
+final nested-handoff condition retains provenance for guided add-on pages
+while preserving the ordinary page behavior. Existing reviewed installation,
+sign-in, connection and explicit test actions remain the action paths.
+No additional actionable defects were identified in the reviewed changes.
+
+This is a source-review verdict; it does not claim that external CLI reviews
+or the author's runtime checks were performed by this reviewer.
+
+## Author verification reported separately
+
+The author reports these completed related checks; the reviewer did not run
+them:
+
+- **33 related Flutter tests pass** before the final nested-handoff amendment,
+  covering controller, recovery widgets, existing first-agent and hosted views,
+  and selected app handoffs. The controller and recovery groups contain 9 and
+  12 tests respectively. Output: `/tmp/maprisma-080-related.log`.
+- **Three affected app cases pass** after the nested-handoff change. Output:
+  `/tmp/maprisma-080-final.log`.
+- **Four strengthened German/Polish layout cases pass**, scrolling the actual
+  actions into view at compact sizes and large text. Output:
+  `/tmp/maprisma-080-layout-final.log`.
+- **Eight light/dark fixture renders were produced and inspected.** Six are
+  recorded in the final-check output. Two blocked-state captures passed in
+  the layout-final rerun after fixing a capture-only offscreen finder by
+  scrolling; no app-source change was needed for that correction.
+- **Two translation checks pass**: `/tmp/maprisma-080-i18n.log`.
+- Targeted analysis reports no issues.
+
+The focused reruns overlap the earlier tests; these counts are not a count of
+distinct test cases. App source is unchanged from the final CLEAN source
+review; the subsequent matrix strengthening changes test coverage only.
+
+Only related checks are in scope. No full suites were run by the reviewer;
+Uwe's policy reserves full suites for before a push. No push, release, live
+provider operation, protocol change or core change is part of this task.
