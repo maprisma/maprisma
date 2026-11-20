@@ -1154,3 +1154,17 @@ lookup's before/after app logs are `gui-draft-before.log` and
 `gui-draft-green.log`. Ordered commit gates and final suite/review results are
 recorded below after verification. The standing exception for the seven native
 Python parity baseline failures still applies; they will not be called green.
+
+### Ordered commit checks
+
+The core commit's staged-files `tools/test-changed` is fully **green**:
+**503 core tests**, **134 selected widget tests**, **14 Python checks**,
+formatting and both analyzers. This gate includes the ten new RAM cases and
+the six Jan width cases. No route shape changed, so no protocol commit is
+needed. Jan's narrow and wide captures are outside Git in
+`.flutter-previews/077-code-round-2-shots/`.
+
+The GUI commit's plain `tools/test-changed` is fully **green**: **124 selected
+widget tests**, **eight Python protocol checks**, formatting and analyzer.
+Four light/dark Jan captures at 700 and 1400 px pass and use a named per-model
+selection. The full branch gate and the complete suites run next.

@@ -1997,10 +1997,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       throw StateError('Configuration unavailable');
     }
     final draft = _configurationDraft(key, prefill),
-        facts = await _readConfiguration(
-          key,
-          _configurationDraft(key, prefill),
-        );
+        facts = await _readConfiguration(key, draft);
     return PerformanceView(
       facts: facts,
       tr: tr,

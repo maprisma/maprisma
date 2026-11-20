@@ -469,34 +469,62 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('multiple special choices fit beside a field on a narrow page', (
-    tester,
-  ) async {
-    facts = configurationFixture('jan');
-    await mount(tester, width: 500);
-    var checked = 0;
-    for (final s in facts['schema'] as List) {
-      final specials = s['special'] as List? ?? const [];
-      if (specials.length < 2 || s['importance'] != 'main') continue;
-      checked++;
-      final field = find.byKey(ValueKey('config-${s['id']}'));
+  for (final width in [500.0, 680.0, 700.0, 720.0, 1050.0, 1400.0]) {
+    testWidgets('Jan inputs and both special choices work at width $width', (
+      tester,
+    ) async {
+      facts = configurationFixture('jan');
+      await mount(tester, width: width);
+      final setting = (facts['schema'] as List).cast<Map>().singleWhere(
+        (s) => (s['special'] as List? ?? const []).length == 2,
+      );
+      final id = '${setting['id']}';
+      final field = find.byKey(ValueKey('config-$id'));
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
-      final fieldRect = tester.getRect(field);
-      for (final v in specials) {
-        final chipRect = tester.getRect(
-          find.byKey(ValueKey('special-${s['id']}-$v')),
-        );
-        expect(chipRect.left, greaterThanOrEqualTo(fieldRect.right - 1));
-        expect(
-          (chipRect.center.dy - fieldRect.center.dy).abs(),
-          lessThan(fieldRect.height / 2),
-        );
+
+      void checkSpace() {
+        final fieldRect = tester.getRect(field);
+        // RenderEditable excludes the decoration's padding and step buttons.
+        final editable = tester
+            .state<EditableTextState>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .renderEditable;
+        expect(editable.size.width, greaterThanOrEqualTo(64));
+        for (final v in [-2, -1]) {
+          final chip = find.byKey(ValueKey('special-$id-$v'));
+          expect(chip.hitTestable(), findsOneWidget);
+          final chipRect = tester.getRect(chip);
+          expect(chipRect.right, lessThanOrEqualTo(width));
+          expect(chipRect.left, greaterThanOrEqualTo(fieldRect.right - 1));
+          expect(
+            (chipRect.center.dy - fieldRect.center.dy).abs(),
+            lessThan(fieldRect.height / 2),
+          );
+        }
+        expect(tester.takeException(), isNull);
       }
-    }
-    expect(checked, greaterThan(0));
-    expect(tester.takeException(), isNull);
-  });
+
+      checkSpace();
+      await tester.enterText(field, '20');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(draft['values'][id], 20);
+      await tap(tester, ValueKey('increase-$id'));
+      expect(draft['values'][id], 21);
+      expect(tester.widget<TextFormField>(field).controller!.text, '21');
+      for (final v in [-2, -1]) {
+        await tap(tester, ValueKey('special-$id-$v'));
+        expect(draft['values'][id], v);
+        expect(tester.widget<TextFormField>(field).controller!.text, '$v');
+        checkSpace();
+      }
+      await tap(tester, ValueKey('increase-$id'));
+      expect(draft['values'][id], 0);
+      expect(tester.widget<TextFormField>(field).controller!.text, '0');
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('advice-only provider shows a copyable snippet and no Apply', (
     tester,
   ) async {

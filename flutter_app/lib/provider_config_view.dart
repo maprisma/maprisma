@@ -670,7 +670,18 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   Widget _fields(bool advanced) => LayoutBuilder(
     builder: (context, box) {
-      final wide = box.maxWidth >= 640;
+      final fields = schema
+          .where((s) => (s['importance'] == 'advanced') == advanced)
+          .toList();
+      final specialCount = fields.fold<int>(0, (count, field) {
+        final choices = (field['special'] as List? ?? const []).length;
+        return choices > count ? choices : count;
+      });
+      // The last column needs room for text, both step buttons and selected
+      // special chips. Stack rows before that column squeezes the input away.
+      final editorMinimum = 176.0 + specialCount * 80;
+      final wide =
+          box.maxWidth >= 640 && box.maxWidth * 3 / 11 >= editorMinimum;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -683,10 +694,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 Expanded(flex: 3, child: Text(tr('Your value'))),
               ],
             ),
-          for (final s in schema.where(
-            (s) => (s['importance'] == 'advanced') == advanced,
-          ))
-            _row(s, wide),
+          for (final s in fields) _row(s, wide),
         ],
       );
     },
