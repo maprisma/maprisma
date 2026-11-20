@@ -381,7 +381,7 @@ final class ConfigMath {
         fullWeights += configInt(m['size']);
         if (knownGpuCache) {
           fullCache +=
-              kv(m, configInt(role(v, 'context'), 8192), v) *
+              kv(m, math.max(0, configInt(role(v, 'context'), 8192)), v) *
               (perSlot ? configInt(role(v, 'parallel'), 1).clamp(1, 256) : 1);
         }
       }
@@ -394,7 +394,8 @@ final class ConfigMath {
         if (!errors.any((e) => e['text'] == capacityText)) {
           error('', capacityText);
         }
-      } else if (ramAvailable is num &&
+      } else if (ramTotal > 0 &&
+          ramAvailable is num &&
           ramAvailable.isFinite &&
           ramAvailable >= 0 &&
           cpuNeed > ramAvailable &&

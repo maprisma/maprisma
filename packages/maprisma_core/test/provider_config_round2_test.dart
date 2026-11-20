@@ -141,6 +141,19 @@ void main() {
     );
   });
 
+  test('unknown RAM facts do not claim an available-memory overcommit', () {
+    final check = ConfigMath(
+      partialFacts(ram: 0, ramAvailable: 0),
+      'model',
+    ).validate({'gpu-layers': 1, 'ctx-size': 131072});
+    expect(check['fit']['total'], lessThan(check['fit']['available']));
+    expect(check['errors'], isEmpty);
+    expect(
+      (check['warnings'] as List).where((w) => w['text'] == availableMessage),
+      isEmpty,
+    );
+  });
+
   test('CPU equality with RAM fits without adding the GPU reserve again', () {
     const weights = 65 * (1 << 20), cpuNeed = 2 * gib + 64 * (1 << 20);
     final facts = partialFacts(
@@ -161,7 +174,11 @@ void main() {
   });
 
   test('CPU cache capacity includes sliding-window fixed memory', () {
-    final facts = partialFacts(swa: true, ram: 8 * gib, ramAvailable: 8 * gib);
+    final facts = partialFacts(
+      swa: true,
+      ram: 12 * gib,
+      ramAvailable: 12 * gib,
+    );
     final check = ConfigMath(
       facts,
       'model',
@@ -169,6 +186,38 @@ void main() {
     expect(check['fit']['kv'], 0);
     expect(check['fit']['total'], lessThan(8 * gib));
     expect(check['errors'], contains(containsPair('text', capacityMessage)));
+  });
+
+  test('negative context already on disk uses the same zero clamp on CPU', () {
+    const ram = gib - (32 << 10);
+    final facts =
+        partialFacts(
+            weights: 65 * (1 << 20),
+            swa: true,
+            ram: ram,
+            ramAvailable: ram,
+          )
+          ..['settings'] = <String, dynamic>{
+            'model': {'gpu-layers': 1, 'ctx-size': -1},
+          };
+    final math = ConfigMath(facts, 'model');
+    final check = math.validate({'threads': 4});
+    // CPU weights (64 MiB) plus fixed SWA (960 MiB) require 1 GiB.
+    // A raw context of -1 subtracts 64 KiB and slips below RAM by 32 KiB.
+    expect(check['fit']['kv'], 0);
+    expect(check['fit']['total'], lessThan(8 * gib));
+    expect(check['errors'], contains(containsPair('text', capacityMessage)));
+    expect(
+      configAnswer(
+        {
+          'summary': 'Set threads',
+          'values': {'threads': 4},
+        },
+        facts,
+        'model',
+      ),
+      containsPair('code', 'bad_answer'),
+    );
   });
 
   test(

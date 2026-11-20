@@ -1168,3 +1168,109 @@ The GUI commit's plain `tools/test-changed` is fully **green**: **124 selected
 widget tests**, **eight Python protocol checks**, formatting and analyzer.
 Four light/dark Jan captures at 700 and 1400 px pass and use a named per-model
 selection. The full branch gate and the complete suites run next.
+
+### Split verification and follow-ups
+
+The first full round-2 `tools/test-changed --base main` run passes **503 core
+tests**, **415 Flutter tests**, **69 differential cases**, AOT transport,
+formatting and analyzers. Native Python executes **1,441 tests**, reproducing
+only the same seven authorized baseline methods (four failures, three errors).
+Standard-shell Python is **1,441 OK (52 native checks skipped)**; typecheck is
+**0 errors, 0 warnings, 0 information diagnostics**. DISPLAY is unset.
+
+**Claude GUI: CLEAN.** Source inspection verifies the single draft lookup,
+unchanged consumed-proposal handling, the column-width calculation, consistent
+headers/rows, and the six real input/interaction width checks. The reviewer
+agrees there is no behavioral red case for the idempotent draft cleanup. No
+tests, builds, edits or live provider operations were run by the reviewer.
+Output: `/tmp/maprisma-077-r2-claude-verify.md`.
+
+Antigravity verifies the RAM formula, single reserve, unknown-cache lower
+bound, warning/error deduplication, route/AI refusal and the prior Strata fix,
+but finds two follow-ups. Full read-only output:
+`/tmp/maprisma-077-r2-agy-verify.md`.
+
+1. **Minor — the SWA test did not isolate fixed memory.** At an 8 GiB RAM
+   limit, weights plus ordinary attention already overflowed before adding
+   SWA memory. The limit is now 12 GiB: about 11.94 GiB fits without the fixed
+   term, while about 12.88 GiB including it must fail. Deliberately dropping
+   fixed memory from `kv()` now makes that regression fail. Production cache
+   arithmetic was correct and remains unchanged.
+2. **Nit — unknown RAM (`0/0`) incorrectly warns.** The availability check now
+   requires a known positive `ram_total`. A new unknown-RAM case fails before
+   the guard and passes after it; the existing known-total/zero-available case
+   still warns. This distinguishes missing `/proc/meminfo` from actual memory
+   pressure without changing any valid capacity constraint.
+
+The follow-up focused core/route run passes **70 cases**. Mutation and
+regression evidence is in `/tmp/maprisma-077-r2-swa-mutation-red.log`,
+`/tmp/maprisma-077-r2-unknown-ram-red.log` and
+`/tmp/maprisma-077-r2-followup-green.log`.
+
+The follow-up core commit's staged-files `tools/test-changed` is fully
+**green: 504 core tests, 134 selected widget tests and 10 Python checks**,
+with clean formatting and both analyzers. GUI source is unchanged from
+Claude's CLEAN round-2 review. A new full branch run verifies the added
+unknown-RAM case and stronger SWA boundary before core re-review.
+
+## Code review round 3 (independent)
+
+The independent review confirms the earlier fixes and identifies one minor
+and two nits in the partial-offload RAM work. The first two were already in
+the ongoing core follow-up; the negative-context correction is included in
+that same amended `core:` commit.
+
+1. **Minor — unknown RAM emits a false availability warning**
+   (`provider_config.dart:397`). The warning requires `ramTotal > 0`, so missing
+   `/proc/meminfo` represented by total/available `0/0` produces neither a RAM
+   error nor an availability warning. Known positive total with zero available
+   memory still warns. The unknown-RAM regression failed before the guard and
+   passes after it; both states are covered together.
+2. **Nit — SWA fixed memory was not isolated by the test**
+   (`provider_config_round2_test.dart`, sliding-window case). Total and
+   available RAM are 12 GiB, between roughly 11.94 GiB without the fixed term
+   and 12.88 GiB with it. A mutation which drops `fixed` makes the test fail;
+   correct production arithmetic passes. No cache formula was changed for
+   this test correction.
+3. **Nit — CPU KV uses an unclamped context from existing configuration**
+   (`provider_config.dart:384`). The CPU calculation now uses the same
+   `math.max(0, configInt(...))` normalization as `_fit()`. The new case stores
+   `ctx-size = -1` in existing settings and edits only threads. CPU weights
+   plus fixed SWA require exactly 1 GiB; RAM is 32 KiB lower. Before the fix,
+   the negative context subtracted 64 KiB, incorrectly allowing the edit.
+   After the fix, both validation and `configAnswer` reject it. This is a real
+   red/green regression rather than a negative input rejected by range checks.
+
+### Scoped validation requested by Uwe
+
+Uwe's latest instruction is **“retest only what is changed”**. It supersedes
+the earlier broad rerun requirement: the older-source full branch run was
+stopped, and no further full suites were started. The completed earlier
+round-2 results remain historical results above, not claims for this amendment.
+
+- **12 affected RAM/core-route cases pass** in
+  `test/provider_config_round2_test.dart`.
+- Formatting checks cover only the changed source and test. Direct analysis
+  of those two files reports **no issues**.
+- Red evidence: `/tmp/maprisma-077-r2-unknown-ram-red.log`,
+  `/tmp/maprisma-077-r2-swa-mutation-red.log` and
+  `/tmp/maprisma-077-r3-negative-context-red.log`.
+- Final focused output: `/tmp/maprisma-077-r3-focused-green.log` and
+  `/tmp/maprisma-077-r3-analyze.log`.
+
+There are no route, UI-text or provider-operation changes. Tests use cached
+facts and temporary homes. The existing untracked experience plan is untouched
+and excluded from the commit.
+
+### Final focused verification — CLEAN
+
+**Antigravity: CLEAN for all three round-3 fixes.** The read-only review
+verifies unknown versus exhausted RAM, the isolated SWA boundary, identical
+CPU/GPU context normalization, and the existing-file negative-context case
+including `configAnswer` rejection. No tests, builds, writes, branch switches,
+credential/preset reads or provider operations were performed by the reviewer.
+Full output: `/tmp/maprisma-077-r3-agy-verify.md`.
+
+The final amendment records this verdict only. Source and test trees are
+unchanged from the **12 passing affected tests** and clean changed-file
+analysis. No full-suite rerun was performed after the scope restriction.

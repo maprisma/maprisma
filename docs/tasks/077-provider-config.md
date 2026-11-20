@@ -292,6 +292,8 @@ Neither running service was started, stopped, loaded, unloaded or changed.
     `MemAvailable` is a **warning**. Keep only one available-memory warning
     when both GPU and CPU allocations exceed their free baselines. The
     reserve is already counted in the GPU basis and is not added again.
+    Unknown RAM facts (`MemTotal = 0`) do not produce an availability
+    warning. A known positive total with zero available RAM still warns.
   - A **warning** when `need` is above the current free baseline, or with
     partial offload (which can be slower even when it fits). Unknown GPU
     cache placement has its own upper-bound warning. A model loaded by
