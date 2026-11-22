@@ -102,6 +102,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   /// Grows with every mutation's view taken over (messages): a read that
   /// started before shows no older project.
   int _viewGeneration = 0;
+
   /// The backend keeps the user's board order and importance marks (its
   /// `list` lists the capability `order`; task 095): cards can be moved and
   /// marked, and a read shows the order as it comes.
