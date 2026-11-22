@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_look.dart';
+import 'project_messages.dart';
 import 'project_phases.dart';
 
 /// The filters of the Projects board, in the core's bucket order (task 088).
@@ -658,6 +659,10 @@ class ProjectCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  // Messages waiting for the next assignment (task 096).
+                  if (project['messages_queued'] case final int queued
+                      when queued > 0)
+                    MessagesBadge(count: queued, tr: tr),
                 ],
               ),
               if (second is String)

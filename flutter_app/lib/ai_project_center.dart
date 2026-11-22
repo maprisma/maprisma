@@ -7,6 +7,7 @@ import 'package:maprisma_core/maprisma_core.dart' show ServiceError;
 
 import 'app_look.dart';
 import 'project_board.dart';
+import 'project_messages.dart';
 import 'project_page_parts.dart';
 import 'window_popup.dart';
 
@@ -88,6 +89,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   /// The backend draws the board (its `list` lists the capability `board`;
   /// task 088). Without it the tab keeps the page with its list.
   bool _board = false;
+
+  /// The backend takes messages to a running project (capability
+  /// `messages`, task 096); without it no message box.
+  bool _messagesOn = false;
+  final _message = TextEditingController();
+  String? _messageFor;
 
   /// A project (or a new one) is open over the board.
   bool _projectOpen = false;
@@ -381,6 +388,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     _readDone?.complete();
     _readDone = null;
     _setupRequest.dispose();
+    _message.dispose();
     for (final c in [_title, _brief, _path, _plan]) {
       c.dispose();
     }
@@ -516,6 +524,26 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           'Some agent processes are still stopping. Try again shortly.',
         'project_setup_agent_failed' =>
           'Team setup ended without a proposal. The project is unchanged.',
+        'project_not_running' =>
+          'The project is not running now. Your message was not sent.',
+        'project_message_empty' => 'Write a message first.',
+        'project_message_too_long' =>
+          'The message is too long (at most 4096 bytes). Shorten it or send it in parts.',
+        'project_message_invalid' =>
+          'The message could not be sent: it contains characters that are not allowed.',
+        'project_messages_full' =>
+          'Too many messages are waiting. Remove one or wait until the next assignment takes them.',
+        'project_message_unknown' => 'This message is no longer there.',
+        'project_message_delivered' =>
+          'This message was already given to an agent.',
+        'project_prompt_too_large' =>
+          'The prompt for the next agent would be too large. Shorten the goal, the plan or the waiting messages.',
+        'project_not_paused' => 'The agent at work could not be paused.',
+        'project_capacity' =>
+          'Too many projects are running now. Continue when one has finished.',
+        'project_center_closed' => 'The Project Center is closing.',
+        'project_message_not_continued' =>
+          'The project could not continue at once.',
         'project_store_unavailable' ||
         'project_store_full' ||
         'project_store_corrupt' =>
@@ -573,6 +601,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         _projects = _holdOrder(_rows(results[0]['projects']));
         final caps = results[0]['capabilities'];
         _board = caps is List && caps.contains('board');
+        _messagesOn = caps is List && caps.contains('messages');
         _ticks = 0;
         _unavailable = false;
         final summary = results[0]['summary'];
@@ -927,6 +956,119 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         });
       }
     }
+  }
+
+  /// A refused message (task 096): what it means for the message, else as
+  /// every other refusal.
+  String _messageFailure(Object error) {
+    if (error is ServiceError) {
+      final text = switch (error.code) {
+        'project_changed' =>
+          'The project moved on to another run. Look at it again, then send your message.',
+        'project_store_full' =>
+          'The project store is full: your message was not saved. The running work goes on.',
+        _ => null,
+      };
+      if (text != null) return tr(text);
+    }
+    return _failure(error);
+  }
+
+  /// Send (queue) or Send now (task 096); Send now first asks as Continue.
+  Future<MessageOutcome> _sendMessage(String text, {required bool now}) async {
+    final project = _project;
+    if (_busy || project == null) return MessageOutcome.none;
+    setState(() => _busy = true);
+    try {
+      if (now &&
+          !await _confirm(
+            'Continue from saved handoff?',
+            'Review existing changes and output first. This starts a new agent session with the saved handoff; incomplete actions may already have changed files.',
+            'I reviewed the existing changes',
+          )) {
+        return MessageOutcome.none;
+      }
+      final result = await widget.onCall('message', {
+        'id': project['id'],
+        'run_id': project['run_id'],
+        'text': text,
+        'mode': now ? 'now' : 'queue',
+        if (now) 'acknowledge_interrupted': true,
+      });
+      if (!mounted) return MessageOutcome.none;
+      _takeProject(result);
+      final reason = result['reason'];
+      final note = now && result['continued'] != true
+          ? tr(
+              'The agent could not continue at once: {0} Your message waits for the next assignment.',
+            ).replaceAll(
+              '{0}',
+              reason is String
+                  ? _failure(ServiceError(reason))
+                  : tr('The project could not continue at once.'),
+            )
+          : null;
+      unawaited(_refresh());
+      return MessageOutcome(sent: true, note: note);
+    } catch (error) {
+      return MessageOutcome(note: _messageFailure(error), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Removes a waiting message (task 096); null when it is gone.
+  Future<String?> _dropMessage(String messageId) async {
+    final project = _project;
+    if (_busy || project == null) return null;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.onCall('message_drop', {
+        'id': project['id'],
+        'message_id': messageId,
+      });
+      if (mounted) _takeProject(result);
+      return null;
+    } catch (error) {
+      return _messageFailure(error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// A mutation's project view; edits in the form stay.
+  void _takeProject(Map<String, dynamic> result) {
+    final view = result['project'];
+    if (view is! Map || view['id'] != _project?['id']) return;
+    setState(() {
+      final project = Map<String, dynamic>.from(view);
+      if (_dirty) {
+        _project = project;
+      } else {
+        _adopt(project);
+      }
+    });
+  }
+
+  /// The message box and the project's messages (task 096).
+  Widget _messagesPane() {
+    final project = _project;
+    if (!_messagesOn || project == null) return const SizedBox.shrink();
+    // Another project's draft never goes to this one.
+    if (_messageFor != project['id']) {
+      _messageFor = project['id'] as String?;
+      _message.clear();
+    }
+    return ProjectMessages(
+      project: project,
+      controller: _message,
+      tr: tr,
+      busy: _busy,
+      onSend: _sendMessage,
+      onDrop: _dropMessage,
+      agentName: (agent) =>
+          '${_profiles.where((p) => p['id'] == agent).firstOrNull?['name'] ?? agent}',
+    );
   }
 
   String _status(Object? status) => tr(switch (status) {
@@ -1562,6 +1704,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       'implementer' => 'Implementer',
       'reviewer' => 'Reviewer',
       'setup' => 'Setup helper',
+      'contributor' => 'Contributor',
       _ => value,
     });
     if (event['type'] == 'assignment') {
@@ -1580,6 +1723,36 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       ).firstMatch(text);
       if (match != null) {
         return tr('{0} ended successfully.').replaceAll('{0}', role(match[1]!));
+      }
+    }
+    // Messages to a running project (task 096).
+    if (event['type'] == 'message_delivered') {
+      final one = RegExp(
+        r'^Your message was given to (.*): (lead|implementer|reviewer|contributor)\.$',
+      ).firstMatch(text);
+      if (one != null) {
+        return tr(
+          'Your message was given to {0}: {1}.',
+        ).replaceAll('{0}', one[1]!).replaceAll('{1}', role(one[2]!));
+      }
+      final many = RegExp(
+        r'^(\d+) messages were given to (.*): (lead|implementer|reviewer|contributor)\.$',
+      ).firstMatch(text);
+      if (many != null) {
+        return tr('{0} messages were given to {1}: {2}.')
+            .replaceAll('{0}', many[1]!)
+            .replaceAll('{1}', many[2]!)
+            .replaceAll('{2}', role(many[3]!));
+      }
+    }
+    if (event['type'] == 'message_waiting') {
+      final match = RegExp(
+        r'^The agent could not continue at once \(([a-z_]+)\)\. Your message waits for the next assignment\.$',
+      ).firstMatch(text);
+      if (match != null) {
+        return tr(
+          'The agent could not continue at once: {0} Your message waits for the next assignment.',
+        ).replaceAll('{0}', _failure(ServiceError(match[1]!)));
       }
     }
     if (event['type'] == 'setup_failed' &&
@@ -1607,6 +1780,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   Widget _activityPane() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      _messagesPane(),
       Text(tr('Agent output'), style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: AppSpace.sm),
       SelectableText('${_project?['output'] ?? ''}'),
