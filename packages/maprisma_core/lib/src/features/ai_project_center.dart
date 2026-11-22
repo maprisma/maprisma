@@ -320,6 +320,9 @@ final class AiProjectCenterPlugin {
       final projects = data['projects'] as List;
       if (projects.length > maxProjects) throw const FormatException();
       var recovered = false;
+      // Each project's place on the board (task 095); null: written by a
+      // core from before, which keeps the field of the others.
+      final ranks = <String, int?>{};
       for (final raw in projects) {
         if (raw is! Map) throw const FormatException();
         final item = Map<String, dynamic>.from(raw);
@@ -357,10 +360,16 @@ final class AiProjectCenterPlugin {
           _text(event['text'], 4000);
         }
         // A store from before task 095 has no importance: Medium.
-        item['importance'] ??= 'medium';
+        if (!item.containsKey('importance')) item['importance'] = 'medium';
         if (!importances.contains(item['importance'])) {
           throw const FormatException();
         }
+        // Stored only; the order is the list's.
+        final rank = item.remove('board_rank');
+        if (rank != null && (rank is! int || rank < 0)) {
+          throw const FormatException();
+        }
+        ranks[id] = rank as int?;
         item['team'] = _team(item['team']);
         if (item.containsKey('plan_team')) {
           item['plan_team'] = _team(item['plan_team']);
@@ -404,7 +413,7 @@ final class AiProjectCenterPlugin {
         }
         _projects[id] = item;
       }
-      if (data['board_order'] != true) _legacyOrder();
+      _boardOrder(ranks);
       if (recovered) _persist(_projects);
     } on ServiceError {
       rethrow;
@@ -413,24 +422,36 @@ final class AiProjectCenterPlugin {
     }
   }
 
-  /// A store from before task 095 kept projects in creation order and the
-  /// board sorted them by urgency. Its first board order is the latest change
-  /// first (the old order within a bucket; the urgency itself needs the
-  /// display snapshot, which a load does not read, and would freeze a passing
-  /// state such as running at the top), the newest project first on a tie.
-  void _legacyOrder() {
+  /// The board order of a loaded store (task 095): the ranked projects by
+  /// rank (the stored list order on a tie). Projects without a rank (all of
+  /// a store from before task 095, or those an older core added after a
+  /// downgrade; such a core rewrites the store without new top-level keys
+  /// but keeps every project's fields) go on top: the latest change first,
+  /// the newest project first on a tie. That was the order within a bucket
+  /// on the old board; the urgency itself needs the display snapshot, which
+  /// a load does not read, and would freeze a passing state such as running
+  /// at the top.
+  void _boardOrder(Map<String, int?> ranks) {
     final stored = _projects.values.toList();
     final position = {
       for (final (index, item) in stored.indexed) item['id']: index,
     };
-    stored.sort((a, b) {
-      final time = (b['updated_at'] as String).compareTo(
-        a['updated_at'] as String,
-      );
-      return time != 0
-          ? time
-          : position[b['id']]!.compareTo(position[a['id']]!);
-    });
+    int compare(Map<String, dynamic> a, Map<String, dynamic> b) {
+      final ra = ranks[a['id']], rb = ranks[b['id']];
+      if (ra == null && rb == null) {
+        final time = (b['updated_at'] as String).compareTo(
+          a['updated_at'] as String,
+        );
+        if (time != 0) return time;
+        return position[b['id']]!.compareTo(position[a['id']]!);
+      }
+      if (ra == null) return -1;
+      if (rb == null) return 1;
+      if (ra != rb) return ra.compareTo(rb);
+      return position[a['id']]!.compareTo(position[b['id']]!);
+    }
+
+    stored.sort(compare);
     _projects
       ..clear()
       ..addAll({for (final item in stored) item['id'] as String: item});
@@ -452,11 +473,14 @@ final class AiProjectCenterPlugin {
       throw ServiceError('project_store_full');
     }
     final body = utf8.encode(
-      // The list is the board order (task 095).
+      // The list is the board order; each project also carries its rank,
+      // which an older core keeps (task 095).
       jsonEncode({
         'version': 1,
-        'board_order': true,
-        'projects': projects.values.toList(),
+        'projects': [
+          for (final (rank, item) in projects.values.indexed)
+            {...item, 'board_rank': rank},
+        ],
       }),
     );
     if (body.length > storeLimit) {
