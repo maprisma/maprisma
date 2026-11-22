@@ -154,7 +154,13 @@ class ProjectBoard extends StatelessWidget {
     this.onImportance,
     this.importance,
     this.onImportanceFilter,
+    this.firstId,
+    this.lastId,
   });
+
+  /// The whole board's first and last card (Move to top / to end); without
+  /// them [projects]'.
+  final String? firstId, lastId;
 
   /// Moves a card (task 095): [target] null puts it on top (or at the end
   /// with [after]); else before (or after) the card [target]. Null: the
@@ -416,8 +422,12 @@ class ProjectBoard extends StatelessWidget {
                                   id: id,
                                   title: '${project['title'] ?? ''}',
                                   shown: [for (final p in shown) '${p['id']}'],
-                                  first: '${projects.first['id']}' == id,
-                                  last: '${projects.last['id']}' == id,
+                                  first:
+                                      (firstId ?? '${projects.first['id']}') ==
+                                      id,
+                                  last:
+                                      (lastId ?? '${projects.last['id']}') ==
+                                      id,
                                   enabled: canMove && !busy,
                                   vertical: columns == 1,
                                   width:
@@ -619,8 +629,9 @@ class _SummaryRow extends StatelessWidget {
                       ),
                     ),
                   chip(null),
-                  for (final f in BoardFilter.values) chip(f),
+                  // Right after All, so it is in view in a normal window.
                   if (importanceCounts != null) mark(),
+                  for (final f in BoardFilter.values) chip(f),
                 ],
               ),
             ),
@@ -1212,9 +1223,13 @@ class _ReorderCellState extends State<_ReorderCell> {
     int at(String id) => widget.shown.indexOf(id);
     return DragTarget<String>(
       onWillAcceptWithDetails: (d) => d.data != widget.id && at(d.data) >= 0,
-      // From before this card: after it; from behind: before it.
-      onAcceptWithDetails: (d) =>
-          widget.onMove(d.data, widget.id, at(d.data) < at(widget.id)),
+      // From before this card: after it; from behind: before it. A card no
+      // longer shown (a read meanwhile) has no direction: nothing moves.
+      onAcceptWithDetails: (d) {
+        final from = at(d.data);
+        if (from < 0 || at(widget.id) < 0) return;
+        widget.onMove(d.data, widget.id, from < at(widget.id));
+      },
       builder: (context, candidates, _) {
         final source = candidates.whereType<String>().firstOrNull;
         Widget cell = Opacity(
@@ -1239,7 +1254,7 @@ class _ReorderCellState extends State<_ReorderCell> {
             ),
           ),
         );
-        if (source == null) return cell;
+        if (source == null || at(source) < 0) return cell;
         // The drop place: a bar in the gap before or after this card.
         final after = at(source) < at(widget.id);
         const gap = -(AppSpace.md + 3) / 2;

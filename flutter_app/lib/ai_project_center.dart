@@ -107,6 +107,28 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   /// Importance marks on their way, by project: a read meanwhile keeps them.
   final _marking = <String, String>{};
 
+  /// Marks sent and answered, by project (both count): a read begun before
+  /// either keeps the mark the page shows now.
+  final _markGen = <String, int>{};
+
+  /// The mark the page shows now for [id] (one on its way first).
+  String? _localMark(String id) =>
+      _marking[id] ??
+      _projects.where((p) => p['id'] == id).firstOrNull?['importance']
+          as String? ??
+      (_project?['id'] == id ? _project!['importance'] as String? : null);
+
+  /// A read's [project] keeps the shown mark when one was sent or answered
+  /// since the read began ([since]: the generations then).
+  void _keepMark(Map project, Map<String, int> since) {
+    final id = project['id'];
+    if (id is! String) return;
+    if (!_marking.containsKey(id) && (_markGen[id] ?? 0) == (since[id] ?? 0)) {
+      return;
+    }
+    if (_localMark(id) case final code?) project['importance'] = code;
+  }
+
   /// Whether the board shows [p] (the filters and the agent [agent]).
   bool _shows(Map<String, dynamic> p, String? agent) =>
       (_filter == null || p['bucket'] == _filter!.code) &&
@@ -309,12 +331,15 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         for (final p in _projects)
           if (_shows(p, agent)) '${p['id']}',
       ];
+      // A card gone meanwhile: no place to go after.
+      final whole = ids.indexOf(target);
+      if (whole < 0) return;
+      final there = shown.indexOf(target);
       before =
-          shown
-              .skip(shown.indexOf(target) + 1)
-              .where((i) => i != id)
-              .firstOrNull ??
-          ids.skip(ids.indexOf(target) + 1).where((i) => i != id).firstOrNull;
+          (there < 0
+              ? null
+              : shown.skip(there + 1).where((i) => i != id).firstOrNull) ??
+          ids.skip(whole + 1).where((i) => i != id).firstOrNull;
     }
     unawaited(_move(id, before));
   }
@@ -341,14 +366,18 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       final answer = await widget.onCall('move', {'id': id, 'before': before});
       final order = answer['order'];
       if (mounted && order is List) {
-        setState(
-          () => _projects = _ordered(_projects, [for (final i in order) '$i']),
-        );
+        setState(() {
+          _projects = _ordered(_projects, [for (final i in order) '$i']);
+          // The answer may place it elsewhere: kept in view.
+          _reveal = id;
+        });
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _projects = _ordered(_projects, old);
+          // Back where it was, in view again.
+          _reveal = id;
           _error = _failure(error);
           _keepError++;
           _quickFailures++;
@@ -357,7 +386,13 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         });
       }
     } finally {
-      if (mounted) setState(() => _moving = false);
+      // Counted again: a read begun while it was on its way is older too.
+      if (mounted) {
+        setState(() {
+          _moving = false;
+          _orderSeq++;
+        });
+      }
     }
     // A refused move (an unknown card): the board is read again; the reason
     // stays through that read.
@@ -371,7 +406,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   /// changes at once (the open project's draft stays as it is); a refusal
   /// puts it back with its reason.
   Future<void> _setImportance(String id, BoardImportance value) async {
-    if (!_order || _marking.containsKey(id)) return;
+    if (!_order ||
+        _marking.containsKey(id) ||
+        _quick.contains(id) ||
+        _unavailable) {
+      return;
+    }
     String? was;
     void mark(String? code) {
       for (final p in [..._projects.where((p) => p['id'] == id), ?_project]) {
@@ -390,6 +430,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
               as String? ??
           (_project?['id'] == id ? _project!['importance'] as String? : null);
       _marking[id] = value.code;
+      _markGen[id] = (_markGen[id] ?? 0) + 1;
       mark(value.code);
     });
     var kept = false;
@@ -414,7 +455,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         });
       }
     } finally {
-      if (mounted) setState(() => _marking.remove(id));
+      if (mounted) {
+        setState(() {
+          _marking.remove(id);
+          _markGen[id] = (_markGen[id] ?? 0) + 1;
+        });
+      }
     }
     if (kept) {
       if (mounted) await _refresh();
@@ -713,6 +759,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     _reading = true;
     final selection = _selection;
     final moves = _orderSeq;
+    final marks = Map.of(_markGen);
+    final failures = _quickFailures;
     // Full details only for the open project (the board needs none).
     final id = _board && !_projectOpen ? null : _project?['id'];
     try {
@@ -748,7 +796,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         final fresh = _rows(results[0]['projects']);
         // A mark on its way stays (the read may be older than it).
         for (final p in fresh) {
-          if (_marking[p['id']] case final code?) p['importance'] = code;
+          _keepMark(p, marks);
         }
         _projects = _holdOrder(fresh, moved: _moving || moves != _orderSeq);
         _ticks = 0;
@@ -767,7 +815,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             !_busy &&
             selection == _selection &&
             id == _project?['id']) {
-          if (_marking[id] case final code?) selected['importance'] = code;
+          _keepMark(selected, marks);
           if (_dirty) {
             _project = Map<String, dynamic>.from(selected);
           } else {
@@ -787,7 +835,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = _failure(error);
+          // A card's action that failed meanwhile keeps its reason.
+          _error = _quickFailures == failures ? _failure(error) : _quickReason;
           _unavailable = true;
           _ticks = 0;
         });
@@ -939,6 +988,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         _setupDrafts.removeWhere((key, _) => key.startsWith('new:'));
       }
     });
+    final marks = Map.of(_markGen);
     try {
       final result = project == null
           ? null
@@ -948,6 +998,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             );
       if (!mounted) return false;
       setState(() {
+        if (result != null) _keepMark(result, marks);
         _adopt(result);
         _tab = 0;
       });
@@ -1872,27 +1923,49 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     if (!_order || id is! String || value == null) return null;
     return Padding(
       padding: const EdgeInsets.only(top: AppSpace.md),
-      child: Row(
-        children: [
-          Expanded(child: Text(tr('Importance'))),
-          const SizedBox(width: AppSpace.md),
-          SegmentedButton<BoardImportance>(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Without room (narrow, large text, long words): the label above,
+          // the choices across the width without symbols.
+          final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+          final compact = box.maxWidth < 520 * scale;
+          final selector = SegmentedButton<BoardImportance>(
             key: const ValueKey('goal-importance'),
             showSelectedIcon: false,
+            expandedInsets: compact ? EdgeInsets.zero : null,
             segments: [
               for (final i in BoardImportance.values)
                 ButtonSegment(
                   value: i,
-                  icon: Icon(i.icon, size: 18),
+                  icon: compact ? null : Icon(i.icon, size: 18),
                   label: Text(tr(i.label)),
                 ),
             ],
             selected: {value},
-            onSelectionChanged: _marking.containsKey(id) || _unavailable
+            // Not while the page saves, deletes or reads the project.
+            onSelectionChanged:
+                _busy || _marking.containsKey(id) || _unavailable
                 ? null
                 : (chosen) => _setImportance(id, chosen.single),
-          ),
-        ],
+          );
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(tr('Importance')),
+                const SizedBox(height: AppSpace.xs),
+                selector,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: Text(tr('Importance'))),
+              const SizedBox(width: AppSpace.md),
+              selector,
+            ],
+          );
+        },
       ),
     );
   }
@@ -2265,6 +2338,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                             onImportanceFilter: (i) =>
                                 setState(() => _importance = i),
                             onMove: _order ? _moveFromBoard : null,
+                            // Move to top / to end judge the whole board,
+                            // also under the agent chip.
+                            firstId: _projects.firstOrNull?['id'] as String?,
+                            lastId: _projects.lastOrNull?['id'] as String?,
                             onImportance: _order
                                 ? (p, value) =>
                                       _setImportance('${p['id']}', value)
