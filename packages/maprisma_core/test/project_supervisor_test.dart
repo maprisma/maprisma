@@ -143,7 +143,7 @@ void main() {
       [
         '/bin/sh',
         '-c',
-        'read start; echo \'{"locked":true}\'; read launch; '
+        'read start; echo \'{"locked":true,"start_ack":true}\'; read launch; '
             'read first; read second; '
             'echo \'{"exit":0}\'; echo \'{"stopped":true}\'',
       ],
@@ -168,7 +168,7 @@ void main() {
         [
           '/bin/sh',
           '-c',
-          'read start; echo \'{"locked":true}\'; read launch; '
+          'read start; echo \'{"locked":true,"start_ack":true}\'; read launch; '
               'echo \'{"leader":0}\'; exit 0',
         ],
         ['/bin/true'],
@@ -380,4 +380,192 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  test(
+    'an older supervisor is refused before launch without start-ack support',
+    () async {
+      final marker = File('${temporary.path}/launched');
+      await expectLater(
+        SupervisedProjectProcess.start(
+          [
+            '/bin/sh',
+            '-c',
+            'read start; echo \'{"locked":true}\'; '
+                'read launch || exit 0; touch "${marker.path}"; '
+                'echo \'{"stopped":true}\'',
+          ],
+          ['/bin/true'],
+          temporary.path,
+          const {},
+          null,
+          lock,
+        ),
+        throwsA(errorCode('project_agent_unavailable')),
+      );
+      expect(marker.existsSync(), isFalse);
+    },
+  );
+
+  for (final handshake in [true, false]) {
+    test(
+      'a refused supervisor releases its lock before returning (handshake=$handshake)',
+      () async {
+        final marker = File('${temporary.path}/launched');
+        final owner = File('${temporary.path}/owner');
+        await expectLater(
+          SupervisedProjectProcess.start(
+            [
+              '/bin/sh',
+              '-c',
+              'exec 9<"$lock"; /usr/bin/flock -s 9; '
+                  'echo \$\$ > "${owner.path}"; read start; '
+                  '${handshake ? 'echo \'{"locked":true}\'; ' : ''}'
+                  'if read launch; then touch "${marker.path}"; fi; '
+                  // EOF cleanup is deliberately slower than detach().
+                  'sleep 0.3; exec 9<&-; echo \'{"stopped":true}\'; '
+                  'sleep 0.2',
+            ],
+            ['/bin/true'],
+            temporary.path,
+            {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+            null,
+            lock,
+          ),
+          throwsA(errorCode('project_agent_unavailable')),
+        );
+        final io = Posix();
+        final fd = io.openAt(-100, lock, Posix.noFollow);
+        try {
+          expect(io.tryFlock(fd, shared: false), isTrue);
+          expect(alive(int.parse(owner.readAsStringSync().trim())), isFalse);
+          expect(marker.existsSync(), isFalse);
+        } finally {
+          io.close(fd);
+          // Also let the fixture exit when checking the unfixed core.
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
+      },
+    );
+  }
+
+  test('a Dart VM supervisor gets longer than five seconds to lock', () async {
+    // Model a loaded development VM without compiling another Dart program.
+    final executable = File('${temporary.path}/dart')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'read start; sleep 5.5; echo \'{"locked":true,"start_ack":true}\'; '
+        'if read launch; then echo \'{"started":true}\'; read stop; fi; '
+        'echo \'{"stopped":true}\'\n',
+      );
+    Process.runSync('chmod', ['755', executable.path]);
+    final process = await SupervisedProjectProcess.start(
+      [executable.path],
+      ['/bin/true'],
+      temporary.path,
+      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      null,
+      lock,
+    );
+    try {
+      expect(await process.started, isTrue);
+    } finally {
+      await process.stop();
+    }
+  });
+
+  for (final event in [
+    '{"out":"hello"}',
+    '{"leader":0}',
+    '{"stuck":1}',
+    '{"exit":0}',
+  ]) {
+    test('post-spawn $event is startup evidence even without started', () async {
+      final process = await SupervisedProjectProcess.start(
+        [
+          '/bin/sh',
+          '-c',
+          'read start; echo \'{"locked":true,"start_ack":true}\'; read launch; '
+              'echo \'$event\'; read stop; echo \'{"exit":0}\'; echo \'{"stopped":true}\'',
+        ],
+        ['/bin/true'],
+        temporary.path,
+        const {},
+        null,
+        lock,
+      );
+      final output = process.output.drain<void>();
+      try {
+        expect(
+          await process.started.timeout(const Duration(milliseconds: 500)),
+          isTrue,
+        );
+      } finally {
+        await process.stop();
+        await output;
+      }
+    });
+  }
+
+  test(
+    'a supervisor that stalls after launch has a bounded startup wait',
+    () async {
+      final process = await SupervisedProjectProcess.start(
+        [
+          '/bin/sh',
+          '-c',
+          'read start; echo \'{"locked":true,"start_ack":true}\'; read launch; '
+              'read stop; echo \'{"stopped":true}\'',
+        ],
+        ['/bin/true'],
+        temporary.path,
+        const {},
+        null,
+        lock,
+      );
+      final output = process.output.drain<void>();
+      try {
+        expect(
+          await process.started.timeout(const Duration(seconds: 12)),
+          isFalse,
+        );
+      } finally {
+        await process.stop();
+        await output;
+      }
+    },
+  );
+
+  test('started is reported only once the agent process exists', () async {
+    // An executable whose interpreter is missing: execve fails, nothing ran.
+    final broken = File('${temporary.path}/broken')
+      ..writeAsStringSync('#!/nonexistent/interpreter\n');
+    Process.runSync('chmod', ['755', broken.path]);
+    final failed = await SupervisedProjectProcess.start(
+      supervisor!,
+      [broken.path, 'prompt'],
+      temporary.path,
+      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      null,
+      lock,
+    );
+    final failedOutput = failed.output.drain<void>().then<Object?>(
+      (_) => null,
+      onError: (Object error) => error,
+    );
+    expect(await failed.started, isFalse);
+    expect(await failedOutput, errorCode('project_agent_unavailable'));
+    await failed.exitCode.catchError((Object _) => -1);
+    final good = await SupervisedProjectProcess.start(
+      supervisor,
+      ['/bin/sh', '-c', 'echo done'],
+      temporary.path,
+      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      null,
+      lock,
+    );
+    final output = good.output.join();
+    expect(await good.started, isTrue);
+    expect(await good.exitCode, 0);
+    expect(await output, contains('done'));
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

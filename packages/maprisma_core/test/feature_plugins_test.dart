@@ -978,6 +978,7 @@ void main() {
           'summary2',
           'board',
           'order',
+          'messages',
         ]);
         await host.shutdown();
       },
@@ -1290,9 +1291,36 @@ void main() {
         final listed = await call('list', {}, refresh: true);
         // The backend offers the board (task 087), with its projection.
         expect(listed['capabilities'], contains('board'));
+        // and messages to a running project (task 096): the route reaches it.
+        expect(listed['capabilities'], contains('messages'));
+        await expectLater(
+          call('message', {
+            'id': item['id'],
+            'run_id': item['run_id'],
+            'text': 'Hello',
+          }),
+          throwsA(
+            isA<ServiceError>().having(
+              (e) => e.code,
+              'code',
+              'project_not_running',
+            ),
+          ),
+        );
+        await expectLater(
+          call('message_drop', {'id': item['id'], 'message_id': 'a' * 32}),
+          throwsA(
+            isA<ServiceError>().having(
+              (e) => e.code,
+              'code',
+              'project_message_unknown',
+            ),
+          ),
+        );
         expect(listed['capabilities'], contains('order'));
         final card = (listed['projects'] as List).single as Map;
         expect(card['bucket'], 'needs_you');
+        expect(card['messages_queued'], 0);
         expect((card['execution'] as List).single['name'], isA<String>());
         expect((listed['summary'] as Map)['ready'], 0);
         expect((listed['summary'] as Map)['needs_you'], 1);

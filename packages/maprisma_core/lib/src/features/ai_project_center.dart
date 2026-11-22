@@ -29,14 +29,31 @@ abstract interface class ProjectProcess {
   Stream<String> get output;
   Future<int> get exitCode;
   Future<void> stop();
+
+  /// True once the agent's own process exists (it has its prompt); false
+  /// when it never started (a failed spawn, a withdrawn launch, a lost
+  /// supervisor).
+  Future<bool> get started;
 }
 
 final class _ProjectAttempt {
+  _ProjectAttempt({this.sendNow = false});
   bool cancelled = false;
   bool finished = false;
   bool cleanupFailed = false;
   ProjectProcess? process;
   final done = Completer<void>();
+
+  /// The ids of waiting messages in a prompt whose agent has not started
+  /// yet (task 096): they cannot be dropped meanwhile.
+  final pending = <String>{};
+
+  /// Null once this attempt's first agent started, else why it did not.
+  final firstStart = Completer<String?>();
+
+  /// Started by Send now: a failure before its first agent started returns
+  /// to the paused checkpoint instead of failing the project.
+  final bool sendNow;
 }
 
 /// Durable project state belongs to this feature, not to the host's short-lived
@@ -52,6 +69,7 @@ final class AiProjectCenterPlugin {
     this.authorize,
     List<String>? supervisor,
     this.storeLimit = maxStore,
+    this.promptLimit = maxPromptBytes,
   }) : directory = p.join(dataDirectory, 'ai-project-center'),
        _customRunner = runner,
        _supervisorCommand = supervisor,
@@ -78,6 +96,18 @@ final class AiProjectCenterPlugin {
 
   /// The largest store written; [maxStore] except in tests.
   final int storeLimit;
+
+  /// The largest prompt passed as one argv word; [maxPromptBytes] except in
+  /// tests.
+  final int promptLimit;
+
+  /// Grows with every accepted lifecycle request per project (pause, plan, run,
+  /// continue, save, review, setup, setup_apply, delete): Send now continues
+  /// only if none came while it paused.
+  final _lifecycle = <String, int>{};
+
+  void _advanceLifecycle(String id) =>
+      _lifecycle[id] = (_lifecycle[id] ?? 0) + 1;
   final ProjectRunner? _customRunner;
   final List<String>? _supervisorCommand;
   late final ProjectRunner _runner =
@@ -97,6 +127,21 @@ final class AiProjectCenterPlugin {
   static const maxOutput = 64 * 1024;
   static const maxPlan = 48 * 1024;
   static const maxStore = 16 * 1024 * 1024;
+
+  /// User messages to a running project (task 096): the bytes of one, how
+  /// many may wait at once and how many (waiting and delivered) are kept.
+  static const maxMessageBytes = 4096;
+  static const maxQueuedMessages = 8;
+  static const maxMessages = 20;
+
+  /// The waiting text of one project together (UTF-8 bytes): with the plan,
+  /// the bounded handoff, the goal and a member's instructions a prompt stays
+  /// below [maxPromptBytes].
+  static const maxQueuedBytes = 16 * 1024;
+
+  /// A prompt passed as one argv word must stay below Linux's MAX_ARG_STRLEN
+  /// (32 pages, 128 KiB); the bounds above keep it near 102 KiB at most.
+  static const maxPromptBytes = 120 * 1024;
   static const _activeStates = {'planning', 'running', 'reviewing', 'pausing'};
 
   /// A mark per project (task 095); it never moves a card.
@@ -359,6 +404,7 @@ final class AiProjectCenterPlugin {
           _text(event['type'], 80, required: true);
           _text(event['text'], 4000);
         }
+        if (item.containsKey('messages')) _checkMessages(item['messages']);
         // A store from before task 095 has no importance: Medium.
         if (!item.containsKey('importance')) item['importance'] = 'medium';
         if (!importances.contains(item['importance'])) {
@@ -424,6 +470,67 @@ final class AiProjectCenterPlugin {
     }
   }
 
+  /// A stored message list (task 096) as [_message] writes it.
+  static void _checkMessages(Object? value) {
+    if (value is! List || value.length > maxMessages) {
+      throw const FormatException();
+    }
+    var queued = 0, queuedBytes = 0;
+    final ids = <String>{};
+    for (final message in value) {
+      if (message is! Map ||
+          message.keys.any(
+            (key) => !const {
+              'id',
+              'at',
+              'mode',
+              'text',
+              'state',
+              'run_id',
+              'delivered_at',
+              'delivered_to',
+            }.contains(key),
+          ) ||
+          message['id'] is! String ||
+          !RegExp(r'^[0-9a-f]{32}$').hasMatch(message['id'] as String) ||
+          !ids.add(message['id'] as String) ||
+          !{'queue', 'now'}.contains(message['mode']) ||
+          !{'queued', 'delivered'}.contains(message['state'])) {
+        throw const FormatException();
+      }
+      _text(message['at'], 50, required: true);
+      final text = _text(message['text'], maxMessageBytes, required: true);
+      _text(message['run_id'], 64, required: true);
+      if (message['state'] == 'queued') {
+        if (message.containsKey('delivered_at') ||
+            message.containsKey('delivered_to')) {
+          throw const FormatException();
+        }
+        queued++;
+        queuedBytes += utf8.encode(text).length;
+      } else {
+        _text(message['delivered_at'], 50, required: true);
+        final to = message['delivered_to'];
+        if (to is! Map ||
+            to.length != 4 ||
+            !{'planning', 'execution'}.contains(to['phase']) ||
+            to['position'] is! int ||
+            to['position'] < 0 ||
+            to['position'] > 7 ||
+            !{'lead', 'implementer', 'reviewer'}.contains(to['role'])) {
+          throw const FormatException();
+        }
+        _text(to['agent'], 200, required: true);
+      }
+    }
+    if (queued > maxQueuedMessages || queuedBytes > maxQueuedBytes) {
+      throw const FormatException();
+    }
+  }
+
+  /// [optional]: a write the user asked for that is not needed to keep
+  /// running work saved (a message): a store that would grow too large
+  /// refuses only this request, without stopping work or a lasting fault.
   /// The board order of a loaded store (task 095): the ranked projects by
   /// rank (the stored list order on a tie). Projects without a rank (all of
   /// a store from before task 095, or those an older core added after a
@@ -462,6 +569,7 @@ final class AiProjectCenterPlugin {
   void _persist(
     Map<String, Map<String, dynamic>> projects, {
     bool deleting = false,
+    bool optional = false,
   }) {
     // A retired controller (detached, store descriptor released) must never
     // write its stale snapshot over a replacement's store.
@@ -490,7 +598,7 @@ final class AiProjectCenterPlugin {
       // write, and keep the fault visible until a smaller store (e.g. after a
       // deletion) has been written. Without running work only this request
       // is refused; the durable store is unchanged.
-      if (_active.isNotEmpty || _storageFault != null) {
+      if (!optional && (_active.isNotEmpty || _storageFault != null)) {
         _storageFault = 'project_store_full';
         _haltAll();
       }
@@ -570,21 +678,34 @@ final class AiProjectCenterPlugin {
     view['approval_valid'] = _displayApprovalValid(item);
     view['processes_stopping'] =
         !_active.containsKey(item['id']) && _runHeld(item['id'] as String);
+    view['messages'] ??= const <Map<String, dynamic>>[];
+    view['messages_queued'] = _queued(item).length;
     return view;
   }
 
-  void _put(Map<String, dynamic> item, {bool increment = true}) {
+  /// The messages still waiting for an assignment, oldest first.
+  static List<Map<String, dynamic>> _queued(Map<String, dynamic> item) => [
+    for (final message in item['messages'] as List? ?? const [])
+      if (message is Map && message['state'] == 'queued')
+        Map<String, dynamic>.from(message),
+  ];
+
+  void _put(
+    Map<String, dynamic> item, {
+    bool increment = true,
+    bool optional = false,
+  }) {
     final id = item['id'] as String;
     if (increment) item['revision'] = (item['revision'] as int) + 1;
     item['updated_at'] = _now();
     if (_projects.containsKey(id)) {
       final next = {..._projects, id: item};
-      _persist(next);
+      _persist(next, optional: optional);
       _projects[id] = item;
     } else {
       // A new project goes on top of the board (task 095).
       final next = {id: item, ..._projects};
-      _persist(next);
+      _persist(next, optional: optional);
       _projects
         ..clear()
         ..addAll(next);
@@ -1041,6 +1162,7 @@ final class AiProjectCenterPlugin {
     }
     _event(item, 'saved', creating ? 'Project created.' : 'Project saved.');
     _put(item, increment: !creating);
+    _advanceLifecycle(item['id'] as String);
     return {'project': _view(item)};
   }
 
@@ -1069,6 +1191,7 @@ final class AiProjectCenterPlugin {
           : 'The plan needs changes.',
     );
     _put(item);
+    _advanceLifecycle(item['id'] as String);
     return {'project': _view(item)};
   }
 
@@ -1193,6 +1316,7 @@ final class AiProjectCenterPlugin {
     );
     final lock = _runLock(item['id'] as String);
     _put(item);
+    _advanceLifecycle(item['id'] as String);
     final active = _ProjectAttempt();
     _active[item['id'] as String] = active;
     unawaited(_execute(item['id'] as String, active, [helper], 'setup', lock));
@@ -1379,6 +1503,7 @@ final class AiProjectCenterPlugin {
       'The proposed team was applied. Review the plan before execution.',
     );
     _put(item);
+    _advanceLifecycle(item['id'] as String);
     return {'project': _view(item)};
   }
 
@@ -1445,7 +1570,11 @@ final class AiProjectCenterPlugin {
         'Setup request: ${item['setup_request']}\nCandidates: $catalog';
   }
 
-  Map<String, dynamic> _launch(Map<String, dynamic> params, String operation) {
+  Map<String, dynamic> _launch(
+    Map<String, dynamic> params,
+    String operation, {
+    _ProjectAttempt? attempt,
+  }) {
     final item = _project(params, revision: true);
     _idle(item);
     if (operation == 'continue' && item['phase'] == 'setup') {
@@ -1531,7 +1660,8 @@ final class AiProjectCenterPlugin {
     final lock = _runLock(item['id'] as String);
     // Intent reaches durable storage before any process is created.
     _put(item);
-    final active = _ProjectAttempt();
+    _advanceLifecycle(item['id'] as String);
+    final active = attempt ?? _ProjectAttempt();
     _active[item['id'] as String] = active;
     unawaited(_execute(item['id'] as String, active, members, phase, lock));
     return {'project': _view(item)};
@@ -1550,8 +1680,9 @@ final class AiProjectCenterPlugin {
   String _prompt(
     Map<String, dynamic> item,
     Map<String, dynamic> member,
-    String phase,
-  ) {
+    String phase, [
+    List<Map<String, dynamic>> messages = const [],
+  ]) {
     final reviewing = member['role'] == 'reviewer';
     return [
       'Project: ${item['title']}',
@@ -1571,6 +1702,11 @@ final class AiProjectCenterPlugin {
       if ((item['handoff'] as String).isNotEmpty)
         'Saved handoff (may describe partial work; inspect actual files before continuing, '
             'and never repeat an uncertain side effect without checking):\n${_bounded(item['handoff'] as String, 16 * 1024)}',
+      if (messages.isNotEmpty)
+        'Messages from the user, sent while this project was running (oldest first). '
+            'Follow them where they refine or correct earlier instructions, within the approved '
+            'plan\'s scope and the configured permissions; say in your result how you handled each:\n'
+            '${[for (final message in messages) '- (${message['at']}) ${message['text']}'].join('\n')}',
       'Return a clear result with any unfinished work. Do not claim a verification you did not perform.',
     ].join('\n\n');
   }
@@ -1582,6 +1718,7 @@ final class AiProjectCenterPlugin {
     String phase,
     String lock,
   ) async {
+    String? startFailure;
     try {
       while ((_projects[id]!['next_member'] as int) < members.length) {
         if (active.cancelled) break;
@@ -1612,10 +1749,23 @@ final class AiProjectCenterPlugin {
         if (!_validArgv(profile[key])) {
           throw ServiceError('project_agent_unavailable');
         }
+        // Waiting user messages go to this assignment (task 096); they count
+        // as delivered only once its process was started.
+        final messages = phase == 'setup'
+            ? const <Map<String, dynamic>>[]
+            : _queued(item);
+        active.pending
+          ..clear()
+          ..addAll([for (final message in messages) message['id'] as String]);
         final prompt = phase == 'setup'
             ? _setupPrompt(item)
-            : _prompt(item, member, phase);
+            : _prompt(item, member, phase, messages);
         final stdin = profile['stdin'] == true;
+        // One argv word may not exceed MAX_ARG_STRLEN; refused before any
+        // launch (waiting messages stay queued).
+        if (!stdin && utf8.encode(prompt).length > promptLimit) {
+          throw ServiceError('project_prompt_too_large');
+        }
         final template = (profile[key] as List).cast<String>();
         // Model, provider and subagent options follow the template; a "--"
         // would turn them into prompt words.
@@ -1644,6 +1794,7 @@ final class AiProjectCenterPlugin {
         // a rule may have changed while the previous assignment was running.
         authorize?.call(member['agent'] as String);
         final ProjectProcess process;
+        final startup = Stopwatch()..start();
         try {
           process = await _runner(
             argv,
@@ -1666,6 +1817,29 @@ final class AiProjectCenterPlugin {
           rethrow;
         }
         active.process = process;
+        // Delivered only once the agent's own process exists; a failed
+        // spawn keeps the messages queued.
+        // Include the supervisor lock handshake in the ten-second startup
+        // budget. With bounded pause/cleanup the call fits the worker's
+        // 45-second deadline; @shutdown queues behind it in the worker.
+        final remaining = const Duration(seconds: 10) - startup.elapsed;
+        final launched = await process.started.timeout(
+          remaining.isNegative ? Duration.zero : remaining,
+          onTimeout: () => false,
+        );
+        if (launched) {
+          if (messages.isNotEmpty) {
+            _deliver(id, messages, member, profile, phase);
+          }
+          if (!active.firstStart.isCompleted) active.firstStart.complete(null);
+        }
+        active.pending.clear();
+        // Never started and not stopped by the user: the supervisor's own
+        // stop is confirmed by the cleanup below.
+        if (!launched) {
+          if (active.cancelled) break;
+          throw ServiceError('project_agent_unavailable');
+        }
         if (active.cancelled) await process.stop();
         var output = '';
         var truncated = false;
@@ -1803,7 +1977,22 @@ final class AiProjectCenterPlugin {
             : 'The configured agents have ended. Review the result and verification evidence.',
       );
       _record(item);
+      if (!active.cancelled && _queued(item).isNotEmpty) {
+        // The checkpoint is essential; this explanatory note is optional.
+        final note = _copy(_projects[id]!);
+        _event(
+          note,
+          'message_waiting',
+          'A message arrived after the last assignment had started. It waits for the next assignment.',
+        );
+        try {
+          _put(note, optional: true);
+        } on ServiceError {
+          // The saved messages and checkpoint remain available.
+        }
+      }
     } on Object catch (error) {
+      startFailure = error is ServiceError ? error.code : 'project_not_started';
       if (_projects.containsKey(id)) {
         final item = _copy(_projects[id]!);
         final code = error is ServiceError
@@ -1812,6 +2001,13 @@ final class AiProjectCenterPlugin {
         if (phase == 'setup') {
           item['setup_error'] = code;
           _event(item, 'setup_failed', code);
+        } else if (active.sendNow && !active.firstStart.isCompleted) {
+          // Send now's continuation never started an agent: the paused
+          // checkpoint stays, still to be confirmed before continuing.
+          item['status'] = 'paused';
+          item['checkpoint_kind'] = 'handoff';
+          if (phase == 'running') item['needs_reconciliation'] = true;
+          _event(item, 'continue_failed', code);
         } else {
           item['status'] = 'failed';
           if (phase == 'running') item['needs_reconciliation'] = true;
@@ -1820,6 +2016,7 @@ final class AiProjectCenterPlugin {
         _record(item);
       }
     } finally {
+      active.pending.clear();
       active.finished = true;
       // The last stop decides: an earlier failed attempt may since have
       // succeeded, and a confirmed tree needs no retained claim.
@@ -1827,7 +2024,7 @@ final class AiProjectCenterPlugin {
       final process = active.process;
       if (process != null) {
         try {
-          await process.stop();
+          await process.stop().timeout(const Duration(seconds: 6));
           active.process = null;
         } on Object {
           active.cleanupFailed = true;
@@ -1854,7 +2051,278 @@ final class AiProjectCenterPlugin {
         _active.remove(id);
         if (!active.done.isCompleted) active.done.complete();
       }
+      // A failed startup is observable only after cleanup established the
+      // final state and either released or retained this attempt's claim.
+      if (!active.firstStart.isCompleted) {
+        active.firstStart.complete(
+          active.cleanupFailed
+              ? 'project_still_pausing'
+              : startFailure ??
+                    (active.cancelled
+                        ? 'project_launch_withdrawn'
+                        : 'project_not_started'),
+        );
+      }
     }
+  }
+
+  /// The started assignment received [messages]: each is marked delivered
+  /// once and recorded in the handoff, so later assignments and a
+  /// continuation know what the user asked. Kept in memory if the write fails
+  /// (the failed write already stops the work).
+  void _deliver(
+    String id,
+    List<Map<String, dynamic>> messages,
+    Map<String, dynamic> member,
+    Map<String, dynamic> profile,
+    String phase,
+  ) {
+    final item = _copy(_projects[id]!);
+    final ids = {for (final message in messages) message['id']};
+    final at = _now();
+    final to = {
+      'phase': phase == 'planning' ? 'planning' : 'execution',
+      'position': item['next_member'],
+      'agent': member['agent'],
+      'role': member['role'],
+    };
+    item['messages'] = [
+      for (final message in item['messages'] as List? ?? const [])
+        if (message is Map && ids.contains(message['id']))
+          {
+            ...Map<String, dynamic>.from(message),
+            'state': 'delivered',
+            'delivered_at': at,
+            'delivered_to': to,
+          }
+        else
+          message,
+    ];
+    item['handoff'] = _bounded(
+      '${item['handoff']}\n\n'
+      '${[for (final message in messages) 'User message (${message['at']}), given to ${member['role']} (${member['agent']}):\n${message['text']}'].join('\n\n')}',
+      maxOutput,
+    );
+    _event(
+      item,
+      'message_delivered',
+      messages.length == 1
+          ? 'Your message was given to ${profile['name'] ?? member['agent']}: ${member['role']}.'
+          : '${messages.length} messages were given to ${profile['name'] ?? member['agent']}: ${member['role']}.',
+    );
+    _record(item);
+  }
+
+  /// A message from the user to a running project (task 096). `queue` waits
+  /// for the next assignment while the current one keeps working; `now`
+  /// pauses the run and continues at once in a new session with the saved
+  /// handoff and the message. A message that cannot be delivered yet stays
+  /// queued, never lost.
+  Future<Map<String, dynamic>> _message(Map<String, dynamic> params) async {
+    final mode = params['mode'] ?? 'queue';
+    final text = params['text'];
+    if (!{'queue', 'now'}.contains(mode) ||
+        text is! String ||
+        params.keys.any(
+          (key) => !{
+            'id',
+            'run_id',
+            'text',
+            'mode',
+            // Send now only: the same confirmation as Continue.
+            if (mode == 'now') 'acknowledge_interrupted',
+          }.contains(key),
+        )) {
+      throw ServiceError('project_message_invalid');
+    }
+    if (text.contains('\x00')) throw ServiceError('project_message_invalid');
+    if (text.trim().isEmpty) throw ServiceError('project_message_empty');
+    if (utf8.encode(text).length > maxMessageBytes) {
+      throw ServiceError('project_message_too_long');
+    }
+    final item = _project(params);
+    final id = item['id'] as String;
+    final active = _active[id];
+    if (active == null || item['phase'] == 'setup') {
+      throw ServiceError('project_not_running');
+    }
+    // Only the run the user saw: a message never reaches a later run.
+    if (params['run_id'] is! String || params['run_id'] != item['run_id']) {
+      throw ServiceError('project_changed');
+    }
+    // Pausing (also a stop still being confirmed): a queued message waits
+    // for the continuation; Send now has nothing left to interrupt.
+    if (item['status'] == 'pausing' || active.cancelled) {
+      if (mode == 'now') throw ServiceError('project_still_pausing');
+    } else if (!const {
+      'planning',
+      'running',
+      'reviewing',
+    }.contains(item['status'])) {
+      throw ServiceError('project_not_running');
+    }
+    // Send now continues uncertain partial work: the user confirms it as
+    // for Continue ("Continue from saved handoff?").
+    if (mode == 'now' && params['acknowledge_interrupted'] != true) {
+      throw ServiceError('project_review_changes_first');
+    }
+    final messages = (item['messages'] as List? ?? const []).toList();
+    final waiting = _queued(item);
+    if (waiting.length >= maxQueuedMessages ||
+        waiting.fold<int>(
+              utf8.encode(text).length,
+              (sum, message) =>
+                  sum + utf8.encode(message['text'] as String).length,
+            ) >
+            maxQueuedBytes) {
+      throw ServiceError('project_messages_full');
+    }
+    final message = <String, dynamic>{
+      'id': _id(),
+      'at': _now(),
+      'mode': mode,
+      'text': text,
+      'state': 'queued',
+      'run_id': item['run_id'],
+    };
+    messages.add(message);
+    // The oldest delivered ones make room; waiting ones are never dropped.
+    while (messages.length > maxMessages) {
+      messages.removeAt(
+        messages.indexWhere((entry) => (entry as Map)['state'] != 'queued'),
+      );
+    }
+    item['messages'] = messages;
+    _event(
+      item,
+      'message',
+      mode == 'now'
+          ? 'Message received. Pausing the agent to continue with it now.'
+          : 'Message queued for the next assignment.',
+    );
+    // Stored before anything else happens; a store that would be too large
+    // refuses only this message.
+    _put(item, optional: true);
+    if (mode == 'queue') {
+      return {
+        'project': _view(_projects[id]!),
+        'message': message,
+        'continued': false,
+        'reason': null,
+      };
+    }
+    final token = _lifecycle[id] ?? 0;
+    String? reason;
+    var stillQueued = true;
+    try {
+      await _pause({'id': id, 'run_id': message['run_id']}, lifecycle: false);
+      final paused = _projects[id];
+      if (paused == null) throw ServiceError('project_unknown');
+      final stored = _storedMessage(paused, message['id'] as String);
+      if (stored == null || stored['state'] != 'queued') {
+        // Dropped or delivered (a concurrent Continue) meanwhile.
+        stillQueued = false;
+        throw ServiceError(
+          stored == null
+              ? 'project_message_unknown'
+              : 'project_message_delivered',
+        );
+      }
+      // A shutdown that waited for the same stop: no new session.
+      if (_closed) throw ServiceError('project_center_closed');
+      // Another lifecycle request (Pause, Continue, a run, a change) came
+      // meanwhile, or this is no longer the message's run: it decides.
+      if ((_lifecycle[id] ?? 0) != token ||
+          paused['run_id'] != message['run_id']) {
+        throw ServiceError('project_changed');
+      }
+      if (paused['status'] != 'paused') {
+        throw ServiceError('project_not_paused');
+      }
+      _dropDisplay();
+      // Keep the attempt independently of _active: a synchronous refusal in
+      // _execute can already have removed it when _launch returns.
+      final attempt = _ProjectAttempt(sendNow: true);
+      _launch(
+        {
+          'id': id,
+          'revision': paused['revision'],
+          'acknowledge_interrupted': true,
+        },
+        'continue',
+        attempt: attempt,
+      );
+      // The new session counts once its first agent started.
+      final outcome = await attempt.firstStart.future;
+      if (outcome != null) throw ServiceError(outcome);
+    } on ServiceError catch (error) {
+      reason = error.code;
+    } on FormatException {
+      reason = 'project_message_not_continued';
+    }
+    final current = _projects[id];
+    if (current == null) throw ServiceError('project_unknown');
+    final latest = _storedMessage(current, message['id'] as String);
+    if (reason != null && stillQueued && latest?['state'] == 'queued') {
+      // Told only when it fits: a full store refuses this note, never the
+      // running work of other projects.
+      final left = _copy(current);
+      _event(
+        left,
+        'message_waiting',
+        'The agent could not continue at once ($reason). Your message waits for the next assignment.',
+      );
+      try {
+        _put(left, optional: true);
+      } on ServiceError {
+        // The message is stored; the note is not essential.
+      }
+    }
+    return {
+      'project': _view(_projects[id]!),
+      'message': latest,
+      'continued': reason == null,
+      'reason': reason,
+    };
+  }
+
+  static Map<String, dynamic>? _storedMessage(
+    Map<String, dynamic> item,
+    String messageId,
+  ) {
+    for (final message in item['messages'] as List? ?? const []) {
+      if (message is Map && message['id'] == messageId) {
+        return Map<String, dynamic>.from(message);
+      }
+    }
+    return null;
+  }
+
+  /// Remove a message that still waits (task 096), in any status: also one
+  /// left over after its run ended.
+  Map<String, dynamic> _dropMessage(Map<String, dynamic> params) {
+    if (params.keys.any((key) => !{'id', 'message_id'}.contains(key)) ||
+        params['message_id'] is! String) {
+      throw ServiceError('project_message_invalid');
+    }
+    final item = _project(params);
+    final messages = (item['messages'] as List? ?? const []).toList();
+    final index = messages.indexWhere(
+      (message) => message is Map && message['id'] == params['message_id'],
+    );
+    if (index < 0) throw ServiceError('project_message_unknown');
+    if ((messages[index] as Map)['state'] != 'queued') {
+      throw ServiceError('project_message_delivered');
+    }
+    // Already in the prompt of an agent that is starting: it arrives there.
+    if (_active[item['id']]?.pending.contains(params['message_id']) == true) {
+      throw ServiceError('project_message_pending');
+    }
+    messages.removeAt(index);
+    item['messages'] = messages;
+    _event(item, 'message_dropped', 'A waiting message was removed.');
+    _put(item, optional: true);
+    return {'project': _view(_projects[item['id']]!)};
   }
 
   /// Stop one attempt and wait for its confirmed end. Every call asks again;
@@ -1902,7 +2370,10 @@ final class AiProjectCenterPlugin {
     }
   }
 
-  Future<Map<String, dynamic>> _pause(Map<String, dynamic> params) async {
+  Future<Map<String, dynamic>> _pause(
+    Map<String, dynamic> params, {
+    bool lifecycle = true,
+  }) async {
     final item = _project(params);
     final id = item['id'] as String;
     final active = _active[id];
@@ -1910,6 +2381,7 @@ final class AiProjectCenterPlugin {
     if (params.containsKey('run_id') && params['run_id'] != item['run_id']) {
       throw ServiceError('project_changed');
     }
+    if (lifecycle) _advanceLifecycle(id);
     // Stop first: a storage fault must not keep agents running.
     active.cancelled = true;
     if (item['status'] != 'pausing') {
@@ -1922,7 +2394,10 @@ final class AiProjectCenterPlugin {
       _record(item);
     }
     await _stopAttempt(id, active);
-    return {'project': _view(_projects[id]!)};
+    // Deleted meanwhile (once stopped, the project was idle).
+    final current = _projects[id];
+    if (current == null) throw ServiceError('project_unknown');
+    return {'project': _view(current)};
   }
 
   /// The clock for the display snapshot's age (a test sets it).
@@ -2439,6 +2914,7 @@ final class AiProjectCenterPlugin {
       'approval_valid': _displayApprovalValid(item),
       'needs_reconciliation': item['needs_reconciliation'] == true,
       'processes_stopping': derived.stopping,
+      'messages_queued': _queued(item).length,
       'issues': state.activity == 'approved_blocked'
           ? derived.launchIssues
           : _readiness(item).project,
@@ -2579,6 +3055,7 @@ final class AiProjectCenterPlugin {
         final next = Map.of(_projects)..remove(item['id']);
         _persist(next, deleting: true);
         _projects.remove(item['id']);
+        _lifecycle.remove(item['id']);
         return {'deleted': true};
       case 'review':
         return _review(params);
@@ -2592,6 +3069,10 @@ final class AiProjectCenterPlugin {
         return _launch(params, operation);
       case 'pause':
         return _pause(params);
+      case 'message':
+        return _message(params);
+      case 'message_drop':
+        return _dropMessage(params);
       default:
         throw ServiceError('project_operation_unknown');
     }
@@ -2601,6 +3082,9 @@ final class AiProjectCenterPlugin {
   /// control pipe and stops its own tree while holding the project's run lock.
   void detach() {
     _closed = true;
+    for (final id in {..._projects.keys, ..._lifecycle.keys}) {
+      _advanceLifecycle(id);
+    }
     for (final active in _active.values) {
       active.cancelled = true;
       final process = active.process;
@@ -2623,6 +3107,11 @@ final class AiProjectCenterPlugin {
   Future<void> _shutdown() async {
     if (_closed) return;
     _closed = true;
+    // A Send now may still await its stop after _execute removed the attempt
+    // from _active. Invalidate it even when another stop aborts shutdown.
+    for (final id in {..._projects.keys, ..._lifecycle.keys}) {
+      _advanceLifecycle(id);
+    }
     final results = await Future.wait([
       for (final entry in _active.entries.toList())
         _stopAttempt(

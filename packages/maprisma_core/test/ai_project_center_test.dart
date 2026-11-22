@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:maprisma_core/src/features/ai_project_center.dart';
+import 'package:maprisma_core/src/features/project_supervisor.dart'
+    show projectSupervisorCommand;
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:test/test.dart';
@@ -29,11 +31,28 @@ final class FakeProjectProcess implements ProjectProcess {
   final exit = Completer<int>();
   bool stopped = false;
   bool refuseStop = false;
+  Future<void>? stopGate;
+  int stopCalls = 0;
+  int outputReads = 0;
+  int exitReads = 0;
   bool _finished = false;
+
+  /// What [started] answers: the agent's process exists (task 096).
+  Future<bool> starts = Future.value(true);
   @override
-  Stream<String> get output => lines.stream;
+  Future<bool> get started => starts;
   @override
-  Future<int> get exitCode => exit.future;
+  Stream<String> get output {
+    outputReads++;
+    return lines.stream;
+  }
+
+  @override
+  Future<int> get exitCode {
+    exitReads++;
+    return exit.future;
+  }
+
   Future<void> finish(String text, [int code = 0]) async {
     if (_finished) return;
     _finished = true;
@@ -44,6 +63,9 @@ final class FakeProjectProcess implements ProjectProcess {
 
   @override
   Future<void> stop() async {
+    stopCalls++;
+    // A stop that takes a while (task 096: requests arriving meanwhile).
+    await stopGate;
     if (refuseStop) throw ServiceError('project_processes_still_running');
     stopped = true;
     unawaited(finish('', -15));
@@ -78,6 +100,10 @@ void main() {
   late AiProjectCenterPlugin plugin;
   // When set, reading the agent profiles fails through it (task 085).
   List<Map<String, dynamic>> Function()? profilesFail;
+  // When set, what the next started agents answer (task 096).
+  Future<bool> Function()? startGate;
+  // When set and it returns an error, the next launch fails with it.
+  ServiceError? Function()? launchFail;
   late List<FakeProjectProcess> processes;
   late List<List<String>> commands;
   late List<String> directories;
@@ -182,6 +208,8 @@ void main() {
     processes = [];
     commands = [];
     directories = [];
+    startGate = null;
+    launchFail = null;
     plugin = AiProjectCenterPlugin(
       temporary.path,
       agentProfiles: () {
@@ -194,7 +222,11 @@ void main() {
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add(argv);
         directories.add(cwd);
+        final failure = launchFail?.call();
+        if (failure != null) throw failure;
         final process = FakeProjectProcess();
+        final gate = startGate;
+        if (gate != null) process.starts = gate();
         processes.add(process);
         return process;
       },
@@ -3924,6 +3956,1413 @@ void main() {
       // the first one as next, not stopped).
       expect(seen, contains(('planning', false)));
       expect(stored()['assignment_started'], isTrue);
+    });
+  });
+
+  group('messages to a running project (task 096)', () {
+    Future<Map<String, dynamic>> message(
+      Map<String, dynamic> item,
+      String text, {
+      String mode = 'queue',
+      Object? runId,
+      bool? acknowledge,
+    }) => plugin.call('message', {
+      'id': item['id'],
+      'run_id': runId ?? item['run_id'],
+      'text': text,
+      'mode': mode,
+      if (acknowledge != null || mode == 'now')
+        'acknowledge_interrupted': acknowledge ?? true,
+    });
+
+    int occurrences(String haystack, String needle) =>
+        needle.allMatches(haystack).length;
+
+    List<String> eventTypes(Map<String, dynamic> item) => [
+      for (final event in item['events'] as List)
+        (event as Map)['type'] as String,
+    ];
+
+    Future<Map<String, dynamic>> started(
+      List<Map<String, dynamic>> team,
+    ) async {
+      final item = await approve(await save(plan: 'The plan.', team: team));
+      await plugin.call('run', {
+        'id': item['id'],
+        'revision': item['revision'],
+      });
+      await waitUntil(() => processes.length == 1);
+      return project(plugin, item['id'] as String);
+    }
+
+    test('Send queues for the next assignment, which gets it exactly once; '
+        'the handoff keeps it for later ones', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+        {'agent': 'fixture', 'role': 'implementer'},
+        {'agent': 'fixture', 'role': 'reviewer'},
+      ]);
+      const text = 'Please also update the changelog.';
+      final sent = await message(item, text);
+      expect(sent['continued'], isFalse);
+      expect(sent['reason'], isNull);
+      expect((sent['message'] as Map)['state'], 'queued');
+      var current = sent['project'] as Map<String, dynamic>;
+      expect(current['status'], 'running');
+      expect(current['messages_queued'], 1);
+      expect(eventTypes(current).last, 'message');
+      // The current agent keeps working; the card shows the count.
+      expect(processes.single.stopped, isFalse);
+      final card = ((await plugin.call('list', {}))['projects'] as List).single;
+      expect((card as Map)['messages_queued'], 1);
+      expect(occurrences(commands[0].last, text), 0);
+      await processes[0].finish('Lead done.');
+      await waitUntil(() => processes.length == 2);
+      expect(occurrences(commands[1].last, text), 1);
+      expect(commands[1].last, contains('Messages from the user'));
+      current = await project(plugin, item['id'] as String);
+      expect(current['messages_queued'], 0);
+      final stored = (current['messages'] as List).single as Map;
+      expect(stored['state'], 'delivered');
+      expect(stored['delivered_to'], {
+        'phase': 'execution',
+        'position': 1,
+        'agent': 'fixture',
+        'role': 'implementer',
+      });
+      expect(occurrences(current['handoff'] as String, text), 1);
+      expect(eventTypes(current), contains('message_delivered'));
+      await processes[1].finish('Implemented.');
+      await waitUntil(() => processes.length == 3);
+      // Later assignments see it once, in the handoff, not as a new message.
+      expect(occurrences(commands[2].last, text), 1);
+      expect(commands[2].last, isNot(contains('Messages from the user')));
+      await processes[2].finish('No findings.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      expect(
+        (await project(plugin, item['id'] as String))['status'],
+        'completed',
+      );
+    });
+
+    test('refused when not running, for another run, empty, too long, '
+        'invalid or too many', () async {
+      final ready = await approve(await save(plan: 'The plan.'));
+      await expectLater(
+        message(ready, 'Hello', runId: 'none'),
+        throwsA(errorCode('project_not_running')),
+      );
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      await expectLater(
+        message(item, 'Hello', runId: 'another-run'),
+        throwsA(errorCode('project_changed')),
+      );
+      await expectLater(
+        plugin.call('message', {'id': item['id'], 'text': 'Hello'}),
+        throwsA(errorCode('project_changed')),
+      );
+      await expectLater(
+        message(item, '  \n '),
+        throwsA(errorCode('project_message_empty')),
+      );
+      await expectLater(
+        message(item, 'ä' * 2049),
+        throwsA(errorCode('project_message_too_long')),
+      );
+      await expectLater(
+        message(item, 'Hello', mode: 'later'),
+        throwsA(errorCode('project_message_invalid')),
+      );
+      await expectLater(
+        plugin.call('message', {
+          'id': item['id'],
+          'run_id': item['run_id'],
+          'text': 'Hello',
+          'extra': true,
+        }),
+        throwsA(errorCode('project_message_invalid')),
+      );
+      await expectLater(
+        plugin.call('message', {'id': 'unknown', 'run_id': 'x', 'text': 'Hi'}),
+        throwsA(errorCode('project_unknown')),
+      );
+      // The longest allowed message is accepted; the queue is bounded.
+      await message(item, 'ä' * 2048);
+      for (var i = 1; i < AiProjectCenterPlugin.maxQueuedMessages; i++) {
+        await message(item, 'Message $i');
+      }
+      await expectLater(
+        message(item, 'One too many'),
+        throwsA(errorCode('project_messages_full')),
+      );
+      // Ended runs refuse: the run id is still the last one.
+      await processes.single.finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      final done = await project(plugin, item['id'] as String);
+      expect(done['status'], 'completed');
+      await expectLater(
+        message(done, 'Too late'),
+        throwsA(errorCode('project_not_running')),
+      );
+      // Nothing was delivered: the run had no further assignment.
+      expect(done['messages_queued'], AiProjectCenterPlugin.maxQueuedMessages);
+      expect(eventTypes(done), contains('message_waiting'));
+      expect(commands, hasLength(1));
+    });
+
+    test('team setup refuses messages', () async {
+      final item = await save();
+      await plugin.call('setup', {
+        'id': item['id'],
+        'revision': item['revision'],
+        'request': 'Use fixture.',
+        'agent': 'fixture',
+      });
+      await waitUntil(() => processes.length == 1);
+      final current = await project(plugin, item['id'] as String);
+      await expectLater(
+        message(current, 'Hello'),
+        throwsA(errorCode('project_not_running')),
+      );
+      await processes.single.finish('{}');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+    });
+
+    test('while pausing, Send queues and Send now is refused', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      processes.single.refuseStop = true;
+      await expectLater(
+        plugin.call('pause', {'id': item['id']}),
+        throwsA(errorCode('project_still_pausing')),
+      );
+      await expectLater(
+        message(item, 'Now, please', mode: 'now'),
+        throwsA(errorCode('project_still_pausing')),
+      );
+      final sent = await message(item, 'When you continue, check the tests.');
+      expect((sent['project'] as Map)['messages_queued'], 1);
+      processes.single.refuseStop = false;
+      var current =
+          (await plugin.call('pause', {'id': item['id']}))['project']
+              as Map<String, dynamic>;
+      expect(current['status'], 'paused');
+      await plugin.call('continue', {
+        'id': item['id'],
+        'revision': current['revision'],
+        'acknowledge_interrupted': true,
+      });
+      await waitUntil(() => processes.length == 2);
+      expect(
+        occurrences(commands[1].last, 'When you continue, check the tests.'),
+        1,
+      );
+      current = await project(plugin, item['id'] as String);
+      expect(current['messages_queued'], 0);
+    });
+
+    test('Send now pauses the agent and continues at once with the handoff '
+        'and the message', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+        {'agent': 'fixture', 'role': 'implementer'},
+      ]);
+      processes[0].lines.add('Partial progress.');
+      await Future<void>.delayed(Duration.zero);
+      const text = 'Stop using the old API, switch to the new one.';
+      final sent = await message(item, text, mode: 'now');
+      expect(sent['continued'], isTrue, reason: '${sent['reason']}');
+      expect(processes[0].stopped, isTrue);
+      await waitUntil(() => processes.length == 2);
+      // The interrupted lead runs again in a new session.
+      expect(commands[1][1], 'workspace-write');
+      expect(occurrences(commands[1].last, text), 1);
+      expect(commands[1].last, contains('Partial progress.'));
+      expect(
+        commands[1].last,
+        contains('never repeat an uncertain side effect'),
+      );
+      final current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'running');
+      expect(current['run_id'], isNot(item['run_id']));
+      expect(current['messages_queued'], 0);
+      final stored = (current['messages'] as List).single as Map;
+      expect(stored['mode'], 'now');
+      expect(stored['state'], 'delivered');
+      expect((stored['delivered_to'] as Map)['position'], 0);
+      final types = eventTypes(current);
+      final at = types.lastIndexOf('message');
+      expect(types.sublist(at), [
+        'message',
+        'pausing',
+        'paused',
+        'continued',
+        'assignment',
+        'message_delivered',
+      ]);
+      await processes[1].finish('Lead switched the API.');
+      await waitUntil(() => processes.length == 3);
+      // The next assignment finds it in the handoff only.
+      expect(occurrences(commands[2].last, text), 1);
+      await processes[2].finish('Implemented.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+    });
+
+    test('Send now that cannot continue keeps the message queued and the '
+        'project paused', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      // The adapter changes meanwhile: the continuation needs a new approval.
+      final original = profiles.single['run_argv'];
+      profiles.single['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+      const text = 'Use the staging database.';
+      final sent = await message(item, text, mode: 'now');
+      expect(sent['continued'], isFalse);
+      expect(sent['reason'], 'project_plan_not_approved');
+      var current = sent['project'] as Map<String, dynamic>;
+      expect(current['status'], 'paused');
+      expect(current['messages_queued'], 1);
+      expect(eventTypes(current).last, 'message_waiting');
+      expect(processes, hasLength(1));
+      // Once fixed, the next continuation gets it.
+      profiles.single['run_argv'] = original;
+      await plugin.call('continue', {
+        'id': item['id'],
+        'revision': current['revision'],
+        'acknowledge_interrupted': true,
+      });
+      await waitUntil(() => processes.length == 2);
+      expect(occurrences(commands[1].last, text), 1);
+      current = await project(plugin, item['id'] as String);
+      expect(current['messages_queued'], 0);
+    });
+
+    test('a launch that never started keeps the message queued', () async {
+      final item = await approve(
+        await save(
+          plan: 'The plan.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead'},
+            {'agent': 'fixture', 'role': 'implementer'},
+          ],
+        ),
+      );
+      await plugin.shutdown();
+      var launches = 0;
+      plugin = AiProjectCenterPlugin(
+        temporary.path,
+        agentProfiles: () => profiles,
+        filesystem: TestPosix(),
+        runner: (argv, cwd, environment, input, _, _) async {
+          commands.add(argv);
+          if (++launches == 2) {
+            throw ServiceError('project_agent_unavailable');
+          }
+          final process = FakeProjectProcess();
+          processes.add(process);
+          return process;
+        },
+      );
+      var current = await project(plugin, item['id'] as String);
+      await plugin.call('run', {
+        'id': current['id'],
+        'revision': current['revision'],
+      });
+      await waitUntil(() => processes.length == 1);
+      current = await project(plugin, item['id'] as String);
+      await message(current, 'Mind the tests.');
+      await processes.single.finish('Lead done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'failed');
+      expect(current['messages_queued'], 1);
+      expect(eventTypes(current), isNot(contains('message_delivered')));
+      expect(current['handoff'], isNot(contains('Mind the tests.')));
+    });
+
+    test(
+      'queued messages survive a restart and reach the continuation',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        await message(item, 'Remember the docs.');
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          runner: (argv, cwd, environment, input, _, _) async {
+            commands.add(argv);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        var current = await project(plugin, item['id'] as String);
+        expect(current['messages_queued'], 1);
+        expect(
+          ((current['messages'] as List).single as Map)['text'],
+          'Remember the docs.',
+        );
+        await plugin.call('continue', {
+          'id': current['id'],
+          'revision': current['revision'],
+          'acknowledge_interrupted': true,
+        });
+        await waitUntil(() => processes.length == 2);
+        expect(occurrences(commands[1].last, 'Remember the docs.'), 1);
+        await processes[1].finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+        );
+        current = await project(plugin, item['id'] as String);
+        expect(current['messages_queued'], 0);
+        expect(
+          ((current['messages'] as List).single as Map)['state'],
+          'delivered',
+        );
+      },
+    );
+
+    test(
+      'a message during planning reaches the next planning assignment',
+      () async {
+        final item = await save(
+          team: [
+            {'agent': 'fixture', 'role': 'lead'},
+            {'agent': 'fixture', 'role': 'reviewer'},
+          ],
+        );
+        await plugin.call('plan', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        final current = await project(plugin, item['id'] as String);
+        await message(current, 'Check the migration risk.');
+        await processes[0].finish('1. Do it.');
+        await waitUntil(() => processes.length == 2);
+        expect(commands[1][1], 'read-only');
+        expect(occurrences(commands[1].last, 'Check the migration risk.'), 1);
+        final delivered = await project(plugin, item['id'] as String);
+        expect(
+          ((delivered['messages'] as List).single as Map)['delivered_to'],
+          containsPair('phase', 'planning'),
+        );
+        await processes[1].finish('No findings.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      },
+    );
+
+    test('a store that would be too large refuses only the message', () async {
+      final item = await approve(await save(plan: 'The plan.'));
+      final size = File('${plugin.directory}/projects.json').lengthSync();
+      await plugin.shutdown();
+      plugin = AiProjectCenterPlugin(
+        temporary.path,
+        agentProfiles: () => profiles,
+        filesystem: TestPosix(),
+        storeLimit: size + 3000,
+        runner: (argv, cwd, environment, input, _, _) async {
+          commands.add(argv);
+          final process = FakeProjectProcess();
+          processes.add(process);
+          return process;
+        },
+      );
+      var current = await project(plugin, item['id'] as String);
+      await plugin.call('run', {
+        'id': current['id'],
+        'revision': current['revision'],
+      });
+      await waitUntil(() => processes.length == 1);
+      current = await project(plugin, item['id'] as String);
+      await expectLater(
+        message(current, 'x' * 4000),
+        throwsA(errorCode('project_store_full')),
+      );
+      expect(plugin.summary()['error'], isNull);
+      expect(processes.single.stopped, isFalse);
+      current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'running');
+      expect(current['messages_queued'], 0);
+      await processes.single.finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      expect(
+        (await project(plugin, item['id'] as String))['status'],
+        'completed',
+      );
+    });
+
+    test('Send now needs the Continue confirmation; Send takes none', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      await expectLater(
+        message(item, 'Now.', mode: 'now', acknowledge: false),
+        throwsA(errorCode('project_review_changes_first')),
+      );
+      await expectLater(
+        plugin.call('message', {
+          'id': item['id'],
+          'run_id': item['run_id'],
+          'text': 'Now.',
+          'mode': 'now',
+        }),
+        throwsA(errorCode('project_review_changes_first')),
+      );
+      await expectLater(
+        message(item, 'Later.', acknowledge: true),
+        throwsA(errorCode('project_message_invalid')),
+      );
+      // Nothing was stored or stopped.
+      final current = await project(plugin, item['id'] as String);
+      expect(current['messages'], isEmpty);
+      expect(processes.single.stopped, isFalse);
+    });
+
+    test('a waiting message can be dropped, a delivered one cannot', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+        {'agent': 'fixture', 'role': 'implementer'},
+      ]);
+      final first = (await message(item, 'Deliver me.'))['message'] as Map;
+      final second = (await message(item, 'Drop me.'))['message'] as Map;
+      final dropped =
+          (await plugin.call('message_drop', {
+                'id': item['id'],
+                'message_id': second['id'],
+              }))['project']
+              as Map<String, dynamic>;
+      expect(dropped['messages_queued'], 1);
+      expect(eventTypes(dropped).last, 'message_dropped');
+      await expectLater(
+        plugin.call('message_drop', {
+          'id': item['id'],
+          'message_id': second['id'],
+        }),
+        throwsA(errorCode('project_message_unknown')),
+      );
+      await expectLater(
+        plugin.call('message_drop', {'id': item['id']}),
+        throwsA(errorCode('project_message_invalid')),
+      );
+      await processes[0].finish('Lead done.');
+      await waitUntil(() => processes.length == 2);
+      expect(commands[1].last, contains('Deliver me.'));
+      expect(commands[1].last, isNot(contains('Drop me.')));
+      await expectLater(
+        plugin.call('message_drop', {
+          'id': item['id'],
+          'message_id': first['id'],
+        }),
+        throwsA(errorCode('project_message_delivered')),
+      );
+      await processes[1].finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+    });
+
+    test('a message left after the run ended can be dropped', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      final sent = (await message(item, 'Too late.'))['message'] as Map;
+      await processes.single.finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      var current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'completed');
+      expect(current['messages_queued'], 1);
+      current =
+          (await plugin.call('message_drop', {
+                'id': item['id'],
+                'message_id': sent['id'],
+              }))['project']
+              as Map<String, dynamic>;
+      expect(current['messages_queued'], 0);
+      expect(current['messages'], isEmpty);
+    });
+
+    test('the waiting text of a project is at most 16 KiB', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      for (var i = 0; i < 3; i++) {
+        await message(item, '$i' * 4096);
+      }
+      // 12 KiB wait; 4 KiB more fit exactly, one byte more does not.
+      await expectLater(
+        message(item, 'x' * 4097),
+        throwsA(errorCode('project_message_too_long')),
+      );
+      final last = (await message(item, 'y' * 4096))['message'] as Map;
+      await expectLater(
+        message(item, 'z'),
+        throwsA(errorCode('project_messages_full')),
+      );
+      // Dropping one makes room again.
+      await plugin.call('message_drop', {
+        'id': item['id'],
+        'message_id': last['id'],
+      });
+      await message(item, 'z');
+      expect(
+        (await project(plugin, item['id'] as String))['messages_queued'],
+        4,
+      );
+    });
+
+    test('the largest prompt with waiting messages stays below one argv '
+        'word\'s limit', () async {
+      final item = await approve(
+        await save(
+          plan: 'p' * AiProjectCenterPlugin.maxPlan,
+          team: [
+            {'agent': 'fixture', 'role': 'lead'},
+            // The measured assignment carries the longest instructions.
+            {
+              'agent': 'fixture',
+              'role': 'implementer',
+              'instructions': 'i' * 4000,
+            },
+          ],
+        ),
+      );
+      var current =
+          (await plugin.call('save', {
+                'id': item['id'],
+                'revision': item['revision'],
+                'title': 't' * 200,
+                'brief': 'b' * (16 * 1024),
+              }))['project']
+              as Map<String, dynamic>;
+      current = await approve(current);
+      await plugin.call('run', {
+        'id': current['id'],
+        'revision': current['revision'],
+      });
+      await waitUntil(() => processes.length == 1);
+      current = await project(plugin, item['id'] as String);
+      for (var i = 0; i < 4; i++) {
+        await message(current, '$i' * 4096);
+      }
+      // The lead's output fills the handoff (64 KiB, 16 KiB in the prompt).
+      await processes[0].finish('o' * (80 * 1024));
+      await waitUntil(() => processes.length == 2);
+      final bytes = utf8.encode(commands[1].last).length;
+      expect(bytes, lessThan(AiProjectCenterPlugin.maxPromptBytes));
+      expect(bytes, lessThan(128 * 1024));
+      printOnFailure('largest prompt: $bytes bytes');
+      await processes[1].finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+    });
+
+    test('a spawn that fails in the real supervisor keeps the message '
+        'queued', () async {
+      await plugin.shutdown();
+      final go = File('$workspace/go');
+      final lead = File('${temporary.path}/lead-agent')
+        ..writeAsStringSync(
+          '#!/bin/sh\nwhile [ ! -e "${go.path}" ]; do sleep 0.05; done\n'
+          'echo lead done\n',
+        );
+      // Its interpreter is missing: execve fails, the agent never ran.
+      final broken = File('${temporary.path}/broken-agent')
+        ..writeAsStringSync('#!/nonexistent/interpreter\n');
+      Process.runSync('chmod', ['755', lead.path, broken.path]);
+      profiles = [
+        {
+          'id': 'fixture',
+          'name': 'Fixture agent',
+          'installed': true,
+          'plan_argv': [lead.path, 'read-only', '{prompt}'],
+          'run_argv': [lead.path, 'workspace-write', '{prompt}'],
+        },
+        {
+          'id': 'broken',
+          'name': 'Broken agent',
+          'installed': true,
+          'plan_argv': [broken.path, 'read-only', '{prompt}'],
+          'run_argv': [broken.path, 'workspace-write', '{prompt}'],
+        },
+      ];
+      plugin = AiProjectCenterPlugin(
+        temporary.path,
+        agentProfiles: () => profiles,
+        filesystem: TestPosix(),
+        supervisor: projectSupervisorCommand(),
+      );
+      final item = await approve(
+        await save(
+          plan: 'The plan.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead'},
+            {'agent': 'broken', 'role': 'implementer'},
+          ],
+        ),
+      );
+      await plugin.call('run', {
+        'id': item['id'],
+        'revision': item['revision'],
+      });
+      var current = await project(plugin, item['id'] as String);
+      await message(current, 'Mind the tests.');
+      go.writeAsStringSync('');
+      for (var i = 0; i < 100; i++) {
+        current = await project(plugin, item['id'] as String);
+        if (current['status'] == 'failed') break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(current['status'], 'failed');
+      expect(current['handoff'], contains('lead done'));
+      expect(current['messages_queued'], 1);
+      expect(current['handoff'], isNot(contains('Mind the tests.')));
+      expect(eventTypes(current), isNot(contains('message_delivered')));
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test('a message in the prompt of an agent still starting cannot be '
+        'dropped', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+        {'agent': 'fixture', 'role': 'implementer'},
+      ]);
+      final sent = (await message(item, 'On its way.'))['message'] as Map;
+      final gate = Completer<bool>();
+      startGate = () => gate.future;
+      await processes[0].finish('Lead done.');
+      await waitUntil(() => processes.length == 2);
+      await expectLater(
+        plugin.call('message_drop', {
+          'id': item['id'],
+          'message_id': sent['id'],
+        }),
+        throwsA(errorCode('project_message_pending')),
+      );
+      gate.complete(true);
+      await waitUntil(
+        () => plugin.summary()['running'] == 1 && processes.length == 2,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final current = await project(plugin, item['id'] as String);
+      expect(current['messages_queued'], 0);
+      expect(occurrences(current['handoff'] as String, 'On its way.'), 1);
+      await expectLater(
+        plugin.call('message_drop', {
+          'id': item['id'],
+          'message_id': sent['id'],
+        }),
+        throwsA(errorCode('project_message_delivered')),
+      );
+      await processes[1].finish('Done.');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+    });
+
+    test('a Pause arriving while Send now stops the agent wins', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      final gate = Completer<void>();
+      processes.single.stopGate = gate.future;
+      final now = message(item, 'Now, please.', mode: 'now');
+      await Future<void>.delayed(Duration.zero);
+      final pause = plugin.call('pause', {'id': item['id']});
+      gate.complete();
+      final sent = await now;
+      await pause;
+      expect(sent['continued'], isFalse);
+      expect(sent['reason'], 'project_changed');
+      expect((sent['message'] as Map)['state'], 'queued');
+      final current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'paused');
+      expect(current['messages_queued'], 1);
+      expect(processes, hasLength(1));
+    });
+
+    test('a message dropped while Send now stops the agent is not '
+        'reported as waiting', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      final gate = Completer<void>();
+      processes.single.stopGate = gate.future;
+      final now = message(item, 'Now, please.', mode: 'now');
+      await Future<void>.delayed(Duration.zero);
+      final id =
+          ((await project(plugin, item['id'] as String))['messages'] as List)
+              .single['id'];
+      await plugin.call('message_drop', {'id': item['id'], 'message_id': id});
+      gate.complete();
+      final sent = await now;
+      expect(sent['continued'], isFalse);
+      expect(sent['reason'], 'project_message_unknown');
+      expect(sent['message'], isNull);
+      final current = await project(plugin, item['id'] as String);
+      expect(current['status'], 'paused');
+      expect(eventTypes(current), isNot(contains('message_waiting')));
+      expect(processes, hasLength(1));
+    });
+
+    test('Send now whose new session fails before its agent started returns '
+        'to the paused checkpoint', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      launchFail = () => ServiceError('project_agent_unavailable');
+      final sent = await message(item, 'Use the new API.', mode: 'now');
+      expect(sent['continued'], isFalse);
+      expect(sent['reason'], 'project_agent_unavailable');
+      var current = sent['project'] as Map<String, dynamic>;
+      expect(current['status'], 'paused');
+      expect(current['needs_reconciliation'], isTrue);
+      expect(current['messages_queued'], 1);
+      final types = eventTypes(current);
+      expect(types.sublist(types.length - 2), [
+        'continue_failed',
+        'message_waiting',
+      ]);
+      launchFail = null;
+      await plugin.call('continue', {
+        'id': item['id'],
+        'revision': current['revision'],
+        'acknowledge_interrupted': true,
+      });
+      await waitUntil(() => processes.length == 2);
+      expect(occurrences(commands.last.last, 'Use the new API.'), 1);
+      current = await project(plugin, item['id'] as String);
+      expect(current['messages_queued'], 0);
+    });
+
+    test(
+      'Send now with an unconfirmed stop keeps the message queued',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        processes.single.refuseStop = true;
+        final sent = await message(item, 'Now.', mode: 'now');
+        expect(sent['continued'], isFalse);
+        expect(sent['reason'], 'project_still_pausing');
+        var current = sent['project'] as Map<String, dynamic>;
+        expect(current['status'], 'pausing');
+        expect(current['messages_queued'], 1);
+        processes.single.refuseStop = false;
+        current =
+            (await plugin.call('pause', {'id': item['id']}))['project']
+                as Map<String, dynamic>;
+        expect(current['status'], 'paused');
+        await plugin.call('continue', {
+          'id': item['id'],
+          'revision': current['revision'],
+          'acknowledge_interrupted': true,
+        });
+        await waitUntil(() => processes.length == 2);
+        expect(occurrences(commands[1].last, 'Now.'), 1);
+      },
+    );
+
+    test(
+      'the oldest delivered messages make room; waiting ones stay',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+          for (var i = 0; i < 7; i++)
+            {'agent': 'fixture', 'role': 'implementer'},
+        ]);
+        var count = 0;
+        String? first;
+        for (var k = 0; k < 8; k++) {
+          for (var i = 0; i < 3; i++) {
+            final sent = await message(item, 'Message ${count++}');
+            first ??= (sent['message'] as Map)['id'] as String;
+          }
+          await processes[k].finish('Assignment $k done.');
+          if (k < 7) await waitUntil(() => processes.length == k + 2);
+        }
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        final current = await project(plugin, item['id'] as String);
+        final messages = (current['messages'] as List).cast<Map>();
+        expect(messages, hasLength(AiProjectCenterPlugin.maxMessages));
+        expect(messages.map((m) => m['id']), isNot(contains(first)));
+        expect(messages.first['text'], 'Message 4');
+        expect(messages.where((m) => m['state'] == 'queued'), hasLength(3));
+        expect(messages.last['text'], 'Message 23');
+      },
+    );
+
+    test('an argv prompt over the limit is refused before launch; stdin is '
+        'not limited', () async {
+      Future<(Map<String, dynamic>, List<String?>)> attempt(bool stdin) async {
+        await plugin.shutdown();
+        temporary.deleteSync(recursive: true);
+        temporary = Directory.current.createTempSync('.project-center-test-');
+        workspace = (Directory(
+          '${temporary.path}/workspace',
+        )..createSync()).path;
+        if (stdin) {
+          profiles.single
+            ..['stdin'] = true
+            ..['plan_argv'] = ['/fixture/agent', 'read-only']
+            ..['run_argv'] = ['/fixture/agent', 'workspace-write'];
+        }
+        processes.clear();
+        commands.clear();
+        final inputs = <String?>[];
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          promptLimit: 4000,
+          runner: (argv, cwd, environment, input, _, _) async {
+            commands.add(argv);
+            inputs.add(input);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        final item = await approve(
+          await save(
+            plan: 'p' * 2000,
+            team: [
+              {'agent': 'fixture', 'role': 'lead'},
+              {'agent': 'fixture', 'role': 'implementer'},
+            ],
+          ),
+        );
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        await message(await project(plugin, item['id'] as String), 'm' * 2000);
+        await processes[0].finish('Lead done.');
+        if (stdin) {
+          await waitUntil(() => processes.length == 2);
+          await processes[1].finish('Done.');
+        }
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        return (await project(plugin, item['id'] as String), inputs);
+      }
+
+      final (refused, _) = await attempt(false);
+      expect(refused['status'], 'failed');
+      expect(
+        (refused['events'] as List).last['text'],
+        'project_prompt_too_large',
+      );
+      expect(refused['messages_queued'], 1);
+      expect(commands, hasLength(1));
+      final (passed, inputs) = await attempt(true);
+      expect(passed['status'], 'completed');
+      expect(utf8.encode(inputs[1]!).length, greaterThan(4000));
+      expect(passed['messages_queued'], 0);
+    });
+
+    for (final refusal in ['prompt', 'authorize']) {
+      test(
+        'Send now preserves synchronous $refusal refusal and checkpoint',
+        () async {
+          await plugin.shutdown();
+          var deny = false;
+          plugin = AiProjectCenterPlugin(
+            temporary.path,
+            agentProfiles: () => profiles,
+            filesystem: TestPosix(),
+            promptLimit: refusal == 'prompt'
+                ? 2000
+                : AiProjectCenterPlugin.maxPromptBytes,
+            authorize: (_) {
+              if (deny) throw ServiceError('project_policy_refused');
+            },
+            runner: (argv, cwd, environment, input, _, _) async {
+              final process = FakeProjectProcess();
+              processes.add(process);
+              return process;
+            },
+          );
+          final item = await started([
+            {'agent': 'fixture', 'role': 'lead'},
+          ]);
+          deny = refusal == 'authorize';
+          final sent = await message(item, 'm' * 2000, mode: 'now');
+          expect(
+            sent['reason'],
+            refusal == 'prompt'
+                ? 'project_prompt_too_large'
+                : 'project_policy_refused',
+          );
+          final current = sent['project'] as Map<String, dynamic>;
+          expect(current['status'], 'paused');
+          expect(current['needs_reconciliation'], isTrue);
+          expect(current['messages_queued'], 1);
+          expect(eventTypes(current), contains('continue_failed'));
+          expect(eventTypes(current), isNot(contains('failed')));
+          expect(processes, hasLength(1));
+        },
+      );
+    }
+
+    for (final shutdown in [false, true]) {
+      test(
+        'Send now waits for failed startup cleanup (shutdown=$shutdown)',
+        () async {
+          final item = await started([
+            {'agent': 'fixture', 'role': 'lead'},
+          ]);
+          final starts = Completer<bool>();
+          startGate = () => starts.future;
+          final now = message(item, 'Wait for cleanup.', mode: 'now');
+          var returned = false;
+          now.then((_) => returned = true);
+          await waitUntil(() => processes.length == 2);
+          final cleanup = Completer<void>();
+          processes.last.stopGate = cleanup.future;
+          starts.complete(false);
+          await waitUntil(() => processes.last.stopCalls > 0);
+          Future<void>? closing;
+          if (shutdown) closing = plugin.shutdown();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          final returnedBeforeCleanup = returned;
+          cleanup.complete();
+          final sent = await now;
+          await closing;
+          expect(returnedBeforeCleanup, isFalse);
+          expect(sent['continued'], isFalse);
+          expect(sent['reason'], 'project_agent_unavailable');
+          final current = sent['project'] as Map<String, dynamic>;
+          expect(current['status'], 'paused');
+          expect(current['messages_queued'], 1);
+          if (!shutdown) {
+            startGate = null;
+            await plugin.call('continue', {
+              'id': item['id'],
+              'revision': current['revision'],
+              'acknowledge_interrupted': true,
+            });
+            await waitUntil(() => processes.length == 3);
+          }
+        },
+      );
+    }
+
+    test(
+      'Send now reports pausing when failed startup cleanup is refused',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        final starts = Completer<bool>();
+        startGate = () => starts.future;
+        final now = message(item, 'Keep it queued.', mode: 'now');
+        await waitUntil(() => processes.length == 2);
+        processes.last.refuseStop = true;
+        starts.complete(false);
+        final sent = await now;
+        processes.last.refuseStop = false;
+        expect(sent['reason'], 'project_still_pausing');
+        expect((sent['project'] as Map)['status'], 'pausing');
+        expect((sent['message'] as Map)['state'], 'queued');
+        final paused = await plugin.call('pause', {'id': item['id']});
+        expect((paused['project'] as Map)['status'], 'paused');
+      },
+    );
+
+    test(
+      'a cancelled agent that never launched adds no output or handoff',
+      () async {
+        final starts = Completer<bool>();
+        startGate = () => starts.future;
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        final pause = plugin.call('pause', {'id': item['id']});
+        starts.complete(false);
+        final current = (await pause)['project'] as Map;
+        expect(current['status'], 'paused');
+        expect(current['handoff'], isEmpty);
+        expect(processes.single.outputReads, 0);
+        expect(processes.single.exitReads, 0);
+      },
+    );
+
+    for (final stale in [
+      'pause',
+      'save',
+      'continue',
+      'plan',
+      'run',
+      'review',
+      'setup',
+      'setup_apply',
+      'delete',
+    ]) {
+      test('a refused stale $stale does not cancel Send now', () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        final gate = Completer<void>();
+        processes.single.stopGate = gate.future;
+        final now = message(item, 'Continue despite stale calls.', mode: 'now');
+        await Future<void>.delayed(Duration.zero);
+        await expectLater(
+          plugin.call(stale, {
+            'id': item['id'],
+            'revision': -1,
+            if (stale == 'pause') 'run_id': 'stale',
+          }),
+          throwsA(errorCode('project_changed')),
+        );
+        gate.complete();
+        final sent = await now;
+        expect(sent['continued'], isTrue);
+        expect(sent['reason'], isNull);
+      });
+    }
+
+    for (final detach in [false, true]) {
+      test(
+        'closing invalidates a Send now waiting on its original pause (detach=$detach)',
+        () async {
+          final item = await started([
+            {'agent': 'fixture', 'role': 'lead'},
+          ]);
+          final gate = Completer<void>();
+          processes.single.stopGate = gate.future;
+          final now = message(
+            item,
+            'Do not restart a retired controller.',
+            mode: 'now',
+          );
+          await Future<void>.delayed(Duration.zero);
+          Future<void>? closing;
+          if (detach) {
+            plugin.detach();
+          } else {
+            closing = plugin.shutdown();
+          }
+          gate.complete();
+          final sent = await now;
+          await closing;
+          expect(sent['continued'], isFalse);
+          expect(sent['reason'], 'project_center_closed');
+          expect((sent['message'] as Map)['state'], 'queued');
+          expect(processes, hasLength(1));
+        },
+      );
+    }
+
+    test('failed startup cleanup has a deadline and can be retried', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      final starts = Completer<bool>();
+      startGate = () => starts.future;
+      final now = message(
+        item,
+        'Do not return a false paused state.',
+        mode: 'now',
+      );
+      await waitUntil(() => processes.length == 2);
+      final cleanup = Completer<void>();
+      processes.last.stopGate = cleanup.future;
+      starts.complete(false);
+      final Map<String, dynamic> sent;
+      try {
+        sent = await now.timeout(const Duration(seconds: 8));
+      } finally {
+        cleanup.complete();
+      }
+      expect(sent['reason'], 'project_still_pausing');
+      expect((sent['project'] as Map)['status'], 'pausing');
+      final paused = await plugin.call('pause', {'id': item['id']});
+      expect((paused['project'] as Map)['status'], 'paused');
+    });
+
+    test(
+      'an aborted shutdown invalidates Send now for every active project',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        final otherPath = Directory('${temporary.path}/other')..createSync();
+        final other = await approve(
+          await save(path: otherPath.path, plan: 'Other plan.'),
+        );
+        final otherStart = Completer<bool>();
+        startGate = () => otherStart.future;
+        await plugin.call('run', {
+          'id': other['id'],
+          'revision': other['revision'],
+        });
+        await waitUntil(() => processes.length == 2);
+        processes[1].refuseStop = true;
+        final gate = Completer<void>();
+        processes[0].stopGate = gate.future;
+        final now = message(
+          item,
+          'Do not restart after shutdown.',
+          mode: 'now',
+        );
+        await Future<void>.delayed(Duration.zero);
+        // Only Send now's first stop remains held. Shutdown can stop A and
+        // fail on B before the waiting Send now resumes.
+        processes[0].stopGate = null;
+        await expectLater(
+          plugin.shutdown(),
+          throwsA(errorCode('project_still_pausing')),
+        );
+        startGate = null;
+        gate.complete();
+        final sent = await now;
+        processes[1].refuseStop = false;
+        otherStart.complete(false);
+        expect(sent['continued'], isFalse);
+        expect(sent['reason'], 'project_changed');
+        expect(processes, hasLength(2));
+      },
+    );
+
+    test(
+      'an aborted shutdown invalidates Send now after its attempt left active',
+      () async {
+        final item = await started([
+          {'agent': 'fixture', 'role': 'lead'},
+        ]);
+        final otherPath = Directory('${temporary.path}/other')..createSync();
+        final other = await approve(
+          await save(path: otherPath.path, plan: 'Other plan.'),
+        );
+        final otherStart = Completer<bool>();
+        startGate = () => otherStart.future;
+        await plugin.call('run', {
+          'id': other['id'],
+          'revision': other['revision'],
+        });
+        await waitUntil(() => processes.length == 2);
+        final gate = Completer<void>();
+        processes[0].stopGate = gate.future;
+        processes[1].refuseStop = true;
+        final now = message(
+          item,
+          'Do not restart after shutdown.',
+          mode: 'now',
+        );
+        try {
+          await waitUntil(() => processes[0].stopCalls == 1);
+          // Send now's stop is still waiting. The execution loop's own stop
+          // can finish independently and remove A from _active first.
+          processes[0].stopGate = null;
+          await processes[0].finish('Partial work.', -15);
+          await waitUntil(() => processes[0].stopCalls >= 2);
+          await Future<void>.delayed(Duration.zero);
+          // A rejected Pause proves A is no longer active without changing
+          // its lifecycle token (unlike a successful mutation).
+          await expectLater(
+            plugin.call('pause', {'id': item['id']}),
+            throwsA(errorCode('project_not_running')),
+          );
+          await expectLater(
+            plugin.shutdown(),
+            throwsA(errorCode('project_still_pausing')),
+          );
+          startGate = null;
+          gate.complete();
+          final sent = await now;
+          expect(sent['continued'], isFalse);
+          expect(sent['reason'], 'project_changed');
+          expect((sent['project'] as Map)['status'], 'paused');
+          expect((sent['message'] as Map)['state'], 'queued');
+          expect(processes, hasLength(2));
+        } finally {
+          processes[1].refuseStop = false;
+          if (!gate.isCompleted) gate.complete();
+          otherStart.complete(false);
+          await now;
+        }
+      },
+    );
+
+    test(
+      'an end-of-run waiting note alone cannot latch a store fault',
+      () async {
+        Future<int> attempt(
+          String name,
+          int limit, {
+          required bool bounded,
+        }) async {
+          await plugin.shutdown();
+          processes.clear();
+          plugin = AiProjectCenterPlugin(
+            '${temporary.path}/$name',
+            agentProfiles: () => profiles,
+            filesystem: TestPosix(),
+            storeLimit: limit,
+            runner: (argv, cwd, environment, input, _, _) async {
+              final process = FakeProjectProcess();
+              processes.add(process);
+              return process;
+            },
+          );
+          final item = await started([
+            {'agent': 'fixture', 'role': 'lead'},
+          ]);
+          final folder = Directory('${temporary.path}/$name-other')
+            ..createSync();
+          final other = await approve(
+            await save(path: folder.path, plan: 'Other plan.'),
+          );
+          await plugin.call('run', {
+            'id': other['id'],
+            'revision': other['revision'],
+          });
+          await waitUntil(() => processes.length == 2);
+          await message(item, 'Carry over.');
+          await processes.first.finish('Done.');
+          Map<String, dynamic> current = {};
+          for (var i = 0; i < 100; i++) {
+            current = await project(plugin, item['id'] as String);
+            if (current['status'] == 'completed') break;
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(current['status'], 'completed');
+          if (bounded) {
+            expect(plugin.summary()['error'], isNull);
+            expect(processes.last.stopped, isFalse);
+            expect(eventTypes(current), isNot(contains('message_waiting')));
+            final store =
+                jsonDecode(
+                      File(
+                        '${plugin.directory}/projects.json',
+                      ).readAsStringSync(),
+                    )
+                    as Map;
+            final saved =
+                (store['projects'] as List).singleWhere(
+                      (p) => p['id'] == item['id'],
+                    )
+                    as Map;
+            expect(saved['status'], 'completed');
+            expect((saved['messages'] as List).single['state'], 'queued');
+          } else {
+            expect(eventTypes(current), contains('message_waiting'));
+          }
+          return File('${plugin.directory}/projects.json').lengthSync();
+        }
+
+        // Same-length fixture paths and fixed-size ids. Leave room for the
+        // essential checkpoint, but less than one message_waiting event.
+        final fullSize = await attempt(
+          'measure',
+          AiProjectCenterPlugin.maxStore,
+          bounded: false,
+        );
+        await attempt('bounded', fullSize - 80, bounded: true);
+      },
+    );
+
+    test('Send now bounds an agent startup that never acknowledges', () async {
+      final item = await started([
+        {'agent': 'fixture', 'role': 'lead'},
+      ]);
+      final starts = Completer<bool>();
+      startGate = () => starts.future;
+      final clock = Stopwatch()..start();
+      final Map<String, dynamic> sent;
+      try {
+        sent = await message(
+          item,
+          'Bound the wait.',
+          mode: 'now',
+        ).timeout(const Duration(seconds: 15));
+      } finally {
+        starts.complete(false);
+      }
+      expect(sent['reason'], 'project_agent_unavailable');
+      expect((sent['project'] as Map)['status'], 'paused');
+      expect((sent['message'] as Map)['state'], 'queued');
+      expect(clock.elapsed, lessThan(const Duration(seconds: 15)));
+    });
+
+    test('a store with malformed messages is refused as corrupt', () async {
+      final item = await save();
+      await plugin.shutdown();
+      final file = File('${plugin.directory}/projects.json');
+      final original = file.readAsStringSync();
+      Map<String, dynamic> queued(String id, [int bytes = 10]) => {
+        'id': id,
+        'at': '2026-11-22T00:00:00Z',
+        'mode': 'queue',
+        'text': 'x' * bytes,
+        'state': 'queued',
+        'run_id': 'r',
+      };
+      final delivered = {
+        ...queued('b' * 32),
+        'state': 'delivered',
+        'delivered_at': '2026-11-22T00:00:01Z',
+        'delivered_to': {
+          'phase': 'execution',
+          'position': 0,
+          'agent': 'fixture',
+          'role': 'lead',
+        },
+      };
+      void open(List<Map<String, dynamic>> messages) {
+        final data = jsonDecode(original) as Map;
+        ((data['projects'] as List).single as Map)['messages'] = messages;
+        file.writeAsStringSync(jsonEncode(data));
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+        );
+      }
+
+      final malformed = <String, List<Map<String, dynamic>>>{
+        'duplicate ids': [queued('a' * 32), queued('a' * 32)],
+        'over 16 KiB waiting': [
+          for (var i = 0; i < 5; i++) queued('$i' * 32, 4096),
+        ],
+        'no run id': [
+          {...queued('a' * 32)}..remove('run_id'),
+        ],
+        'delivered without its target': [
+          {...delivered}..remove('delivered_to'),
+        ],
+        'a bad target phase': [
+          {
+            ...delivered,
+            'delivered_to': {
+              ...delivered['delivered_to'] as Map,
+              'phase': 'setup',
+            },
+          },
+        ],
+        'queued with a delivery time': [
+          {...queued('a' * 32), 'delivered_at': '2026-11-22T00:00:01Z'},
+        ],
+        'an unknown field': [
+          {...queued('a' * 32), 'extra': 1},
+        ],
+      };
+      for (final entry in malformed.entries) {
+        expect(
+          () => open(entry.value),
+          throwsA(errorCode('project_store_corrupt')),
+          reason: entry.key,
+        );
+      }
+      open([queued('a' * 32), delivered]);
+      final loaded = await project(plugin, item['id'] as String);
+      expect(loaded['messages_queued'], 1);
     });
   });
 }

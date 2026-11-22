@@ -138,7 +138,7 @@ Future<int> runProjectSupervisor() async {
   // owns the project store. A controller retired in the same process (an
   // embedded core disposed, a worker between dispose and exit) never sends it;
   // EOF or a stop instead ends this supervisor without launching.
-  stdout.writeln(jsonEncode({'locked': true}));
+  stdout.writeln(jsonEncode({'locked': true, 'start_ack': true}));
   var authorized = false;
   try {
     if (await control.moveNext()) {
@@ -178,6 +178,8 @@ Future<int> runProjectSupervisor() async {
     await written;
     return 0;
   }
+  // The agent's process exists: only now has it received its prompt.
+  emit.add(jsonEncode({'started': true}));
   final input = start['input'] as String?;
   if (input != null) leader.stdin.add(utf8.encode(input));
   unawaited(leader.stdin.close().catchError((Object _) {}));
@@ -443,6 +445,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
     String lock, {
     bool Function()? authorize,
   }) async {
+    final startup = Stopwatch()..start();
     final process = await Process.start(
       supervisor.first,
       supervisor.skip(1).toList(),
@@ -462,32 +465,30 @@ final class SupervisedProjectProcess implements ProjectProcess {
     // The supervisor holds the run lock before the controller authorizes the
     // launch, and the controller authorizes it only while it still owns the
     // store: there is no moment without an owner.
-    final locked = await Future.any([
-      managed._locked.future.then((_) => true),
-      managed._confirmed.future.then((_) => false),
-    ]).timeout(const Duration(seconds: 30), onTimeout: () => false);
-    if (!locked) {
-      await managed.detach();
+    // A development VM has to JIT the supervisor before it can take the
+    // lock. Leave it more room while keeping withdrawal inside startup's
+    // ten-second budget; compiled release supervisors keep the short bound.
+    final lockWait =
+        Duration(seconds: p.basename(supervisor.first) == 'dart' ? 7 : 5) -
+        startup.elapsed;
+    final locked =
+        await Future.any([
+          managed._locked.future.then((_) => true),
+          managed._confirmed.future.then((_) => false),
+        ]).timeout(
+          lockWait.isNegative ? Duration.zero : lockWait,
+          onTimeout: () => false,
+        );
+    if (!locked || !managed._startAck) {
+      // Older supervisors cannot confirm prompt delivery. Withdraw before
+      // launch, also waiting for a timed-out handshake's lock to be released.
+      await managed._withdraw(const Duration(seconds: 10) - startup.elapsed);
       throw ServiceError('project_agent_unavailable');
     }
     if (authorize != null && !authorize()) {
       // Withdraw: EOF makes the supervisor end without launching; wait
       // (bounded) for its confirmation so its run lock is released.
-      managed._inputOpen = false;
-      try {
-        await process.stdin.close();
-      } on Object {
-        // Already closed.
-      }
-      await managed._confirmed.future.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => false,
-      );
-      await process.exitCode.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () => 0,
-      );
-      await managed._events.cancel();
+      await managed._withdraw(const Duration(seconds: 10) - startup.elapsed);
       throw ServiceError('project_launch_withdrawn');
     }
     managed._send({'launch': true});
@@ -501,8 +502,42 @@ final class SupervisedProjectProcess implements ProjectProcess {
   final _settled = Completer<void>();
   final _confirmed = Completer<bool>();
   final _locked = Completer<void>();
+  final _started = Completer<bool>();
+  bool _startAck = false;
   int stuck = 0;
   bool _inputOpen = true;
+
+  /// Close control before launch and retain events until the supervisor has
+  /// confirmed cleanup and exited. Reserve at most three seconds in total,
+  /// capped by the startup budget left after the lock handshake.
+  Future<void> _withdraw(Duration budget) async {
+    final waiting = Stopwatch()..start();
+    if (budget > const Duration(seconds: 3)) {
+      budget = const Duration(seconds: 3);
+    }
+    Duration bound(Duration limit) {
+      final remaining = budget - waiting.elapsed;
+      if (remaining <= Duration.zero) return Duration.zero;
+      return remaining < limit ? remaining : limit;
+    }
+
+    _inputOpen = false;
+    if (!_started.isCompleted) _started.complete(false);
+    try {
+      await _process.stdin.close().timeout(bound(const Duration(seconds: 1)));
+    } on Object {
+      // Already closed or unresponsive. Keep waiting for cleanup/exit.
+    }
+    await _confirmed.future.timeout(
+      bound(const Duration(seconds: 2)),
+      onTimeout: () => false,
+    );
+    await _process.exitCode.timeout(
+      bound(const Duration(seconds: 1)),
+      onTimeout: () => 0,
+    );
+    await _events.cancel();
+  }
 
   void _send(Map<String, dynamic> message) {
     if (!_inputOpen) return;
@@ -525,10 +560,21 @@ final class SupervisedProjectProcess implements ProjectProcess {
       return;
     }
     if (data is! Map) return;
+    // These frames are emitted only after the agent's spawn succeeded, even
+    // when a supervisor omits the dedicated acknowledgement.
+    if (data['out'] is String ||
+        data['leader'] is int ||
+        data['stuck'] is int ||
+        data['exit'] is int) {
+      if (!_started.isCompleted) _started.complete(true);
+    }
     if (data['out'] is String) {
       if (!_output.isClosed) _output.add(data['out'] as String);
     } else if (data['locked'] == true) {
+      _startAck = data['start_ack'] == true;
       if (!_locked.isCompleted) _locked.complete();
+    } else if (data['started'] == true) {
+      if (!_started.isCompleted) _started.complete(true);
     } else if (data['leader'] is int) {
       _leader = data['leader'] as int;
     } else if (data['stuck'] is int) {
@@ -539,10 +585,12 @@ final class SupervisedProjectProcess implements ProjectProcess {
     } else if (data['exit'] is int) {
       _exit = data['exit'] as int;
     } else if (data['error'] is String) {
+      if (!_started.isCompleted) _started.complete(false);
       if (!_output.isClosed) {
         _output.addError(ServiceError('project_agent_unavailable'));
       }
     } else if (data['stopped'] == true && !_confirmed.isCompleted) {
+      if (!_started.isCompleted) _started.complete(false);
       stuck = 0;
       _confirmed.complete(true);
       _settle();
@@ -552,6 +600,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
 
   void _lost() {
     _inputOpen = false;
+    if (!_started.isCompleted) _started.complete(false);
     // A supervisor that disappears without "stopped" leaves the tree
     // unconfirmed: its descendants may have re-parented elsewhere.
     if (!_confirmed.isCompleted) _confirmed.complete(false);
@@ -561,6 +610,12 @@ final class SupervisedProjectProcess implements ProjectProcess {
 
   @override
   Stream<String> get output => _output.stream;
+
+  @override
+  Future<bool> get started => _started.future.timeout(
+    const Duration(seconds: 10),
+    onTimeout: () => false,
+  );
 
   /// The leader's exit code once the supervisor confirmed an empty tree. A
   /// result whose cleanup is unconfirmed fails instead of ending normally.
@@ -602,6 +657,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
   /// Release the control pipe: the supervisor stops its tree on EOF.
   Future<void> detach() async {
     _inputOpen = false;
+    if (!_started.isCompleted) _started.complete(false);
     try {
       await _process.stdin.close();
     } on Object {
