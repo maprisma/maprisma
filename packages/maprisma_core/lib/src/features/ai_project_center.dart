@@ -28,6 +28,11 @@ abstract interface class ProjectProcess {
   Stream<String> get output;
   Future<int> get exitCode;
   Future<void> stop();
+
+  /// True once the agent's own process exists (it has its prompt); false
+  /// when it never started (a failed spawn, a withdrawn launch, a lost
+  /// supervisor).
+  Future<bool> get started;
 }
 
 final class _ProjectAttempt {
@@ -36,6 +41,17 @@ final class _ProjectAttempt {
   bool cleanupFailed = false;
   ProjectProcess? process;
   final done = Completer<void>();
+
+  /// The ids of waiting messages in a prompt whose agent has not started
+  /// yet (task 096): they cannot be dropped meanwhile.
+  final pending = <String>{};
+
+  /// Null once this attempt's first agent started, else why it did not.
+  final firstStart = Completer<String?>();
+
+  /// Started by Send now: a failure before its first agent started returns
+  /// to the paused checkpoint instead of failing the project.
+  bool sendNow = false;
 }
 
 /// Durable project state belongs to this feature, not to the host's short-lived
@@ -51,6 +67,7 @@ final class AiProjectCenterPlugin {
     this.authorize,
     List<String>? supervisor,
     this.storeLimit = maxStore,
+    this.promptLimit = maxPromptBytes,
   }) : directory = p.join(dataDirectory, 'ai-project-center'),
        _customRunner = runner,
        _supervisorCommand = supervisor,
@@ -77,6 +94,15 @@ final class AiProjectCenterPlugin {
 
   /// The largest store written; [maxStore] except in tests.
   final int storeLimit;
+
+  /// The largest prompt passed as one argv word; [maxPromptBytes] except in
+  /// tests.
+  final int promptLimit;
+
+  /// Grows with every lifecycle request per project (pause, plan, run,
+  /// continue, save, review, setup, setup_apply, delete): Send now continues
+  /// only if none came while it paused.
+  final _lifecycle = <String, int>{};
   final ProjectRunner? _customRunner;
   final List<String>? _supervisorCommand;
   late final ProjectRunner _runner =
@@ -421,27 +447,57 @@ final class AiProjectCenterPlugin {
     if (value is! List || value.length > maxMessages) {
       throw const FormatException();
     }
-    var queued = 0;
+    var queued = 0, queuedBytes = 0;
+    final ids = <String>{};
     for (final message in value) {
       if (message is! Map ||
+          message.keys.any(
+            (key) => !const {
+              'id',
+              'at',
+              'mode',
+              'text',
+              'state',
+              'run_id',
+              'delivered_at',
+              'delivered_to',
+            }.contains(key),
+          ) ||
           message['id'] is! String ||
           !RegExp(r'^[0-9a-f]{32}$').hasMatch(message['id'] as String) ||
+          !ids.add(message['id'] as String) ||
           !{'queue', 'now'}.contains(message['mode']) ||
-          !{'queued', 'delivered'}.contains(message['state']) ||
-          (message['delivered_to'] != null &&
-              message['delivered_to'] is! Map)) {
+          !{'queued', 'delivered'}.contains(message['state'])) {
         throw const FormatException();
       }
       _text(message['at'], 50, required: true);
-      _text(message['text'], maxMessageBytes, required: true);
-      if (message['run_id'] != null) _text(message['run_id'], 64);
+      final text = _text(message['text'], maxMessageBytes, required: true);
+      _text(message['run_id'], 64, required: true);
       if (message['state'] == 'queued') {
+        if (message.containsKey('delivered_at') ||
+            message.containsKey('delivered_to')) {
+          throw const FormatException();
+        }
         queued++;
+        queuedBytes += utf8.encode(text).length;
       } else {
         _text(message['delivered_at'], 50, required: true);
+        final to = message['delivered_to'];
+        if (to is! Map ||
+            to.length != 4 ||
+            !{'planning', 'execution'}.contains(to['phase']) ||
+            to['position'] is! int ||
+            to['position'] < 0 ||
+            to['position'] > 7 ||
+            !{'lead', 'implementer', 'reviewer'}.contains(to['role'])) {
+          throw const FormatException();
+        }
+        _text(to['agent'], 200, required: true);
       }
     }
-    if (queued > maxQueuedMessages) throw const FormatException();
+    if (queued > maxQueuedMessages || queuedBytes > maxQueuedBytes) {
+      throw const FormatException();
+    }
   }
 
   /// [optional]: a write the user asked for that is not needed to keep
@@ -1557,13 +1613,16 @@ final class AiProjectCenterPlugin {
         final messages = phase == 'setup'
             ? const <Map<String, dynamic>>[]
             : _queued(item);
+        active.pending
+          ..clear()
+          ..addAll([for (final message in messages) message['id'] as String]);
         final prompt = phase == 'setup'
             ? _setupPrompt(item)
             : _prompt(item, member, phase, messages);
         final stdin = profile['stdin'] == true;
         // One argv word may not exceed MAX_ARG_STRLEN; refused before any
         // launch (waiting messages stay queued).
-        if (!stdin && utf8.encode(prompt).length > maxPromptBytes) {
+        if (!stdin && utf8.encode(prompt).length > promptLimit) {
           throw ServiceError('project_prompt_too_large');
         }
         final template = (profile[key] as List).cast<String>();
@@ -1616,8 +1675,20 @@ final class AiProjectCenterPlugin {
           rethrow;
         }
         active.process = process;
-        if (messages.isNotEmpty) {
-          _deliver(id, messages, member, profile, phase);
+        // Delivered only once the agent's own process exists; a failed
+        // spawn keeps the messages queued.
+        final launched = await process.started;
+        if (launched) {
+          if (messages.isNotEmpty) {
+            _deliver(id, messages, member, profile, phase);
+          }
+          if (!active.firstStart.isCompleted) active.firstStart.complete(null);
+        }
+        active.pending.clear();
+        // Never started and not stopped by the user: the supervisor's own
+        // stop is confirmed by the cleanup below.
+        if (!launched && !active.cancelled) {
+          throw ServiceError('project_agent_unavailable');
         }
         if (active.cancelled) await process.stop();
         var output = '';
@@ -1772,6 +1843,13 @@ final class AiProjectCenterPlugin {
         if (phase == 'setup') {
           item['setup_error'] = code;
           _event(item, 'setup_failed', code);
+        } else if (active.sendNow && !active.firstStart.isCompleted) {
+          // Send now's continuation never started an agent: the paused
+          // checkpoint stays, still to be confirmed before continuing.
+          item['status'] = 'paused';
+          item['checkpoint_kind'] = 'handoff';
+          if (phase == 'running') item['needs_reconciliation'] = true;
+          _event(item, 'continue_failed', code);
         } else {
           item['status'] = 'failed';
           if (phase == 'running') item['needs_reconciliation'] = true;
@@ -1779,7 +1857,18 @@ final class AiProjectCenterPlugin {
         }
         _record(item);
       }
+      if (!active.firstStart.isCompleted) {
+        active.firstStart.complete(
+          error is ServiceError ? error.code : 'project_not_started',
+        );
+      }
     } finally {
+      active.pending.clear();
+      if (!active.firstStart.isCompleted) {
+        active.firstStart.complete(
+          active.cancelled ? 'project_launch_withdrawn' : 'project_not_started',
+        );
+      }
       active.finished = true;
       // The last stop decides: an earlier failed attempt may since have
       // succeeded, and a confirmed tree needs no retained claim.
@@ -1962,45 +2051,87 @@ final class AiProjectCenterPlugin {
         'reason': null,
       };
     }
+    final token = _lifecycle[id] ?? 0;
     String? reason;
+    var stillQueued = true;
     try {
       await _pause({'id': id, 'run_id': message['run_id']});
       final paused = _projects[id];
       if (paused == null) throw ServiceError('project_unknown');
+      final stored = _storedMessage(paused, message['id'] as String);
+      if (stored == null || stored['state'] != 'queued') {
+        // Dropped or delivered (a concurrent Continue) meanwhile.
+        stillQueued = false;
+        throw ServiceError(
+          stored == null
+              ? 'project_message_unknown'
+              : 'project_message_delivered',
+        );
+      }
+      // Another lifecycle request (Pause, Continue, a run, a change) came
+      // meanwhile, or this is no longer the message's run: it decides.
+      if ((_lifecycle[id] ?? 0) != token ||
+          paused['run_id'] != message['run_id']) {
+        throw ServiceError('project_changed');
+      }
       if (paused['status'] != 'paused') {
         throw ServiceError('project_not_paused');
       }
       // A shutdown that waited for the same stop: no new session.
       if (_closed) throw ServiceError('project_center_closed');
       _dropDisplay();
-      // The user chose to interrupt this assignment: its partial work is
-      // what the continuation is told to inspect (the reconciliation the
-      // Continue button asks for is this decision).
       _launch({
         'id': id,
         'revision': paused['revision'],
         'acknowledge_interrupted': true,
       }, 'continue');
+      final attempt = _active[id];
+      if (attempt == null) throw ServiceError('project_not_started');
+      attempt.sendNow = true;
+      // The new session counts once its first agent started.
+      final outcome = await attempt.firstStart.future;
+      if (outcome != null) throw ServiceError(outcome);
     } on ServiceError catch (error) {
       reason = error.code;
     } on FormatException {
       reason = 'project_message_not_continued';
     }
-    if (reason != null && _projects.containsKey(id)) {
-      final left = _copy(_projects[id]!);
+    final current = _projects[id];
+    if (current == null) throw ServiceError('project_unknown');
+    final latest = _storedMessage(current, message['id'] as String);
+    if (reason != null && stillQueued && latest?['state'] == 'queued') {
+      // Told only when it fits: a full store refuses this note, never the
+      // running work of other projects.
+      final left = _copy(current);
       _event(
         left,
         'message_waiting',
         'The agent could not continue at once ($reason). Your message waits for the next assignment.',
       );
-      _record(left);
+      try {
+        _put(left, optional: true);
+      } on ServiceError {
+        // The message is stored; the note is not essential.
+      }
     }
     return {
       'project': _view(_projects[id]!),
-      'message': message,
+      'message': latest,
       'continued': reason == null,
       'reason': reason,
     };
+  }
+
+  static Map<String, dynamic>? _storedMessage(
+    Map<String, dynamic> item,
+    String messageId,
+  ) {
+    for (final message in item['messages'] as List? ?? const []) {
+      if (message is Map && message['id'] == messageId) {
+        return Map<String, dynamic>.from(message);
+      }
+    }
+    return null;
   }
 
   /// Remove a message that still waits (task 096), in any status: also one
@@ -2018,6 +2149,10 @@ final class AiProjectCenterPlugin {
     if (index < 0) throw ServiceError('project_message_unknown');
     if ((messages[index] as Map)['state'] != 'queued') {
       throw ServiceError('project_message_delivered');
+    }
+    // Already in the prompt of an agent that is starting: it arrives there.
+    if (_active[item['id']]?.pending.contains(params['message_id']) == true) {
+      throw ServiceError('project_message_pending');
     }
     messages.removeAt(index);
     item['messages'] = messages;
@@ -2091,7 +2226,10 @@ final class AiProjectCenterPlugin {
       _record(item);
     }
     await _stopAttempt(id, active);
-    return {'project': _view(_projects[id]!)};
+    // Deleted meanwhile (once stopped, the project was idle).
+    final current = _projects[id];
+    if (current == null) throw ServiceError('project_unknown');
+    return {'project': _view(current)};
   }
 
   /// The clock for the display snapshot's age (a test sets it).
@@ -2740,6 +2878,21 @@ final class AiProjectCenterPlugin {
       'setup_apply',
     }.contains(operation)) {
       _dropDisplay();
+    }
+    if (const {
+          'pause',
+          'plan',
+          'run',
+          'continue',
+          'save',
+          'review',
+          'setup',
+          'setup_apply',
+          'delete',
+        }.contains(operation) &&
+        params['id'] is String) {
+      final id = params['id'] as String;
+      _lifecycle[id] = (_lifecycle[id] ?? 0) + 1;
     }
     switch (operation) {
       case 'profiles':
