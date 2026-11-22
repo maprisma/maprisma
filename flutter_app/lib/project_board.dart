@@ -662,7 +662,10 @@ class ProjectCard extends StatelessWidget {
                   // Messages waiting for the next assignment (task 096).
                   if (project['messages_queued'] case final int queued
                       when queued > 0)
-                    MessagesBadge(count: queued, tr: tr),
+                    Padding(
+                      padding: const EdgeInsets.only(left: AppSpace.xs),
+                      child: MessagesBadge(count: queued, tr: tr),
+                    ),
                 ],
               ),
               if (second is String)
