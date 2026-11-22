@@ -2834,19 +2834,25 @@ void main() {
       expect((await card(item['id'] as String))['activity'], 'ready_to_run');
     });
 
-    test('most urgent first, then the latest change', () async {
-      final draft = await save(title: 'Draft');
-      final review = await save(title: 'Review', plan: 'A saved plan.');
+    test('urgency shows and counts but does not sort (task 095)', () async {
       final broken = await save(title: 'Broken', plan: 'A saved plan.');
+      await save(title: 'Review', plan: 'A saved plan.');
+      await save(title: 'Draft');
       await edit(broken['id'] as String, (p) {
         p['status'] = 'failed';
         p['phase'] = 'running';
       });
+      final cards = await board();
       expect(
-        [for (final p in await board()) p['title']],
-        ['Broken', 'Review', 'Draft'],
+        [for (final p in cards) p['title']],
+        ['Draft', 'Review', 'Broken'],
       );
-      expect(draft['id'], isNot(review['id']));
+      expect(cards.last['bucket'], 'attention');
+      expect(
+        ((await plugin.call('list', {}))['summary']
+            as Map)['attention_projects'],
+        1,
+      );
     });
 
     test('one profile read for the whole board', () async {
@@ -3400,7 +3406,7 @@ void main() {
     );
 
     test(
-      'all buckets in order; same bucket by the latest change, then id',
+      'every bucket in the user\'s order, not by urgency or change (task 095)',
       () async {
         final ids = <String, String>{};
         for (final title in [
@@ -3445,41 +3451,465 @@ void main() {
         );
         addTearDown(() => io.close(fd));
         expect(io.tryFlock(fd, shared: true), isTrue);
+        // Newest on top; the buckets are on the cards, not in the order.
+        final cards = await board();
         expect(
-          [for (final p in await board()) p['title']],
+          [for (final p in cards) (p['title'], p['bucket'])],
           [
-            'Running',
-            'Broken',
-            'Review new',
-            'Review old',
-            'Ready',
-            'Draft',
-            'Done',
+            ('Running', 'running'),
+            ('Ready', 'ready'),
+            ('Done', 'finished'),
+            ('Broken', 'attention'),
+            ('Review new', 'needs_you'),
+            ('Review old', 'needs_you'),
+            ('Draft', 'drafts'),
           ],
         );
       },
     );
 
-    test('more than 32 equal cards keep their order (by id)', () async {
-      for (var n = 0; n < 40; n++) {
-        await save(title: 'P$n');
+    test(
+      'a store from before task 095: newest first on equal changes',
+      () async {
+        for (var n = 0; n < 40; n++) {
+          await save(title: 'P$n');
+        }
+        await plugin.shutdown();
+        final state = File('${plugin.directory}/projects.json');
+        final body = jsonDecode(state.readAsStringSync()) as Map;
+        // Creation order, as the store kept it before, without ranks.
+        body['projects'] = (body['projects'] as List).reversed.toList();
+        for (final item in (body['projects'] as List).cast<Map>()) {
+          item['updated_at'] = '2026-01-01T00:00:00.000Z';
+          item.remove('importance');
+          item.remove('board_rank');
+        }
+        state.writeAsStringSync(jsonEncode(body));
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+        );
+        final cards = await board();
+        expect(
+          [for (final p in cards) p['title']],
+          [for (var n = 39; n >= 0; n--) 'P$n'],
+        );
+        expect(cards.every((p) => p['importance'] == 'medium'), isTrue);
+      },
+    );
+
+    group('board order and importance (task 095)', () {
+      Future<List<String>> titles() async => [
+        for (final p in await board()) p['title'] as String,
+      ];
+
+      Future<void> reopen() async {
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+        );
       }
-      final all = await board();
-      await plugin.shutdown();
-      final state = File('${plugin.directory}/projects.json');
-      final body = jsonDecode(state.readAsStringSync()) as Map;
-      for (final item in (body['projects'] as List).cast<Map>()) {
-        item['updated_at'] = '2026-01-01T00:00:00.000Z';
-      }
-      state.writeAsStringSync(jsonEncode(body));
-      plugin = AiProjectCenterPlugin(
-        temporary.path,
-        agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+
+      Map<String, dynamic> stored() =>
+          jsonDecode(
+                File('${plugin.directory}/projects.json').readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+
+      Future<Map<String, String>> three() async => {
+        for (final title in ['A', 'B', 'C'])
+          title: (await save(title: title))['id'] as String,
+      };
+
+      test('new projects go on top; the order survives a reopen', () async {
+        final ids = await three();
+        expect(await titles(), ['C', 'B', 'A']);
+        expect(
+          [for (final p in stored()['projects'] as List) p['board_rank']],
+          [0, 1, 2],
+        );
+        // The rank is stored only.
+        expect(
+          (await project(plugin, ids['A']!)).containsKey('board_rank'),
+          isFalse,
+        );
+        expect((await board()).first.containsKey('board_rank'), isFalse);
+        expect(
+          [for (final p in stored()['projects'] as List) p['id']],
+          [ids['C'], ids['B'], ids['A']],
+        );
+        await plugin.call('move', {'id': ids['C'], 'before': null});
+        await reopen();
+        expect(await titles(), ['B', 'A', 'C']);
+        await save(title: 'D');
+        expect(await titles(), ['D', 'B', 'A', 'C']);
+      });
+
+      test('move up, down, to the top and to the end', () async {
+        final ids = await three();
+        final before = await project(plugin, ids['A']!);
+        // A one up (before B).
+        var moved = await plugin.call('move', {
+          'id': ids['A'],
+          'before': ids['B'],
+        });
+        expect(moved['order'], [ids['C'], ids['A'], ids['B']]);
+        expect(await titles(), ['C', 'A', 'B']);
+        // C one down (before B, the card after its lower neighbour).
+        await plugin.call('move', {'id': ids['C'], 'before': ids['B']});
+        expect(await titles(), ['A', 'C', 'B']);
+        // B to the top, then A to the end (before absent).
+        await plugin.call('move', {'id': ids['B'], 'before': ids['A']});
+        expect(await titles(), ['B', 'A', 'C']);
+        moved = await plugin.call('move', {'id': ids['A']});
+        expect(moved['order'], [ids['B'], ids['C'], ids['A']]);
+        // Before itself or where it is already: nothing changes.
+        await plugin.call('move', {'id': ids['C'], 'before': ids['C']});
+        await plugin.call('move', {'id': ids['C'], 'before': ids['A']});
+        expect(await titles(), ['B', 'C', 'A']);
+        // Not project content: revision and last change stay.
+        final after = await project(plugin, ids['A']!);
+        expect(after['revision'], before['revision']);
+        expect(after['updated_at'], before['updated_at']);
+        expect(after['events'], before['events']);
+        await reopen();
+        expect(await titles(), ['B', 'C', 'A']);
+      });
+
+      test('unknown ids and fields are refused, nothing moves', () async {
+        final ids = await three();
+        final unknown = '0' * 32;
+        for (final params in [
+          {'id': unknown},
+          {'id': ids['A'], 'before': unknown},
+          {'id': 7, 'before': ids['A']},
+          {'id': ids['A'], 'before': 7},
+        ]) {
+          await expectLater(
+            plugin.call('move', params),
+            throwsA(errorCode('project_unknown')),
+            reason: '$params',
+          );
+        }
+        await expectLater(
+          plugin.call('move', {'id': ids['A'], 'index': 0}),
+          throwsA(isA<FormatException>()),
+        );
+        expect(await titles(), ['C', 'B', 'A']);
+      });
+
+      test('a deleted project leaves the order', () async {
+        final ids = await three();
+        final b = await project(plugin, ids['B']!);
+        await plugin.call('delete', {'id': b['id'], 'revision': b['revision']});
+        expect(await titles(), ['C', 'A']);
+        expect(
+          [for (final p in stored()['projects'] as List) p['id']],
+          [ids['C'], ids['A']],
+        );
+        await expectLater(
+          plugin.call('move', {'id': ids['A'], 'before': ids['B']}),
+          throwsA(errorCode('project_unknown')),
+        );
+        await expectLater(
+          plugin.call('move', {'id': ids['B']}),
+          throwsA(errorCode('project_unknown')),
+        );
+        expect(await titles(), ['C', 'A']);
+      });
+
+      test('importance: Medium when new, set, validated, kept', () async {
+        final ids = await three();
+        expect((await project(plugin, ids['A']!))['importance'], 'medium');
+        expect(
+          (await board()).every((p) => p['importance'] == 'medium'),
+          isTrue,
+        );
+        final item = await approve(
+          (await plugin.call('save', {
+                'id': ids['A'],
+                'revision': (await project(plugin, ids['A']!))['revision'],
+                'plan': 'A saved plan.',
+              }))['project']
+              as Map<String, dynamic>,
+        );
+        expect(item['status'], 'ready');
+        final marked =
+            (await plugin.call('set_importance', {
+                  'id': ids['A'],
+                  'importance': 'high',
+                }))['project']
+                as Map<String, dynamic>;
+        expect(marked['importance'], 'high');
+        // A mark, not content: revision, approval and last change stay.
+        expect(marked['revision'], item['revision']);
+        expect(marked['updated_at'], item['updated_at']);
+        expect(marked['status'], 'ready');
+        expect(marked['approval_valid'], isTrue);
+        // It does not move the card.
+        expect(await titles(), ['C', 'B', 'A']);
+        expect((await board()).last['importance'], 'high');
+        await plugin.call('set_importance', {
+          'id': ids['B'],
+          'importance': 'low',
+        });
+        for (final params in [
+          {'id': ids['C'], 'importance': 'urgent'},
+          {'id': ids['C'], 'importance': null},
+          {'id': ids['C']},
+          {'id': ids['C'], 'importance': 'high', 'revision': 1},
+        ]) {
+          await expectLater(
+            plugin.call('set_importance', params),
+            throwsA(isA<FormatException>()),
+            reason: '$params',
+          );
+        }
+        await expectLater(
+          plugin.call('set_importance', {'id': '0' * 32, 'importance': 'low'}),
+          throwsA(errorCode('project_unknown')),
+        );
+        await reopen();
+        expect(
+          [for (final p in await board()) p['importance']],
+          ['medium', 'low', 'high'],
+        );
+      });
+
+      test(
+        'a stored mark, rank or marker out of range is a corrupt store',
+        () async {
+          await three();
+          await plugin.shutdown();
+          final state = File('${plugin.directory}/projects.json');
+          final good = state.readAsStringSync();
+          for (final (key, value) in <(String, Object?)>[
+            ('importance', 'urgent'),
+            ('importance', null),
+            ('importance', 1),
+            ('board_rank', -1),
+            ('board_rank', 1.5),
+            ('board_rank', '1'),
+            ('board_rank', null),
+            ('board_order', false),
+            ('board_order', null),
+            ('board_order', 'yes'),
+          ]) {
+            final body = jsonDecode(good) as Map;
+            if (key == 'board_order') {
+              body[key] = value;
+            } else {
+              (body['projects'] as List).first[key] = value;
+            }
+            state.writeAsStringSync(jsonEncode(body));
+            expect(
+              () => AiProjectCenterPlugin(
+                temporary.path,
+                agentProfiles: () => profiles,
+                filesystem: TestPosix(),
+              ),
+              throwsA(errorCode('project_store_corrupt')),
+              reason: '$key $value',
+            );
+          }
+          // Without the rank (an older core's project) it still opens.
+          final body = jsonDecode(good) as Map;
+          (body['projects'] as List).first.remove('board_rank');
+          state.writeAsStringSync(jsonEncode(body));
+          await reopen();
+          expect(await titles(), hasLength(3));
+        },
       );
-      final ordered = [for (final p in await board()) p['id'] as String];
-      expect(ordered, [...ordered]..sort());
-      expect(ordered.length, all.length);
+
+      test('ranks out of order and tied: by rank, then stored position; '
+          'unranked on top', () async {
+        await three();
+        await plugin.shutdown();
+        final state = File('${plugin.directory}/projects.json');
+        final body = jsonDecode(state.readAsStringSync()) as Map;
+        final stored = body['projects'] as List;
+        final ranks = {'A': 2, 'B': 0, 'C': 2};
+        for (final p in stored) {
+          p['board_rank'] = ranks[p['title']];
+        }
+        // Stored as C, A, B: C and A tie at rank 2, C stored first.
+        stored.sort(
+          (a, b) => ['C', 'A', 'B']
+              .indexOf(a['title'] as String)
+              .compareTo(['C', 'A', 'B'].indexOf(b['title'] as String)),
+        );
+        final d = Map<String, dynamic>.from(stored.first as Map)
+          ..['id'] = 'd' * 32
+          ..['title'] = 'D'
+          ..remove('board_rank');
+        stored.add(d);
+        state.writeAsStringSync(jsonEncode(body));
+        await reopen();
+        expect(await titles(), ['D', 'B', 'C', 'A']);
+      });
+
+      test('an older core\'s save keeps the arrangement; its new project '
+          'goes on top', () async {
+        final ids = await three();
+        await plugin.call('move', {'id': ids['A'], 'before': ids['C']});
+        await plugin.call('move', {'id': ids['B']});
+        expect(await titles(), ['A', 'C', 'B']);
+        await plugin.shutdown();
+        // What an older core writes: {version, projects}, every project's
+        // fields kept, its own new project appended without rank or mark.
+        final state = File('${plugin.directory}/projects.json');
+        final body = jsonDecode(state.readAsStringSync()) as Map;
+        final projects = (body['projects'] as List).cast<Map>();
+        final added = Map.of(projects.first)
+          ..['id'] = 'f' * 32
+          ..['title'] = 'D'
+          ..['updated_at'] = '2026-01-01T00:00:00.000Z'
+          ..remove('board_rank')
+          ..remove('importance');
+        state.writeAsStringSync(
+          jsonEncode({
+            'version': 1,
+            'projects': [...projects, added],
+          }),
+        );
+        await reopen();
+        expect(await titles(), ['D', 'A', 'C', 'B']);
+        expect((await board()).first['importance'], 'medium');
+        // The next write ranks them all again.
+        await plugin.call('move', {'id': 'f' * 32});
+        await reopen();
+        expect(await titles(), ['A', 'C', 'B', 'D']);
+      });
+
+      test('a store from before task 095: the latest change first', () async {
+        final ids = await three();
+        await plugin.shutdown();
+        final state = File('${plugin.directory}/projects.json');
+        final body = jsonDecode(state.readAsStringSync()) as Map;
+        // Creation order A, B, C; A changed last, B and C at the same time.
+        final byId = {
+          for (final p in (body['projects'] as List).cast<Map>()) p['id']: p,
+        };
+        final times = {
+          'A': '2026-03-01T00:00:00.000Z',
+          'B': '2026-02-01T00:00:00.000Z',
+          'C': '2026-02-01T00:00:00.000Z',
+        };
+        body['projects'] = [
+          for (final title in ['A', 'B', 'C'])
+            byId[ids[title]]!
+              ..remove('board_rank')
+              ..remove('importance')
+              ..['updated_at'] = times[title],
+        ];
+        state.writeAsStringSync(jsonEncode(body));
+        await reopen();
+        // A first (latest change), then C before B (newest on the tie).
+        expect(await titles(), ['A', 'C', 'B']);
+      });
+
+      test('a failing store refuses moves and marks cleanly', () async {
+        final ids = await three();
+        final file = File('${plugin.directory}/projects.json')..deleteSync();
+        Directory(file.path).createSync();
+        await expectLater(
+          plugin.call('move', {'id': ids['A']!, 'before': ids['C']}),
+          throwsA(errorCode('project_store_unavailable')),
+        );
+        expect(await titles(), ['C', 'B', 'A']);
+        await expectLater(
+          plugin.call('set_importance', {'id': ids['A'], 'importance': 'high'}),
+          throwsA(errorCode('project_store_unavailable')),
+        );
+        expect((await project(plugin, ids['A']!))['importance'], 'medium');
+        Directory(file.path).deleteSync();
+      });
+
+      test(
+        'a failing write of a mark leaves the mark (fresh instance)',
+        () async {
+          final ids = await three();
+          await reopen();
+          final file = File('${plugin.directory}/projects.json')..deleteSync();
+          Directory(file.path).createSync();
+          // The mark's own write fails (no earlier fault).
+          await expectLater(
+            plugin.call('set_importance', {
+              'id': ids['A'],
+              'importance': 'high',
+            }),
+            throwsA(errorCode('project_store_unavailable')),
+          );
+          expect((await project(plugin, ids['A']!))['importance'], 'medium');
+          expect((await board()).last['importance'], 'medium');
+          expect(plugin.summary()['error'], 'project_store_unavailable');
+          Directory(file.path).deleteSync();
+        },
+      );
+
+      test('a full store refuses moves and marks, nothing changes', () async {
+        final ids = await three();
+        final size = File('${plugin.directory}/projects.json').lengthSync();
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          // 'high' is two bytes shorter than 'medium'.
+          storeLimit: size - 3,
+        );
+        await expectLater(
+          plugin.call('move', {'id': ids['A'], 'before': ids['C']}),
+          throwsA(errorCode('project_store_full')),
+        );
+        await expectLater(
+          plugin.call('set_importance', {'id': ids['A'], 'importance': 'high'}),
+          throwsA(errorCode('project_store_full')),
+        );
+        expect(await titles(), ['C', 'B', 'A']);
+        expect((await project(plugin, ids['A']!))['importance'], 'medium');
+        await reopen();
+        expect(await titles(), ['C', 'B', 'A']);
+        expect((await project(plugin, ids['A']!))['importance'], 'medium');
+      });
+
+      test('moved and marked while it runs: kept through the end and a '
+          'reopen', () async {
+        final ids = await three();
+        var item = await project(plugin, ids['A']!);
+        item = await approve(
+          (await plugin.call('save', {
+                'id': item['id'],
+                'revision': item['revision'],
+                'plan': 'A saved plan.',
+              }))['project']
+              as Map<String, dynamic>,
+        );
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect((await project(plugin, ids['A']!))['status'], 'running');
+        await plugin.call('move', {'id': ids['A'], 'before': ids['C']});
+        await plugin.call('set_importance', {
+          'id': ids['A'],
+          'importance': 'high',
+        });
+        expect(await titles(), ['A', 'C', 'B']);
+        await processes.single.finish('Lead finished.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        final done = await project(plugin, ids['A']!);
+        expect(done['status'], 'completed');
+        expect(done['importance'], 'high');
+        expect(await titles(), ['A', 'C', 'B']);
+        await reopen();
+        expect(await titles(), ['A', 'C', 'B']);
+        expect((await project(plugin, ids['A']!))['importance'], 'high');
+      });
     });
 
     test('a fresh attempt starts with no member started', () async {
