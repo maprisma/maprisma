@@ -1,4 +1,5 @@
 import 'package:crypto/crypto.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -973,7 +974,11 @@ void main() {
         final host = FeaturePluginHost(identity);
         await host.call('ai-project-center', 'list', {}, () => {'local': 1});
         expect(host.negotiatedApi('ai-project-center'), 2);
-        expect(host.capabilities('ai-project-center'), ['summary2', 'board']);
+        expect(host.capabilities('ai-project-center'), [
+          'summary2',
+          'board',
+          'messages',
+        ]);
         await host.shutdown();
       },
     );
@@ -1285,8 +1290,25 @@ void main() {
         final listed = await call('list', {}, refresh: true);
         // The backend offers the board (task 087), with its projection.
         expect(listed['capabilities'], contains('board'));
+        // and messages to a running project (task 096): the route reaches it.
+        expect(listed['capabilities'], contains('messages'));
+        await expectLater(
+          call('message', {
+            'id': item['id'],
+            'run_id': item['run_id'],
+            'text': 'Hello',
+          }),
+          throwsA(
+            isA<ServiceError>().having(
+              (e) => e.code,
+              'code',
+              'project_not_running',
+            ),
+          ),
+        );
         final card = (listed['projects'] as List).single as Map;
         expect(card['bucket'], 'needs_you');
+        expect(card['messages_queued'], 0);
         expect((card['execution'] as List).single['name'], isA<String>());
         expect((listed['summary'] as Map)['ready'], 0);
         expect((listed['summary'] as Map)['needs_you'], 1);
