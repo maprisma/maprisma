@@ -1,6 +1,7 @@
 # 104 Project access: an "Edit + commands" level, and no approval of steps the team can't do
 
-> **Status 2026-11-23: open.** Written from Uwe's "test" project run (id d2f51572…): the brief said
+> **Status 2026-11-24: in progress** (started on CachyOS: probes of claude/codex/agy, protocol + core; the rest in
+> `104-handoff-omarchy.md`). Written 2026-11-23 Written from Uwe's "test" project run (id d2f51572…): the brief said
 > "save the new window size and position … then install, commit and push this apps". The plan listed
 > test, install, commit and push. It was approved and ran with `project-edit`, and Claude ended with a
 > "Still to do, from a session with a shell" list. The code was edited, but nothing was built, tested,
@@ -31,6 +32,45 @@ the plan in plain text ("I wasn't able to … call ExitPlanMode"). Its steps 4�
 `./install.sh`, `git commit` and `git push`. Approval bound the team and digest but never compared the
 plan's steps with what the chosen access allows. The run then "ended successfully" (exit 0), and the
 board showed the project as **completed**.
+
+## Decisions after the probes (2026-11-24)
+The probes (`docs/reviews/104-project-access.md`, "Agent probes (CachyOS)") change some of the plan below. Where this
+section and a later one differ, this section wins.
+
+- **Argv per level.** `[project]` keys: `plan` (read-only, as today), `run` (Edit files), new `run_commands` (Edit +
+  commands) and optional `run_commands_push` (used instead of `run_commands` when the project's **Allow push** is on).
+  Phase variables likewise: `[project.env.run_commands]`, `[project.env.run_commands_push]`. An adapter without
+  `run_commands` doesn't offer the level (`access_modes` default: read-only, project-edit, and project-commands only
+  when `run_commands` exists).
+- **Capabilities per level.** `[project.capabilities.<level>]` with `edit, shell, network, outside_project,
+  git_commit, git_push` (booleans) for `read-only`, `project-edit`, `project-commands` and `project-commands-push`
+  (falls back to `project-commands`). A missing table or key is `false`. `outside_project` means "can install into
+  `~/.local`" (Codex can write `/tmp` in every level, but that is no install). Capabilities are not part of the
+  approval digest (they don't change what is launched); the gaps they produce are.
+- **Codex:** `project-edit` can't commit (`.git` is read-only in `workspace-write`), so `git_commit = false`.
+  `run_commands` adds `--add-dir .git` and `--add-dir ~/.local` (Codex resolves both itself, probed: relative to the
+  project folder, `~` expanded; a git worktree, whose `.git` is a file, can't commit this way); only
+  `run_commands_push` turns network on (push can't be split from network).
+- **agy:** `run_commands` via `--settings` `permissions.allow` `command(...)` rules. agy ends its turn at the first
+  denied command and exits 0 with `jetski: no output produced …`: new `[project] denied_marker`; an output with it
+  counts as a step left undone ("stopped at a command it may not run").
+- **Claude:** as planned (`Bash` + `--allowedTools`), push in `run_commands_push`. Network stays denied (`curl` is not
+  allowed). Bash itself is not sandboxed: the allow list is the fence; the UI says so (higher-risk level).
+- **Copilot, Goose:** have `[project]` now (main 006b597f). Goose stays read-only. Copilot declares what its argv shows
+  (edit, no shell); not probed on CachyOS (not installed), checked on Omarchy.
+- **No new status.** Instead of `completed_partial` the status stays `completed` (schedules, board buckets, the summary
+  and the GUI all key on it); the project gets `not_done: [string]` and the view `partial: true` when it is non-empty.
+  The board shows "Done, steps left to you" in amber.
+- **Needs** are derived on the fly, not stored: the plan's last fenced ```` ```needs ```` block (one need per line or
+  comma-separated) wins; without it, keywords in the plan (and brief) with `needs_source: "keywords"`. Views carry
+  `needs`, `needs_source`, `access_gaps`.
+- **accept_gaps** on `review` (approved: true): refused with `project_access_gaps` when gaps exist and it is not
+  true. The digest includes the gap list only when it is non-empty (old approvals without gaps stay valid), so an
+  approval with accepted gaps turns invalid when the gaps change.
+- **allow_push** on `save` (bool, default false), stored only when true; in the digest only when true.
+- **not_done:** the run prompt of an executing member names its level's capabilities and asks for a final fenced
+  ```` ```not_done ```` block. A run start clears `not_done`; each executing member's block (and a `denied_marker` hit)
+  adds to it; a finished run with accepted gaps adds those needs.
 
 ## Goal
 1. A team member can be given a third level, **Edit + commands**. In that level the agent edits files and
