@@ -5778,6 +5778,61 @@ void main() {
       },
     );
 
+    test('the store refuses malformed task 104 fields', () async {
+      final item = await save(plan: 'Edit it.\n```needs\nedit\n```');
+      await plugin.shutdown();
+      final state = File('${plugin.directory}/projects.json');
+      final good = state.readAsStringSync();
+      for (final bad in <Map<String, dynamic>>[
+        {'accepted_gaps': null},
+        {
+          'accepted_gaps': ['push', 'push'],
+        },
+        {'allow_push': false},
+        {
+          'not_done': [
+            {'kind': 'gap', 'text': 'push'},
+          ],
+        },
+        {
+          'not_done': [
+            {'kind': 'agent', 'agent': 7, 'text': 'x'},
+          ],
+        },
+      ]) {
+        final body = jsonDecode(good) as Map;
+        (body['projects'] as List).single.addAll(bad);
+        state.writeAsStringSync(jsonEncode(body));
+        expect(
+          () => AiProjectCenterPlugin(
+            temporary.path,
+            agentProfiles: () => profiles,
+            filesystem: TestPosix(),
+          ),
+          throwsA(errorCode('project_store_corrupt')),
+          reason: '$bad',
+        );
+      }
+      final body = jsonDecode(good) as Map;
+      (body['projects'] as List).single.addAll({
+        'accepted_gaps': ['push'],
+        'not_done': [
+          {'kind': 'gap', 'need': 'push', 'text': 'push'},
+          {'kind': 'denied', 'agent': 'fixture', 'text': 'marker'},
+        ],
+      });
+      state.writeAsStringSync(jsonEncode(body));
+      plugin = AiProjectCenterPlugin(
+        temporary.path,
+        agentProfiles: () => profiles,
+        filesystem: TestPosix(),
+      );
+      expect(plugin.summary()['error'], isNull);
+      expect((await project(plugin, item['id'] as String))['accepted_gaps'], [
+        'push',
+      ]);
+    });
+
     test('a level the adapter does not offer is refused', () async {
       final item = await save(
         plan: 'Edit it.\n```needs\nedit\n```',
