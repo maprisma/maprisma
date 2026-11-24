@@ -25,6 +25,15 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.1.7" date="2026-11-24">
+      <description>
+        <p>Claude Code, Codex and Antigravity get an Edit + commands access level in projects, with an
+          optional Allow push switch. Before a plan is approved or planning is skipped, Maprisma detects
+          steps the chosen access cannot do and offers Use Edit + commands or Leave these to me. A task
+          finished only in part shows Done, steps left to you on its board card and project page.
+          Antigravity's plan and run no longer inherit the user's global allow rules.</p>
+      </description>
+    </release>
     <release version="2.1.6" date="2026-11-23">
       <description>
         <p>GitHub Copilot and Goose can join project teams with reviewed profiles; a shield beside a team
