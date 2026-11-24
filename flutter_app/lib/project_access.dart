@@ -53,7 +53,8 @@ const capabilityLabels = [
 /// A plan's need as the user reads it.
 String needLabel(Object? need) => switch (need) {
   'edit' => 'Edit files',
-  'build' => 'Build',
+  // Not "Build": that key is the app's build variant in the translations.
+  'build' => 'Build the project',
   'test' => 'Run tests',
   'install' => 'Install',
   'commit' => 'Commit',
@@ -79,6 +80,37 @@ String capabilityLine(Map<String, bool> facts, String Function(String) tr) {
   ].join(' · ');
 }
 
+/// The label of the button that changes the team as the gaps suggest, from
+/// what it would really change; null when it would change nothing.
+String? suggestLabel(List<Map> gaps, List<Map<String, dynamic>> team) {
+  const rank = {'read-only': 0, 'project-edit': 1, 'project-commands': 2};
+  var edit = false, commands = false, push = false;
+  for (final gap in gaps) {
+    final level = gap['suggest_access'];
+    if (level is! String || !rank.containsKey(level)) continue;
+    final able = {for (final agent in gap['members'] as List? ?? []) '$agent'};
+    final raises = team.any(
+      (member) =>
+          member['role'] != 'reviewer' &&
+          able.contains(member['agent']) &&
+          (rank[member['access']] ?? 1) < rank[level]!,
+    );
+    if (raises) {
+      if (level == 'project-commands') {
+        commands = true;
+      } else {
+        edit = true;
+      }
+    }
+    if (gap['needs_allow_push'] == true) push = true;
+  }
+  if (commands && push) return 'Use Edit + commands and Allow push';
+  if (commands) return 'Use Edit + commands';
+  if (push) return 'Turn on Allow push';
+  if (edit) return 'Use Edit project files';
+  return null;
+}
+
 /// What a gap's suggestion says.
 String gapHint(Map gap) => gap['suggest_access'] == null
     ? 'No agent of this team can do this.'
@@ -95,12 +127,16 @@ class ProjectAccessGaps extends StatelessWidget {
     super.key,
     required this.project,
     required this.tr,
+    this.useLabel,
     this.onUseSuggested,
     this.onLeaveToMe,
   });
 
   final Map<String, dynamic> project;
   final String Function(String) tr;
+
+  /// The change button's label ([suggestLabel]); null: no button.
+  final String? useLabel;
 
   /// Changes the members' access as suggested (null: not possible now).
   final VoidCallback? onUseSuggested;
@@ -118,7 +154,7 @@ class ProjectAccessGaps extends StatelessWidget {
     final gaps = gapsOf(project);
     if (gaps.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final suggested = gaps.any((gap) => gap['suggest_access'] != null);
+    final label = useLabel;
     return Padding(
       key: const ValueKey('access-gaps'),
       padding: const EdgeInsets.only(bottom: AppSpace.md),
@@ -172,11 +208,11 @@ class ProjectAccessGaps extends StatelessWidget {
                 spacing: AppSpace.sm,
                 runSpacing: AppSpace.xs,
                 children: [
-                  if (suggested)
+                  if (label != null)
                     FilledButton.tonal(
                       key: const ValueKey('access-gaps-use'),
                       onPressed: onUseSuggested,
-                      child: Text(tr('Use Edit + commands')),
+                      child: Text(tr(label)),
                     ),
                   OutlinedButton(
                     key: const ValueKey('access-gaps-leave'),

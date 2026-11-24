@@ -1226,7 +1226,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   /// ('commands'), approve without them ('accept') or nothing (null).
   Future<String?> _gapChoice() async {
     final gaps = ProjectAccessGaps.gapsOf(_project);
-    final suggested = gaps.any((gap) => gap['suggest_access'] != null);
+    final label = suggestLabel(gaps, _runTeam);
     setState(() => _confirming = true);
     try {
       return await showDialog<String>(
@@ -1257,11 +1257,11 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
               onPressed: () => Navigator.pop(context),
               child: Text(tr('Cancel')),
             ),
-            if (suggested)
+            if (label != null)
               TextButton(
                 key: const ValueKey('gap-choice-commands'),
                 onPressed: () => Navigator.pop(context, 'commands'),
-                child: Text(tr('Use Edit + commands')),
+                child: Text(tr(label)),
               ),
             FilledButton(
               key: const ValueKey('gap-choice-accept'),
@@ -2345,10 +2345,18 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
               SelectableText((profile['plan_argv'] as List? ?? []).join(' ')),
               Text(tr('Execution command')),
               SelectableText(
+                // The argv this member launches with (task 104: the core's
+                // choice per access level and Allow push).
                 ((_phase == 'plan' ||
                                     member['role'] == 'reviewer' ||
                                     member['access'] == 'read-only'
                                 ? profile['plan_argv']
+                                : member['access'] == 'project-commands'
+                                ? (_allowPush &&
+                                          profile['run_commands_push_argv']
+                                              is List
+                                      ? profile['run_commands_push_argv']
+                                      : profile['run_commands_argv'])
                                 : profile['run_argv'])
                             as List? ??
                         [])
@@ -2860,6 +2868,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ProjectAccessGaps(
                     project: _project!,
                     tr: tr,
+                    useLabel: suggestLabel(
+                      ProjectAccessGaps.gapsOf(_project),
+                      _runTeam,
+                    ),
                     onUseSuggested: _busy || _running ? null : _useSuggested,
                     onLeaveToMe: _busy || _running || _plan.text.trim().isEmpty
                         ? null
@@ -3158,7 +3170,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                             Flexible(
                               child: Text(
                                 [
-                                  _status(_project?['status']),
+                                  _project?['partial'] == true
+                                      ? tr('Done, steps left to you')
+                                      : _status(_project?['status']),
                                   if (_dirty) tr('Unsaved changes'),
                                 ].join(' · '),
                                 key: const ValueKey('project-status-line'),
