@@ -1,5 +1,6 @@
 // Plan-specified executable entry point.
 // ignore_for_file: file_names
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
@@ -146,71 +147,136 @@ Future<void> _projectsMcp(List<String> args) async {
     exitCode = 64;
     return;
   }
+  // Never auto-reconcile or auto-fire scheduled timer runs from an MCP session.
   final service = CoreService(
     migrate: false,
     projectDataDir: dataDir,
-    projectSchedules: dataDir == null,
+    projectSchedules: false,
   );
-  final frame = <int>[];
-  var oversized = false;
-  Future<void> handleLine() async {
-    if (oversized) {
-      stdout.writeln(
-        jsonEncode({
-          'jsonrpc': '2.0',
-          'id': null,
-          'error': {'code': -32600, 'message': 'Request too large'},
-        }),
-      );
-    } else if (frame.isNotEmpty) {
-      Object? decoded;
-      var parsed = false;
-      try {
-        decoded = jsonDecode(utf8.decode(frame));
-        parsed = true;
-      } on FormatException {
-        stdout.writeln(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'id': null,
-            'error': {'code': -32700, 'message': 'Parse error'},
-          }),
-        );
-      }
-      if (parsed) {
-        try {
-          final response = await projectsMcpReply(decoded, (
-            operation,
-            params, {
-            bool refresh = false,
-          }) {
-            if (refresh) service.growDiscovery();
-            return service.projectCenterCall(operation, params);
-          });
-          if (response != null) stdout.writeln(jsonEncode(response));
-        } on Object {
-          final id = decoded is Map ? decoded['id'] : null;
-          stdout.writeln(
-            jsonEncode({
-              'jsonrpc': '2.0',
-              'id': id is int || id is String ? id : null,
-              'error': {'code': -32603, 'message': 'Internal error'},
-            }),
-          );
-        }
-      }
+  final activeCancels = <Object, ProjectsMcpCancel>{};
+  final inFlight = <Future<void>>{};
+  var shuttingDown = false;
+
+  void writeJson(Map<String, Object?> payload) {
+    if (shuttingDown) return;
+    try {
+      stdout.writeln(jsonEncode(payload));
+    } on Object {
+      // Peer closed stdout.
     }
-    frame.clear();
-    oversized = false;
   }
 
+  void cancelAll() {
+    for (final token in activeCancels.values.toList()) {
+      token.cancel();
+    }
+  }
+
+  final signals = <StreamSubscription<ProcessSignal>>[];
+  for (final sig in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
+    try {
+      signals.add(
+        sig.watch().listen((_) {
+          shuttingDown = true;
+          cancelAll();
+        }),
+      );
+    } on SignalException {
+      // Unsupported on this platform.
+    }
+  }
+
+  void dispatchLine(List<int> rawBytes, bool wasOversized) {
+    if (wasOversized) {
+      writeJson({
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32600, 'message': 'Request too large'},
+      });
+      return;
+    }
+    final String text;
+    try {
+      text = utf8.decode(rawBytes).trim();
+    } on FormatException {
+      writeJson({
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32700, 'message': 'Parse error'},
+      });
+      return;
+    }
+    if (text.isEmpty) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      writeJson({
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32700, 'message': 'Parse error'},
+      });
+      return;
+    }
+    if (decoded is Map &&
+        decoded['jsonrpc'] == '2.0' &&
+        !decoded.containsKey('id') &&
+        decoded['method'] == 'notifications/cancelled') {
+      final params = decoded['params'];
+      if (params is Map && params.containsKey('requestId')) {
+        activeCancels[params['requestId']]?.cancel();
+      }
+      return;
+    }
+    final reqId = decoded is Map ? decoded['id'] : null;
+    final token = ProjectsMcpCancel();
+    if (reqId is int || reqId is String) {
+      activeCancels[reqId] = token;
+    }
+    late final Future<void> task;
+    task = (() async {
+      try {
+        final response = await projectsMcpReply(decoded, (
+          operation,
+          params, {
+          bool refresh = false,
+        }) {
+          if (refresh) service.growDiscovery();
+          return service.projectCenterCall(operation, params);
+        }, cancelToken: token);
+        if (response != null) writeJson(response);
+      } on Object {
+        writeJson({
+          'jsonrpc': '2.0',
+          'id': reqId is int || reqId is String ? reqId : null,
+          'error': {'code': -32603, 'message': 'Internal error'},
+        });
+      } finally {
+        if (reqId is int || reqId is String) {
+          if (identical(activeCancels[reqId], token)) {
+            activeCancels.remove(reqId);
+          }
+        }
+        inFlight.remove(task);
+      }
+    })();
+    inFlight.add(task);
+  }
+
+  final frame = <int>[];
+  var oversized = false;
   try {
     await for (final chunk in stdin) {
+      if (shuttingDown) break;
       for (final byte in chunk) {
         if (byte == 10) {
-          await handleLine();
+          final copy = List<int>.of(frame);
+          final wasOversized = oversized;
+          frame.clear();
+          oversized = false;
+          dispatchLine(copy, wasOversized);
         } else if (!oversized) {
-          if (frame.length + 1 >= projectsMcpMaxLine) {
+          if (frame.length >= projectsMcpMaxLine) {
             frame.clear();
             oversized = true;
           } else {
@@ -219,8 +285,20 @@ Future<void> _projectsMcp(List<String> args) async {
         }
       }
     }
-    if (oversized || frame.isNotEmpty) await handleLine();
+    if (!shuttingDown && (oversized || frame.isNotEmpty)) {
+      dispatchLine(List<int>.of(frame), oversized);
+    }
+    // Abort any waiting polls on EOF so shutdown is never delayed by projects_wait.
+    cancelAll();
+    if (inFlight.isNotEmpty) {
+      await Future.wait(List<Future<void>>.of(inFlight));
+    }
   } finally {
+    shuttingDown = true;
+    cancelAll();
+    for (final sub in signals) {
+      await sub.cancel();
+    }
     await service.close();
   }
 }

@@ -2294,6 +2294,7 @@ final class AiProjectCenterPlugin {
             {
               ..._environment,
               ...?(profile[_envKey(key)] as Map?)?.cast<String, String>(),
+              'MAPRISMA_PROJECT_MANAGED': '1',
             },
             stdin ? prompt : null,
             lock,
