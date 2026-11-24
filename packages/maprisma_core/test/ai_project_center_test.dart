@@ -5883,6 +5883,44 @@ void main() {
           );
         },
       );
+
+      test(
+        'project folder swapped for a symlink during startup is refused',
+        () async {
+          await plugin.shutdown();
+          plugin = AiProjectCenterPlugin(
+            temporary.path,
+            agentProfiles: () => profiles,
+            filesystem: TestPosix(),
+            runner: (argv, cwd, environment, input, _, mayLaunch) async {
+              final outside = Directory('${temporary.path}/outside-root')
+                ..createSync();
+              Directory('${outside.path}/.git').createSync();
+              Directory(workspace).deleteSync(recursive: true);
+              Link(workspace).createSync(outside.path);
+              if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
+              commands.add(argv);
+              final process = FakeProjectProcess();
+              processes.add(process);
+              return process;
+            },
+          );
+          Directory('$workspace/.git').createSync();
+          final item = await commandsRun();
+          await run(item);
+          await waitUntil(() => plugin.summary()['running'] == 0);
+          expect(commands, isEmpty);
+          final failed = await project(plugin, item['id'] as String);
+          expect(failed['status'], 'failed');
+          expect(
+            (failed['events'] as List).last,
+            allOf(
+              containsPair('type', 'failed'),
+              containsPair('text', 'project_folder_changed'),
+            ),
+          );
+        },
+      );
     });
 
     test(
