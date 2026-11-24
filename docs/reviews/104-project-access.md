@@ -90,3 +90,13 @@ Round 1 verification: fixes 1, 3–12 are real and complete; fix 2 is incomplete
    > Author: fixed. `accepted_gaps`, when present, must be a list of distinct known needs (null refused); a `gap` entry needs a known `need`, `agent`/`denied` entries a string `agent` (≤ 100). Test "the store refuses malformed task 104 fields".
 3. **Low** `flutter_app/lib/ai_project_center.dart:2247-2268` The `Edit + commands` amber risk note directly under the Execution access dropdown hardcodes `"Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project's own code."` for every agent. When the member is **Codex**, Codex has no fixed command list — it runs any command inside its sandbox (and gives every command network access when **Allow push** is on) — so the warning directly under the selector contradicts `adapters/codex.toml:160,165` and the manual.
    > Author: fixed. The note says "Higher risk: runs commands on this PC, and builds and tests run the project's own code. The shield shows this agent's limits." (8 languages); the agent's own limits stay in its permissions sentence in the shield.
+## Round 3 (Antigravity, 2026-11-24, commit a91dd663)
+
+Round 2 verification: all three fixes are verified in code, generated assets, translations, and tests:
+- Finding 1 (`adapters/claude.toml`, `adapters/agy.toml`, `packages/maprisma_core/lib/src/adapter_assets.g.dart`): Claude uses exact-match `Bash(make)` / `Bash(make build)` / `Bash(make test)` / `Bash(make install)` without `:*`; agy has no `make` rules; `adapter_assets.g.dart` matches all 17 adapter TOMLs on disk.
+- Finding 2 (`packages/maprisma_core/lib/src/features/ai_project_center.dart:466-499`, `packages/maprisma_core/test/ai_project_center_test.dart:5781-5834`): `_load()` rejects `null`, duplicate, or unknown `accepted_gaps`, and validates `need` on `gap` entries and bounded string `agent` on `agent`/`denied` entries in `not_done`.
+- Finding 3 (`flutter_app/lib/ai_project_center.dart:2261`, `tools/flutter-assets.py`, `translations/*.json`, `flutter_app/assets/translations/*.json`): the `Edit + commands` risk note is agent-neutral across all 8 languages and points to the shield for agent-specific limits.
+
+Whole-branch check (`006b597f..HEAD`): no remaining defects found.
+
+CLEAN

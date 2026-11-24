@@ -29,8 +29,14 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
   files, never Edit + commands. Strings in all 8 languages (`translations/*.json`, keys in `tools/flutter-assets.py`);
   two manual paragraphs after the shield paragraph in all 8 `docs/manual/manual*.html`. Tests:
   `flutter_app/test/project_access_test.dart`.
-- **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 (3 findings, all fixed); round 3
-  ran next (its result is in the same file).
+- **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 (3 findings, all fixed); round 3 **CLEAN**
+  (commit a91dd663). A change made on Omarchy (re-probe results, Copilot) needs another round.
+
+## Checks run on CachyOS (a91dd663 + docs)
+`tools/test-changed --base main` (complete suites): Dart core and `flutter-dev check` green; Python suite: only the 7 known
+environment failures of this machine (4 parity FAILs: system_actions, addons, system_moves, setup_guide; 3 ERRORs:
+model_files, installers, model_removals), the same on main 006b597f when run beside `maprisma-addons`;
+`UV_OFFLINE=1 tools/typecheck.sh` 0 errors.
 
 ## Still to do on Omarchy
 1. **Re-probe with Omarchy's versions** (codex 0.171.0, agy 1.5.15, pi 1.6.0, claude; run `<cli> --version` first,
@@ -62,7 +68,7 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
 4. **Screenshots** (standing rule): the Team tab with the three levels and the risk note, the gap box, the gap
    dialog, a card with "Done, steps left to you" (F12 in the app). Put the useful ones in `docs/manual/images` if the
    manual shows that area.
-5. **Review until CLEAN** by Antigravity (`agy -p "<review task>" --mode plan --sandbox`; its answer is the next round in
+5. **Review again** (CLEAN at a91dd663 on CachyOS) after any change made on Omarchy, by Antigravity (`agy -p "<review task>" --mode plan --sandbox`; its answer is the next round in
    `docs/reviews/104-project-access.md`; the author fixes and answers under each finding). Before each round:
    `tools/test-changed --base main --list` and the affected tests; the complete suites once at the end
    (`MAPRISMA_PUB_OFFLINE=1 tools/flutter-dev check`, `python3 -m unittest discover -s tests -q`,

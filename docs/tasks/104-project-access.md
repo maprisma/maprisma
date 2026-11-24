@@ -1,7 +1,7 @@
 # 104 Project access: an "Edit + commands" level, and no approval of steps the team can't do
 
-> **Status 2026-11-24: in progress** (started on CachyOS: probes of claude/codex/agy, protocol + core; the rest in
-> `104-handoff-omarchy.md`). Written 2026-11-23 Written from Uwe's "test" project run (id d2f51572…): the brief said
+> **Status 2026-11-24: CLEAN at a91dd663** (protocol, core, gui on CachyOS; Omarchy probes, the Hyprland run and
+> screenshots in `104-handoff-omarchy.md`). Written 2026-11-23 from Uwe's "test" project run (id d2f51572…): the brief said
 > "save the new window size and position … then install, commit and push this apps". The plan listed
 > test, install, commit and push. It was approved and ran with `project-edit`, and Claude ended with a
 > "Still to do, from a session with a shell" list. The code was edited, but nothing was built, tested,
