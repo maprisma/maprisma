@@ -4057,7 +4057,7 @@
   "{0} (the team's access doesn't allow it)": "{0} (de toegang van het team staat het niet toe)",
   "{0} stopped at a command it may not run; the rest of its work was not done.": "{0} stopte bij een opdracht die het niet mag uitvoeren; de rest van zijn werk is niet gedaan.",
   "Done, steps left to you": "Klaar, stappen blijven voor jou",
-  "Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project's own code.": "Hoger risico: voert opdrachten uit een vaste lijst uit op deze pc, en builds en tests voeren de eigen code van het project uit.",
+  "Higher risk: runs commands on this PC, and builds and tests run the project's own code. The shield shows this agent's limits.": "Hoger risico: voert opdrachten uit op deze pc, en builds en tests voeren de eigen code van het project uit. Het schild toont de grenzen van deze agent.",
   "Allow push": "Push toestaan",
   "Members with Edit + commands may push to the project's git remote.": "Leden met Bewerken + opdrachten mogen pushen naar de git-remote van het project.",
   "Approve anyway and these steps are left to you, or change the team's access first.": "Keur toch goed en deze stappen blijven voor jou, of wijzig eerst de toegang van het team.",

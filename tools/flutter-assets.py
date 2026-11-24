@@ -1094,7 +1094,7 @@ KEYS = (
     "{0} (the team's access doesn't allow it)",
     "{0} stopped at a command it may not run; the rest of its work was not done.",
     "Done, steps left to you",
-    "Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project's own code.",
+    "Higher risk: runs commands on this PC, and builds and tests run the project's own code. The shield shows this agent's limits.",
     "Allow push",
     "Members with Edit + commands may push to the project's git remote.",
     "Approve anyway and these steps are left to you, or change the team's access first.",
