@@ -143,3 +143,13 @@ Round 2 verification: all three fixes are verified in code, generated assets, tr
 Whole-branch check (`006b597f..HEAD`): no remaining defects found.
 
 CLEAN
+
+## Round 4 (Antigravity + Codex 0.171.0, 2026-11-24, commit 5e33bbad)
+
+Verified Omarchy probe changes (commits 3b279b76 and 5e33bbad):
+- `adapters/agy.toml`: plan and run set `"permissions":{"allow":[]}` in `--settings` (probed on agy 1.5.15: blocks inherited global allow rules while preserving user `permissions.deny`); the `run_commands` comment documents the probed sandbox network and deny-precedence facts; `adapter_assets.g.dart` matches all 17 adapter TOMLs on disk.
+- `adapters/claude.toml`, `adapters/codex.toml`, `adapters/copilot.toml`: the Omarchy probe notes match the probed behavior (Copilot 1.0.114 hit an account policy denial, kept project-edit only).
+- `docs/adapter-format.md` and `docs/reviews/104-project-access.md`: the new `[project]` keys, the one-line profile/gap notes for all 11 adapters without `[project]` + 4 unadapted CLIs + 6 shims, and the Omarchy probe table are consistent with `adapter_data.py` and `adapters.dart`.
+- Codex 0.171.0 read-only review of `51e72791..HEAD` also returned CLEAN.
+
+CLEAN

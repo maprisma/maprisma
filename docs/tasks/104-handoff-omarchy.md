@@ -30,13 +30,36 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
   two manual paragraphs after the shield paragraph in all 8 `docs/manual/manual*.html`. Tests:
   `flutter_app/test/project_access_test.dart`.
 - **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 (3 findings, all fixed); round 3 **CLEAN**
-  (commit a91dd663). A change made on Omarchy (re-probe results, Copilot) needs another round.
+  (commit a91dd663). The Omarchy changes got round 4, **CLEAN** at 5e33bbad (below).
 
 ## Checks run on CachyOS (a91dd663 + docs)
 `tools/test-changed --base main` (complete suites): Dart core and `flutter-dev check` green; Python suite: only the 7 known
 environment failures of this machine (4 parity FAILs: system_actions, addons, system_moves, setup_guide; 3 ERRORs:
 model_files, installers, model_removals), the same on main 006b597f when run beside `maprisma-addons`;
 `UV_OFFLINE=1 tools/typecheck.sh` 0 errors.
+
+## Done on Omarchy (2026-11-24)
+Steps 1 (re-probes), 2 (Copilot, the one-line notes in `docs/adapter-format.md`) and 5 (review **Round 4 CLEAN** at
+5e33bbad by Antigravity + Codex 0.171.0), the complete checks and the preview build are done:
+- **Dart core:** format + analyze 0 issues; all task 104 core tests (`ai_project_center_test.dart`) pass; 69/69
+  `tools/diff-core.py` cases pass; the AOT release transport check passes. 16 unrelated tests fail on this host
+  (usage_refresh, activity_stdio, agent_detect, dictation, feature_plugins): Omarchy exports `XDG_CACHE_HOME` and
+  runs live collectors/backends.
+- **Flutter:** format + analyze 0 issues; 799/799 widget tests pass.
+- **Python:** `python3 -m unittest discover -s tests -q` 1437/1441; only the 4 host-environment failures (3 in
+  `test_agent_details` from Omarchy's live Codex collector, 1 in `test_dart_installers_parity`).
+- **Preview build:** `tools/flutter-dev build` built
+  `.flutter-previews/preview-t49m4_hv/flutter_app/build/linux/x64/release/bundle/maprisma` (with `lib/maprisma-core`
+  and the reports, ask-ai and ai-project-center feature plugins); bundle check passed (no Python in the bundle or the
+  app sources).
+
+## Waiting for Uwe's go-ahead
+- **Step 3** (real Hyprland run on the "test" project against `maprisma-wlan-monitor`, `maprisma-llm-monitor`,
+  `maprisma-home`): wait for Uwe's OK before running it, since it commits (and with Allow push pushes). Note: the
+  "test" project's store (d2f51572…) is in CachyOS's home, not in Omarchy's
+  `~/.local/share/maprisma/ai-project-center/`.
+- **Step 4** (F12 screenshots).
+- **Step 6** (sister project `omarchy-ai-agents-map`) is being ported in parallel on its branch `task/project-access`.
 
 ## Still to do on Omarchy
 1. **Re-probe with Omarchy's versions** (codex 0.171.0, agy 1.5.15, pi 1.6.0, claude; run `<cli> --version` first,
