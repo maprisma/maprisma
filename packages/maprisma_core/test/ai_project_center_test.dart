@@ -5597,16 +5597,11 @@ void main() {
       item = await save(
         plan: 'Fix the bug, run cargo test, then install, commit and push.',
       );
-      // The brief ("Build the requested change ...") counts too.
-      expect(item['needs'], [
-        'edit',
-        'build',
-        'test',
-        'install',
-        'commit',
-        'push',
-      ]);
+      // "Build the requested change" in the brief is an ordinary word.
+      expect(item['needs'], ['edit', 'test', 'install', 'commit', 'push']);
       expect(item['needs_source'], 'keywords');
+      item = await save(plan: 'Make the header bold, then build the app.');
+      expect(item['needs'], ['edit', 'build']);
       item = await save(plan: 'Look around.\n```needs\nnone\n```');
       expect(item['needs'], isEmpty);
       expect(item['access_gaps'], isEmpty);
@@ -5750,7 +5745,9 @@ void main() {
           'Edited.\n```not_done\n- cargo test: denied\n- install: not allowed\n```',
         );
         await waitUntil(() => processes.length == 2);
-        await processes.last.finish('agent: no output produced');
+        await processes.last.finish(
+          'agent: no output produced\n```not_done\nNone\n```',
+        );
         await waitUntil(() => plugin.summary()['running'] == 0);
         item = await project(plugin, item['id'] as String);
         expect(item['status'], 'completed');

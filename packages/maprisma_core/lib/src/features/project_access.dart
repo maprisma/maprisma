@@ -35,19 +35,36 @@ String? lastFencedBlock(String text, String name) {
 }
 
 /// The lines of a block: one item per line or comma, list marks removed.
+/// "None", "nothing", "n/a" (any case) mean an empty block.
 List<String> blockItems(String block, {String separators = '\n'}) => [
   for (final line in block.split(RegExp('[$separators]')))
     if (line.trim().replaceFirst(RegExp(r'^([-*•]|\d+[.)])\s*'), '').trim()
-        case final item when item.isNotEmpty && item != 'none')
+        case final item
+        when item.isNotEmpty &&
+            !_emptyWords.contains(
+              item.toLowerCase().replaceAll(RegExp(r'[().!]'), '').trim(),
+            ))
       item,
 ];
+
+const _emptyWords = {
+  'none',
+  'nothing',
+  'n/a',
+  'na',
+  '-',
+  'all done',
+  'nothing left',
+};
 
 final _keywords = <String, RegExp>{
   'edit': RegExp(
     r'\b(edit|change|modify|implement|add|fix|write|update|refactor|rename|remove)\b',
   ),
+  // Commands and phrases only: "build" and "make" alone are ordinary words
+  // ("build a feature", "make it bold") and would ask for shell access.
   'build': RegExp(
-    r'\b(build|compile|cargo build|flutter build|npm run build|make|meson|ninja|cmake|makepkg)\b',
+    r'\b(compile|cargo build|flutter build|npm run build|make (build|install)|meson|ninja|cmake|makepkg|build (it|the (app|apps|project|package)))\b',
   ),
   'test': RegExp(
     r'\b(cargo test|cargo clippy|clippy|flutter test|npm test|pytest|unittest|test-changed|run (the )?tests?|tests? pass)\b',
