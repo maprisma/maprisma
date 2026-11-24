@@ -29,8 +29,8 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
   files, never Edit + commands. Strings in all 8 languages (`translations/*.json`, keys in `tools/flutter-assets.py`);
   two manual paragraphs after the shield paragraph in all 8 `docs/manual/manual*.html`. Tests:
   `flutter_app/test/project_access_test.dart`.
-- **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 ran
-  next (its result is in the same file).
+- **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 (3 findings, all fixed); round 3
+  ran next (its result is in the same file).
 
 ## Still to do on Omarchy
 1. **Re-probe with Omarchy's versions** (codex 0.171.0, agy 1.5.15, pi 1.6.0, claude; run `<cli> --version` first,
