@@ -799,8 +799,14 @@ final class AiProjectCenterPlugin {
   /// Task 104 facts of every view, from the display snapshot.
   Map<String, dynamic> _accessView(Map<String, dynamic> item) {
     final display = _ensureDisplay() ? _display : null;
-    final access = _access(item, display?.profiles ?? const {});
+    final profiles =
+        display?.profiles ?? const <String, Map<String, dynamic>>{};
+    final access = _access(item, profiles);
     final notDone = item['not_done'] as List? ?? const [];
+    final effectiveCaps = <String, Map<String, Map<String, bool>>>{
+      for (final entry in profiles.entries)
+        entry.key: _effectiveCapabilities(entry.value, item['path']),
+    };
     return {
       'allow_push': item['allow_push'] == true,
       'needs': access.needs,
@@ -809,6 +815,7 @@ final class AiProjectCenterPlugin {
       'accepted_gaps': item['accepted_gaps'] ?? const [],
       'not_done': notDone,
       'partial': item['status'] == 'completed' && notDone.isNotEmpty,
+      'effective_capabilities': effectiveCaps,
     };
   }
 
@@ -1102,6 +1109,64 @@ final class AiProjectCenterPlugin {
     return result;
   }
 
+  static bool _hasAddDirGit(Object? template) {
+    if (template is! List) return false;
+    for (var i = 0; i < template.length; i++) {
+      final arg = template[i];
+      if (arg == '--add-dir' &&
+          i + 1 < template.length &&
+          template[i + 1] == '.git') {
+        return true;
+      }
+      if (arg == '--add-dir=.git') return true;
+    }
+    return false;
+  }
+
+  /// A profile's capabilities for [projectPath]: when a command template relies
+  /// on `--add-dir .git` (Codex), `git_commit` and `git_push` are only
+  /// available when `.git` is a real in-project directory (not a worktree
+  /// `.git` file, missing, or a symlink).
+  static Map<String, Map<String, bool>> _effectiveCapabilities(
+    Map<String, dynamic>? profile,
+    Object? projectPath,
+  ) {
+    final capabilities = profile?['capabilities'];
+    final out = <String, Map<String, bool>>{
+      if (capabilities is Map)
+        for (final entry in capabilities.entries)
+          if (entry.value is Map)
+            '${entry.key}': {
+              for (final fact in (entry.value as Map).entries)
+                '${fact.key}': fact.value == true,
+            },
+    };
+    if (projectPath is! String || projectPath.trim().isEmpty) return out;
+    const levels = [
+      ('project-commands', 'run_commands_argv'),
+      ('project-commands-push', 'run_commands_push_argv'),
+    ];
+    for (final (level, key) in levels) {
+      final facts = out[level];
+      if (facts == null) continue;
+      final template = profile?[key];
+      if (!_hasAddDirGit(template)) continue;
+      var kept = false;
+      try {
+        kept = _hasAddDirGit(
+          _safeAddDirs((template as List).cast<String>(), projectPath),
+        );
+      } on ServiceError {
+        kept = false;
+      }
+      if (!kept) {
+        facts['git_commit'] = false;
+        facts['git_push'] = false;
+      }
+    }
+    return out;
+  }
+
   /// The argv a member launches with (task 104): the read-only one for
   /// planning, reviewers and Read only; `run_argv` for Edit files;
   /// `run_commands_argv` for Edit + commands, its push variant with the
@@ -1257,7 +1322,6 @@ final class AiProjectCenterPlugin {
         if (member['role'] != 'reviewer')
           (() {
             final profile = profiles[member['agent']];
-            final capabilities = profile?['capabilities'];
             return (
               agent: '${member['agent']}',
               level: _level(member, allowPush, profile),
@@ -1266,15 +1330,7 @@ final class AiProjectCenterPlugin {
                     in profile?['access_modes'] as List? ?? const [])
                   '$mode',
               ],
-              capabilities: <String, Map<String, bool>>{
-                if (capabilities is Map)
-                  for (final entry in capabilities.entries)
-                    if (entry.value is Map)
-                      '${entry.key}': {
-                        for (final fact in (entry.value as Map).entries)
-                          '${fact.key}': fact.value == true,
-                      },
-              },
+              capabilities: _effectiveCapabilities(profile, item['path']),
             );
           })(),
     ];
@@ -2053,9 +2109,7 @@ final class AiProjectCenterPlugin {
   ]) {
     final reviewing = member['role'] == 'reviewer';
     final level = _level(member, item['allow_push'] == true, profile);
-    final facts = profile?['capabilities'] is Map
-        ? (profile!['capabilities'] as Map)[level]
-        : null;
+    final facts = _effectiveCapabilities(profile, item['path'])[level];
     return [
       'Project: ${item['title']}',
       'Goal:\n${item['brief']}',
@@ -2080,8 +2134,8 @@ final class AiProjectCenterPlugin {
                   'Do not publish or expand the approved scope. Report work completed, checks and unresolved items.',
       // Task 104: what this session may do, and the steps left to the user.
       if (phase != 'planning' && !reviewing) ...[
-        if (facts is Map)
-          'Your access in this session: ${capabilityText({for (final e in facts.entries) '${e.key}': e.value == true})}. '
+        if (facts != null)
+          'Your access in this session: ${capabilityText(facts)}. '
               'Do not try what is not allowed (a denied command can end your session); list it as not done instead. '
               'Run each command as written, without extra commands chained to it.',
         'End your answer with a fenced block named not_done that lists, one per line, each step of your '

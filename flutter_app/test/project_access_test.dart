@@ -360,4 +360,73 @@ void main() {
     expect(find.byKey(const ValueKey('access-gaps')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'effective_capabilities from the project view overrides static profile facts',
+    (tester) async {
+      final worktreeProject = {
+        ...saved(access: 'project-commands', accessGaps: []),
+        'effective_capabilities': {
+          'test-agent': {
+            'read-only': {
+              'edit': false,
+              'shell': false,
+              'network': false,
+              'outside_project': false,
+              'git_commit': false,
+              'git_push': false,
+            },
+            'project-edit': {
+              'edit': true,
+              'shell': false,
+              'network': false,
+              'outside_project': false,
+              'git_commit': false,
+              'git_push': false,
+            },
+            'project-commands': {
+              'edit': true,
+              'shell': true,
+              'network': false,
+              'outside_project': false,
+              'git_commit': false,
+              'git_push': false,
+            },
+          },
+        },
+      };
+      await mount(tester, (operation, params) async {
+        if (operation == 'list') {
+          return {
+            'projects': [worktreeProject],
+          };
+        }
+        if (operation == 'profiles') {
+          return {
+            'profiles': [profile()],
+          };
+        }
+        return {'project': worktreeProject};
+      });
+      await tester.tap(find.text('Team'));
+      await tester.pumpAndSettle();
+      final factsText = tester
+          .widget<Text>(find.byKey(const ValueKey('access-facts-0')))
+          .data!;
+      expect(
+        factsText,
+        contains("Can't: Install outside the project, Commit with git"),
+      );
+      final tooltip = tester
+          .widget<Tooltip>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('agent-ability-hint')),
+              matching: find.byType(Tooltip),
+            ),
+          )
+          .message!;
+      expect(tooltip, contains('✗ Commit with git'));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }
