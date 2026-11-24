@@ -1893,6 +1893,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     Text(
                       '${tr('Effective permissions')}: ${tr(proposal['target'] == 'plan' || member['role'] == 'reviewer' ? 'Read-only' : accessLabel('${member['access'] ?? 'project-edit'}'))}',
                     ),
+                    if (proposal['target'] != 'plan' &&
+                        member['role'] != 'reviewer' &&
+                        member['access'] == 'project-commands')
+                      _commandsRisk(),
                     if ('${member['instructions'] ?? ''}'.isNotEmpty)
                       Text('${member['instructions']}'),
                   ],
@@ -1932,6 +1936,25 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       ],
     );
   }
+
+  /// The amber note under an Edit + commands member (team and proposal).
+  Widget _commandsRisk() => Padding(
+    padding: const EdgeInsets.only(top: AppSpace.xs),
+    child: Row(
+      children: [
+        const Icon(Icons.warning_amber, size: 16, color: StatusColors.warn),
+        const SizedBox(width: AppSpace.xs),
+        Expanded(
+          child: Text(
+            tr(
+              'Higher risk: runs commands on this PC, and builds and tests run the project\'s own code. The shield shows this agent\'s limits.',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _teamPane() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2245,27 +2268,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                 ),
               ),
             if (!unsupportedAccess && access == 'project-commands')
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpace.xs),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.warning_amber,
-                      size: 16,
-                      color: StatusColors.warn,
-                    ),
-                    const SizedBox(width: AppSpace.xs),
-                    Expanded(
-                      child: Text(
-                        tr(
-                          'Higher risk: runs commands on this PC, and builds and tests run the project\'s own code. The shield shows this agent\'s limits.',
-                        ),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              _commandsRisk(),
             TextFormField(
               key: ValueKey('member-$_selection-$index-${member['agent']}'),
               initialValue: '${member['instructions'] ?? ''}',
