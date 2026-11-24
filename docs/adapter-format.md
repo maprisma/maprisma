@@ -286,3 +286,48 @@ provide a filesystem sandbox. Its managed argv disables edits, shell commands,
 MCP and extensions. `--offline` suppresses startup network checks, while inference
 still uses the selected provider. CLI facts were checked against installed help
 and [Pi's CLI documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md).
+
+### Edit + commands (task 104)
+
+- `run_commands`: the argv of the third level, **Edit + commands** (`project-commands`):
+  edits plus a fixed list of build, test, install and `git commit` commands. With it,
+  the default `access_modes` include `project-commands`; listing `project-commands`
+  without `run_commands` is refused.
+- `run_commands_push`: the same with `git push`, used only when the project has
+  **Allow push**. It needs `run_commands`; without it Allow push falls back to
+  `run_commands` and the push is a step left to the user.
+- `[project.capabilities.<level>]` (`read-only`, `project-edit`, `project-commands`,
+  `project-commands-push`): booleans `edit`, `shell`, `network`, `outside_project`
+  (can install outside the project), `git_commit`, `git_push`. They are probed facts
+  (see `docs/reviews/104-project-access.md`); a missing one counts as false. The
+  planner compares them with the needs of the goal and shows the gaps.
+- `denied_marker`: a line the agent prints when headless mode denied a tool and the
+  turn ended without a report (agy: `jetski: no output produced`). A run with it in
+  the output is not counted as done, even with exit 0.
+- `[project.env.run_commands]` and `[project.env.run_commands_push]`: fixed
+  variables for those phases, with the same audited names as the other phases.
+
+Agents without `[project]` today, and installed CLIs without an adapter: what a
+read-only, edit and commands profile would need (installed `--help` and official
+docs, 2026-11-24). None has a profile until a real headless run proves it.
+
+| Agent | Read-only | Edit | Edit + commands | Gaps |
+|---|---|---|---|---|
+| bionic | – | – | – | Desktop GUI app (LM Studio Bionic); no headless prompt CLI (`lms`/llmster only serve models). |
+| crush (0.102.0) | – | – | `crush run` | `crush run` auto-approves; no argv tool allow lists or sandbox (needs `crush.json` `permissions.allowed_tools`/deny; `--yolo` root-only in some builds). |
+| cursor-agent (2026.11.22) | `-p --mode ask\|plan --sandbox enabled` | `-p --trust --sandbox enabled` | `+ --force` | No argv allow/deny rules; `approvalMode=unrestricted` in user config overrides; `--trust` writes `.workspace-trusted`. |
+| dsh (0.2.1-rc.2) | `dsh headless --permission-mode read-only --approval-policy never` | – | `--permission-mode workspace-write` (or `danger-full-access`) | User `defaultPreset` wins over `DSH_PERMISSION_MODE`; no edit-without-shell flag; the local sandbox keeps network. |
+| gemini (0.70.0) | `-p --approval-mode plan` | `-p --approval-mode auto_edit` | `+ --allowed-tools 'ShellTool(...)' -s` (or yolo `-s`) | User/workspace policies outrank default-tier deny; plan mode turns into yolo headless; `-s` needs Docker/Podman. |
+| grok | `-p --permission-mode dontAsk --deny 'Bash:*' --deny 'Edit:*' --sandbox read-only` | `-p --permission-mode acceptEdits --deny 'Bash:*' --disallowed-tools … --sandbox workspace` | `-p --always-approve --sandbox workspace\|strict` | Not installed/probed yet. |
+| hermes (0.21.6) | – | `hermes chat --ignore-user-config --toolsets file -q` | `--toolsets file,terminal --yolo -q` | No read-only fence (the file toolset bundles `write_file`/`patch`); sandbox only via config/profile `terminal.backend`. |
+| muse | – | – | `muse exec --disable-approval --disable-request-user-input --sandbox-network restricted\|enabled` | OS sandbox on by default; no read-only or edit-without-shell flags. |
+| omp (19.1.1) | `-p --tools read,grep,find,ls --approval-mode write` | `-p --tools read,edit,write,grep,find,ls --approval-mode write` | `-p --approval-mode yolo` | No OS sandbox, no MCP switch-off flag; user `tools.approval` allow rules override always-ask; `read` fetches URLs. |
+| openclaw (2026.10.4) | – | – | `openclaw agent --local --agent <profile> --message` | No argv tool/exec/sandbox flags: all policy is per agent profile in config. |
+| opencode (2.4.1) | `opencode run --agent plan` | – | `opencode run --agent build --auto` | No edit-without-shell or tool deny flags (base policy allows `*`, plan only denies edits; rules need `opencode.json`/`OPENCODE_CONFIG_CONTENT`); no OS sandbox. |
+| kimi (kimi-code 2.7.3, no adapter) | `--config`/`--config-file` `[[permission.rules]]` | same | `kimi -p` | `-p` always runs in auto mode (rejects `--plan`/`--yolo`/`--auto`); no CLI sandbox flag. |
+| qwen (0.26.6/0.28.4, no adapter) | `qwen -p --approval-mode plan --exclude-tools write_file,edit,run_shell_command` | `--approval-mode auto-edit --exclude-tools run_shell_command` | `--approval-mode yolo --sandbox` | Sandbox policy in `settings.json`; MCP tools bypass `--core-tools`. |
+| amp (no adapter) | `--settings-file` with `amp.permissions` reject rules | same | `amp -x --dangerously-allow-all` | No CLI sandbox flag; workspace `.amp/settings.json` can merge in. |
+| kiro-cli (no adapter) | `kiro-cli chat --no-interactive --trust-tools=fs_read` | `--trust-tools=fs_read,fs_write` | `--trust-all-tools --sandbox` | Existing allow rules in `permissions.yaml` still apply; sandbox policy in `sandbox.json`. |
+
+Also installed on Omarchy without an adapter, not looked into: the shims `devin`,
+`kilo`, `freebuff`, `commandcode`, `mcode` and `ori`.
