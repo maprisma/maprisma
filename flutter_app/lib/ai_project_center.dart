@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:maprisma_core/maprisma_core.dart' show ServiceError;
 
 import 'app_look.dart';
+import 'project_access.dart';
 import 'project_agent_hint.dart';
 import 'project_board.dart';
 import 'project_messages.dart';
@@ -94,6 +95,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   int? _baseRevision;
   bool _dirty = false, _busy = false, _reading = false, _loaded = false;
   bool _confirming = false;
+  // Task 104: the project's Allow push switch, and an approval that leaves
+  // the steps the team can't do to the user ("Leave these to me").
+  bool _allowPush = false, _leaveGaps = false;
   String? _error;
   int _tab = 0;
 
@@ -740,6 +744,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     _plan.text = '${project?['plan'] ?? ''}';
     _adoptedTexts = _texts;
     _runTeam = _rows(project?['team']);
+    _allowPush = project?['allow_push'] == true;
     _planTeam = project?['plan_team'] is List
         ? _rows(project?['plan_team'])
         : null;
@@ -749,10 +754,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           'agent': _profiles.first['id'],
           'role': 'lead',
           'instructions': '',
-          'access':
-              (_profiles.first['access_modes'] as List? ??
-                      ['read-only', 'project-edit'])
-                  .last,
+          'access': defaultAccess(_profiles.first['access_modes'] as List?),
         },
       ];
     }
@@ -806,6 +808,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           'The working folder is unavailable or changed.',
         'project_folder_busy' => 'Another project is working in this folder.',
         'project_lead_required' => 'Choose exactly one lead agent.',
+        'project_access_gaps' =>
+          "This team can't do every step of the plan. Change its access or leave these steps to you.",
         'project_agent_unavailable' => 'A selected agent is unavailable.',
         'project_setup_agent_omitted' ||
         'project_setup_runtime_omitted' ||
@@ -1018,6 +1022,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         'plan': _plan.text,
         'team': _runTeam,
         'plan_team': _planTeam,
+        'allow_push': _allowPush,
         'setup_requests': {
           for (final phase in ['plan', 'run'])
             phase:
@@ -1188,6 +1193,89 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     }
   }
 
+  /// The display name of an agent profile.
+  String _agentName(String id) =>
+      '${_profiles.where((p) => p['id'] == id).firstOrNull?['name'] ?? id}';
+
+  /// Gives the members the access the gaps suggest (never lowers one) and
+  /// turns Allow push on where only that helps (task 104). Saving applies it.
+  void _useSuggested() {
+    const rank = {'read-only': 0, 'project-edit': 1, 'project-commands': 2};
+    setState(() {
+      for (final gap in ProjectAccessGaps.gapsOf(_project)) {
+        final level = gap['suggest_access'];
+        if (level is! String) continue;
+        final able = {
+          for (final agent in gap['members'] as List? ?? []) '$agent',
+        };
+        for (final member in _runTeam) {
+          if (member['role'] != 'reviewer' &&
+              able.contains(member['agent']) &&
+              (rank[member['access']] ?? 1) < rank[level]!) {
+            member['access'] = level;
+          }
+        }
+        if (gap['needs_allow_push'] == true) _allowPush = true;
+      }
+      _selection++;
+      _dirty = true;
+    });
+  }
+
+  /// Asks what to do about the steps this team can't do: change the access
+  /// ('commands'), approve without them ('accept') or nothing (null).
+  Future<String?> _gapChoice() async {
+    final gaps = ProjectAccessGaps.gapsOf(_project);
+    final suggested = gaps.any((gap) => gap['suggest_access'] != null);
+    setState(() => _confirming = true);
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            tr("This team can't: {0}").replaceAll(
+              '{0}',
+              gaps.map((gap) => tr(needLabel(gap['need']))).join(', '),
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final gap in gaps)
+                Text('• ${tr(needLabel(gap['need']))}: ${tr(gapHint(gap))}'),
+              const SizedBox(height: AppSpace.sm),
+              Text(
+                tr(
+                  'Approve anyway and these steps are left to you, or change the team\'s access first.',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Cancel')),
+            ),
+            if (suggested)
+              TextButton(
+                key: const ValueKey('gap-choice-commands'),
+                onPressed: () => Navigator.pop(context, 'commands'),
+                child: Text(tr('Use Edit + commands')),
+              ),
+            FilledButton(
+              key: const ValueKey('gap-choice-accept'),
+              onPressed: () => Navigator.pop(context, 'accept'),
+              child: Text(tr('Leave these to me')),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+  }
+
   Future<void> _perform(String operation) async {
     if (_busy) return;
     var backAfterDelete = false;
@@ -1223,7 +1311,23 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           )) {
         return;
       }
+      // Task 104: steps the team can't do are approved only knowingly.
+      var acceptGaps = operation == 'review' && _leaveGaps;
+      _leaveGaps = false;
       if (operation == 'review' &&
+          !acceptGaps &&
+          ProjectAccessGaps.gapsOf(_project).isNotEmpty) {
+        final choice = await _gapChoice();
+        if (!mounted || choice == null) return;
+        if (choice == 'commands') {
+          _useSuggested();
+          await _save();
+          return;
+        }
+        acceptGaps = true;
+      }
+      if (operation == 'review' &&
+          !acceptGaps &&
           !await _confirm(
             'Approve this plan?',
             'Review the plan, team, working folder and permissions before approving. Approval applies to this saved plan version.',
@@ -1247,6 +1351,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         if (operation == 'pause' && _project!['run_id'] != null)
           'run_id': _project!['run_id'],
         if (operation == 'review') 'approved': true,
+        if (operation == 'review' && acceptGaps) 'accept_gaps': true,
         if (operation == 'continue') 'acknowledge_interrupted': true,
         if (operation == 'run' && _project?['needs_reconciliation'] == true)
           'acknowledge_interrupted': true,
@@ -1345,11 +1450,23 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       return;
     }
     if (!mounted) return;
+    var acceptGaps = false;
+    if (ProjectAccessGaps.gapsOf(_project).isNotEmpty) {
+      final choice = await _gapChoice();
+      if (!mounted || choice == null) return;
+      if (choice == 'commands') {
+        _useSuggested();
+        await _save();
+        return;
+      }
+      acceptGaps = true;
+    }
     try {
       final reviewed = await widget.onCall('review', {
         'id': _project!['id'],
         'revision': _project!['revision'],
         'approved': true,
+        if (acceptGaps) 'accept_gaps': true,
       });
       if (!mounted) return;
       setState(
@@ -1774,7 +1891,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                       '${tr('Local runtime')}: ${member['runtime'] ?? tr('Agent default')}',
                     ),
                     Text(
-                      '${tr('Effective permissions')}: ${tr(proposal['target'] == 'plan' || member['access'] == 'read-only' || member['role'] == 'reviewer' ? 'Read-only' : 'Edit project files')}',
+                      '${tr('Effective permissions')}: ${tr(proposal['target'] == 'plan' || member['role'] == 'reviewer' ? 'Read-only' : accessLabel('${member['access'] ?? 'project-edit'}'))}',
                     ),
                     if ('${member['instructions'] ?? ''}'.isNotEmpty)
                       Text('${member['instructions']}'),
@@ -1850,6 +1967,25 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         ),
       ],
       Text(tr('Choose the lead agent and optional cooperating agents.')),
+      // Task 104: push stays off unless the user allows it for this project.
+      if (_phase != 'plan')
+        SwitchListTile(
+          key: const ValueKey('allow-push'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(tr('Allow push')),
+          subtitle: Text(
+            tr(
+              'Members with Edit + commands may push to the project\'s git remote.',
+            ),
+          ),
+          value: _allowPush,
+          onChanged: _teamLocked
+              ? null
+              : (value) => setState(() {
+                  _allowPush = value;
+                  _dirty = true;
+                }),
+        ),
       const SizedBox(height: AppSpace.md),
       if (_profiles.isEmpty)
         Text(tr('No project agent profiles are available.')),
@@ -1866,9 +2002,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     'instructions': '',
                     'access': _phase == 'plan' || _team.isNotEmpty
                         ? 'read-only'
-                        : (_profiles.first['access_modes'] as List? ??
-                                  ['read-only', 'project-edit'])
-                              .last,
+                        : defaultAccess(
+                            _profiles.first['access_modes'] as List?,
+                          ),
                   });
                   _dirty = true;
                 }),
@@ -1985,10 +2121,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             .cast<String>();
     final access = _phase == 'plan' || member['role'] == 'reviewer'
         ? 'read-only'
-        : member['access'] as String? ?? modes.last;
+        : member['access'] as String? ?? defaultAccess(modes);
     final unsupportedAccess = !modes.contains(access);
-    String accessLabel(String value) =>
-        tr(value == 'read-only' ? 'Read-only' : 'Edit project files');
+    String label(String value) => tr(accessLabel(value));
+    final facts = capabilitiesAt(profile, access, allowPush: _allowPush);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpace.md),
@@ -2024,15 +2160,18 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                             member['access'] =
                                 _phase == 'plan' || member['role'] == 'reviewer'
                                 ? 'read-only'
-                                : (next['access_modes'] as List? ??
-                                          ['read-only', 'project-edit'])
-                                      .last;
+                                : defaultAccess(next['access_modes'] as List?);
                             _dirty = true;
                           }),
                   ),
                 ),
                 // What the chosen agent can and cannot do here.
-                AgentAbilityHint(profile: profile, access: access, tr: tr),
+                AgentAbilityHint(
+                  profile: profile,
+                  access: access,
+                  tr: tr,
+                  allowPush: _allowPush,
+                ),
               ],
             ),
             DropdownButtonFormField<String>(
@@ -2076,21 +2215,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     child: Text(
                       tr(
                         '{0} (unavailable for this profile)',
-                      ).replaceAll('{0}', accessLabel(access)),
+                      ).replaceAll('{0}', label(access)),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 for (final mode in modes)
-                  DropdownMenuItem(
-                    value: mode,
-                    child: Text(
-                      tr(
-                        mode == 'read-only'
-                            ? 'Read-only'
-                            : 'Edit project files',
-                      ),
-                    ),
-                  ),
+                  DropdownMenuItem(value: mode, child: Text(label(mode))),
               ],
               onChanged:
                   _teamLocked ||
@@ -2104,6 +2234,38 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             ),
             if (unsupportedAccess)
               Text(tr('Choose a supported access mode before saving.')),
+            // What this level allows for this agent (task 104).
+            if (!unsupportedAccess && facts != null && access != 'read-only')
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.xs),
+                child: Text(
+                  capabilityLine(facts, tr),
+                  key: ValueKey('access-facts-$index'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            if (!unsupportedAccess && access == 'project-commands')
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.xs),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.warning_amber,
+                      size: 16,
+                      color: StatusColors.warn,
+                    ),
+                    const SizedBox(width: AppSpace.xs),
+                    Expanded(
+                      child: Text(
+                        tr(
+                          'Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project\'s own code.',
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             TextFormField(
               key: ValueKey('member-$_selection-$index-${member['agent']}'),
               initialValue: '${member['instructions'] ?? ''}',
@@ -2602,7 +2764,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                 // Long translations shorten instead of overflowing.
                 Flexible(
                   child: Text(
-                    _status(status),
+                    _project?['partial'] == true
+                        ? tr('Done, steps left to you')
+                        : _status(status),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -2690,6 +2854,25 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
+                  ),
+                // Task 104: steps this team can't do, and steps left undone.
+                if (_project != null && !_dirty && !approved)
+                  ProjectAccessGaps(
+                    project: _project!,
+                    tr: tr,
+                    onUseSuggested: _busy || _running ? null : _useSuggested,
+                    onLeaveToMe: _busy || _running || _plan.text.trim().isEmpty
+                        ? null
+                        : () {
+                            _leaveGaps = true;
+                            _perform('review');
+                          },
+                  ),
+                if (_project != null)
+                  ProjectStepsLeft(
+                    project: _project!,
+                    tr: tr,
+                    agentName: _agentName,
                   ),
                 _tabBody(approved),
               ],
