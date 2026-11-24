@@ -797,16 +797,15 @@ final class AiProjectCenterPlugin {
   }
 
   /// Task 104 facts of every view, from the display snapshot.
-  Map<String, dynamic> _accessView(Map<String, dynamic> item) {
+  Map<String, dynamic> _accessView(
+    Map<String, dynamic> item, {
+    bool includeEffective = true,
+  }) {
     final display = _ensureDisplay() ? _display : null;
     final profiles =
         display?.profiles ?? const <String, Map<String, dynamic>>{};
     final access = _access(item, profiles);
     final notDone = item['not_done'] as List? ?? const [];
-    final effectiveCaps = <String, Map<String, Map<String, bool>>>{
-      for (final entry in profiles.entries)
-        entry.key: _effectiveCapabilities(entry.value, item['path']),
-    };
     return {
       'allow_push': item['allow_push'] == true,
       'needs': access.needs,
@@ -815,7 +814,11 @@ final class AiProjectCenterPlugin {
       'accepted_gaps': item['accepted_gaps'] ?? const [],
       'not_done': notDone,
       'partial': item['status'] == 'completed' && notDone.isNotEmpty,
-      'effective_capabilities': effectiveCaps,
+      if (includeEffective)
+        'effective_capabilities': <String, Map<String, Map<String, bool>>>{
+          for (final entry in profiles.entries)
+            entry.key: _effectiveCapabilities(entry.value, item['path']),
+        },
     };
   }
 
@@ -1046,10 +1049,14 @@ final class AiProjectCenterPlugin {
   /// never gets a non-directory; anything else refuses the launch.
   static List<String> _safeAddDirs(List<String> template, String cwd) {
     const option = '--add-dir';
+    final normalizedCwd = p.normalize(cwd);
     final String root;
     try {
       root = Directory(cwd).resolveSymbolicLinksSync();
     } on FileSystemException {
+      throw ServiceError('project_folder_changed');
+    }
+    if (root != normalizedCwd) {
       throw ServiceError('project_folder_changed');
     }
     bool keep(String dir) {
@@ -1109,16 +1116,29 @@ final class AiProjectCenterPlugin {
     return result;
   }
 
+  static bool _isGitDirArg(Object? value) {
+    if (value is! String || value.isEmpty || p.isAbsolute(value)) return false;
+    final segments = [
+      for (final part in p.split(value))
+        if (part != '.') part,
+    ];
+    return segments.length == 1 && segments.single == '.git';
+  }
+
   static bool _hasAddDirGit(Object? template) {
     if (template is! List) return false;
     for (var i = 0; i < template.length; i++) {
       final arg = template[i];
       if (arg == '--add-dir' &&
           i + 1 < template.length &&
-          template[i + 1] == '.git') {
+          _isGitDirArg(template[i + 1])) {
         return true;
       }
-      if (arg == '--add-dir=.git') return true;
+      if (arg is String &&
+          arg.startsWith('--add-dir=') &&
+          _isGitDirArg(arg.substring('--add-dir='.length))) {
+        return true;
+      }
     }
     return false;
   }
@@ -3426,7 +3446,7 @@ final class AiProjectCenterPlugin {
       'needs_reconciliation': item['needs_reconciliation'] == true,
       'processes_stopping': derived.stopping,
       'messages_queued': _queued(item).length,
-      for (final entry in _accessView(item).entries)
+      for (final entry in _accessView(item, includeEffective: false).entries)
         if (const {
           'allow_push',
           'access_gaps',

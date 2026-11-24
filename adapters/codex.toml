@@ -156,7 +156,8 @@ plan = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "read-only"
 run = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "{prompt}"]
 # Edit + commands (task 104, probed with codex 0.167.0 on CachyOS and 0.171.0 on Omarchy, 2026-11-24): workspace-write keeps .git
 # read-only, so Edit files can't commit; --add-dir .git opens it (resolved against the project folder; a
-# worktree's .git is a file, so it can't commit there). Codex has no command allow list, so no install
+# worktree's .git is a file, so it can't commit there; note that opening .git also allows writing .git/config
+# and .git/hooks inside that repository). Codex has no command allow list, so no install
 # targets are opened (~/.local, ~/.config/autostart would let every command write there): install is left
 # to the user. Network stays off unless the project allows push: push can't be told apart from other network use.
 run_commands = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "--add-dir", ".git", "{prompt}"]
