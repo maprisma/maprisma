@@ -48,14 +48,20 @@ section and a later one differ, this section wins.
   `~/.local`" (Codex can write `/tmp` in every level, but that is no install). Capabilities are not part of the
   approval digest (they don't change what is launched); the gaps they produce are.
 - **Codex:** `project-edit` can't commit (`.git` is read-only in `workspace-write`), so `git_commit = false`.
-  `run_commands` adds `--add-dir .git` and `--add-dir ~/.local` (Codex resolves both itself, probed: relative to the
-  project folder, `~` expanded; a git worktree, whose `.git` is a file, can't commit this way); only
+  `run_commands` adds `--add-dir .git` (resolved against the project folder, probed; a git worktree, whose `.git` is
+  a file, can't commit this way). No install target is opened: install scripts write `~/.local/bin`,
+  `~/.local/share/<app>` and `~/.config/autostart`, and Codex has no command list, so every command could write
+  there (round 1). Codex declares `outside_project = false`; install is left to the user or to Claude or agy. Only
   `run_commands_push` turns network on (push can't be split from network).
 - **agy:** `run_commands` via `--settings` `permissions.allow` `command(...)` rules. agy ends its turn at the first
   denied command and exits 0 with `jetski: no output produced …`: new `[project] denied_marker`; an output with it
   counts as a step left undone ("stopped at a command it may not run").
 - **Claude:** as planned (`Bash` + `--allowedTools`), push in `run_commands_push`. Network stays denied (`curl` is not
-  allowed). Bash itself is not sandboxed: the allow list is the fence; the UI says so (higher-risk level).
+  allowed; `network = false`). Bash itself is not sandboxed. The allow lists of Claude and agy hold only subcommands
+  that build, test or check (no `make` alone, `npm exec`, `dart run`, `cmake`: they run any command line). They fence
+  the agent's own commands, not the project code its builds and tests run, so Allow push off is no fence against a
+  project whose build or tests push; the UI marks the level as higher risk. No subagent preset with more tools than
+  the read-only ones (round 1).
 - **Copilot, Goose:** have `[project]` now (main 006b597f). Goose stays read-only. Copilot declares what its argv shows
   (edit, no shell); not probed on CachyOS (not installed), checked on Omarchy.
 - **No new status.** Instead of `completed_partial` the status stays `completed` (schedules, board buckets, the summary

@@ -29,7 +29,8 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
   files, never Edit + commands. Strings in all 8 languages (`translations/*.json`, keys in `tools/flutter-assets.py`);
   two manual paragraphs after the shield paragraph in all 8 `docs/manual/manual*.html`. Tests:
   `flutter_app/test/project_access_test.dart`.
-- **Review:** the rounds that ran are in `docs/reviews/104-project-access.md` (Antigravity, headless, read-only).
+- **Review:** round 1 by Antigravity (12 findings, all fixed; see `docs/reviews/104-project-access.md`); round 2 ran
+  next (its result is in the same file).
 
 ## Still to do on Omarchy
 1. **Re-probe with Omarchy's versions** (codex 0.171.0, agy 1.5.15, pi 1.6.0, claude; run `<cli> --version` first,
@@ -39,7 +40,8 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
    (Watch the quoting of JSON words like agy's `--settings`; paste those by hand if needed.) Add the results as
    "Agent probes (Omarchy)" to the review file. Settle there:
    - agy: do allowed commands have network (`cargo fetch`, `npm install`)? Declared `network = false`.
-   - Codex 0.171: is `.git` still read-only in `workspace-write`, and are `--add-dir .git` and `~/.local` still accepted?
+   - Codex 0.171: is `.git` still read-only in `workspace-write`, and is `--add-dir .git` still accepted? (Codex no
+     longer opens `~/.local`: it can't install, by design, round 1.)
    - Claude: do the `--allowedTools` words still end at the next option?
    If a fact differs, fix the toml, and with it the permissions sentence and its 8 translations
    (`translations/*.json`, the KEYS in `tools/flutter-assets.py`, then `python3 tools/flutter-assets.py`).
@@ -72,9 +74,11 @@ it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/mapris
 ## Known limits
 - Codex Edit + commands can't commit in a git **worktree** (`.git` is a file there; `--add-dir .git` doesn't open the
   real git dir). Maprisma's own worktrees are such a case.
-- Claude's Bash is not sandboxed: the allow list (build tools, `./install.sh`, `./build.sh`, `makepkg`, `pgrep`, git
-  status/diff/log/show/add/commit/rev-parse/branch) is the fence, and build tools run project code. Restarting a
-  running tray or window process after an install is not in the list, so it ends up in `not_done`.
+- Claude's Bash is not sandboxed: the allow list (build/test/check subcommands, `./install.sh`, `./build.sh`, `makepkg`,
+  `pgrep`, git status/diff/log/show/add/commit/rev-parse/branch) fences the agent's own commands; the project code its
+  builds and tests run is not fenced. Restarting a running tray or window process after an install is not in the list,
+  so it ends up in `not_done`.
+- Codex Edit + commands commits but doesn't install (no install target is opened in its sandbox).
 - Needs from keywords can be wrong ("do not push" still counts push). The box says "Guessed from the words of the goal
   and plan", and **Leave these to me** approves anyway. A plan the planner wrote ends with a `needs` block instead.
 - Old approvals (no `accepted_gaps` in the store) stay valid and are not checked for gaps; the next approval is.
