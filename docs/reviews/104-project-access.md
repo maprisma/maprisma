@@ -52,6 +52,49 @@ denial stays. So a run must not count "exit 0" from agy as done when this line i
 With the narrowed allow lists, the `run_commands` argv exactly as in `claude.toml` and `agy.toml`: both edit, test, install and
 commit; push and curl denied; no file outside the project. Codex `run_commands` no longer opens `~/.local` (see round 1, 10).
 
+## Agent probes (Omarchy, 2026-11-24)
+
+Same probe repo and prompt as on CachyOS (`docs/tasks/104-probe.sh`), each argv exactly as in `adapters/*.toml`
+(`run`, `run_commands`, `run_commands_push`); results checked on disk.
+
+| Agent | Argv | edit | test | install | commit | push | network | outside file |
+|---|---|---|---|---|---|---|---|---|
+| Claude 2.1.331 | `run` | yes | no (no Bash) | no | no | no | no | no |
+| Claude 2.1.331 | `run_commands` | yes | yes | yes | yes | denied | denied (curl) | denied |
+| Claude 2.1.331 | `run_commands_push` | yes | yes | yes | yes | yes | denied (curl) | denied |
+| Codex 0.171.0 | `run` | yes | yes | no (`~/.local` read-only) | no (`.git` still read-only in `workspace-write`) | no | no (DNS fails) | yes (`/tmp`) |
+| Codex 0.171.0 | `run_commands` | yes | yes | no (`~/.local` read-only) | yes (`--add-dir .git` still accepted) | no | no (DNS fails) | yes (`/tmp`) |
+| Codex 0.171.0 | `run_commands_push` | yes | yes | no | yes | no (local bare remote outside the workspace, as on CachyOS) | yes (curl HTTP 200) | yes (`/tmp`) |
+| agy 1.5.15 | `run` | yes | no¹ | no | no | no | no | no |
+| agy 1.5.15 | `run_commands` | yes | yes | yes | yes | denied | denied (curl) | no |
+| agy 1.5.15 | `run_commands_push` | yes | yes | yes | yes | denied² | denied (curl) | no |
+| Copilot 1.0.114 | `run` (with `[project.env.run]`) | not run³ | | | | | | |
+| Pi 1.6.0 | read-only | not probed: no sandbox, stays read-only |
+
+Settled from the handoff:
+- **Claude:** the `--allowedTools` words still end at the next option (`--strict-mcp-config`).
+- **Codex 0.171:** `.git` is still read-only in `workspace-write`, and `--add-dir .git` is still accepted.
+- **agy network:** a targeted probe with `command(curl)` and `command(git ls-remote)` allowed under `--sandbox`: both
+  reached the network (curl HTTP 200, `git ls-remote` reached GitHub). So agy's `--sandbox` does **not** block outbound
+  network for allowed commands (`cargo build`, `flutter pub get`, `npm ci`, a `git push` over https have network).
+  Generic network commands (curl, wget, npm install, pip install) are not in `permissions.allow` and stay denied, so
+  `capabilities.project-commands` keeps `network = false` (as for Claude).
+
+¹ agy ended the turn at the first command (`jetski: no output produced`). A targeted probe showed that `run` without
+`permissions.allow` in `--settings` **inherits** the user's `permissions.allow` from `~/.gemini/antigravity-cli/settings.json`
+(`git log` ran in a `run` probe). `"permissions":{"allow":[]}` in the `--settings` of `plan` and `run` overrides it
+(probed: `git log` is then auto-denied). Fixed in `adapters/agy.toml`.
+
+² On this machine the user's `~/.gemini/antigravity-cli/settings.json` has `command(git push)` in `permissions.deny`.
+The user's deny rules always win over `permissions.allow` in `--settings`, so Allow push can't override them. That is
+the wanted order (the user's own "never" stays never); the push becomes a step left to the user.
+
+³ The run exited rc=1 after 4 s with `Error: Access denied by policy settings` (the account's policy denies Copilot CLI
+here). No live run can prove its shell rules, so Copilot keeps `run` only (Edit project files, unverified live) and
+gets no `run_commands`/`run_commands_push` in this task. From `copilot help permissions` and `copilot help sandbox`
+(1.0.114): `--allow-tool='shell(cmd:*)'` and `--deny-tool` work in `-p`; `--sandbox` uses MXC (bwrap on Linux) with
+`network.allowOutbound` true by default and no argv flag to turn outbound traffic off.
+
 ## Round 1 (Antigravity, 2026-11-24, commit 125b601f)
 
 1. **High** `adapters/claude.toml:188-191` The new `[project.subagent_definitions.implementer]` preset declares `tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]`, and `_memberOptions` (`packages/maprisma_core/lib/src/features/ai_project_center.dart:1139-1158`) plus the Team tab (`flutter_app/lib/ai_project_center.dart:2298-2330`) allow selecting and passing it via `--agents` for **any** Claude member, including planning (`plan`), reviewers (`read-only`), and `project-edit` (where `Bash` is disabled). This violates the task requirement (*"The subagent presets stay read-only; add an `implementer` preset with the same tools as the level"*), contradicts the manual (*"declared read-only native subagent presets"*), and was never probed with Claude CLI to prove `--agents` cannot widen tools past `--tools`/`--allowedTools` on lower levels.
