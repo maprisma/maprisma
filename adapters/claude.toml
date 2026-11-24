@@ -160,7 +160,7 @@ task = ["--permission-mode", "manual", "--strict-mcp-config", "--settings",
 setup = ["claude", "-p", "--safe-mode", "--restricted", "--permission-mode", "plan", "--permission-prompts", "none", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "--settings", "{\"disableAllHooks\":true}", "{prompt}"]
 plan = ["claude", "-p", "--restricted", "--permission-mode", "plan", "--tools", "Read,Glob,Grep,Agent", "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true}", "{prompt}"]
 run = ["claude", "-p", "--restricted", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--tools", "Read,Glob,Grep,Edit,Write,Agent", "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true}", "{prompt}"]
-# Edit + commands (task 104, probed with claude 2.1.330 on 2026-11-24): Bash only for the commands
+# Edit + commands (task 104, probed with claude 2.1.330 on CachyOS and 2.1.331 on Omarchy, 2026-11-24): Bash only for the commands
 # below, anything else is denied (prompts none), not asked. Bash itself is not sandboxed: the allow list fences
 # the agent's own commands, not the project code its builds and tests run. Only subcommands that build, test or
 # check (no "npm exec", "dart run", "cmake -E": they run any command line; make only as exact words, since
