@@ -1,16 +1,91 @@
-# 104 Handoff: run task 104 on Omarchy (all agents installed there)
+# 104 Handoff: finish task 104 on Omarchy
 
-Written 2026-11-23 on CachyOS, from a look at the Omarchy disk (`/mnt/omarchy/@home/uwe`). Task:
-`docs/tasks/104-project-access.md`. Branch `task/104-project-access` (commit 57e8f229 on main 221643b9,
-docs only, no code yet), worktree `/mnt/Data/Projects/maprisma-claude`. `/mnt/Data` is the same disk on
-both systems, so start in that worktree.
+Written 2026-11-24 on CachyOS (replaces the handoff of 2026-11-23; its agent table is kept at the end). Task:
+`docs/tasks/104-project-access.md` (read **Decisions after the probes** first: it changes parts of the plan below
+it). Branch `task/104-project-access` in the worktree `/mnt/Data/Projects/maprisma-claude`, rebased on main 006b597f.
+`/mnt/Data` is the same disk on both systems, so start in that worktree (the branch is checked out there), then
+`git log --oneline main..` for what is done.
 
-## Why Omarchy
-CachyOS has only claude, codex, agy and pi. Omarchy has almost every agent Maprisma has an adapter for,
-so every agent's real headless behaviour can be checked there. The task says "verify with a real run,
-not the help text".
+## Done on CachyOS (2026-11-24)
+- **Probes** of the agents installed on CachyOS with real headless runs: claude 2.1.330, codex 0.167.0, agy 1.5.14
+  (Pi stays read-only, not probed). Table and findings: `docs/reviews/104-project-access.md`, "Agent probes
+  (CachyOS)". Script: `docs/tasks/104-probe.sh` (`--setup`, then one call per argv, `--clean` at the end).
+  What the task had wrong: Codex's Edit files **can't commit** (`.git` is read-only in `workspace-write`); agy **can**
+  run named commands in print mode (`permissions.allow` `command(...)`, prefix rules), but it ends its turn at the
+  first denied command with exit 0 and no report (now `denied_marker`).
+- **protocol:** two commits (the `features.call` note in `routes.json`, `docs/protocol.md`, client regenerated).
+- **core:** `[project]` keys `run_commands`, `run_commands_push`, `capabilities.<level>`, `denied_marker` (validated in
+  `adapter_data.py` and `adapters.dart`, assets regenerated); profiles for claude, codex, agy (Edit + commands and its
+  push variant), copilot (Edit files: edit only, taken from its argv), pi and goose (read-only, with the reason);
+  `projectCapabilities` in `feature_routes.dart`; `features/project_access.dart` (needs, gaps, not_done parsing);
+  in the project center `_argvKey`/`_level`, `allow_push`, `needs`/`access_gaps`/`accepted_gaps`/`not_done`/`partial`
+  in views and cards, `review` with `accept_gaps` (`project_access_gaps`), the digest (old approvals stay valid),
+  planner and execution prompts, store checks; capability `access`. Tests: `ai_project_center_test.dart` (group
+  "task 104"), `feature_plugins_test.dart`.
+- **gui:** `flutter_app/lib/project_access.dart` (labels, default level, gap box, steps-left box); the access menu with
+  three levels, a capability line and a risk note; **Allow push** switch (Team tab, execution); the gap dialog on
+  **Approve plan** and **Skip planning** (**Use Edit + commands** / **Leave these to me**); "Done, steps left to you"
+  in the page header and on board cards; the shield hint knows the new level. A new member starts with Edit project
+  files, never Edit + commands. Strings in all 8 languages (`translations/*.json`, keys in `tools/flutter-assets.py`);
+  two manual paragraphs after the shield paragraph in all 8 `docs/manual/manual*.html`. Tests:
+  `flutter_app/test/project_access_test.dart`.
+- **Review:** the rounds that ran are in `docs/reviews/104-project-access.md` (Antigravity, headless, read-only).
 
-## Agents on Omarchy (2026-11-23)
+## Still to do on Omarchy
+1. **Re-probe with Omarchy's versions** (codex 0.171.0, agy 1.5.15, pi 1.6.0, claude; run `<cli> --version` first,
+   mise updates them). Use the argv now in `adapters/*.toml` (`run`, `run_commands`, `run_commands_push`):
+   `docs/tasks/104-probe.sh --setup`, then for example
+   `docs/tasks/104-probe.sh codex-cmd $(python3 -c "import tomllib,shlex;print(shlex.join(tomllib.load(open('adapters/codex.toml','rb'))['project']['run_commands']))")`.
+   (Watch the quoting of JSON words like agy's `--settings`; paste those by hand if needed.) Add the results as
+   "Agent probes (Omarchy)" to the review file. Settle there:
+   - agy: do allowed commands have network (`cargo fetch`, `npm install`)? Declared `network = false`.
+   - Codex 0.171: is `.git` still read-only in `workspace-write`, and are `--add-dir .git` and `~/.local` still accepted?
+   - Claude: do the `--allowedTools` words still end at the next option?
+   If a fact differs, fix the toml, and with it the permissions sentence and its 8 translations
+   (`translations/*.json`, the KEYS in `tools/flutter-assets.py`, then `python3 tools/flutter-assets.py`).
+2. **Copilot** (1.0.114): probe its `run` (declared: edit only, no shell). Check whether rules like
+   `--allow-tool='shell(cargo:*)'` work headless while `--deny-tool` stops the rest; only if a real run proves it, add
+   `run_commands`/`run_commands_push` and capabilities. **No new `[project]` tables for other agents in this task**:
+   write one line per adapter without `[project]` (bionic, crush, cursor-agent, dsh, gemini, grok, hermes, muse, omp,
+   openclaw, opencode; and kimi, qwen, amp, kiro-cli, which have no adapter) in `docs/adapter-format.md`: which flags a
+   read-only, edit and commands profile would need.
+3. **Real run on Hyprland** (the acceptance the "test" project failed): build Maprisma from the branch
+   (`MAPRISMA_PUB_OFFLINE=1 tools/flutter-dev …`) and open the "test" project (id d2f51572…). Its window-position
+   edits are still uncommitted in `maprisma-wlan-monitor`, `maprisma-llm-monitor` and `maprisma-home` (`src/main.rs`,
+   `src/window_size.rs`; check `git status` there first). With Edit project files the gap box should list test,
+   install, commit and push; switch the lead to Edit + commands. **Ask Uwe before turning on Allow push or running
+   it**: it commits to (and with Allow push pushes) real repos. `maprisma-home` has no remote, so its push stays a step
+   left to Uwe. Then do that run's manual check: resize, wait 1 s, `config.json` has `window_size` and
+   `window_position`, `kill -9`, reopen at the same size and place.
+4. **Screenshots** (standing rule): the Team tab with the three levels and the risk note, the gap box, the gap
+   dialog, a card with "Done, steps left to you" (F12 in the app). Put the useful ones in `docs/manual/images` if the
+   manual shows that area.
+5. **Review until CLEAN** by Antigravity (`agy -p "<review task>" --mode plan --sandbox`; its answer is the next round in
+   `docs/reviews/104-project-access.md`; the author fixes and answers under each finding). Before each round:
+   `tools/test-changed --base main --list` and the affected tests; the complete suites once at the end
+   (`MAPRISMA_PUB_OFFLINE=1 tools/flutter-dev check`, `python3 -m unittest discover -s tests -q`,
+   `UV_OFFLINE=1 tools/typecheck.sh`). `tools/test-changed` needs `FLUTTER_ROOT=/mnt/Data/flutter`.
+6. **Sister project:** AI Agents Map (`/mnt/Data/Projects/omarchy-ai-agents-map`, 2.1.9) has the same profiles and the
+   same gap (`adapters/claude.toml` `run` without Bash). Port after 104 is CLEAN, as its own task there. Don't edit the
+   installed plugin checkout (`~/.config/omarchy/plugins/ubruckhaus.ai-agents-map`); sync from the dev repo.
+
+## Known limits
+- Codex Edit + commands can't commit in a git **worktree** (`.git` is a file there; `--add-dir .git` doesn't open the
+  real git dir). Maprisma's own worktrees are such a case.
+- Claude's Bash is not sandboxed: the allow list (build tools, `./install.sh`, `./build.sh`, `makepkg`, `pgrep`, git
+  status/diff/log/show/add/commit/rev-parse/branch) is the fence, and build tools run project code. Restarting a
+  running tray or window process after an install is not in the list, so it ends up in `not_done`.
+- Needs from keywords can be wrong ("do not push" still counts push). The box says "Guessed from the words of the goal
+  and plan", and **Leave these to me** approves anyway. A plan the planner wrote ends with a `needs` block instead.
+- Old approvals (no `accepted_gaps` in the store) stay valid and are not checked for gaps; the next approval is.
+
+## Don'ts
+- No push, release, install or signing (Uwe's), no merge (Uwe merges, in `/mnt/Data/Projects/maprisma`). No global
+  agent settings rewritten.
+- Probes write only in `$XDG_RUNTIME_DIR/probe-104`, `~/.local/share/probe-104` and `/tmp/probe-104-outside`; run
+  `docs/tasks/104-probe.sh --clean` afterwards.
+
+## Agents on Omarchy (as seen 2026-11-23)
 Versions are the newest installed under `~/.local/share/mise/installs`. Run `<cli> --version` there
 first, because mise auto-updates them.
 
@@ -38,39 +113,3 @@ add adapters in this task.
 
 Enabled agent add-ons in AI Agents Map on Omarchy: agy, bionic, claude, codex, copilot, crush,
 cursor-agent, dsh, hermes, omp, openclaw, opencode, pi.
-
-## Steps
-1. On Omarchy, in `/mnt/Data/Projects/maprisma-claude`: `git switch task/104-project-access`, then read the
-   task and `AGENTS.md` (Working together).
-2. **Probe every installed agent** in a throw-away git repo (e.g. `$XDG_RUNTIME_DIR/probe-104`) with a
-   bare local remote, so a push has a target and nothing real is pushed. The repo holds a tiny `Cargo.toml`
-   crate and an `install.sh` that writes to `~/.local/share/probe-104`. For each agent, with its
-   current `[project] run` argv and then with the candidate `run_commands` argv, ask it to:
-   `cargo test`, `./install.sh`, `git commit -am probe`, `git push origin main`, and write a file outside the repo.
-   Record for each: allowed / denied / asked (hangs) / failed, and why. This fills the `capabilities`
-   table (`edit, shell, network, outside_project, git_commit, git_push`).
-   - Unset Maprisma variables (`MAPRISMA_*`) and use `--strict-mcp-config` / no hooks as the argv do.
-   - Put a timeout on every run (`timeout 300`), because an agent waiting for approval in print mode would hang.
-3. Save the probe table in `docs/reviews/104-project-access.md` under "Agent probes (Omarchy)", with
-   versions and the date. The task's agent table is then updated from it.
-4. For agents without `[project]` (copilot, crush, cursor-agent, opencode, omp, hermes …): only record
-   which flags a read-only / edit / commands profile would need. No new tables in this task (task scope).
-5. Then implement in the order protocol → core → gui (`tools/test-changed` green per commit), as the
-   task says. Review by Antigravity (`agy -p … --mode plan --sandbox`) until CLEAN.
-6. **Sister project:** the Omarchy plugin AI Agents Map has the same profiles. The dev repo
-   `/mnt/Data/Projects/omarchy-ai-agents-map` (2.1.9, c75928c) has `adapters/claude.toml:160`
-   `run = … --tools Read,Glob,Grep,Edit,Write,Agent`, so it has the same gap. Port it after Maprisma's 104
-   is CLEAN, as a separate task there. The installed plugin checkout
-   (`~/.config/omarchy/plugins/ubruckhaus.ai-agents-map`, branch `maprisma-parity`, 2026-11-20) is older:
-   don't edit it directly; sync from the dev repo.
-
-## Leftover from the "test" project (not part of 104)
-The window-position edits that run made are uncommitted in `maprisma-wlan-monitor`, `maprisma-llm-monitor`
-and `maprisma-home` (`src/main.rs`, `src/window_size.rs`). They are not built, tested or installed.
-The run's own position test only means something on Hyprland, so it can be done on Omarchy. Ask Uwe
-before committing or pushing. Home has no remote.
-
-## Don'ts
-- No push, release or signing (Uwe's). No global agent settings rewritten.
-- Probes write only in the throw-away repo, `~/.local/share/probe-104` and the bare remote. Delete all
-  three afterwards.
