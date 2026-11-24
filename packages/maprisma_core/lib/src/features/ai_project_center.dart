@@ -467,9 +467,12 @@ final class AiProjectCenterPlugin {
         if (item.containsKey('allow_push') && item['allow_push'] != true) {
           throw const FormatException();
         }
+        // Written only as a list of distinct needs; null is no such list.
         final accepted = item['accepted_gaps'];
-        if (accepted != null &&
+        if (item.containsKey('accepted_gaps') &&
             (accepted is! List ||
+                accepted.length > projectNeeds.length ||
+                accepted.toSet().length != accepted.length ||
                 accepted.any((need) => !projectNeeds.contains(need)))) {
           throw const FormatException();
         }
@@ -486,7 +489,11 @@ final class AiProjectCenterPlugin {
                         'gap',
                       }.contains(entry['kind']) ||
                       entry['text'] is! String ||
-                      (entry['text'] as String).length > 4000,
+                      (entry['text'] as String).length > 4000 ||
+                      (entry['kind'] == 'gap'
+                          ? !projectNeeds.contains(entry['need'])
+                          : entry['agent'] is! String ||
+                                (entry['agent'] as String).length > 100),
                 ))) {
           throw const FormatException();
         }
