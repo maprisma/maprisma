@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/ai_project_center.dart';
+import 'package:maprisma/app_look.dart';
 import 'package:maprisma/project_access.dart';
 import 'package:maprisma/project_agent_hint.dart';
 
@@ -238,6 +239,54 @@ void main() {
     expect(find.textContaining('Higher risk'), findsOneWidget);
     expect(find.textContaining('Commit with git'), findsWidgets);
     expect(find.byKey(const ValueKey('allow-push')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a setup proposal with Edit + commands shows its risk note', (
+    tester,
+  ) async {
+    final proposed = {
+      ...saved(accessGaps: []),
+      'setup_proposal': {
+        'target': 'run',
+        'team': [
+          {'agent': 'test-agent', 'role': 'lead', 'access': 'project-commands'},
+        ],
+        'rationale': 'It has to run the tests.',
+      },
+    };
+    await mount(tester, (operation, params) async {
+      if (operation == 'list') {
+        return {
+          'projects': [proposed],
+        };
+      }
+      if (operation == 'profiles') {
+        return {
+          'profiles': [profile()],
+        };
+      }
+      return {'project': proposed};
+    });
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Proposed AI setup'), findsOneWidget);
+    expect(find.text('Effective permissions: Edit + commands'), findsOneWidget);
+    expect(find.textContaining('Higher risk'), findsOneWidget);
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.ancestor(
+                of: find.textContaining('Higher risk'),
+                matching: find.byType(Row),
+              ),
+              matching: find.byIcon(Icons.warning_amber),
+            ),
+          )
+          .color,
+      StatusColors.warn,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
