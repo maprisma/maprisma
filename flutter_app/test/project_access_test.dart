@@ -135,6 +135,36 @@ void main() {
     );
   });
 
+  test('the change button says what it really changes', () {
+    final lead = [
+      {'agent': 'test-agent', 'role': 'lead', 'access': 'project-edit'},
+    ];
+    expect(suggestLabel(gaps, lead), 'Use Edit + commands and Allow push');
+    expect(suggestLabel([gaps.first], lead), 'Use Edit + commands');
+    final commands = [
+      {'agent': 'test-agent', 'role': 'lead', 'access': 'project-commands'},
+    ];
+    expect(suggestLabel([gaps.last], commands), 'Turn on Allow push');
+    expect(
+      suggestLabel(
+        [
+          {
+            'need': 'edit',
+            'members': ['test-agent'],
+            'suggest_access': 'project-edit',
+            'needs_allow_push': false,
+          },
+        ],
+        [
+          {'agent': 'test-agent', 'role': 'lead', 'access': 'read-only'},
+        ],
+      ),
+      'Use Edit project files',
+    );
+    expect(suggestLabel([], lead), isNull);
+    expect(needLabel('build'), 'Build the project');
+  });
+
   test('the shield names what Edit + commands allows', () {
     final abilities = AgentAbilities.of(
       profile(),

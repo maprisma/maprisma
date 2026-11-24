@@ -1064,6 +1064,10 @@ KEYS = (
     "In this team: read-only",
     "In this team: edits project files",
     # Project access levels, gaps and steps left to the user (task 104).
+    "Build the project",
+    "Use Edit + commands and Allow push",
+    "Turn on Allow push",
+    "Use Edit project files",
     "Edit + commands",
     "In this team: edits files and runs commands",
     "Run commands",
@@ -1097,7 +1101,7 @@ KEYS = (
     "This team can't do every step of the plan. Change its access or leave these steps to you.",
     # The managed profiles' own permissions sentences (adapters' [project]).
     "Planning and review read project files. Edit project files: edits project files; shell commands and external MCP tools are disabled. Edit + commands: also runs build, test, install and git commit commands from a fixed list (not sandboxed; anything else is denied), git push only with Allow push.",
-    "Planning and review are read-only. Edit project files: edits and runs commands in the project sandbox, without network; it can't commit (.git stays read-only) or install. Edit + commands: also commits and installs into ~/.local, still without network. With Allow push the sandbox has network for every command, not only git push.",
+    "Planning and review are read-only. Edit project files: edits and runs commands in the project sandbox, without network; it can't commit (.git stays read-only) or install. Edit + commands: also commits, still without network; it can't install outside the project. With Allow push the sandbox has network for every command, not only git push.",
     "Planning and review use plan mode. Edit project files: edits project files in the sandbox; commands needing approval are denied. Edit + commands: also runs build, test, install and git commit commands from a fixed list in its sandbox, git push only with Allow push. agy stops at the first other command and leaves the rest undone.",
     "Reads and searches files only. Pi has no filesystem sandbox or approval prompts; edits and shell commands are unavailable in this managed profile. Offline disables startup checks, not inference requests.",
     "Planning and review only read and search project files. Execution may also create and edit files inside the project folder; shell commands, web access, memory and the built-in MCP servers are disabled. Only these file tools reach the model, but your own hooks, plugins and MCP servers still start (and repository hooks in a folder you already trusted in Copilot).",
