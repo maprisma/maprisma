@@ -5810,22 +5810,79 @@ void main() {
 
       for (final file in [true, false]) {
         test(
-          '${file ? 'a .git file (worktree)' : 'a missing .git'} drops --add-dir .git',
+          '${file ? 'a .git file (worktree)' : 'a missing .git'} drops --add-dir .git and clears git_commit capability',
           () async {
-            final item = await commandsRun();
             if (file) {
               File('$workspace/.git').writeAsStringSync('gitdir: /elsewhere\n');
             }
+            commandsProfile(push: false);
+            profiles.single['run_commands_argv'] = [
+              '/fixture/agent',
+              'commands',
+              '--add-dir',
+              '.git',
+              '{prompt}',
+            ];
+            var item = await save(
+              plan: 'Commit it.\n```needs\nedit\ncommit\n```',
+              team: [
+                {
+                  'agent': 'fixture',
+                  'role': 'lead',
+                  'access': 'project-commands',
+                },
+              ],
+            );
+            expect(
+              [for (final gap in item['access_gaps'] as List) gap['need']],
+              ['commit'],
+            );
+            expect(
+              item['effective_capabilities']['fixture']['project-commands']['git_commit'],
+              isFalse,
+            );
+            item = await approve(item, acceptGaps: true);
             await run(item);
             await waitUntil(() => processes.isNotEmpty);
             expect(commands.single, isNot(contains('--add-dir')));
             expect(commands.single, isNot(contains('.git')));
             expect(commands.single.take(2), ['/fixture/agent', 'commands']);
+            expect(commands.single.last, contains('git commit: no'));
             await processes.single.finish('Done.');
             await waitUntil(() => plugin.summary()['running'] == 0);
           },
         );
       }
+
+      test(
+        'a real .git directory reports git_commit in effective_capabilities',
+        () async {
+          Directory('$workspace/.git').createSync();
+          commandsProfile(push: false);
+          profiles.single['run_commands_argv'] = [
+            '/fixture/agent',
+            'commands',
+            '--add-dir',
+            '.git',
+            '{prompt}',
+          ];
+          final item = await save(
+            plan: 'Commit it.\n```needs\nedit\ncommit\n```',
+            team: [
+              {
+                'agent': 'fixture',
+                'role': 'lead',
+                'access': 'project-commands',
+              },
+            ],
+          );
+          expect(item['access_gaps'], isEmpty);
+          expect(
+            item['effective_capabilities']['fixture']['project-commands']['git_commit'],
+            isTrue,
+          );
+        },
+      );
     });
 
     test(

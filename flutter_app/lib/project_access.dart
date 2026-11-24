@@ -23,12 +23,15 @@ String defaultAccess(List? modes) {
 
 /// The capability facts of [profile] at [access] (the push variant with
 /// Allow push when the profile has one), or null when it declares none.
+/// When [effectiveCapabilities] is supplied (from the project view), it takes
+/// precedence over the static profile capabilities.
 Map<String, bool>? capabilitiesAt(
   Map<String, dynamic>? profile,
   String access, {
   bool allowPush = false,
+  Map<String, dynamic>? effectiveCapabilities,
 }) {
-  final all = profile?['capabilities'];
+  final all = effectiveCapabilities ?? profile?['capabilities'];
   if (all is! Map) return null;
   final level =
       access == 'project-commands' &&

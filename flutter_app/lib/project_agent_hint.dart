@@ -22,6 +22,7 @@ class AgentAbilities {
     required String access,
     required String Function(String) tr,
     bool allowPush = false,
+    Map<String, dynamic>? effectiveCapabilities,
   }) {
     // How it reads (all files, or only code structure like goose) is in the
     // profile's own sentence; the list only names what differs by profile.
@@ -46,9 +47,15 @@ class AgentAbilities {
     } else {
       can.add(tr('Edit project files'));
     }
-    // What its level allows (task 104), as the adapter declares it.
+    // What its level allows (task 104), as the adapter declares it (or effective
+    // for the current project folder).
     final facts = editing
-        ? capabilitiesAt(profile, access, allowPush: allowPush)
+        ? capabilitiesAt(
+            profile,
+            access,
+            allowPush: allowPush,
+            effectiveCapabilities: effectiveCapabilities,
+          )
         : null;
     if (facts != null) {
       for (final (fact, label) in capabilityLabels) {
@@ -103,11 +110,13 @@ class AgentAbilityHint extends StatefulWidget {
     required this.access,
     required this.tr,
     this.allowPush = false,
+    this.effectiveCapabilities,
   });
 
   final Map<String, dynamic>? profile;
   final String access;
   final bool allowPush;
+  final Map<String, dynamic>? effectiveCapabilities;
   final String Function(String) tr;
 
   @override
@@ -128,6 +137,7 @@ class _AgentAbilityHintState extends State<AgentAbilityHint> {
             access: widget.access,
             tr: tr,
             allowPush: widget.allowPush,
+            effectiveCapabilities: widget.effectiveCapabilities,
           ).text;
     // A focusable button: hover, long press, tap, Enter or Space shows it;
     // a screen reader reads the whole hint.

@@ -2147,7 +2147,19 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         : member['access'] as String? ?? defaultAccess(modes);
     final unsupportedAccess = !modes.contains(access);
     String label(String value) => tr(accessLabel(value));
-    final facts = capabilitiesAt(profile, access, allowPush: _allowPush);
+    final effAll = _project?['effective_capabilities'];
+    final effAgent = effAll is Map && member['agent'] is String
+        ? effAll[member['agent']]
+        : null;
+    final effectiveCapabilities = effAgent is Map
+        ? Map<String, dynamic>.from(effAgent)
+        : null;
+    final facts = capabilitiesAt(
+      profile,
+      access,
+      allowPush: _allowPush,
+      effectiveCapabilities: effectiveCapabilities,
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpace.md),
@@ -2194,6 +2206,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   access: access,
                   tr: tr,
                   allowPush: _allowPush,
+                  effectiveCapabilities: effectiveCapabilities,
                 ),
               ],
             ),
