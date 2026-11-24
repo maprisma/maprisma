@@ -5921,6 +5921,65 @@ void main() {
           );
         },
       );
+
+      test('a world-writable project folder refuses --add-dir .git', () async {
+        Directory('$workspace/.git').createSync();
+        commandsProfile(push: false);
+        profiles.single['run_commands_argv'] = [
+          '/fixture/agent',
+          'commands',
+          '--add-dir',
+          '.git',
+          '{prompt}',
+        ];
+        final chmod = Process.runSync('chmod', ['0777', workspace]);
+        expect(chmod.exitCode, 0);
+        addTearDown(() => Process.runSync('chmod', ['0755', workspace]));
+        final item = await save(
+          plan: 'Commit it.\n```needs\nedit\ncommit\n```',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-commands'},
+          ],
+        );
+        expect(
+          [for (final gap in item['access_gaps'] as List) gap['need']],
+          ['commit'],
+        );
+        expect(
+          item['effective_capabilities']['fixture']['project-commands']['git_commit'],
+          isFalse,
+        );
+        await expectLater(
+          approve(item, acceptGaps: true),
+          throwsA(errorCode('project_folder_changed')),
+        );
+      });
+    });
+
+    test('accepted gaps are preserved when agent fills maxNotDone', () async {
+      commandsProfile(push: false);
+      var item = await save(
+        plan: 'Push it.\n```needs\nedit\npush\n```',
+        team: [
+          {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+          {'agent': 'fixture', 'role': 'implementer', 'access': 'project-edit'},
+        ],
+      );
+      item = await approve(item, acceptGaps: true);
+      await plugin.call('run', {
+        'id': item['id'],
+        'revision': item['revision'],
+      });
+      final many = [for (var i = 0; i < 25; i++) '- step $i'].join('\n');
+      await waitUntil(() => processes.isNotEmpty);
+      await processes.last.finish('Lead done.\n```not_done\n$many\n```');
+      await waitUntil(() => processes.length >= 2);
+      await processes.last.finish('Impl done.\n```not_done\n$many\n```');
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      item = await project(plugin, item['id'] as String);
+      final notDone = item['not_done'] as List;
+      expect(notDone, hasLength(AiProjectCenterPlugin.maxNotDone));
+      expect(notDone.last, {'kind': 'gap', 'need': 'push', 'text': 'push'});
     });
 
     test(
