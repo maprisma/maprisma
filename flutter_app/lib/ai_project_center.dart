@@ -2258,7 +2258,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     Expanded(
                       child: Text(
                         tr(
-                          'Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project\'s own code.',
+                          'Higher risk: runs commands on this PC, and builds and tests run the project\'s own code. The shield shows this agent\'s limits.',
                         ),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),

@@ -1098,7 +1098,7 @@
   "{0} (the team's access doesn't allow it)": "{0} (el acceso del equipo no lo permite)",
   "{0} stopped at a command it may not run; the rest of its work was not done.": "{0} se detuvo en un comando que no puede ejecutar; el resto de su trabajo no se hizo.",
   "Done, steps left to you": "Hecho, quedan pasos para ti",
-  "Higher risk: runs commands on this PC from a fixed list, and builds and tests run the project's own code.": "Mayor riesgo: ejecuta comandos de una lista fija en este PC, y las compilaciones y pruebas ejecutan el código del propio proyecto.",
+  "Higher risk: runs commands on this PC, and builds and tests run the project's own code. The shield shows this agent's limits.": "Mayor riesgo: ejecuta comandos en este PC, y las compilaciones y pruebas ejecutan el código del propio proyecto. El escudo muestra los límites de este agente.",
   "Allow push": "Permitir push",
   "Members with Edit + commands may push to the project's git remote.": "Los miembros con Editar + comandos pueden hacer push al remoto git del proyecto.",
   "Approve anyway and these steps are left to you, or change the team's access first.": "Aprueba de todos modos y estos pasos quedan para ti, o cambia antes el acceso del equipo.",
