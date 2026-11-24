@@ -128,11 +128,16 @@ void main() {
           }))['project']
           as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> approve(Map<String, dynamic> item) async =>
+  Future<Map<String, dynamic>> approve(
+    Map<String, dynamic> item, {
+    bool acceptGaps = false,
+  }) async =>
       (await plugin.call('review', {
             'id': item['id'],
             'revision': item['revision'],
             'approved': true,
+            // Task 104: a team that can't do every need is approved knowingly.
+            if (acceptGaps) 'accept_gaps': true,
           }))['project']
           as Map<String, dynamic>;
 
@@ -143,6 +148,20 @@ void main() {
       'installed': installed,
       'plan_argv': ['/fixture/partner', 'read-only', '{prompt}'],
       'run_argv': ['/fixture/partner', 'workspace-write', '{prompt}'],
+      // Task 104: every fact, so a plan's keywords leave no gap here.
+      'capabilities': {
+        'project-edit': {
+          for (final fact in [
+            'edit',
+            'shell',
+            'network',
+            'outside_project',
+            'git_commit',
+            'git_push',
+          ])
+            fact: true,
+        },
+      },
       'model_option': '--model',
       'models': ['known-model'],
     });
@@ -203,6 +222,20 @@ void main() {
         'plan_argv': ['/fixture/agent', 'read-only', '{prompt}'],
         'run_argv': ['/fixture/agent', 'workspace-write', '{prompt}'],
         'setup_argv': ['/fixture/agent', 'no-tools', '{prompt}'],
+        // Task 104: every fact, so a plan's keywords leave no gap here.
+        'capabilities': {
+          'project-edit': {
+            for (final fact in [
+              'edit',
+              'shell',
+              'network',
+              'outside_project',
+              'git_commit',
+              'git_push',
+            ])
+              fact: true,
+          },
+        },
       },
     ];
     runtimes = [];
@@ -951,6 +984,7 @@ void main() {
             {'agent': 'fixture', 'role': 'implementer', 'access': 'read-only'},
           ],
         ),
+        acceptGaps: true,
       );
       await plugin.call('run', {
         'id': item['id'],
@@ -4749,6 +4783,7 @@ void main() {
             {'agent': 'broken', 'role': 'implementer'},
           ],
         ),
+        acceptGaps: true,
       );
       await plugin.call('run', {
         'id': item['id'],
@@ -5505,5 +5540,287 @@ void main() {
       final loaded = await project(plugin, item['id'] as String);
       expect(loaded['messages_queued'], 1);
     });
+  });
+
+  group('project access levels and gaps (task 104)', () {
+    Map<String, bool> facts(List<String> on) => {
+      for (final fact in [
+        'edit',
+        'shell',
+        'network',
+        'outside_project',
+        'git_commit',
+        'git_push',
+      ])
+        fact: on.contains(fact),
+    };
+
+    /// A Codex-like adapter: Edit files can't commit, Edit + commands can,
+    /// push only in the push variant.
+    void commandsProfile({bool push = true, String? marker}) {
+      profiles.single.addAll({
+        'access_modes': ['read-only', 'project-edit', 'project-commands'],
+        'run_commands_argv': ['/fixture/agent', 'commands', '{prompt}'],
+        if (push)
+          'run_commands_push_argv': ['/fixture/agent', 'push', '{prompt}'],
+        'denied_marker': ?marker,
+        'capabilities': {
+          'read-only': facts([]),
+          'project-edit': facts(['edit', 'shell']),
+          'project-commands': facts([
+            'edit',
+            'shell',
+            'outside_project',
+            'git_commit',
+          ]),
+          if (push)
+            'project-commands-push': facts([
+              'edit',
+              'shell',
+              'network',
+              'outside_project',
+              'git_commit',
+              'git_push',
+            ]),
+        },
+      });
+    }
+
+    const plan =
+        '1. Change the code.\n2. Test it.\n\n```needs\nedit\ntest\ninstall\ncommit, push\n```\n';
+
+    test('needs come from the plan block, else from keywords', () async {
+      commandsProfile();
+      var item = await save(plan: plan);
+      expect(item['needs'], ['edit', 'test', 'install', 'commit', 'push']);
+      expect(item['needs_source'], 'plan');
+      item = await save(
+        plan: 'Fix the bug, run cargo test, then install, commit and push.',
+      );
+      // The brief ("Build the requested change ...") counts too.
+      expect(item['needs'], [
+        'edit',
+        'build',
+        'test',
+        'install',
+        'commit',
+        'push',
+      ]);
+      expect(item['needs_source'], 'keywords');
+      item = await save(plan: 'Look around.\n```needs\nnone\n```');
+      expect(item['needs'], isEmpty);
+      expect(item['access_gaps'], isEmpty);
+    });
+
+    test(
+      'gaps name the lowest level that covers them, and approval needs accept_gaps',
+      () async {
+        commandsProfile();
+        final item = await save(plan: plan);
+        final gaps = {
+          for (final gap in item['access_gaps'] as List) gap['need']: gap,
+        };
+        expect(gaps.keys, ['install', 'commit', 'push']);
+        expect(gaps['install']['suggest_access'], 'project-commands');
+        expect(gaps['install']['members'], ['fixture']);
+        expect(gaps['commit']['needs_allow_push'], isFalse);
+        expect(gaps['push']['suggest_access'], 'project-commands');
+        expect(gaps['push']['needs_allow_push'], isTrue);
+        await expectLater(
+          approve(item),
+          throwsA(errorCode('project_access_gaps')),
+        );
+        final approved =
+            (await plugin.call('review', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'approved': true,
+                  'accept_gaps': true,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(approved['accepted_gaps'], ['install', 'commit', 'push']);
+        expect(approved['approval_valid'], isTrue);
+        // A capability change that changes the gaps voids the approval.
+        (profiles.single['capabilities'] as Map)['project-edit'] = facts([
+          'edit',
+          'shell',
+          'git_commit',
+        ]);
+        await expectLater(
+          plugin.call('run', {
+            'id': approved['id'],
+            'revision': approved['revision'],
+          }),
+          throwsA(errorCode('project_plan_not_approved')),
+        );
+      },
+    );
+
+    test(
+      'Edit + commands launches run_commands, and the push variant only with allow_push',
+      () async {
+        commandsProfile();
+        final team = [
+          {'agent': 'fixture', 'role': 'lead', 'access': 'project-commands'},
+        ];
+        var item = await save(plan: plan, team: team);
+        final gaps = [
+          for (final gap in item['access_gaps'] as List) gap['need'],
+        ];
+        expect(gaps, ['push']);
+        item =
+            (await plugin.call('save', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'allow_push': true,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(item['allow_push'], isTrue);
+        expect(item['access_gaps'], isEmpty);
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.isNotEmpty);
+        expect(commands.single.take(2), ['/fixture/agent', 'push']);
+        final prompt = commands.single.last;
+        expect(prompt, contains('git push: yes'));
+        expect(prompt, contains('fenced block named not_done'));
+        await processes.single.finish('Done.\n```not_done\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'completed');
+        expect(item['partial'], isFalse);
+        expect(item['not_done'], isEmpty);
+        // Turning Allow push off is a change: the approval goes.
+        item =
+            (await plugin.call('save', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'allow_push': false,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(item['allow_push'], isFalse);
+        expect(item['approved_digest'], isNull);
+        item =
+            (await plugin.call('review', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'approved': true,
+                  'accept_gaps': true,
+                }))['project']
+                as Map<String, dynamic>;
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 2);
+        expect(commands.last.take(2), ['/fixture/agent', 'commands']);
+        expect(commands.last.last, contains('git push: no'));
+        await processes.last.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['partial'], isTrue);
+        expect(item['not_done'], [
+          {'kind': 'gap', 'need': 'push', 'text': 'push'},
+        ]);
+      },
+    );
+
+    test(
+      'a run ends partial with the steps agents left undone or were denied',
+      () async {
+        commandsProfile(marker: 'no output produced');
+        var item = await save(
+          plan: 'Edit it.\n```needs\nedit\n```',
+          team: [
+            {'agent': 'fixture', 'role': 'lead'},
+            {'agent': 'fixture', 'role': 'implementer'},
+          ],
+        );
+        item = await approve(item);
+        expect(item['accepted_gaps'], isEmpty);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.isNotEmpty);
+        await processes.last.finish(
+          'Edited.\n```not_done\n- cargo test: denied\n- install: not allowed\n```',
+        );
+        await waitUntil(() => processes.length == 2);
+        await processes.last.finish('agent: no output produced');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'completed');
+        expect(item['partial'], isTrue);
+        expect(
+          [for (final e in item['not_done'] as List) e['kind']],
+          ['agent', 'agent', 'denied'],
+        );
+        expect((item['not_done'] as List).first['text'], 'cargo test: denied');
+        final card =
+            ((await plugin.call('list', {}))['projects'] as List).single;
+        expect(card['partial'], isTrue);
+        // A new run starts with a clean list.
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 3);
+        expect(
+          (await project(plugin, item['id'] as String))['not_done'],
+          isEmpty,
+        );
+        await processes.last.finish('Edited.');
+        await waitUntil(() => processes.length == 4);
+        await processes.last.finish('Edited.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      },
+    );
+
+    test('a level the adapter does not offer is refused', () async {
+      final item = await save(
+        plan: 'Edit it.\n```needs\nedit\n```',
+        team: [
+          {'agent': 'fixture', 'role': 'lead', 'access': 'project-commands'},
+        ],
+      );
+      profiles.single['access_modes'] = ['read-only', 'project-edit'];
+      await expectLater(
+        approve(item),
+        throwsA(errorCode('project_access_unsupported')),
+      );
+      await expectLater(
+        plugin.call('save', {
+          'id': item['id'],
+          'revision': item['revision'],
+          'team': [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'everything'},
+          ],
+        }),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test(
+      'the planner asks for a needs block and knows it has no exit tool',
+      () async {
+        final item = await save();
+        await plugin.call('plan', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.isNotEmpty);
+        final prompt = commands.single.last;
+        expect(prompt, contains('fenced block named needs'));
+        expect(prompt, contains('no tool to leave plan mode'));
+        expect(prompt, isNot(contains('not_done')));
+        await processes.single.finish('1. Do it.\n```needs\nedit\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      },
+    );
   });
 }

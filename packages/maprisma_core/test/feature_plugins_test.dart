@@ -980,6 +980,7 @@ void main() {
           'order',
           'messages',
           'schedule',
+          'access',
         ]);
         await host.shutdown();
       },
@@ -1275,7 +1276,8 @@ void main() {
                   'team': [
                     {'agent': 'claude', 'role': 'lead'},
                   ],
-                  'plan': 'The plan.',
+                  // Task 104: only what Edit files covers, so no access gap.
+                  'plan': 'The plan.\n```needs\nedit\n```',
                 }))['project']
                 as Map<String, dynamic>;
         item =

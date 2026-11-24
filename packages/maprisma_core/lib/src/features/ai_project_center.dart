@@ -13,6 +13,7 @@ import '../agent_start.dart' show isAgentSessionVar;
 import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
 import '../protocol.dart';
+import 'project_access.dart';
 import 'project_schedule.dart';
 import 'project_stage.dart';
 import 'project_supervisor.dart';
@@ -182,6 +183,7 @@ final class AiProjectCenterPlugin {
   static const maxConcurrent = 4;
   static const maxOutput = 64 * 1024;
   static const maxPlan = 48 * 1024;
+  static const maxNotDone = 40;
   static const maxStore = 16 * 1024 * 1024;
 
   /// User messages to a running project (task 096): the bytes of one, how
@@ -359,7 +361,7 @@ final class AiProjectCenterPlugin {
           final access =
               entry['access'] ??
               (entry['role'] == 'reviewer' ? 'read-only' : 'project-edit');
-          if (!{'read-only', 'project-edit'}.contains(access)) {
+          if (!Adapter.projectAccess.contains(access)) {
             throw const FormatException('Invalid project access mode');
           }
           if (subagents is! List ||
@@ -461,6 +463,33 @@ final class AiProjectCenterPlugin {
           _text(event['text'], 4000);
         }
         if (item.containsKey('messages')) _checkMessages(item['messages']);
+        // Task 104 fields, absent in stores from before.
+        if (item.containsKey('allow_push') && item['allow_push'] != true) {
+          throw const FormatException();
+        }
+        final accepted = item['accepted_gaps'];
+        if (accepted != null &&
+            (accepted is! List ||
+                accepted.any((need) => !projectNeeds.contains(need)))) {
+          throw const FormatException();
+        }
+        final notDone = item['not_done'];
+        if (notDone != null &&
+            (notDone is! List ||
+                notDone.length > maxNotDone ||
+                notDone.any(
+                  (entry) =>
+                      entry is! Map ||
+                      !const {
+                        'agent',
+                        'denied',
+                        'gap',
+                      }.contains(entry['kind']) ||
+                      entry['text'] is! String ||
+                      (entry['text'] as String).length > 4000,
+                ))) {
+          throw const FormatException();
+        }
         // A schedule (task 101) as set_schedule stores it.
         if (item['schedule'] != null) {
           try {
@@ -756,7 +785,24 @@ final class AiProjectCenterPlugin {
     view['messages_queued'] = _queued(item).length;
     view['schedule'] = item['schedule'];
     view['next_run'] = _nextRun(item);
+    view.addAll(_accessView(item));
     return view;
+  }
+
+  /// Task 104 facts of every view, from the display snapshot.
+  Map<String, dynamic> _accessView(Map<String, dynamic> item) {
+    final display = _ensureDisplay() ? _display : null;
+    final access = _access(item, display?.profiles ?? const {});
+    final notDone = item['not_done'] as List? ?? const [];
+    return {
+      'allow_push': item['allow_push'] == true,
+      'needs': access.needs,
+      'needs_source': access.source,
+      'access_gaps': access.gaps,
+      'accepted_gaps': item['accepted_gaps'] ?? const [],
+      'not_done': notDone,
+      'partial': item['status'] == 'completed' && notDone.isNotEmpty,
+    };
   }
 
   /// The next planned run of [item] (ISO 8601 UTC), null without one.
@@ -934,12 +980,13 @@ final class AiProjectCenterPlugin {
     final profiles = _profiles();
     for (final member in ordered) {
       final profile = profiles[member['agent']];
-      final key =
-          phase == 'planning' ||
-              member['role'] == 'reviewer' ||
-              member['access'] == 'read-only'
-          ? 'plan_argv'
-          : 'run_argv';
+      // A level the adapter doesn't offer (Edit + commands without
+      // run_commands) is refused as such, not as a missing agent.
+      final modes = profile?['access_modes'];
+      if (modes is List && !modes.contains(member['access'])) {
+        throw ServiceError('project_access_unsupported');
+      }
+      final key = _argvKey(member, phase, item['allow_push'] == true, profile);
       if (profile == null || !_validArgv(profile[key])) {
         throw ServiceError('project_agent_unavailable');
       }
@@ -970,6 +1017,43 @@ final class AiProjectCenterPlugin {
           arg == '--',
     );
   }
+
+  /// The argv a member launches with (task 104): the read-only one for
+  /// planning, reviewers and Read only; `run_argv` for Edit files;
+  /// `run_commands_argv` for Edit + commands, its push variant with the
+  /// project's Allow push when the adapter has one.
+  static String _argvKey(
+    Map member,
+    String phase,
+    bool allowPush, [
+    Map<String, dynamic>? profile,
+  ]) {
+    if (phase == 'setup') return 'setup_argv';
+    if (phase == 'planning' ||
+        member['role'] == 'reviewer' ||
+        member['access'] == 'read-only') {
+      return 'plan_argv';
+    }
+    if (member['access'] == 'project-commands') {
+      return allowPush && profile?['run_commands_push_argv'] != null
+          ? 'run_commands_push_argv'
+          : 'run_commands_argv';
+    }
+    return 'run_argv';
+  }
+
+  /// The capability level of [member] (task 104): its access, the push
+  /// variant when Allow push uses it; read-only for reviewers and planning.
+  static String _level(
+    Map member,
+    bool allowPush,
+    Map<String, dynamic>? profile,
+  ) => switch (_argvKey(member, 'running', allowPush, profile)) {
+    'plan_argv' => 'read-only',
+    'run_commands_push_argv' => 'project-commands-push',
+    'run_commands_argv' => 'project-commands',
+    _ => 'project-edit',
+  };
 
   /// The phase's fixed variables (`plan_env` beside `plan_argv`, ...).
   static String _envKey(String argvKey) =>
@@ -1075,6 +1159,48 @@ final class AiProjectCenterPlugin {
     return options;
   }
 
+  /// Task 104: what the plan needs and which needs the executing members
+  /// (lead and implementers of the execution team) can't do at their access.
+  ({List<String> needs, String source, List<Map<String, dynamic>> gaps})
+  _access(
+    Map<String, dynamic> item,
+    Map<String, Map<String, dynamic>> profiles,
+  ) {
+    final needs = planNeeds(item['plan'] as String, item['brief'] as String);
+    final allowPush = item['allow_push'] == true;
+    final members = <AccessMember>[
+      for (final member in (item['team'] as List).cast<Map>())
+        if (member['role'] != 'reviewer')
+          (() {
+            final profile = profiles[member['agent']];
+            final capabilities = profile?['capabilities'];
+            return (
+              agent: '${member['agent']}',
+              level: _level(member, allowPush, profile),
+              modes: [
+                for (final mode
+                    in profile?['access_modes'] as List? ?? const [])
+                  '$mode',
+              ],
+              capabilities: <String, Map<String, bool>>{
+                if (capabilities is Map)
+                  for (final entry in capabilities.entries)
+                    if (entry.value is Map)
+                      '${entry.key}': {
+                        for (final fact in (entry.value as Map).entries)
+                          '${fact.key}': fact.value == true,
+                      },
+              },
+            );
+          })(),
+    ];
+    return (
+      needs: needs.needs,
+      source: needs.source,
+      gaps: accessGaps(needs.needs, members, allowPush),
+    );
+  }
+
   /// Facts that change what an approved team would launch. Model catalogs and
   /// a runtime's served models are not included: they refresh on their own,
   /// and every dispatch still checks that the chosen model is available.
@@ -1098,12 +1224,7 @@ final class AiProjectCenterPlugin {
     Map<String, dynamic>? launch(Map member, String phase) {
       final profile = profiles[member['agent']];
       if (profile == null) return null;
-      final key =
-          phase == 'planning' ||
-              member['role'] == 'reviewer' ||
-              member['access'] == 'read-only'
-          ? 'plan_argv'
-          : 'run_argv';
+      final key = _argvKey(member, phase, item['allow_push'] == true, profile);
       final definitions = profile['subagent_definitions'];
       final runtime = member['runtime'];
       final bindings = runtimes[runtime]?['bindings'];
@@ -1147,6 +1268,12 @@ final class AiProjectCenterPlugin {
                 for (final member in planTeam)
                   launch(member as Map, 'planning'),
               ],
+              // Task 104, only when set: approvals from before stay valid.
+              if (item['allow_push'] == true) 'allow_push': true,
+              if (item.containsKey('accepted_gaps'))
+                'access_gaps': [
+                  for (final gap in _access(item, profiles).gaps) gap['need'],
+                ],
             }),
           ),
         )
@@ -1165,9 +1292,13 @@ final class AiProjectCenterPlugin {
         'plan_team',
         'setup_requests',
         'plan',
+        'allow_push',
       }.contains(key),
     )) {
       throw const FormatException('Invalid project fields');
+    }
+    if (params.containsKey('allow_push') && params['allow_push'] is! bool) {
+      throw const FormatException('Invalid allow_push');
     }
     final creating = !params.containsKey('id');
     if (creating && _projects.length >= maxProjects) {
@@ -1207,6 +1338,7 @@ final class AiProjectCenterPlugin {
       item['team'],
       item['plan_team'],
       item['plan'],
+      item['allow_push'] == true,
     ]);
     item['title'] = _text(
       params['title'] ?? item['title'],
@@ -1216,6 +1348,12 @@ final class AiProjectCenterPlugin {
     item['brief'] = _text(params['brief'] ?? item['brief'], 16 * 1024);
     item['path'] = _folder(params['path'] ?? item['path']);
     item['team'] = _team(params['team'] ?? item['team']);
+    // Stored only when on (task 104): a project from before reads off.
+    if (params['allow_push'] == true) {
+      item['allow_push'] = true;
+    } else if (params['allow_push'] == false) {
+      item.remove('allow_push');
+    }
     if (params.containsKey('plan_team')) {
       if (params['plan_team'] == null) {
         item.remove('plan_team');
@@ -1255,9 +1393,11 @@ final class AiProjectCenterPlugin {
           item['team'],
           item['plan_team'],
           item['plan'],
+          item['allow_push'] == true,
         ])) {
       item['approved_version'] = null;
       item['approved_digest'] = null;
+      item.remove('accepted_gaps');
       item['status'] = plan.isEmpty ? 'draft' : 'awaiting_review';
       item['next_member'] = 0;
       item['assignment_started'] = false;
@@ -1282,8 +1422,23 @@ final class AiProjectCenterPlugin {
         (item['plan'] as String).trim().isEmpty) {
       throw const FormatException('A plan and review decision are required');
     }
+    if (params.containsKey('accept_gaps') && params['accept_gaps'] is! bool) {
+      throw const FormatException('Invalid accept_gaps');
+    }
     _members(item, 'running');
     final approved = params['approved'] == true;
+    // Task 104: steps the team can't do are approved only knowingly.
+    final gaps = approved
+        ? [for (final gap in _access(item, _profiles()).gaps) gap['need']]
+        : const [];
+    if (gaps.isNotEmpty && params['accept_gaps'] != true) {
+      throw ServiceError('project_access_gaps');
+    }
+    if (approved) {
+      item['accepted_gaps'] = gaps;
+    } else {
+      item.remove('accepted_gaps');
+    }
     item['approved_version'] = approved ? item['plan_version'] : null;
     item['approved_digest'] = approved ? _approval(item) : null;
     // Renewing approval of a stopped execution keeps its checkpoint, so
@@ -1659,7 +1814,7 @@ final class AiProjectCenterPlugin {
     return 'Configure an AI project team using only the supplied metadata. '
         'You have no tools. Do not read files, run commands, contact other agents, change settings or implement work. '
         'Return only JSON {"team":[{"agent":"installed id","role":"lead|implementer|reviewer",'
-        '"access":"read-only|project-edit","instructions":"assignment",'
+        '"access":"read-only|project-edit|project-commands","instructions":"assignment",'
         '"model":"optional exact model id","provider":"optional configured provider alias",'
         '"runtime":"optional runtime key"}],"rationale":"why this team fits","warnings":["uncertainties"]}. '
         'You may also include "excluded_agents":["candidate id"] for agents explicitly excluded or unavailable; '
@@ -1750,6 +1905,7 @@ final class AiProjectCenterPlugin {
     }
     if (!continuing) {
       item['next_member'] = 0;
+      if (phase == 'running') item.remove('not_done');
       // A fresh attempt: its first member has not started (Continue keeps
       // the checkpoint's value).
       item['assignment_started'] = false;
@@ -1807,8 +1963,13 @@ final class AiProjectCenterPlugin {
     Map<String, dynamic> member,
     String phase, [
     List<Map<String, dynamic>> messages = const [],
+    Map<String, dynamic>? profile,
   ]) {
     final reviewing = member['role'] == 'reviewer';
+    final level = _level(member, item['allow_push'] == true, profile);
+    final facts = profile?['capabilities'] is Map
+        ? (profile!['capabilities'] as Map)[level]
+        : null;
     return [
       'Project: ${item['title']}',
       'Goal:\n${item['brief']}',
@@ -1820,7 +1981,10 @@ final class AiProjectCenterPlugin {
       // plan files or tools the read-only session does not have).
       if (phase == 'planning' && member['role'] == 'lead')
         'Your answer is saved as the plan the user reviews: answer with the plan itself as plain text '
-            'or Markdown. Do not write files, and do not mention your tools, plan mode or files you could not write.',
+            'or Markdown. You have no tool to leave plan mode or to save a plan file, and none is needed: '
+            'your answer is the plan. Do not write files, and do not mention your tools, plan mode or files you could not write. '
+            'End the plan with a fenced block named needs that lists what carrying it out requires, one per line, '
+            'only from: ${projectNeeds.join(', ')} (for example ```needs, then edit and test on their own lines, then ```).',
       if (phase != 'planning')
         reviewing
             ? 'Review the existing changes against the approved plan, read-only. '
@@ -1828,6 +1992,15 @@ final class AiProjectCenterPlugin {
             : 'Carry out your assigned work from the approved plan in this project folder. '
                   'Respect project instructions and the configured permissions. '
                   'Do not publish or expand the approved scope. Report work completed, checks and unresolved items.',
+      // Task 104: what this session may do, and the steps left to the user.
+      if (phase != 'planning' && !reviewing) ...[
+        if (facts is Map)
+          'Your access in this session: ${capabilityText({for (final e in facts.entries) '${e.key}': e.value == true})}. '
+              'Do not try what is not allowed (a denied command can end your session); list it as not done instead. '
+              'Run each command as written, without extra commands chained to it.',
+        'End your answer with a fenced block named not_done that lists, one per line, each step of your '
+            'assigned work you did not do or could not do, with the reason; leave the block empty when everything is done.',
+      ],
       if ((item['plan'] as String).isNotEmpty) 'Plan:\n${item['plan']}',
       if ((item['handoff'] as String).isNotEmpty)
         'Saved handoff (may describe partial work; inspect actual files before continuing, '
@@ -1869,13 +2042,12 @@ final class AiProjectCenterPlugin {
         if (phase != 'setup' && _folder(item['path']) != item['path']) {
           throw ServiceError('project_folder_changed');
         }
-        final key = phase == 'setup'
-            ? 'setup_argv'
-            : phase == 'planning' ||
-                  member['role'] == 'reviewer' ||
-                  member['access'] == 'read-only'
-            ? 'plan_argv'
-            : 'run_argv';
+        final key = _argvKey(
+          member,
+          phase,
+          item['allow_push'] == true,
+          profile,
+        );
         if (!_validArgv(profile[key])) {
           throw ServiceError('project_agent_unavailable');
         }
@@ -1889,7 +2061,7 @@ final class AiProjectCenterPlugin {
           ..addAll([for (final message in messages) message['id'] as String]);
         final prompt = phase == 'setup'
             ? _setupPrompt(item)
-            : _prompt(item, member, phase, messages);
+            : _prompt(item, member, phase, messages, profile);
         final stdin = profile['stdin'] == true;
         // One argv word may not exceed MAX_ARG_STRLEN; refused before any
         // launch (waiting messages stay queued).
@@ -2069,6 +2241,25 @@ final class AiProjectCenterPlugin {
           item['plan'] = output;
           item['plan_version'] = (item['plan_version'] as int) + 1;
         }
+        if (phase == 'running' && member['role'] != 'reviewer') {
+          // Task 104: what this member says it left undone, and an agent
+          // that ended its turn at a command it may not run (agy, exit 0).
+          final marker = profile['denied_marker'];
+          final left = [
+            for (final text in notDoneItems(output))
+              {'kind': 'agent', 'agent': member['agent'], 'text': text},
+            if (marker is String &&
+                marker.isNotEmpty &&
+                output.contains(marker))
+              {'kind': 'denied', 'agent': member['agent'], 'text': marker},
+          ];
+          if (left.isNotEmpty) {
+            item['not_done'] = [
+              ...?item['not_done'] as List?,
+              ...left,
+            ].take(maxNotDone).toList();
+          }
+        }
         item['next_member'] = (item['next_member'] as int) + 1;
         item['checkpoint_kind'] = 'assignment';
         if (phase != 'setup') item['assignment_started'] = false;
@@ -2098,6 +2289,19 @@ final class AiProjectCenterPlugin {
           : phase == 'planning'
           ? 'awaiting_review'
           : 'completed';
+      if (!active.cancelled && phase == 'running') {
+        // Steps the approval knowingly left to the user (task 104).
+        final gaps = [
+          for (final need in item['accepted_gaps'] as List? ?? const [])
+            {'kind': 'gap', 'need': need, 'text': need},
+        ];
+        if (gaps.isNotEmpty) {
+          item['not_done'] = [
+            ...?item['not_done'] as List?,
+            ...gaps,
+          ].take(maxNotDone).toList();
+        }
+      }
       if (phase == 'running') item['needs_reconciliation'] = active.cancelled;
       item['checkpoint_kind'] = active.cancelled ? 'handoff' : 'assignment';
       _event(
@@ -2727,6 +2931,7 @@ final class AiProjectCenterPlugin {
                 'execution',
                 display.profiles,
                 display.runtimes,
+                item['allow_push'] == true,
               ),
           ]);
     if (display != null) {
@@ -2864,6 +3069,7 @@ final class AiProjectCenterPlugin {
                   phase,
                   display.profiles,
                   display.runtimes,
+                  item['allow_push'] == true,
                 ),
         },
     ];
@@ -2875,15 +3081,18 @@ final class AiProjectCenterPlugin {
     Map member,
     String phase,
     Map<String, Map<String, dynamic>> profiles,
-    Map<String, Map<String, dynamic>> runtimes,
-  ) {
+    Map<String, Map<String, dynamic>> runtimes, [
+    bool allowPush = false,
+  ]) {
     final profile = profiles[member['agent']];
+    // A level the adapter doesn't offer is access_unsupported (below), not
+    // a missing agent.
     final key =
-        phase == 'planning' ||
-            member['role'] == 'reviewer' ||
-            member['access'] == 'read-only'
+        profile != null &&
+            profile['access_modes'] is List &&
+            !(profile['access_modes'] as List).contains(member['access'])
         ? 'plan_argv'
-        : 'run_argv';
+        : _argvKey(member, phase, allowPush, profile);
     String? text(Object? value) =>
         value is String && value.isNotEmpty ? value : null;
     final agent = text(member['agent']);
@@ -3050,6 +3259,14 @@ final class AiProjectCenterPlugin {
       'needs_reconciliation': item['needs_reconciliation'] == true,
       'processes_stopping': derived.stopping,
       'messages_queued': _queued(item).length,
+      for (final entry in _accessView(item).entries)
+        if (const {
+          'allow_push',
+          'access_gaps',
+          'partial',
+          'not_done',
+        }.contains(entry.key))
+          entry.key: entry.value,
       'issues': state.activity == 'approved_blocked'
           ? derived.launchIssues
           : _readiness(item).project,

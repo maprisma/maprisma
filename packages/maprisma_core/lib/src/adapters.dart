@@ -153,11 +153,39 @@ final class Adapter {
     'COPILOT_AUTO_UPDATE': {'false'},
   };
 
+  /// Task 104 (adapter_data.PROJECT_PHASES and the lists after it): the
+  /// project argv a profile can have, the access levels and the facts an
+  /// adapter declares per level (`project-commands-push`: with Allow push).
+  static const projectPhases = {
+    'plan',
+    'run',
+    'setup',
+    'run_commands',
+    'run_commands_push',
+  };
+  static const projectAccess = [
+    'read-only',
+    'project-edit',
+    'project-commands',
+  ];
+  static const projectCapabilityLevels = {
+    ...projectAccess,
+    'project-commands-push',
+  };
+  static const projectCapabilities = [
+    'edit',
+    'shell',
+    'network',
+    'outside_project',
+    'git_commit',
+    'git_push',
+  ];
+
   static bool validProjectEnv(Object? env) =>
       env is Map &&
       env.entries.every(
         (phase) =>
-            const {'plan', 'run', 'setup'}.contains(phase.key) &&
+            projectPhases.contains(phase.key) &&
             phase.value is Map &&
             (phase.value as Map).entries.every(
               (e) =>
@@ -181,11 +209,7 @@ final class Adapter {
     check('update', 'UPDATE');
     if (data.containsKey('project')) {
       check('project', 'PROJECT', ['plan', 'run', 'permissions']);
-      for (final operation in [
-        'plan',
-        'run',
-        if (t('project').containsKey('setup')) 'setup',
-      ]) {
+      for (final operation in projectPhases.where(t('project').containsKey)) {
         final argv = t('project')[operation] as List;
         if (argv.isEmpty ||
             argv.first != command ||
@@ -198,6 +222,34 @@ final class Adapter {
       }
       if (!validProjectEnv(t('project')['env'] ?? const {})) {
         throw const AdapterError('Invalid project env');
+      }
+      final project = t('project');
+      if (project.containsKey('run_commands_push') &&
+          !project.containsKey('run_commands')) {
+        throw const AdapterError('Invalid project argv');
+      }
+      final modes = project['access_modes'] as List? ?? const [];
+      if (modes.any((mode) => !projectAccess.contains(mode)) ||
+          modes.contains('project-commands') &&
+              !project.containsKey('run_commands')) {
+        throw const AdapterError('Invalid project access modes');
+      }
+      final capabilities = project['capabilities'] as Map? ?? const {};
+      for (final entry in capabilities.entries) {
+        final facts = entry.value;
+        if (!projectCapabilityLevels.contains(entry.key) ||
+            facts is! Map ||
+            facts.entries.any(
+              (fact) =>
+                  !projectCapabilities.contains(fact.key) ||
+                  fact.value is! bool,
+            )) {
+          throw const AdapterError('Invalid project capabilities');
+        }
+      }
+      final marker = project['denied_marker'];
+      if (marker != null && (marker as String).trim().isEmpty) {
+        throw const AdapterError('Invalid project denied marker');
       }
     }
     if (data.containsKey('ask')) {

@@ -74,7 +74,7 @@ TOOLS = {"file": STR, "key": STR}                       # the tools it is given 
 RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR}, {"argv": STRS}, {"argv": STRS, "verified": BOOL}
 # What closes it in when the map starts it (agent_guard): options right after the program for its
 # look-ups and rewrites, for its task tabs, and per MCP server in its [mcp] file ("{name}").
-PROJECT = {"plan": STRS, "run": STRS, "setup": STRS, "permissions": STR, "access_modes": STRS, "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR, "subagent_definitions": TABLE, "env": TABLE}
+PROJECT = {"plan": STRS, "run": STRS, "setup": STRS, "run_commands": STRS, "run_commands_push": STRS, "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS, "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR, "subagent_definitions": TABLE, "env": TABLE}
 CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
 # One question answered by a model it is given (a local LLM's), offline and without tools: the prompt
 # on stdin; "model": the options that pick it ("{model}" once, "{provider}" at most once).
@@ -192,15 +192,38 @@ PROJECT_ENV_NAMES = {
 }
 
 
+# Task 104: the access levels a team member can have, and what an adapter declares it can do in each
+# ([project.capabilities.<level>]; project-commands-push is project-commands with the project's Allow push).
+PROJECT_PHASES = ("plan", "run", "setup", "run_commands", "run_commands_push")
+PROJECT_ACCESS = ("read-only", "project-edit", "project-commands")
+PROJECT_CAPABILITY_LEVELS = (*PROJECT_ACCESS, "project-commands-push")
+PROJECT_CAPABILITIES = ("edit", "shell", "network", "outside_project", "git_commit", "git_push")
+
+
 def check_project_env(env, name: str) -> None:
     if not isinstance(env, dict):
         raise AdapterError(f"{name}: project.env must be a table")
     for phase, values in env.items():
-        if phase not in ("plan", "run", "setup") or not isinstance(values, dict):
-            raise AdapterError(f"{name}: project.env.{phase} must be a table (plan, run or setup)")
+        if phase not in PROJECT_PHASES or not isinstance(values, dict):
+            raise AdapterError(f"{name}: project.env.{phase} must be a table (plan, run, setup, run_commands or run_commands_push)")
         for key, value in values.items():
             if value not in PROJECT_ENV_NAMES.get(key, ()):
                 raise AdapterError(f"{name}: invalid project.env.{phase} variable “{key}”")
+
+
+def check_project_capabilities(project: dict, name: str) -> None:
+    modes = project.get("access_modes", ())
+    if any(mode not in PROJECT_ACCESS for mode in modes) or ("project-commands" in modes and "run_commands" not in project):
+        raise AdapterError(f"{name}: invalid project.access_modes")
+    capabilities = project.get("capabilities", {})
+    for level, facts in capabilities.items():
+        if level not in PROJECT_CAPABILITY_LEVELS or not isinstance(facts, dict):
+            raise AdapterError(f"{name}: invalid project.capabilities.{level}")
+        for key, value in facts.items():
+            if key not in PROJECT_CAPABILITIES or not isinstance(value, bool):
+                raise AdapterError(f"{name}: invalid project.capabilities.{level}.{key}")
+    if "denied_marker" in project and not project["denied_marker"].strip():
+        raise AdapterError(f"{name}: empty project.denied_marker")
 
 
 def check(data: dict, name: str) -> None:
@@ -211,11 +234,15 @@ def check(data: dict, name: str) -> None:
     _check(data.get("update", {}), UPDATE, f"{name}: update")
     if "project" in data:
         _check(data["project"], PROJECT, f"{name}: project", ("plan", "run", "permissions"))
-        for operation in ("plan", "run", *(["setup"] if "setup" in data["project"] else [])):
-            argv = data["project"][operation]
+        project = data["project"]
+        for operation in (op for op in PROJECT_PHASES if op in project):
+            argv = project[operation]
             if not argv or argv[0] != data["command"] or argv.count("{prompt}") != 1 or any("{prompt}" in a and a != "{prompt}" for a in argv):
                 raise AdapterError(f"{name}: invalid project argv")
-        check_project_env(data["project"].get("env", {}), name)
+        if "run_commands_push" in project and "run_commands" not in project:
+            raise AdapterError(f"{name}: project.run_commands_push needs project.run_commands")
+        check_project_env(project.get("env", {}), name)
+        check_project_capabilities(project, name)
     if "ask" in data:
         _check(data["ask"], ASK, f"{name}: ask", REQUIRED["ask"])
         argv = data["ask"]["argv"]

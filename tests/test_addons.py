@@ -127,6 +127,8 @@ class AddonsTest(unittest.TestCase):
         claude = claude.replace('plan = ["claude",', 'plan = ["gemini-test",')
         claude = claude.replace('run = ["claude",', 'run = ["gemini-test",')
         claude = claude.replace('setup = ["claude",', 'setup = ["gemini-test",')
+        claude = claude.replace('run_commands = ["claude",', 'run_commands = ["gemini-test",')   # task 104
+        claude = claude.replace('run_commands_push = ["claude",', 'run_commands_push = ["gemini-test",')
         addon = self.verify(self.agent_addon(claude))
         addons.load(addon, self.hooks)                     # it has an updater, but no "updater" capability
         self.assertEqual(addon.state, "failed")
