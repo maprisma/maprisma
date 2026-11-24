@@ -5723,6 +5723,111 @@ void main() {
       },
     );
 
+    group('--add-dir stays inside the project folder', () {
+      Future<Map<String, dynamic>> commandsRun() async {
+        commandsProfile(push: false);
+        profiles.single['run_commands_argv'] = [
+          '/fixture/agent',
+          'commands',
+          '--add-dir',
+          '.git',
+          '{prompt}',
+        ];
+        var item = await save(
+          plan: 'Edit it.\n```needs\nedit\n```',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-commands'},
+          ],
+        );
+        item = await approve(item);
+        return item;
+      }
+
+      Future<Object?> run(Map<String, dynamic> item) =>
+          plugin.call('run', {'id': item['id'], 'revision': item['revision']});
+
+      test('a .git symlink to outside the project is refused', () async {
+        final item = await commandsRun();
+        final outside = Directory('${temporary.path}/outside')..createSync();
+        Link('$workspace/.git').createSync(outside.path);
+        await expectLater(
+          run(item),
+          throwsA(errorCode('project_folder_changed')),
+        );
+        expect(commands, isEmpty);
+      });
+
+      test('a .git swapped for a symlink during startup is refused', () async {
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          runner: (argv, cwd, environment, input, _, mayLaunch) async {
+            final git = Directory('$workspace/.git');
+            git.deleteSync();
+            final outside = Directory('${temporary.path}/outside')
+              ..createSync();
+            Link(git.path).createSync(outside.path);
+            if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
+            commands.add(argv);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        var item = await commandsRun();
+        Directory('$workspace/.git').createSync();
+        // Accepted, then refused at launch: the supervisor never starts it.
+        await run(item);
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        expect(commands, isEmpty);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'failed');
+        expect(
+          (item['events'] as List).last,
+          allOf(
+            containsPair('type', 'failed'),
+            containsPair('text', 'project_folder_changed'),
+          ),
+        );
+      });
+
+      test('a real .git directory keeps --add-dir .git', () async {
+        final item = await commandsRun();
+        Directory('$workspace/.git').createSync();
+        await run(item);
+        await waitUntil(() => processes.isNotEmpty);
+        expect(commands.single.take(4), [
+          '/fixture/agent',
+          'commands',
+          '--add-dir',
+          '.git',
+        ]);
+        await processes.single.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      });
+
+      for (final file in [true, false]) {
+        test(
+          '${file ? 'a .git file (worktree)' : 'a missing .git'} drops --add-dir .git',
+          () async {
+            final item = await commandsRun();
+            if (file) {
+              File('$workspace/.git').writeAsStringSync('gitdir: /elsewhere\n');
+            }
+            await run(item);
+            await waitUntil(() => processes.isNotEmpty);
+            expect(commands.single, isNot(contains('--add-dir')));
+            expect(commands.single, isNot(contains('.git')));
+            expect(commands.single.take(2), ['/fixture/agent', 'commands']);
+            await processes.single.finish('Done.');
+            await waitUntil(() => plugin.summary()['running'] == 0);
+          },
+        );
+      }
+    });
+
     test(
       'a run ends partial with the steps agents left undone or were denied',
       () async {

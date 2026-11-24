@@ -1000,6 +1000,11 @@ final class AiProjectCenterPlugin {
       if (!_validTemplate(profile, key)) {
         throw ServiceError('project_profile_invalid');
       }
+      // Refused up front; checked again at dispatch and at launch.
+      _safeAddDirs(
+        (profile[key] as List).cast<String>(),
+        item['path'] as String,
+      );
       _memberOptions(member, profile);
     }
     return ordered;
@@ -1023,6 +1028,78 @@ final class AiProjectCenterPlugin {
           arg.contains('{session}') ||
           arg == '--',
     );
+  }
+
+  /// The template with every `--add-dir` checked against the project folder
+  /// [cwd] (`--add-dir <dir>` and `--add-dir=<dir>`). A directory must be a
+  /// relative path that stays inside the folder without a symlink on its
+  /// way: a project's `.git` symlink to `~/.ssh` would otherwise open that
+  /// folder to the sandbox. A real directory keeps its option; a missing one
+  /// or a regular file (a worktree's `.git` file) drops it, so the agent
+  /// never gets a non-directory; anything else refuses the launch.
+  static List<String> _safeAddDirs(List<String> template, String cwd) {
+    const option = '--add-dir';
+    final String root;
+    try {
+      root = Directory(cwd).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      throw ServiceError('project_folder_changed');
+    }
+    bool keep(String dir) {
+      if (dir.isEmpty || p.isAbsolute(dir) || dir.startsWith('~')) {
+        throw ServiceError('project_folder_changed');
+      }
+      final parts = p.split(dir);
+      if (parts.contains('..')) throw ServiceError('project_folder_changed');
+      final segments = [
+        for (final part in parts)
+          if (part != '.') part,
+      ];
+      if (segments.isEmpty) throw ServiceError('project_folder_changed');
+      var current = root;
+      try {
+        for (var i = 0; i < segments.length; i++) {
+          current = p.join(current, segments[i]);
+          final type = FileSystemEntity.typeSync(current, followLinks: false);
+          final last = i == segments.length - 1;
+          if (type == FileSystemEntityType.notFound) return false;
+          if (type == FileSystemEntityType.link) {
+            throw ServiceError('project_folder_changed');
+          }
+          if (!p.isWithin(root, File(current).resolveSymbolicLinksSync())) {
+            throw ServiceError('project_folder_changed');
+          }
+          if (type == FileSystemEntityType.file) {
+            // A file on the way: the directory cannot exist.
+            return false;
+          }
+          if (type != FileSystemEntityType.directory) {
+            throw ServiceError('project_folder_changed');
+          }
+          if (last) return true;
+        }
+      } on FileSystemException {
+        throw ServiceError('project_folder_changed');
+      }
+      return false;
+    }
+
+    final result = <String>[];
+    for (var i = 0; i < template.length; i++) {
+      final arg = template[i];
+      if (arg == option) {
+        if (i + 1 >= template.length || template[i + 1] == '{prompt}') {
+          throw ServiceError('project_profile_invalid');
+        }
+        final dir = template[++i];
+        if (keep(dir)) result.addAll([arg, dir]);
+      } else if (arg.startsWith('$option=')) {
+        if (keep(arg.substring(option.length + 1))) result.add(arg);
+      } else {
+        result.add(arg);
+      }
+    }
+    return result;
   }
 
   /// The argv a member launches with (task 104): the read-only one for
@@ -2083,8 +2160,15 @@ final class AiProjectCenterPlugin {
         if (!_validTemplate(profile, key)) {
           throw ServiceError('project_profile_invalid');
         }
+        // Every --add-dir stays inside the project folder (no symlink out).
+        final cwd = phase == 'setup'
+            ? p.join(directory, 'setup-workspace')
+            : item['path'] as String;
+        final launchTemplate = phase == 'setup'
+            ? template
+            : _safeAddDirs(template, cwd);
         final argv = [
-          for (final arg in template) arg == '{prompt}' ? prompt : arg,
+          for (final arg in launchTemplate) arg == '{prompt}' ? prompt : arg,
           ..._memberOptions(member, profile, runtimes),
         ];
         item['status'] = phase == 'setup'
@@ -2106,12 +2190,11 @@ final class AiProjectCenterPlugin {
         authorize?.call(member['agent'] as String);
         final ProjectProcess process;
         final startup = Stopwatch()..start();
+        var folderChanged = false;
         try {
           process = await _runner(
             argv,
-            phase == 'setup'
-                ? p.join(directory, 'setup-workspace')
-                : item['path'] as String,
+            cwd,
             {
               ..._environment,
               ...?(profile[_envKey(key)] as Map?)?.cast<String, String>(),
@@ -2119,10 +2202,31 @@ final class AiProjectCenterPlugin {
             stdin ? prompt : null,
             lock,
             // Per attempt: the store is still owned and the work not paused,
-            // halted or shut down while the supervisor was starting.
-            () => _ownsStore() && !active.cancelled,
+            // halted or shut down while the supervisor was starting, and
+            // the --add-dir folders are still what was checked.
+            () {
+              if (!_ownsStore() || active.cancelled) return false;
+              if (phase != 'setup') {
+                try {
+                  if (!const ListEquality<String>().equals(
+                    _safeAddDirs(template, cwd),
+                    launchTemplate,
+                  )) {
+                    folderChanged = true;
+                    return false;
+                  }
+                } on ServiceError {
+                  folderChanged = true;
+                  return false;
+                }
+              }
+              return true;
+            },
           );
         } on ServiceError catch (error) {
+          if (error.code == 'project_launch_withdrawn' && folderChanged) {
+            throw ServiceError('project_folder_changed');
+          }
           // Withdrawn before launch because of a pause/halt/shutdown: a stop
           // without side effects, not a failure.
           if (error.code == 'project_launch_withdrawn' && active.cancelled) {
