@@ -1759,6 +1759,7 @@ final class AiProjectCenterPlugin {
     );
     item['approved_version'] = null;
     item['approved_digest'] = null;
+    item.remove('accepted_gaps');
     item['status'] = (item['plan'] as String).isEmpty
         ? 'draft'
         : 'awaiting_review';
@@ -1917,6 +1918,7 @@ final class AiProjectCenterPlugin {
     if (phase == 'planning') {
       item['approved_version'] = null;
       item['approved_digest'] = null;
+      item.remove('accepted_gaps');
     }
     item['phase'] = phase;
     item['status'] = phase;
