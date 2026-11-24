@@ -1059,7 +1059,29 @@ final class AiProjectCenterPlugin {
     if (root != normalizedCwd) {
       throw ServiceError('project_folder_changed');
     }
+    var rootChecked = false;
+    void checkRootWritable() {
+      if (rootChecked) return;
+      final posix = Posix();
+      int? fd;
+      try {
+        fd = posix.openAt(-100, root, Posix.directory | Posix.noFollow);
+        final st = posix.stat(fd);
+        // Refuse --add-dir when the project folder is not owned by this user
+        // or is group/world-writable (0o022 == 0x12).
+        if (st.uid != posix.uid || (st.mode & 0x12) != 0) {
+          throw ServiceError('project_folder_changed');
+        }
+      } on FileSystemException {
+        throw ServiceError('project_folder_changed');
+      } finally {
+        if (fd != null) posix.close(fd);
+      }
+      rootChecked = true;
+    }
+
     bool keep(String dir) {
+      checkRootWritable();
       if (dir.isEmpty || p.isAbsolute(dir) || dir.startsWith('~')) {
         throw ServiceError('project_folder_changed');
       }
@@ -2483,8 +2505,9 @@ final class AiProjectCenterPlugin {
             {'kind': 'gap', 'need': need, 'text': need},
         ];
         if (gaps.isNotEmpty) {
+          final keep = max(0, maxNotDone - gaps.length);
           item['not_done'] = [
-            ...?item['not_done'] as List?,
+            ...(item['not_done'] as List? ?? const []).take(keep),
             ...gaps,
           ].take(maxNotDone).toList();
         }
