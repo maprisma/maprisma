@@ -60,7 +60,9 @@ section and a later one differ, this section wins.
   allowed; `network = false`). Bash itself is not sandboxed. The allow lists of Claude and agy hold only subcommands
   that build, test or check (no `make` alone, `npm exec`, `dart run`, `cmake`: they run any command line). They fence
   the agent's own commands, not the project code its builds and tests run, so Allow push off is no fence against a
-  project whose build or tests push; the UI marks the level as higher risk. No subagent preset with more tools than
+  project whose build or tests push, nor against options of allowed tools that start other programs (e.g.
+  `cargo --config …runner`); `make` only as exact words for Claude and not at all for agy (round 2). The UI marks the
+  level as higher risk. No subagent preset with more tools than
   the read-only ones (round 1).
 - **Copilot, Goose:** have `[project]` now (main 006b597f). Goose stays read-only. Copilot declares what its argv shows
   (edit, no shell); not probed on CachyOS (not installed), checked on Omarchy.
