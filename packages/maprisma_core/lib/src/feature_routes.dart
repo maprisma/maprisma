@@ -1,5 +1,33 @@
 part of 'core.dart';
 
+/// What an adapter declares it can do per access level (task 104), every fact
+/// present: a level or fact it does not declare is false; the push level
+/// exists only with `run_commands_push` and falls back to project-commands.
+Map<String, Map<String, bool>> projectCapabilities(Map project) {
+  final declared = project['capabilities'] as Map? ?? const {};
+  Map<String, bool> level(String name, [String? fallback]) {
+    final facts =
+        declared[name] as Map? ??
+        (fallback == null ? null : declared[fallback] as Map?) ??
+        const {};
+    return {
+      for (final fact in Adapter.projectCapabilities) fact: facts[fact] == true,
+    };
+  }
+
+  return {
+    'read-only': level('read-only'),
+    'project-edit': level('project-edit'),
+    if (project['run_commands'] != null)
+      'project-commands': level('project-commands'),
+    if (project['run_commands_push'] != null)
+      'project-commands-push': level(
+        'project-commands-push',
+        'project-commands',
+      ),
+  };
+}
+
 extension FeatureRoutes on CoreService {
   List<Map<String, dynamic>> projectAgentProfiles() {
     addons.reload(enabledAddons());
@@ -34,9 +62,20 @@ extension FeatureRoutes on CoreService {
               'plan_argv': agent.adapter.table('project')['plan'],
               'run_argv': agent.adapter.table('project')['run'],
               'setup_argv': agent.adapter.table('project')['setup'],
+              // Edit + commands (task 104); push only with Allow push.
+              'run_commands_argv': agent.adapter.table(
+                'project',
+              )['run_commands'],
+              'run_commands_push_argv': agent.adapter.table(
+                'project',
+              )['run_commands_push'],
+              'capabilities': projectCapabilities(
+                agent.adapter.table('project'),
+              ),
+              'denied_marker': agent.adapter.table('project')['denied_marker'],
               // Fixed variables per phase (goose's GOOSE_MODE): validated
               // with the adapter, checked again at every dispatch.
-              for (final phase in const ['plan', 'run', 'setup'])
+              for (final phase in Adapter.projectPhases)
                 if (((agent.adapter.table('project')['env'] as Map?)?[phase]
                             as Map?)
                         ?.isNotEmpty ==
@@ -47,7 +86,12 @@ extension FeatureRoutes on CoreService {
                   ),
               'access_modes':
                   agent.adapter.table('project')['access_modes'] ??
-                  ['read-only', 'project-edit'],
+                  [
+                    'read-only',
+                    'project-edit',
+                    if (agent.adapter.table('project')['run_commands'] != null)
+                      'project-commands',
+                  ],
               'models': agent.installed
                   ? edits.online
                         .choices(agent.adapter)
