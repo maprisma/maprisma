@@ -259,7 +259,11 @@ final class CoreService {
     this.featureWorker = false,
     FeaturePluginHost? featureHost,
     void Function()? daemonReload,
-  }) : daemonReload = daemonReload ?? reloadUserUnits {
+    String? projectDataDir,
+    bool projectSchedules = true,
+  }) : daemonReload = daemonReload ?? reloadUserUnits,
+       _projectDataDir = projectDataDir,
+       _projectSchedules = projectSchedules {
     _providedFeatureHost = featureHost;
     identity = AppIdentity(environment: environment);
     // Asterism's folders, copied once at Maprisma's first start.
@@ -305,6 +309,8 @@ final class CoreService {
   }
   final bool featureWorker;
   FeaturePluginHost? _providedFeatureHost;
+  final String? _projectDataDir;
+  final bool _projectSchedules;
 
   /// Grows whenever the map's data may have changed or the user asked to
   /// refresh; feature backends rebuild cached snapshots when it grew.
@@ -315,15 +321,16 @@ final class CoreService {
   AiProjectCenterPlugin? _projectCenter;
   AiProjectCenterPlugin get projectCenter =>
       _projectCenter ??= AiProjectCenterPlugin(
-        identity.dataDir,
+        _projectDataDir ?? identity.dataDir,
         agentProfiles: projectAgentProfiles,
         runtimeProfiles: projectRuntimeProfiles,
         authorize: (agent) => _enforce([ActionCheck('start', 'agents', agent)]),
         environment: identity.environment,
         // Task 101: the timers of scheduled projects, and the requests of
-        // timers that fired while this process owns the store.
-        scheduler: desktop.projectScheduler,
-        requestPoll: const Duration(seconds: 2),
+        // timers that fired while this process owns the store. Disabled for
+        // isolated --data-dir MCP sessions so tests never touch user timers.
+        scheduler: _projectSchedules ? desktop.projectScheduler : null,
+        requestPoll: _projectSchedules ? const Duration(seconds: 2) : null,
         translate: i18n.text,
       );
 

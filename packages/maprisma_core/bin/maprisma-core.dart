@@ -6,6 +6,7 @@ import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/plan_worker.dart';
 import 'package:maprisma_core/src/agent_progress.dart';
 import 'package:maprisma_core/src/ai_activity_log.dart';
+import 'package:maprisma_core/src/features/projects_mcp.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/provider_watch.dart';
 
@@ -60,6 +61,10 @@ Future<void> main(List<String> args) async {
       );
       exitCode = 64;
     }
+    return;
+  }
+  if (args.firstOrNull == 'projects-mcp') {
+    await _projectsMcp(args);
     return;
   }
   final activityMcp =
@@ -130,6 +135,94 @@ Future<void> main(List<String> args) async {
   if (oversized || frame.isNotEmpty) await reply();
   // EOF: the controller is gone; feature cleanup is awaited before release.
   await service.close();
+}
+
+Future<void> _projectsMcp(List<String> args) async {
+  final String? dataDir;
+  try {
+    dataDir = parseProjectsMcpArgs(args);
+  } on FormatException {
+    stderr.writeln('Usage: maprisma-core projects-mcp [--data-dir PATH]');
+    exitCode = 64;
+    return;
+  }
+  final service = CoreService(
+    migrate: false,
+    projectDataDir: dataDir,
+    projectSchedules: dataDir == null,
+  );
+  final frame = <int>[];
+  var oversized = false;
+  Future<void> handleLine() async {
+    if (oversized) {
+      stdout.writeln(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': null,
+          'error': {'code': -32600, 'message': 'Request too large'},
+        }),
+      );
+    } else if (frame.isNotEmpty) {
+      Object? decoded;
+      var parsed = false;
+      try {
+        decoded = jsonDecode(utf8.decode(frame));
+        parsed = true;
+      } on FormatException {
+        stdout.writeln(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': null,
+            'error': {'code': -32700, 'message': 'Parse error'},
+          }),
+        );
+      }
+      if (parsed) {
+        try {
+          final response = await projectsMcpReply(decoded, (
+            operation,
+            params, {
+            bool refresh = false,
+          }) {
+            if (refresh) service.growDiscovery();
+            return service.projectCenterCall(operation, params);
+          });
+          if (response != null) stdout.writeln(jsonEncode(response));
+        } on Object {
+          final id = decoded is Map ? decoded['id'] : null;
+          stdout.writeln(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id is int || id is String ? id : null,
+              'error': {'code': -32603, 'message': 'Internal error'},
+            }),
+          );
+        }
+      }
+    }
+    frame.clear();
+    oversized = false;
+  }
+
+  try {
+    await for (final chunk in stdin) {
+      for (final byte in chunk) {
+        if (byte == 10) {
+          await handleLine();
+        } else if (!oversized) {
+          if (frame.length + 1 >= projectsMcpMaxLine) {
+            frame.clear();
+            oversized = true;
+          } else {
+            frame.add(byte);
+          }
+        }
+      }
+    }
+    if (oversized || frame.isNotEmpty) await handleLine();
+  } finally {
+    await service.close();
+  }
 }
 
 void _reports(List<String> args) {
