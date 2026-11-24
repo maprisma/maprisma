@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import 'app_look.dart';
+import 'project_access.dart';
 import 'project_messages.dart';
 import 'app_theme.dart';
 import 'project_phases.dart';
@@ -906,6 +907,40 @@ class ProjectCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
+                    ),
+                  // Task 104: a run that left steps to the user, or steps
+                  // this team can't do (before approval).
+                  if (project['partial'] == true ||
+                      project['approval_valid'] != true &&
+                          (project['access_gaps'] as List? ?? []).isNotEmpty)
+                    Row(
+                      key: const ValueKey('card-access'),
+                      children: [
+                        const Icon(
+                          Icons.warning_amber,
+                          size: 14,
+                          color: StatusColors.warn,
+                        ),
+                        const SizedBox(width: AppSpace.xs),
+                        Expanded(
+                          child: Text(
+                            project['partial'] == true
+                                ? tr('Done, steps left to you')
+                                : tr("This team can't: {0}").replaceAll(
+                                    '{0}',
+                                    [
+                                      for (final gap
+                                          in project['access_gaps'] as List)
+                                        if (gap is Map)
+                                          tr(needLabel(gap['need'])),
+                                    ].join(', '),
+                                  ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
                     ),
                   const SizedBox(height: AppSpace.sm),
                   StageRail(

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'project_access.dart';
+
 /// What a chosen agent profile can and cannot do in a project, from the
 /// facts of its managed profile (adapters' `[project]` table): the symbol
 /// beside the agent of a team member, its hint on hover, long press, tap,
@@ -19,6 +21,7 @@ class AgentAbilities {
     Map<String, dynamic> profile, {
     required String access,
     required String Function(String) tr,
+    bool allowPush = false,
   }) {
     // How it reads (all files, or only code structure like goose) is in the
     // profile's own sentence; the list only names what differs by profile.
@@ -30,9 +33,11 @@ class AgentAbilities {
                 const ['read-only', 'project-edit'])
             .cast<Object?>();
     bool option(Object? value) => value is String && value.startsWith('--');
-    // Only a member whose access is really project-edit edits (a stale or
+    // Only a member whose access the profile offers edits (a stale or
     // unknown value is refused by the core, so it is not editing either).
-    final editing = modes.contains('project-edit') && access == 'project-edit';
+    final editing =
+        modes.contains(access) &&
+        (access == 'project-edit' || access == 'project-commands');
     if (!modes.contains('project-edit')) {
       cannot.add(tr('Edit project files'));
     } else if (!editing) {
@@ -40,6 +45,15 @@ class AgentAbilities {
       cannot.add(tr('Edit project files (read-only in this team)'));
     } else {
       can.add(tr('Edit project files'));
+    }
+    // What its level allows (task 104), as the adapter declares it.
+    final facts = editing
+        ? capabilitiesAt(profile, access, allowPush: allowPush)
+        : null;
+    if (facts != null) {
+      for (final (fact, label) in capabilityLabels) {
+        add(facts[fact] == true, label);
+      }
     }
     // The same conditions the core checks before it starts the agent.
     final model = option(profile['model_option']);
@@ -63,9 +77,11 @@ class AgentAbilities {
       can,
       cannot,
       tr(
-        editing
-            ? 'In this team: edits project files'
-            : 'In this team: read-only',
+        !editing
+            ? 'In this team: read-only'
+            : access == 'project-commands'
+            ? 'In this team: edits files and runs commands'
+            : 'In this team: edits project files',
       ),
       details.isEmpty ? '' : tr(details),
     );
@@ -86,10 +102,12 @@ class AgentAbilityHint extends StatefulWidget {
     required this.profile,
     required this.access,
     required this.tr,
+    this.allowPush = false,
   });
 
   final Map<String, dynamic>? profile;
   final String access;
+  final bool allowPush;
   final String Function(String) tr;
 
   @override
@@ -105,7 +123,12 @@ class _AgentAbilityHintState extends State<AgentAbilityHint> {
     final chosen = widget.profile;
     final message = chosen == null
         ? tr('Choose an agent to see what it can do.')
-        : AgentAbilities.of(chosen, access: widget.access, tr: tr).text;
+        : AgentAbilities.of(
+            chosen,
+            access: widget.access,
+            tr: tr,
+            allowPush: widget.allowPush,
+          ).text;
     // A focusable button: hover, long press, tap, Enter or Space shows it;
     // a screen reader reads the whole hint.
     return Tooltip(
