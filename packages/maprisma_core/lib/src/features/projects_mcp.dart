@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
@@ -15,12 +16,32 @@ const _activeStatuses = {'planning', 'running', 'reviewing', 'pausing'};
 const _maxWaitSeconds = 300;
 const _defaultWaitSeconds = 30;
 
+const _readOnlyTools = {
+  'projects_profiles',
+  'projects_summary',
+  'projects_list',
+  'projects_get',
+  'projects_wait',
+};
+
 typedef ProjectsMcpCall =
     Future<Map<String, dynamic>> Function(
       String operation,
       Map<String, dynamic> params, {
       bool refresh,
     });
+
+/// Cancellation token for long-running MCP calls such as `projects_wait`.
+final class ProjectsMcpCancel {
+  final _completer = Completer<void>();
+
+  bool get isCancelled => _completer.isCompleted;
+  Future<void> get onCancel => _completer.future;
+
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+}
 
 /// Tool definitions exposed by `maprisma-core projects-mcp`.
 const List<Map<String, Object?>> projectsMcpTools = [
@@ -307,7 +328,8 @@ const List<Map<String, Object?>> projectsMcpTools = [
         'id': {'type': 'string'},
         'timeout_seconds': {
           'type': 'number',
-          'description': 'Maximum seconds to wait (1 to 300, default 30).',
+          'description':
+              'Maximum seconds to wait (greater than 0, up to 300; default 30).',
         },
       },
       'required': ['id'],
@@ -334,6 +356,15 @@ const _directOperations = {
   'projects_pause': 'pause',
   'projects_message': 'message',
   'projects_message_drop': 'message_drop',
+};
+
+final Map<String, Set<String>> _allowedKeysByTool = {
+  for (final tool in projectsMcpTools)
+    tool['name']! as String: {
+      for (final key
+          in ((tool['inputSchema']! as Map)['properties']! as Map).keys)
+        key as String,
+    },
 };
 
 /// Parse `projects-mcp [--data-dir <path>]` CLI arguments.
@@ -368,9 +399,12 @@ String? parseProjectsMcpArgs(List<String> args) {
 }
 
 bool _validId(Object? id) =>
-    id == null ||
     (id is int && id >= _int64Min && id <= _int64Max) ||
     (id is String && id.length <= 256);
+
+bool _isNestedManaged(Map<String, String> environment) =>
+    environment.containsKey('MAPRISMA_PROJECT_MANAGED') ||
+    environment.containsKey('AI_AGENTS_MAP_PROJECT_MANAGED');
 
 Map<String, Object?> _toolText(
   Map<String, dynamic> payload, {
@@ -387,17 +421,28 @@ bool _isSettled(Map<String, dynamic> project) =>
     project['processes_stopping'] != true;
 
 /// Handle one JSON-RPC 2.0 frame for the Maprisma Projects MCP server.
-/// Returns null for JSON-RPC notifications (frames without an `id`).
+/// Returns null for valid JSON-RPC notifications (frames with string `method`
+/// and no `id`).
 Future<Map<String, Object?>?> projectsMcpReply(
   dynamic frame,
   ProjectsMcpCall call, {
   String serverName = 'Maprisma Projects',
   Duration pollInterval = const Duration(milliseconds: 200),
+  ProjectsMcpCancel? cancelToken,
+  Map<String, String>? environment,
 }) async {
   if (frame is! Map || frame['jsonrpc'] != '2.0') {
     return {
       'jsonrpc': '2.0',
       'id': null,
+      'error': {'code': -32600, 'message': 'Invalid request'},
+    };
+  }
+  final method = frame['method'];
+  if (method is! String || method.isEmpty) {
+    return {
+      'jsonrpc': '2.0',
+      'id': _validId(frame['id']) ? frame['id'] : null,
       'error': {'code': -32600, 'message': 'Invalid request'},
     };
   }
@@ -412,7 +457,7 @@ Future<Map<String, Object?>?> projectsMcpReply(
   }
   final reply = <String, Object?>{'jsonrpc': '2.0', 'id': id};
   final params = frame['params'];
-  switch (frame['method']) {
+  switch (method) {
     case 'initialize':
       reply['result'] = {
         'protocolVersion': '2024-11-05',
@@ -430,15 +475,37 @@ Future<Map<String, Object?>?> projectsMcpReply(
       }
       final name = params['name'];
       final rawArgs = params['arguments'] ?? <String, dynamic>{};
-      if (name is! String || rawArgs is! Map) {
+      if (name is! String ||
+          rawArgs is! Map ||
+          rawArgs.keys.any((k) => k is! String)) {
+        reply['error'] = {'code': -32602, 'message': 'Invalid tool call'};
+        break;
+      }
+      final allowed = _allowedKeysByTool[name];
+      if (allowed == null) {
         reply['error'] = {'code': -32602, 'message': 'Invalid tool call'};
         break;
       }
       final arguments = Map<String, dynamic>.from(rawArgs);
+      final unknown = arguments.keys.where((k) => !allowed.contains(k));
+      if (unknown.isNotEmpty) {
+        reply['result'] = _toolText({
+          'code': 'invalid_request',
+          'message': 'Unexpected parameter: ${unknown.first}',
+        }, error: true);
+        break;
+      }
+      if (!_readOnlyTools.contains(name) &&
+          _isNestedManaged(environment ?? Platform.environment)) {
+        reply['result'] = _toolText({
+          'code': 'project_nested_mcp_refused',
+          'message':
+              'Mutating or launching projects over MCP is refused from inside a managed project run.',
+        }, error: true);
+        break;
+      }
       if (name == 'projects_profiles') {
-        if (arguments.keys.any((k) => k != 'refresh') ||
-            (arguments.containsKey('refresh') &&
-                arguments['refresh'] is! bool)) {
+        if (arguments.containsKey('refresh') && arguments['refresh'] is! bool) {
           reply['result'] = _toolText({
             'code': 'invalid_request',
             'message': 'refresh must be a boolean',
@@ -450,15 +517,15 @@ Future<Map<String, Object?>?> projectsMcpReply(
           () => call('profiles', const {}, refresh: refresh),
         );
       } else if (name == 'projects_wait') {
-        reply['result'] = await _runWait(arguments, call, pollInterval);
-      } else if (_directOperations.containsKey(name)) {
-        final op = _directOperations[name]!;
-        if (op == 'save' && !arguments.containsKey('plan')) {
-          arguments['plan'] = '';
-        }
-        reply['result'] = await _runTool(() => call(op, arguments));
+        reply['result'] = await _runWait(
+          arguments,
+          call,
+          pollInterval,
+          cancelToken,
+        );
       } else {
-        reply['error'] = {'code': -32602, 'message': 'Invalid tool call'};
+        final op = _directOperations[name]!;
+        reply['result'] = await _runTool(() => call(op, arguments));
       }
     default:
       reply['error'] = {'code': -32601, 'message': 'Method not found'};
@@ -481,7 +548,7 @@ Future<Map<String, Object?>> _runTool(
       'code': error.code,
       if (error.code == 'project_center_busy')
         'message':
-            'Another Maprisma process holds the project store lock. Close it or start with --data-dir.',
+            'Another Maprisma process holds the project store lock. Close it and retry.',
     }, error: true);
   }
 }
@@ -490,13 +557,8 @@ Future<Map<String, Object?>> _runWait(
   Map<String, dynamic> arguments,
   ProjectsMcpCall call,
   Duration pollInterval,
+  ProjectsMcpCancel? cancelToken,
 ) async {
-  if (arguments.keys.any((k) => k != 'id' && k != 'timeout_seconds')) {
-    return _toolText({
-      'code': 'invalid_request',
-      'message': 'Unexpected parameter for projects_wait',
-    }, error: true);
-  }
   final projectId = arguments['id'];
   if (projectId is! String || projectId.trim().isEmpty) {
     return _toolText({
@@ -516,7 +578,8 @@ Future<Map<String, Object?>> _runWait(
   } else {
     return _toolText({
       'code': 'invalid_request',
-      'message': 'timeout_seconds must be between 0 and $_maxWaitSeconds',
+      'message':
+          'timeout_seconds must be greater than 0 and at most $_maxWaitSeconds',
     }, error: true);
   }
   return _runTool(() async {
@@ -529,13 +592,30 @@ Future<Map<String, Object?>> _runWait(
       if (project is Map<String, dynamic> && _isSettled(project)) {
         return {'project': project, 'settled': true};
       }
+      if (cancelToken?.isCancelled == true) {
+        return {'project': project, 'settled': false, 'cancelled': true};
+      }
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
         return {'project': project, 'settled': false};
       }
-      await Future<void>.delayed(
-        remaining < pollInterval ? remaining : pollInterval,
-      );
+      final delay = remaining < pollInterval ? remaining : pollInterval;
+      if (cancelToken == null) {
+        await Future<void>.delayed(delay);
+      } else {
+        await Future.any<void>([
+          Future<void>.delayed(delay),
+          cancelToken.onCancel,
+        ]);
+      }
+      if (cancelToken?.isCancelled == true) {
+        final latest = await call('get', {'id': projectId});
+        return {
+          'project': latest['project'],
+          'settled': false,
+          'cancelled': true,
+        };
+      }
     }
   });
 }

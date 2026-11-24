@@ -135,6 +135,54 @@ void main() {
           'method': 'ping',
         }, noop);
         expect((badId!['error'] as Map)['code'], -32600);
+        final nullId = await projectsMcpReply({
+          'jsonrpc': '2.0',
+          'id': null,
+          'method': 'ping',
+        }, noop);
+        expect((nullId!['error'] as Map)['code'], -32600);
+        final noMethod = await projectsMcpReply({'jsonrpc': '2.0'}, noop);
+        expect((noMethod!['error'] as Map)['code'], -32600);
+        final unknownProp = await projectsMcpReply({
+          'jsonrpc': '2.0',
+          'id': 8,
+          'method': 'tools/call',
+          'params': {
+            'name': 'projects_list',
+            'arguments': {'extra': true},
+          },
+        }, noop);
+        expect((unknownProp!['result'] as Map)['isError'], isTrue);
+        expect(_decodeToolPayload(unknownProp)['code'], 'invalid_request');
+        final nestedDenied = await projectsMcpReply(
+          {
+            'jsonrpc': '2.0',
+            'id': 9,
+            'method': 'tools/call',
+            'params': {
+              'name': 'projects_run',
+              'arguments': {'id': 'p1', 'revision': 1},
+            },
+          },
+          noop,
+          environment: const {'MAPRISMA_PROJECT_MANAGED': '1'},
+        );
+        expect((nestedDenied!['result'] as Map)['isError'], isTrue);
+        expect(
+          _decodeToolPayload(nestedDenied)['code'],
+          'project_nested_mcp_refused',
+        );
+        final nestedReadOk = await projectsMcpReply(
+          {
+            'jsonrpc': '2.0',
+            'id': 10,
+            'method': 'tools/call',
+            'params': {'name': 'projects_list', 'arguments': {}},
+          },
+          noop,
+          environment: const {'MAPRISMA_PROJECT_MANAGED': '1'},
+        );
+        expect((nestedReadOk!['result'] as Map)['isError'], isFalse);
         final init = await projectsMcpReply({
           'jsonrpc': '2.0',
           'id': 1,
@@ -215,7 +263,8 @@ void main() {
         expect((reply!['result'] as Map)['isError'], isTrue);
         final payload = _decodeToolPayload(reply);
         expect(payload['code'], 'project_center_busy');
-        expect(payload['message'], contains('--data-dir'));
+        expect(payload['message'], contains('Close it'));
+        expect(payload['message'], isNot(contains('--data-dir')));
       },
     );
 
@@ -414,12 +463,34 @@ void main() {
                 as Map<String, dynamic>;
         expect(approved['status'], 'ready');
 
+        // Updating without passing plan must preserve the existing plan and approval.
+        final updated =
+            _decodeToolPayload(
+                  await callTool('projects_save', {
+                    'id': id,
+                    'revision': approved['revision'],
+                    'title': 'MCP Test Renamed',
+                    'brief': 'Build and commit changes',
+                    'path': workspace,
+                    'team': [
+                      {
+                        'agent': 'fixture',
+                        'role': 'lead',
+                        'access': 'project-edit',
+                      },
+                    ],
+                  }),
+                )['project']
+                as Map<String, dynamic>;
+        expect(updated['plan'], contains('```needs'));
+        expect(updated['status'], 'ready');
+
         // Run, queue & drop a message, then finish with partial not_done.
         final running =
             _decodeToolPayload(
                   await callTool('projects_run', {
                     'id': id,
-                    'revision': approved['revision'],
+                    'revision': updated['revision'],
                   }),
                 )['project']
                 as Map<String, dynamic>;
@@ -462,6 +533,39 @@ void main() {
           }),
         );
         expect(deleted['deleted'], isTrue);
+      },
+    );
+
+    test(
+      'projects_wait supports immediate cancellation via cancelToken',
+      () async {
+        final token = ProjectsMcpCancel();
+        final waitFuture = projectsMcpReply(
+          {
+            'jsonrpc': '2.0',
+            'id': 42,
+            'method': 'tools/call',
+            'params': {
+              'name': 'projects_wait',
+              'arguments': {'id': 'p1', 'timeout_seconds': 30},
+            },
+          },
+          (op, params, {bool refresh = false}) async => {
+            'project': {
+              'id': 'p1',
+              'status': 'running',
+              'processes_stopping': false,
+            },
+          },
+          pollInterval: const Duration(milliseconds: 50),
+          cancelToken: token,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        token.cancel();
+        final reply = await waitFuture.timeout(const Duration(seconds: 2));
+        final payload = _decodeToolPayload(reply!);
+        expect(payload['settled'], isFalse);
+        expect(payload['cancelled'], isTrue);
       },
     );
   });
