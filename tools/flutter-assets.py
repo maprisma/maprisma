@@ -47,6 +47,15 @@ KEYS = (
     "Rounded",
     "Square",
     "Corners of the window, its cards, the map's boxes and every control (buttons, choice boxes, fields). “Like windows” follows the desktop's window corners.",
+    # Settings › App skin.
+    "App skin",
+    "Visual accent for cards and borders; Native keeps your desktop theme untouched.",
+    "Native",
+    "Synthwave",
+    "Cozy",
+    "Terminal",
+    "Disco",
+    "Zen",
     # Popup mode on Omarchy.
     "Window",
     "Automatic: a popup under the bar on Omarchy",

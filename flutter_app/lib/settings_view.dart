@@ -6,6 +6,7 @@ import 'core_client.g.dart';
 import 'dictation_card.dart';
 import 'window_popup.dart';
 import 'app_theme.dart';
+import 'skin.dart';
 import 'map_layout.dart'
     show
         mapColor,
@@ -865,6 +866,54 @@ class SettingsView extends StatelessWidget {
         Text(
           _t(
             "Corners of the window, its cards, the map's boxes and every control (buttons, choice boxes, fields). “Like windows” follows the desktop's window corners.",
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        DropdownButtonFormField<String>(
+          key: ValueKey('skin-${normalizeSkin(settings[skinKey] as String?)}'),
+          isDense: dense,
+          itemHeight: null,
+          initialValue: normalizeSkin(settings[skinKey] as String?),
+          isExpanded: true,
+          decoration: InputDecoration(labelText: _t('App skin')),
+          items: [
+            for (final id in appSkins)
+              DropdownMenuItem(
+                value: id,
+                child: Row(
+                  children: [
+                    if (skinStyle(id) case final st?) ...[
+                      Container(
+                        key: ValueKey('skin-swatch-$id'),
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: st.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        _t(skinLabel(id)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          onChanged: busy
+              ? null
+              : (value) {
+                  if (value != null) onUpdate({skinKey: value});
+                },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _t(
+            'Visual accent for cards and borders; Native keeps your desktop theme untouched.',
           ),
         ),
         const SizedBox(height: AppSpace.md),

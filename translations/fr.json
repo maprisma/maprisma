@@ -4068,5 +4068,12 @@
   "Build the project": "Compiler le projet",
   "Use Edit + commands and Allow push": "Utiliser Modifier + commandes et Autoriser le push",
   "Turn on Allow push": "Activer Autoriser le push",
-  "Use Edit project files": "Utiliser Modifier les fichiers du projet"
+  "Use Edit project files": "Utiliser Modifier les fichiers du projet",
+  "App skin": "Apparence",
+  "Visual accent for cards and borders; Native keeps your desktop theme untouched.": "Accent visuel pour les cartes et bordures ; Natif conserve exactement le thème du bureau.",
+  "Native": "Natif",
+  "Synthwave": "Synthwave",
+  "Cozy": "Cosy",
+  "Disco": "Disco",
+  "Zen": "Zen"
 }

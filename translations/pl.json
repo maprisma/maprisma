@@ -4149,5 +4149,12 @@
   "Build the project": "Zbudować projekt",
   "Use Edit + commands and Allow push": "Użyj Edycja + polecenia i Zezwól na push",
   "Turn on Allow push": "Włącz Zezwól na push",
-  "Use Edit project files": "Użyj Edytowanie plików projektu"
+  "Use Edit project files": "Użyj Edytowanie plików projektu",
+  "App skin": "Skórka aplikacji",
+  "Visual accent for cards and borders; Native keeps your desktop theme untouched.": "Wizualny akcent kart i obramowań; Natywny pozostawia motyw pulpitu bez zmian.",
+  "Native": "Natywny",
+  "Synthwave": "Synthwave",
+  "Cozy": "Przytulny",
+  "Disco": "Disco",
+  "Zen": "Zen"
 }

@@ -74,6 +74,7 @@ import 'model_removal_dialog.dart';
 import 'subagents_dialog.dart';
 import 'window_size.dart';
 import 'window_style.dart';
+import 'skin.dart';
 
 /// When the background tuning (task 029) first looks after the start, and
 /// how often it tries again while the core is busy with other tasks; tests
@@ -6540,20 +6541,29 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   String get _themePreference =>
       _snapshot?['settings']['flutter_theme_mode'] as String? ?? 'system';
+  String get _skinPreference =>
+      normalizeSkin((_snapshot?['settings'] as Map?)?[skinKey] as String?);
   Map get _desktopTheme => _snapshot?['theme'] as Map? ?? const {};
-  ThemeData _theme(Brightness brightness, double alpha) => withWindowAlpha(
-    appTheme(
-      brightness,
-      mode: _themePreference,
-      desktop: _desktopTheme,
-      fonts: _snapshot?['fonts'] as Map?,
-      radius: cornerRadius(
-        (_snapshot?['settings'] as Map?)?['corners'] as String?,
-        _windowRounding,
+  ThemeData _theme(Brightness brightness, double alpha) {
+    final radius = cornerRadius(
+      (_snapshot?['settings'] as Map?)?['corners'] as String?,
+      _windowRounding,
+    );
+    return withWindowAlpha(
+      applySkinToTheme(
+        appTheme(
+          brightness,
+          mode: _themePreference,
+          desktop: _desktopTheme,
+          fonts: _snapshot?['fonts'] as Map?,
+          radius: radius,
+        ),
+        _skinPreference,
+        radius: radius,
       ),
-    ),
-    alpha,
-  );
+      alpha,
+    );
+  }
 
   /// App windows (window_style.dart): the window's background alpha; the
   /// app rebuilds only when it changes.
@@ -6864,7 +6874,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: _theme(Brightness.light, alpha),
       darkTheme: _theme(Brightness.dark, alpha),
-      themeMode: appThemeMode(_themePreference, _desktopTheme),
+      themeMode: skinStyle(_skinPreference) != null
+          ? ThemeMode.dark
+          : appThemeMode(_themePreference, _desktopTheme),
       builder: (context, child) {
         _followTitleBar(Theme.of(context));
         return RepaintBoundary(key: _shotArea, child: child);

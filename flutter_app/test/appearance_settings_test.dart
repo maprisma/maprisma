@@ -157,6 +157,49 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'App skin picker lists all six skins with swatches and saves selection',
+    (tester) async {
+      final updates = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsView(
+              section: 'appearance',
+              settings: const {
+                'map_layers': ['agents'],
+                'language': 'auto',
+              },
+              busy: false,
+              tr: (s) => s,
+              onUpdate: (v) async {
+                updates.add(v);
+              },
+              onBack: () {},
+            ),
+          ),
+        ),
+      );
+      final picker = find.byKey(const ValueKey('skin-native'));
+      await tester.scrollUntilVisible(picker, 200, scrollable: settingsList);
+      await tester.ensureVisible(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      expect(find.text('Native'), findsWidgets);
+      expect(find.text('Synthwave'), findsOneWidget);
+      expect(find.text('Cozy'), findsOneWidget);
+      expect(find.text('Terminal'), findsOneWidget);
+      expect(find.text('Disco'), findsOneWidget);
+      expect(find.text('Zen'), findsOneWidget);
+      expect(find.byKey(const ValueKey('skin-swatch-synthwave')), findsWidgets);
+      expect(find.byKey(const ValueKey('skin-swatch-native')), findsNothing);
+      await tester.tap(find.text('Synthwave'));
+      await tester.pumpAndSettle();
+      expect(updates.single, {'skin': 'synthwave'});
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 /// The page's own list in Settings (not the Find in Settings field).
