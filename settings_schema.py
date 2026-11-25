@@ -24,6 +24,7 @@ COST_LIMITS = (10, 25, 50, 100, 200, 500)           # a day, in that currency (1
 WARN_YELLOW = (50, 60, 70, 75, 80, 85)              # % of a day's limit or of a plan's limit used: yellow (75)
 WARN_RED = (80, 85, 90, 95, 100)                    # … red (90); always above yellow (agent_details.warn_levels)
 LOOKS = ("omarchy", "adwaita")
+APP_SKINS = ("native", "synthwave", "cozy", "terminal", "disco", "zen")
 
 
 RULE_ACTIONS = ("install", "update", "remove", "connect", "disconnect", "move", "start", "stop")
@@ -123,6 +124,7 @@ SCHEMA: dict[str, Setting] = {
     "choice_text": Setting("bright", _one_of("bright", "dim"),
                            "Settings › Text in choice boxes: bright (white on dark themes) or dimmed"),
     "corners": Setting("windows", _text, "Settings › Corners: \"windows\", \"slight\", \"rounded\" or \"square\" (corners.choice)"),
+    "skin": Setting("native", _one_of(*APP_SKINS), "Settings › App skin: \"native\", \"synthwave\", \"cozy\", \"terminal\", \"disco\" or \"zen\""),
     # The window
     "window_size": Setting(None, _size, "the window's size when it was last closed: [width, height]"),
     "last_view": Setting("main", _text, "the view open when the window was last closed"),

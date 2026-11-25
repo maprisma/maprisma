@@ -4068,5 +4068,12 @@
   "Build the project": "Het project bouwen",
   "Use Edit + commands and Allow push": "Bewerken + opdrachten en Push toestaan gebruiken",
   "Turn on Allow push": "Push toestaan aanzetten",
-  "Use Edit project files": "Projectbestanden bewerken gebruiken"
+  "Use Edit project files": "Projectbestanden bewerken gebruiken",
+  "App skin": "App-stijl",
+  "Visual accent for cards and borders; Native keeps your desktop theme untouched.": "Visueel accent voor kaarten en randen; Natief laat je bureaubladthema ongemoeid.",
+  "Native": "Natief",
+  "Synthwave": "Synthwave",
+  "Cozy": "Gezellig",
+  "Disco": "Disco",
+  "Zen": "Zen"
 }

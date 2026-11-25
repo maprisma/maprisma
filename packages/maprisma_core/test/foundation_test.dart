@@ -129,6 +129,28 @@ void main() {
     });
     expect(core.settings.snapshot()['ask_prompts'], isEmpty);
   });
+  test(
+    'skin persists non-native values, omits native, and rejects unknown',
+    () {
+      expect(core.settings.snapshot()['skin'], 'native');
+      core.dispatch('settings.update', {
+        'values': {'skin': 'synthwave'},
+      });
+      expect(core.settings.snapshot()['skin'], 'synthwave');
+      expect(core.settings.load()['skin'], 'synthwave');
+      core.dispatch('settings.update', {
+        'values': {'skin': 'native'},
+      });
+      expect(core.settings.snapshot()['skin'], 'native');
+      expect(core.settings.load().containsKey('skin'), isFalse);
+      expect(
+        () => core.dispatch('settings.update', {
+          'values': {'skin': 'neon'},
+        }),
+        throwsA(anything),
+      );
+    },
+  );
   test('settings UTF-8 write overflow preserves original bytes', () {
     final prefix = '{"unknown":"';
     final source =

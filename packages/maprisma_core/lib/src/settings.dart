@@ -52,8 +52,10 @@ const uiSettings = {
   'window_mode',
   'main_tab',
   'corners',
+  'skin',
   'ask_prompts',
 };
+const appSkins = ['native', 'synthwave', 'cozy', 'terminal', 'disco', 'zen'];
 const languages = {'en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl'};
 const mapLayers = ['agents', 'online', 'local', 'models', 'mcp', 'skills'];
 const systemMapColumns = ['pc', 'disks', 'programs', 'tools', 'folders'];
@@ -266,6 +268,8 @@ final class SettingsStore {
         return validActionRules(v);
       case 'look':
         return ['omarchy', 'adwaita'].contains(v);
+      case 'skin':
+        return appSkins.contains(v);
       case 'main_tab':
         return v == null || v == 'projects' || v == 'map';
       case 'window_mode':
@@ -384,6 +388,9 @@ final class SettingsStore {
         throw const FormatException('Folder unavailable');
       }
       values['agent_folder'] = Directory(folder).resolveSymbolicLinksSync();
+    }
+    if (values.containsKey('skin') && values['skin'] == 'native') {
+      values['skin'] = null;
     }
     _saveChanges(values);
     return snapshot();
