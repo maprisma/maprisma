@@ -25,6 +25,13 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.0" date="2026-11-25">
+      <description>
+        <p>Adds six selectable App skins (Native, Synthwave, Cozy, Terminal, Disco and Zen) in
+          Settings › Appearance with accent swatches, live application and full support for
+          see-through window styles, translated in all eight languages.</p>
+      </description>
+    </release>
     <release version="2.1.7" date="2026-11-24">
       <description>
         <p>Claude Code, Codex and Antigravity get an Edit + commands access level in projects, with an
