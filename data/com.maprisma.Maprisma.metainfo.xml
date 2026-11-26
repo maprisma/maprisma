@@ -25,6 +25,12 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.1" date="2026-11-26">
+      <description>
+        <p>Migrates shared window style, voice dictation, mic button, and Hyprland tiling checks
+          to the shared maprisma-kit v0.1.0 library.</p>
+      </description>
+    </release>
     <release version="2.2.0" date="2026-11-25">
       <description>
         <p>Adds six selectable App skins (Native, Synthwave, Cozy, Terminal, Disco and Zen) in
