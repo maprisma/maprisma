@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/core_client.g.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/activity_log_pane.dart';
-import 'package:maprisma/mic_button.dart';
+import 'package:maprisma_ui/voice.dart';
 import 'package:maprisma/history_import_controller.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert';

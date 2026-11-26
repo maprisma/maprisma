@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/app_theme.dart';
 import 'package:maprisma/skin.dart';
-import 'package:maprisma/window_style.dart';
+import 'package:maprisma_ui/window_style.dart';
 
 void main() {
   test('appSkins order and normalization', () {
