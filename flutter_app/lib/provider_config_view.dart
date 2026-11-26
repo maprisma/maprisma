@@ -3,12 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maprisma_core/maprisma_core.dart' show openWebPage, smartSource;
+import 'package:maprisma_ui/voice.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'backend.dart' show failureText;
-import 'mic_button.dart';
 import 'task_card.dart';
-import 'voice_input.dart';
 
 /// The draft outlives a review, so Cancel preserves edits and AI provenance.
 class ProviderConfigurationView extends StatefulWidget {

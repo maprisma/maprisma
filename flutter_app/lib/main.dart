@@ -72,8 +72,8 @@ import 'provider_task_dialog.dart';
 import 'connections_view.dart';
 import 'model_removal_dialog.dart';
 import 'subagents_dialog.dart';
+import 'package:maprisma_ui/window_style.dart';
 import 'window_size.dart';
-import 'window_style.dart';
 import 'skin.dart';
 
 /// When the background tuning (task 029) first looks after the start, and

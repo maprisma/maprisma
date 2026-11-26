@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart' show openWebPage, smartSource;
-import 'mic_button.dart';
-import 'voice_input.dart';
+import 'package:maprisma_ui/voice.dart';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';

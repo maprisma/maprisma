@@ -7,8 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/backend.dart';
 import 'package:maprisma/map_smart_card.dart';
 import 'package:maprisma/overlay_window.dart';
-import 'package:maprisma/voice_input.dart';
-import 'package:maprisma/mic_button.dart';
+import 'package:maprisma_ui/voice.dart';
 
 void main() {
   const helpers = [

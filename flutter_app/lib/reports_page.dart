@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:maprisma_core/maprisma_core.dart' show ServiceError;
+import 'package:maprisma_ui/voice.dart';
 
 import 'activity_log_pane.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
-import 'mic_button.dart';
 import 'reports_output.dart';
 import 'history_import_controller.dart';
 import 'reports_help.dart';

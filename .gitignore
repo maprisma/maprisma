@@ -1,3 +1,4 @@
 __pycache__/
 .flutter-previews/
 dist/
+pubspec_overrides.yaml
