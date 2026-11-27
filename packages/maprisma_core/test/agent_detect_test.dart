@@ -129,7 +129,12 @@ void main() {
 
     (bool, String, String) of(String command) {
       final identity = AppIdentity(
-        environment: {'HOME': home.path, 'PATH': system},
+        // An empty pacman database of the test's own (this PC's real one may hold openclaw).
+        environment: {
+          'HOME': home.path,
+          'PATH': system,
+          'MAPRISMA_SCAN_SYSTEM_ROOT': p.join(home.path, 'root'),
+        },
       );
       final catalog = AgentCatalog(
         ScanFiles(identity),

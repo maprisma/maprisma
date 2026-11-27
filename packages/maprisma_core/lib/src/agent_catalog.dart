@@ -183,7 +183,13 @@ final class AgentCatalog {
           parts[0].isNotEmpty &&
           parts[1].replaceAll('.', '').isNotEmpty &&
           RegExp(r'^[0-9.]+$').hasMatch(parts[1])) {
-        return parts[0].split(':').last;
+        final version = parts[0].split(':').last;
+        // Only a real folder of pacman's database, and a plain version.
+        if (FileSystemEntity.typeSync(path, followLinks: false) ==
+                FileSystemEntityType.directory &&
+            RegExp(r'^[0-9][0-9A-Za-z.+_\-]{0,63}$').hasMatch(version)) {
+          return version;
+        }
       }
     }
     return null;
@@ -418,11 +424,6 @@ final class AgentCatalog {
       if (folder != null) return (true, miseVersion(folder), 'mise');
       return onSystemPath(command) ? (true, '', 'system') : (false, '', '');
     }
-    final package = a?.facts['package'] as String?;
-    if (package != null) {
-      final found = packageVersion(package);
-      if (found != null) return (true, found, 'package');
-    }
     final only = a?.facts['package_only'] == true;
     // Any program by the name, or only one proven the agent's (package_only,
     // own_install_counts off)?
@@ -438,6 +439,13 @@ final class AgentCatalog {
         folder == null ? linkVersion(command) : miseVersion(folder),
         'own',
       );
+    }
+    // After the user's own install in ~/.local/bin, before mise: the system
+    // package (Omarchy 4.6 installs the agents this way).
+    final package = a?.facts['package'] as String?;
+    if (package != null) {
+      final found = packageVersion(package);
+      if (found != null) return (true, found, 'package');
     }
     if (folder != null) return (true, miseVersion(folder), 'mise');
     final program = systemProgram(command);
