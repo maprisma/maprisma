@@ -237,16 +237,27 @@ final class AgentUpdates {
     List<Map> agents,
     List<Map> runtimes,
   ) {
-    final versions = {
+    final installed = {
       for (final a in agents)
-        if (a['installed'] == true) '${a['command']}': '${a['version']}',
+        if (a['installed'] == true) '${a['command']}': a,
     };
+    // A cached agent update stays only while the agent is installed, at the
+    // same version, the way its command expects (mise upgrade -> mise, its own
+    // updater -> own); never for a system package (Omarchy 4.6's).
+    bool agentGone(Map<String, dynamic> u) {
+      final a = installed[u['key']];
+      if (a == null || '${a['version']}' != u['current']) return true;
+      final command = (u['command'] as List).map((e) => '$e').toList();
+      final mise =
+          command.length >= 2 && command[0] == 'mise' && command[1] == 'upgrade';
+      return '${a['source']}' != (mise ? 'mise' : 'own');
+    }
+
     return [
       for (final u in found)
         if (!(u['kind'] == 'agent' &&
                 (u['command'] as List).isNotEmpty &&
-                versions.containsKey(u['key']) &&
-                versions[u['key']] != u['current']) &&
+                agentGone(u)) &&
             !(u['kind'] == 'runtime' &&
                 !runtimes.any(
                   (r) => r['key'] == u['key'] && r['installed'] == true,
