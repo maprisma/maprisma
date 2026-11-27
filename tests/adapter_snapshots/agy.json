@@ -6,7 +6,7 @@
  "icon": "󰊭",
  "icon_font": "",
  "spec": "antigravity-cli",
- "package": "",
+ "package": "antigravity-cli",
  "package_only": false,
  "own_install_counts": true,
  "install_marks": [],
