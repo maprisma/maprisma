@@ -76,6 +76,46 @@ void main() {
     );
   });
 
+  test('Omarchy 4.6: agents as pacman packages show their version', () {
+    // Omarchy 4.6 installs the agents as packages and removes the mise copies;
+    // Omarchy 4.5's mise install keeps being found as before.
+    final root = p.join(home.path, 'root');
+    final db = p.join(root, 'var/lib/pacman/local');
+    final version = Directory(
+      p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
+    )..createSync(recursive: true);
+    Link(p.join(version.parent.path, 'latest')).createSync('./1.4.11');
+    final identity = AppIdentity(
+      environment: {
+        'HOME': home.path,
+        'PATH': system,
+        'MAPRISMA_SCAN_SYSTEM_ROOT': root,
+      },
+    );
+    final agy = Adapter({
+      'command': 'agy',
+      'name': 'Antigravity CLI',
+      'installer': 'agy',
+      'spec': 'antigravity-cli',
+      'package': 'antigravity-cli',
+    });
+    final claude = Adapter({
+      'command': 'claude',
+      'name': 'Claude Code',
+      'package': 'claude-code',
+    });
+    AgentCatalog catalog() => AgentCatalog(
+      ScanFiles(identity),
+      GenericDesktop(identity.environment),
+      adapters: [agy, claude],
+    );
+    expect(catalog().detect('agy', agy), (true, '1.4.11', 'mise'));
+    Directory(p.join(db, 'antigravity-cli-1.5.18-1')).createSync(recursive: true);
+    Directory(p.join(db, 'claude-code-2.1.332-1')).createSync(recursive: true);
+    expect(catalog().detect('agy', agy), (true, '1.5.18', 'package'));
+    expect(catalog().detect('claude', claude), (true, '2.1.332', 'package'));
+  });
+
   test('OpenClaw and Hermes outside their packages count when proven', () {
     // npm, upstream's installers, pipx or a wrapper of the user's count when
     // the program is proven the agent's (install_marks); another program by

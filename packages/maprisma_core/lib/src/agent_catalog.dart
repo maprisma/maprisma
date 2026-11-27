@@ -407,6 +407,12 @@ final class AgentCatalog {
         );
       }
       if (ownInstall(command)) return (true, '', 'own');
+      // Omarchy 4.6's package (antigravity-cli).
+      final package = a.facts['package'] as String?;
+      if (package != null) {
+        final found = packageVersion(package);
+        if (found != null) return (true, found, 'package');
+      }
       // Its recipe may install through mise first (Antigravity CLI).
       final folder = miseInstall(a.facts['spec'] as String? ?? command);
       if (folder != null) return (true, miseVersion(folder), 'mise');
