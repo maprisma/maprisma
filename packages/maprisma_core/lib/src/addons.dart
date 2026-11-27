@@ -481,6 +481,7 @@ const _newerKeys = [
   'sessions',
   'install_marks',
   'plan_limits',
+  'package', // Omarchy 4.6's pacman package of the agent (claude-code, …)
 ];
 
 bool _emptyFact(dynamic v) =>
