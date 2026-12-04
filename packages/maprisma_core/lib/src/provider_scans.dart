@@ -96,6 +96,82 @@ int? addressPort(String address) {
   return port == 0 ? null : port;
 }
 
+/// Hosts that are this machine (agent_details.LOCAL_HOSTS).
+const localHosts = {'127.0.0.1', 'localhost', '::1', '0.0.0.0'};
+
+/// A provider endpoint as an agent will contact it.
+typedef Endpoint = ({String scheme, String host, int? port, String path});
+
+/// agent_details.parse_endpoint: an HTTP(S) URL or a bare `host[:port]` as
+/// (scheme, host, port, path); credentials, query and fragment are dropped.
+/// An explicit `http://` / `https://` without a port means 80 / 443;
+/// [defaultPort] applies only to schemeless host-only addresses
+/// (`OLLAMA_HOST=127.0.0.1`). Null when empty or not a usable address.
+Endpoint? parseEndpoint(Object? url, [int? defaultPort]) {
+  if (url is! String) return null;
+  final cleaned = url.trim();
+  if (cleaned.isEmpty || RegExp(r'[\x00-\x20\x7f\s]').hasMatch(cleaned)) {
+    return null;
+  }
+  final hasScheme = cleaned.contains('://');
+  String candidate;
+  if (hasScheme) {
+    candidate = cleaned;
+  } else {
+    final hostPart = cleaned.split('/').first;
+    if (hostPart.startsWith('[')) {
+      candidate = 'http://$cleaned';
+    } else if (':'.allMatches(hostPart).length > 1) {
+      // A bare IPv6 literal ("::1"): bracketed, it has no port of its own.
+      try {
+        Uri.parseIPv6Address(hostPart);
+      } on FormatException {
+        return null;
+      }
+      candidate = 'http://[$hostPart]${cleaned.substring(hostPart.length)}';
+    } else {
+      candidate = 'http://$cleaned';
+    }
+  }
+  final uri = Uri.tryParse(candidate);
+  if (uri == null || uri.host.isEmpty) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+  // Dart's Uri drops a written default port (":80"), so the authority says
+  // whether one was given at all.
+  var authority = candidate.substring(candidate.indexOf('://') + 3);
+  authority = authority.split(RegExp(r'[/?#]')).first;
+  authority = authority.substring(authority.lastIndexOf('@') + 1);
+  final explicit = authority.indexOf(':', authority.lastIndexOf(']') + 1) >= 0;
+  int? port;
+  if (explicit) {
+    port = uri.port;
+    if (port < 1 || port > 65535) return null;
+  } else {
+    port = hasScheme ? (scheme == 'https' ? 443 : 80) : defaultPort;
+  }
+  return (
+    scheme: scheme,
+    host: uri.host.toLowerCase(),
+    port: port,
+    path: uri.path.replaceFirst(RegExp(r'/+$'), ''),
+  );
+}
+
+/// agent_details.format_endpoint: the endpoint for labels and consent ids,
+/// `host:port`, plus `https://` and a path other than `/v1` when set.
+String formatEndpoint(Endpoint e) {
+  if (e.host.isEmpty) return '';
+  final host = e.host.contains(':') ? '[${e.host}]' : e.host;
+  final authority = e.port != null ? '$host:${e.port}' : host;
+  final path = e.path == '/v1'
+      ? ''
+      : e.path.length > 120
+      ? e.path.substring(0, 120)
+      : e.path;
+  return '${e.scheme == 'https' ? 'https://' : ''}$authority$path';
+}
+
 /// The local LLM an agent's local provider points at: the installed one
 /// whose detected address has the configured port, else the one whose usual
 /// port it is (the provider's `runtime`, from the facts) while its address is

@@ -1,6 +1,7 @@
 import 'adapters.dart';
 import 'desktop.dart' show whichIn;
-import 'provider_scans.dart' show addressPort;
+import 'provider_scans.dart'
+    show addressPort, formatEndpoint, localHosts, parseEndpoint;
 import 'system_help.dart' show guardBackground;
 
 /// local_helper: an agent connected to a local LLM server that answers AI
@@ -44,6 +45,7 @@ bool _runtimeOnPort(Map rt, Object? port) {
   if (at != null) return at == port;
   return (lastRuntimes[rt['key']] ?? _firstPorts[rt['key']]) == port;
 }
+
 const minBytes = 2 * 1024 * 1024 * 1024;
 
 typedef HelperCandidate = ({
@@ -55,32 +57,36 @@ typedef HelperCandidate = ({
   String address,
 });
 
-/// Normalizes a local LLM server address to `host:port` (or `host` when no
-/// port or default port applies) for both labels and consent ids.
+/// The usual port of a local LLM server, by its key (llm_engine ports[0]).
+int? helperDefaultPort(String runtime) =>
+    lastRuntimes[runtime] ?? _firstPorts[runtime];
+
+/// Normalizes a local LLM endpoint to `host:port`, plus `https://` and a path
+/// other than `/v1` when set (formatEndpoint), for both labels and consent
+/// ids; "" when it is no usable address. [defaultPort] applies only to
+/// schemeless host-only addresses (`OLLAMA_HOST=127.0.0.1`).
 String normalizeHelperAddress(String raw, [int? defaultPort]) {
-  final cleaned = raw.trim().replaceFirst(RegExp(r'/+$'), '');
-  if (cleaned.isEmpty) return '';
-  final hasScheme = cleaned.contains('://');
-  final candidate = hasScheme
-      ? cleaned
-      : 'http://${cleaned == '::1' ? '[::1]' : cleaned}';
-  final uri = Uri.tryParse(candidate);
-  if (uri != null && uri.host.isNotEmpty) {
-    final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
-    final port = uri.hasPort && uri.port > 0 && uri.port <= 65535
-        ? uri.port
-        : defaultPort;
-    return port != null ? '$host:$port' : host;
-  }
-  if (defaultPort != null && addressPort(cleaned) == null) {
-    return '$cleaned:$defaultPort';
-  }
-  return cleaned;
+  final endpoint = parseEndpoint(raw, defaultPort);
+  return endpoint == null ? '' : formatEndpoint(endpoint);
 }
 
-String _candidateAddress(Map provider, Map rt) {
-  final defaultPort = lastRuntimes[rt['key']];
-  final rtAddr = normalizeHelperAddress('${rt['address'] ?? ''}', defaultPort);
+/// candidate_address: the endpoint the agent will contact for this provider,
+/// always from the provider's own configured address or port first; the
+/// detected server's address ([rt], else [fallback]) only when the provider
+/// names neither.
+String candidateAddress(
+  Map provider, [
+  Map? rt,
+  String fallback = '',
+  String runtimeKey = '',
+]) {
+  final defaultPort = helperDefaultPort(
+    runtimeKey.isNotEmpty ? runtimeKey : '${rt?['key'] ?? ''}',
+  );
+  final rtAddr = normalizeHelperAddress(
+    rt != null ? '${rt['address'] ?? ''}' : fallback,
+    defaultPort,
+  );
   final rawProvAddr = '${provider['address'] ?? ''}'.trim();
   final rawPort = provider['port'];
   final provPort = rawPort is int && rawPort > 0 && rawPort <= 65535
@@ -90,18 +96,43 @@ String _candidateAddress(Map provider, Map rt) {
     return normalizeHelperAddress(rawProvAddr, provPort ?? defaultPort);
   }
   if (provPort != null) {
-    if (rtAddr.isNotEmpty && addressPort(rtAddr) == provPort) {
-      return rtAddr;
-    }
-    final parsed = rtAddr.isNotEmpty ? Uri.tryParse('http://$rtAddr') : null;
-    final host = parsed != null &&
-            const {'127.0.0.1', 'localhost', '::1', '0.0.0.0'}
-                .contains(parsed.host)
+    final parsed = parseEndpoint(rtAddr);
+    if (parsed != null && parsed.port == provPort) return rtAddr;
+    final host = parsed != null && localHosts.contains(parsed.host)
         ? (parsed.host.contains(':') ? '[${parsed.host}]' : parsed.host)
         : '127.0.0.1';
     return '$host:$provPort';
   }
   return rtAddr;
+}
+
+/// resolve_candidate: the helper with its provider's endpoint as the agent's
+/// config on disk names it now ([providersOf] reads it again), or null when
+/// that provider is gone or no longer local. Every consent check and every
+/// send of the activity log goes through it, so a provider moved to another
+/// endpoint asks for consent again, even with a helper picked before.
+HelperCandidate? liveHelper(
+  HelperCandidate c,
+  List<Map> Function(String agent) providersOf,
+) {
+  final List<Map> providers;
+  try {
+    providers = providersOf(c.agent);
+  } on Object {
+    return null;
+  }
+  final provider = providers
+      .where((p) => '${p['name']}' == c.provider)
+      .firstOrNull;
+  if (provider == null || provider['local'] != true) return null;
+  return (
+    agent: c.agent,
+    provider: c.provider,
+    runtime: c.runtime,
+    model: c.model,
+    size: c.size,
+    address: candidateAddress(provider, null, c.address, c.runtime),
+  );
 }
 
 Map<String, String> helperKey(HelperCandidate c) => {
@@ -129,7 +160,9 @@ List<Adapter> advisers(
 /// that LLM). providersOf: the agent's providers (name, local, runtime);
 /// runtimes: (key, name, installed, models); sizeOf: a model's file size.
 /// Those on servers in [lastRuntimes] (Ollama, vLLM, Jan, KoboldCpp, Strata)
-/// come after llama.cpp and LM Studio. A provider on a port an installed
+/// come after llama.cpp and LM Studio. A provider is matched to the installed
+/// server detected on its configured port first (its own runtime when two
+/// share it, as localRuntime); else a provider on a port an installed
 /// [lastRuntimes] server listens on (its usual one when its address names none)
 /// is matched to that server unless the provider's own runtime is already on
 /// that port (e.g. llama.cpp and Strata both default to 8080).
@@ -156,7 +189,7 @@ List<HelperCandidate> helperCandidates(
     }
     for (final provider in providers) {
       if (provider['local'] != true) continue;
-      var rt = runtimes
+      final usual = runtimes
           .where(
             (r) =>
                 r['installed'] == true &&
@@ -164,20 +197,33 @@ List<HelperCandidate> helperCandidates(
                     provider['runtime'] == r['key']),
           )
           .firstOrNull;
+      final port = provider['port'];
+      // The server detected on the configured port is the one asked.
+      final here = [
+        for (final r in runtimes)
+          if (r['installed'] == true &&
+              port is int &&
+              addressPort('${r['address'] ?? ''}') == port)
+            r,
+      ];
+      var rt = here.isNotEmpty
+          ? (here.contains(usual) ? usual : here.first)
+          : usual;
       if (rt == null) continue;
       // Another name on a demoted server's port (unless its own runtime is
       // already on that port, e.g. llama.cpp and Strata sharing 8080).
-      final last = lastPorts[provider['port']];
-      if (last != null &&
+      final last = lastPorts[port];
+      if (here.isEmpty &&
+          last != null &&
           last != rt['key'] &&
-          !_runtimeOnPort(rt, provider['port'])) {
+          !_runtimeOnPort(rt, port)) {
         rt =
             runtimes
                 .where((r) => r['installed'] == true && r['key'] == last)
                 .firstOrNull ??
             rt;
       }
-      final address = _candidateAddress(provider, rt);
+      final address = candidateAddress(provider, rt);
       for (final model in rt['models'] as List? ?? const []) {
         final name = '$model';
         if (notChat.hasMatch(name)) continue;
@@ -208,11 +254,15 @@ bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
 
 /// consentId: the helper as the user approves it for private data (the
 /// activity log): an agent by its command, the local helper by agent,
-/// provider, server, normalized address (host:port) and model, so changing
-/// the model, server or port asks again.
-String helperConsentId(String command, [HelperCandidate? c]) => c == null
-    ? command
-    : 'local-helper:${c.agent}:${c.provider}:${c.runtime}:${c.address}:${c.model}';
+/// provider, server, normalized endpoint (host:port, https://, path) and
+/// model, so changing the model, server, port, scheme or path asks again.
+String helperConsentId(String command, [HelperCandidate? c]) {
+  if (c == null) return command;
+  final raw = c.address.trim();
+  final normalized = normalizeHelperAddress(raw, helperDefaultPort(c.runtime));
+  final address = normalized.isNotEmpty ? normalized : raw;
+  return 'local-helper:${c.agent}:${c.provider}:${c.runtime}:$address:${c.model}';
+}
 
 /// suggest: the largest chat model that fits the card (with room for its
 /// context); without sizes or a card the first one.
@@ -278,8 +328,9 @@ String helperLabel(
   String address = '',
 ]) {
   final server = runtimeName.isNotEmpty ? runtimeName : c.provider;
-  final raw = address.trim().isNotEmpty ? address.trim() : c.address;
-  final at = normalizeHelperAddress(raw, lastRuntimes[c.runtime]);
+  final raw = address.trim().isNotEmpty ? address.trim() : c.address.trim();
+  final normalized = normalizeHelperAddress(raw, helperDefaultPort(c.runtime));
+  final at = normalized.isNotEmpty ? normalized : raw;
   return [
     agentName,
     at.isEmpty ? server : '$server at $at',

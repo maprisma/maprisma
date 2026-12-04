@@ -251,15 +251,10 @@ final class DetailReaders {
     int models = 0,
     bool active = true,
   }) {
-    Uri? uri;
-    try {
-      if (url is String) uri = Uri.parse(url);
-    } on FormatException {
-      /* no usable address */
-    }
-    final local =
-        uri != null &&
-        ['127.0.0.1', 'localhost', '::1', '0.0.0.0'].contains(uri.host);
+    // agent_details.provider_for_url: the endpoint as the agent contacts it
+    // (scheme, host, port, path; no credentials, query or fragment).
+    final endpoint = parseEndpoint(url);
+    final local = endpoint != null && localHosts.contains(endpoint.host);
     final ports = <int, String>{}, names = <String, String>{};
     for (final p in visibleProviderFacts['local'] as List) {
       for (final port in p['ports'] as List) {
@@ -271,9 +266,13 @@ final class DetailReaders {
       final key = p['connect_key'];
       if (key is String && key.isNotEmpty) names[key] = p['name'] as String;
     }
-    final port = local && uri.hasPort ? uri.port : null;
-    final address = local
-        ? '${uri.host.contains(':') ? '[${uri.host}]' : uri.host}${port != null ? ':$port' : ''}'
+    final port = local ? endpoint.port : null;
+    // Local ones, and remote ones that name a scheme or port: the label and
+    // consent id show where a question really goes.
+    final address =
+        endpoint != null &&
+            (local || '$url'.contains('://') || endpoint.port != null)
+        ? formatEndpoint(endpoint)
         : '';
     final runtime = local ? names[name] ?? ports[port] ?? '' : '';
     return {
@@ -283,9 +282,10 @@ final class DetailReaders {
       'name': boundedText(name, 40),
       'local': local,
       'runtime': runtime,
-      // The configured port and host:port: the map joins it to the local LLM
-      // detected there (localRuntime), and local_helper uses the actual
-      // destination in labels and consent ids.
+      // The configured port and endpoint (host:port, plus https:// and a
+      // path other than /v1): the map joins the port to the local LLM
+      // detected there (localRuntime), and local_helper uses the endpoint in
+      // labels and consent ids.
       'port': port,
       'address': address,
       'models': models,

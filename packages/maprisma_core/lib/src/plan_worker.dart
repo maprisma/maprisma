@@ -1449,13 +1449,20 @@ Future<int> runWorker(List<String> args) async {
         }
         // No helper is exempt: the Ask AI rules must let the log go to a
         // helper, and the user must have approved this one; both are checked
-        // again before each run.
-        final consent = helperConsentId('$command', selected);
+        // again before each run. The local helper's provider is read again
+        // from the agent's config each time: moved to another endpoint (or
+        // no longer local), it needs consent again.
         void gate() {
           if (!reportRules(identity).allowed) {
             throw ServiceError('online_blocked');
           }
-          if (!service.reportHelpersApproved().contains(consent)) {
+          final live = selected == null
+              ? null
+              : service.liveLocalHelper(selected);
+          if (local && live == null ||
+              !service.reportHelpersApproved().contains(
+                helperConsentId('$command', live),
+              )) {
             throw ServiceError('helper_not_approved');
           }
         }

@@ -730,6 +730,14 @@ final class CoreService {
     );
   }
 
+  /// local_helper.resolve_candidate: [c] with its provider's endpoint as
+  /// the agent's config on disk names it now, or null when that provider is
+  /// gone or no longer local; checked before every consent check and send.
+  HelperCandidate? liveLocalHelper(HelperCandidate c) => liveHelper(c, (agent) {
+    final adapter = reads.catalog.adapter(agent);
+    return adapter == null ? const [] : reads.details.read(adapter).providers;
+  });
+
   String helperName(HelperCandidate c) {
     final rt = reads.inventory
         .collect(reads.catalog.scan(), remember: false)
@@ -4964,7 +4972,12 @@ final class CoreService {
           '${jsonEncode(metadata)}',
         ),
       );
+      // Its answer counts only while the consent and the endpoint it was
+      // given for still hold (the agent's config is read again).
+      final live = liveLocalHelper(helper);
       if (!ok ||
+          live == null ||
+          helperConsentId('local-helper', live) != approved ||
           '${settings.value(settings.load(), 'ai_activity_topics_helper') ?? ''}' !=
               approved) {
         return report;
