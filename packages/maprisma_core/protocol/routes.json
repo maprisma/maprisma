@@ -1408,18 +1408,19 @@
   "helper.snapshot": {
    "area": "helper",
    "kind": "read",
-   "note": "The local helper's candidates (local first, those on Ollama last and not local), the suggestion (never one on Ollama) and the confirmed one; chosen_local: it stays on this PC.",
+   "note": "The local helper's candidates (Ollama last; a preference, no promise where a question goes), each labelled with its server's address and its consent id, the suggestion and the confirmed one (chosen_label, chosen_id).",
    "params": {},
    "result": {
     "candidates": [
      {
+      "id": "string",
       "key": "object",
-      "label": "string",
-      "local": "bool"
+      "label": "string"
      }
     ],
     "chosen": "object|null",
-    "chosen_local": "bool",
+    "chosen_id": "string|null",
+    "chosen_label": "string|null",
     "suggested": "object|null"
    },
    "source": "manual"
@@ -1547,14 +1548,13 @@
   "map.smart_helpers": {
    "area": "map",
    "kind": "read",
-   "note": "Who can answer a smart card now; nothing is sent.",
+   "note": "Who can answer a smart card now; nothing is sent. local: the local helper's tier (an agent on a local LLM server), no promise; its name carries the server's address.",
    "params": {},
    "result": {
     "helpers": [
      {
       "command": "string",
       "local": "bool",
-      "may_forward": "bool",
       "name": "string"
      }
     ]
@@ -2244,14 +2244,16 @@
   "reports.helpers": {
    "area": "reports",
    "kind": "read",
-   "note": "Available helpers after applying the Ask AI data rules.",
+   "note": "Every helper that can write a report (none is promised to keep the log on this PC), each with its consent id and whether the user approved it (setting ai_report_helpers); online_allowed: the Ask AI data rule lets the log go to a helper at all. reports.generate refuses online_blocked or helper_not_approved.",
    "optional": [],
    "params": {},
    "result": {
     "chosen": "string|null",
     "helpers": [
      {
+      "approved": "bool",
       "command": "string",
+      "id": "string",
       "local": "bool",
       "name": "string"
      }
@@ -2501,12 +2503,15 @@
     "agent_folder": "null|string",
     "ai_activity_import": "bool",
     "ai_activity_import_topics": "bool",
-    "ai_activity_local_topics": "bool",
     "ai_activity_log": "bool",
     "ai_activity_log_days": "int",
+    "ai_activity_topics_helper": "string",
     "ai_checks": "bool",
     "ai_checks_agent": "string",
     "ai_local_helper": {},
+    "ai_report_helpers": [
+     "string"
+    ],
     "ask_prompts": {},
     "corners": "string",
     "cost_currency": "string",
@@ -2576,12 +2581,15 @@
     "agent_folder": "null|string",
     "ai_activity_import": "bool",
     "ai_activity_import_topics": "bool",
-    "ai_activity_local_topics": "bool",
     "ai_activity_log": "bool",
     "ai_activity_log_days": "int",
+    "ai_activity_topics_helper": "string",
     "ai_checks": "bool",
     "ai_checks_agent": "string",
     "ai_local_helper": {},
+    "ai_report_helpers": [
+     "string"
+    ],
     "ask_prompts": {},
     "corners": "string",
     "cost_currency": "string",

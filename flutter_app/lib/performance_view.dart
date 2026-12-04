@@ -146,6 +146,13 @@ class _PerformanceViewState extends State<PerformanceView> {
           'It sees the facts above (names and numbers only); you choose what to apply.',
         ),
       ),
+      // Who gets the facts, and that they may go further: always shown.
+      Text(
+        key: const ValueKey('tuning-forward-warning'),
+        tr(
+          '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+        ).replaceAll('{0}', '${helper['name']}'),
+      ),
       if (_asking != null) ...[
         Text(
           tr("{0} looks at {1}'s settings")

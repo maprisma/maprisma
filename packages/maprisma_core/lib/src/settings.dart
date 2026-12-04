@@ -43,7 +43,8 @@ const uiSettings = {
   'ai_activity_log_days',
   'ai_activity_import',
   'ai_activity_import_topics',
-  'ai_activity_local_topics',
+  'ai_activity_topics_helper',
+  'ai_report_helpers',
   'usage_box',
   'usage_box_items',
   'usage_box_size',
@@ -318,6 +319,12 @@ final class SettingsStore {
         return v is Map && v.values.every(texts);
       case 'ask_prompts':
         return validAskPrompts(v);
+      case 'ai_report_helpers':
+        return v is List &&
+            v.length <= 64 &&
+            v.every((x) => x is String && x.isNotEmpty && x.length <= 300);
+      case 'ai_activity_topics_helper':
+        return v is String && v.length <= 300;
     }
     final fallback = defaults[key];
     if (fallback is bool) return v is bool;

@@ -249,7 +249,9 @@ final class AgentUpdates {
       if (a == null || '${a['version']}' != u['current']) return true;
       final command = (u['command'] as List).map((e) => '$e').toList();
       final mise =
-          command.length >= 2 && command[0] == 'mise' && command[1] == 'upgrade';
+          command.length >= 2 &&
+          command[0] == 'mise' &&
+          command[1] == 'upgrade';
       return '${a['source']}' != (mise ? 'mise' : 'own');
     }
 

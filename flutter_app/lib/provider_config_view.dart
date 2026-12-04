@@ -776,6 +776,15 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 TextButton(onPressed: _cancel, child: Text(tr('Cancel'))),
             ],
           ),
+          // Who gets the question, and that it may go further: always shown.
+          if (helpers.isNotEmpty && helper['name'] != null)
+            Text(
+              key: const ValueKey('config-forward-warning'),
+              tr(
+                '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+              ).replaceAll('{0}', '${helper['name']}'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           TextField(
             key: const ValueKey('config-focus'),
             controller: _focus,

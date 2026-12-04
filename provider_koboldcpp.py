@@ -158,7 +158,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("koboldcpp", "KoboldCpp", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="koboldcpp-local", connect_label="KoboldCpp (local)",
+                    connect_key="koboldcpp-local", connect_label="KoboldCpp",
                     # Kept running between agents (slow to start, no video memory without a model):
                     # the watcher unloads its model instead of stopping it.
                     stays_up=True, unload=("/api/admin/reload_config", {"filename": "unload_model"}),

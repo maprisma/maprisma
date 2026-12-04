@@ -215,9 +215,15 @@ void main() {
       final settingsFile = File(identity.settingsPath);
       settingsFile.parent.createSync(recursive: true);
       settingsFile.writeAsStringSync(
-        jsonEncode({'ai_activity_log': true, 'ai_activity_local_topics': true}),
+        jsonEncode({
+          'ai_activity_log': true,
+          'ai_activity_topics_helper': 'local-helper:pi:llama-local:llamacpp:m',
+        }),
       );
-      expect(settings.value(settings.load(), 'ai_activity_local_topics'), true);
+      expect(
+        settings.value(settings.load(), 'ai_activity_topics_helper'),
+        'local-helper:pi:llama-local:llamacpp:m',
+      );
       final now = DateTime.now();
       final day = activityDay(now);
       final file = File('${identity.dataDir}/ai-log/$day.jsonl');

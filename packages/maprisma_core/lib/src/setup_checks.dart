@@ -234,7 +234,9 @@ final class SetupChecks {
         check(
           'ok',
           tr('No account needed'),
-          tr('It uses a local LLM on this computer.'),
+          tr(
+            'Its model comes from a local LLM server, so it needs no sign-in of its own.',
+          ),
         ),
       );
     } else if (signInExpired(record, access)) {

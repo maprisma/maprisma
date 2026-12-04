@@ -9,6 +9,7 @@ import 'agent_catalog.dart';
 import 'desktop.dart' show whichIn;
 import 'existing_ai.dart' as existing_ai;
 import 'first_agent.dart' show loadRoutes;
+import 'local_helper.dart' show lastRuntimes;
 import 'posix_ffi.dart';
 import 'provider_facts.dart';
 import 'provider_scans.dart';
@@ -560,13 +561,19 @@ List<Map<String, dynamic>> healthRows(
       'lmstudio',
       'strata',
     };
+    final ordered = [
+      ...keys.where((k) => !lastRuntimes.containsKey(k)),
+      ...keys.where(lastRuntimes.containsKey),
+    ];
     final first =
-        keys.where(installable.contains).firstOrNull ?? keys.firstOrNull ?? '';
+        ordered.where(installable.contains).firstOrNull ??
+        ordered.firstOrNull ??
+        '';
     local.add((
       'hint',
       tr('No local LLM installed'),
       tr(
-        'Optional: a local LLM (llama.cpp or LM Studio) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.',
+        'Optional: a local LLM such as llama.cpp serves downloaded models with your graphics card, without the API tokens of an online service. Right-click llama.cpp on the map → Install.',
       ),
       ['install', first],
     ));

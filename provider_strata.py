@@ -255,7 +255,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("strata", "Strata", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="strata-local", connect_label="Strata (local)",
+                    connect_key="strata-local", connect_label="Strata",
                     install=(Way("installer"), Way("manual", url="https://github.com/Niko1221/Strata#install")),
                     data=("~/.local/share/strata/install", "~/.local/share/strata/components", "~/.strata"),
                     configure=(Configure("Set up a model", ("strata", "launch"),

@@ -60,7 +60,7 @@ void main() {
   );
 
   test(
-    'a speech model in Ollama is no "free, on this PC" local engine',
+    'a speech model in Ollama is offered after the others, not ready until its server runs',
     () async {
       writeExecutable('${temp.path}/bin', 'ollama', '#!/bin/sh\n');
       final tag = File(
@@ -77,9 +77,11 @@ void main() {
       );
       final snap = await core.dispatchAsync('dictation.snapshot', {});
       final local = snap['local'] as Map;
-      expect(local['models'], isEmpty);
-      expect(local['runtimes'], isNot(contains('Ollama')));
-      expect(local['configured'], isFalse);
+      expect(local['runtimes'], contains('Ollama'));
+      expect(local['runtimes'].last, 'Ollama');
+      // Not running: nothing to send to, so not ready and no target.
+      expect(local['ready'], isFalse);
+      expect(local.containsKey('target'), isFalse);
     },
   );
 
@@ -140,6 +142,12 @@ void main() {
       });
       snap = await core.dispatchAsync('dictation.snapshot', {});
       expect(snap['active'], 'local');
+      // The one server the audio goes to is named, with its address.
+      expect(
+        snap['active_label'],
+        'llama.cpp at http://127.0.0.1:8080 · whisper-small',
+      );
+      expect((snap['local'] as Map)['target']['model'], 'whisper-small');
 
       await core.dispatchAsync('settings.update', {
         'values': {'dictation_engine': 'online'},

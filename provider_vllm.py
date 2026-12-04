@@ -106,7 +106,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("vllm", "vLLM", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="vllm-local", connect_label="vLLM (local)",
+                    connect_key="vllm-local", connect_label="vLLM",
                     install=(Way("installer"),),
                     data=("~/.cache/vllm",),
                     homepage="https://docs.vllm.ai")

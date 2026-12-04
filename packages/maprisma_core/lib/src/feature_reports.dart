@@ -15,6 +15,15 @@ extension ReportsFeatureRoutes on CoreService {
   Adapter? reportAdapter(String command) =>
       addons.adapters.where((a) => a.command == command).firstOrNull;
 
+  /// The helpers the user approved for the activity log (Reports and its
+  /// topic summaries), by helperConsentId; revoked by taking one out.
+  Set<String> reportHelpersApproved() => {
+    for (final id
+        in settings.value(settings.load(), 'ai_report_helpers') as List? ??
+            const [])
+      '$id',
+  };
+
   Map<String, dynamic> _reportsRoute(String method, ReportData params) {
     void shape(Set<String> keys) {
       if (params.keys.any((k) => !keys.contains(k))) {
@@ -42,19 +51,28 @@ extension ReportsFeatureRoutes on CoreService {
       case 'reports.helpers':
         shape({});
         final rules = reportRules(identity);
-        final helpers = smartHelpers()
-            .where(
-              (h) =>
-                  h['local'] == true ||
-                  rules.allowed &&
-                      // A local helper on Ollama is not local: it needs the
-                      // consent an online helper needs.
-                      (h['command'] == 'local-helper' ||
-                          reportRewriteWithoutTools(
-                            reportAdapter(h['command'] as String),
-                          )),
-            )
-            .toList();
+        final local = localHelpers().$3;
+        // Every helper that can write a report, whatever its tier: none is
+        // promised to keep the log on this PC. Each names where it sends,
+        // and each needs the user's consent of its own (reportHelperId).
+        final helpers = [
+          for (final h in smartHelpers())
+            if (h['command'] == 'local-helper' ||
+                reportRewriteWithoutTools(
+                  reportAdapter(h['command'] as String),
+                ))
+              {
+                ...h,
+                'id': helperConsentId(
+                  h['command'] as String,
+                  h['command'] == 'local-helper' ? local : null,
+                ),
+              },
+        ];
+        final approved = reportHelpersApproved();
+        for (final h in helpers) {
+          h['approved'] = approved.contains(h['id']);
+        }
         final chosen = settings.load()['smart_helper'];
         return {
           'helpers': helpers,
@@ -74,13 +92,19 @@ extension ReportsFeatureRoutes on CoreService {
             !reportRewriteWithoutTools(reportAdapter(command as String))) {
           throw ServiceError('no_helper');
         }
-        // Only a local helper that stays on this PC (not Ollama) goes without
-        // the consent to send the log to an online helper.
+        // The Ask AI rules must let the log go to a helper at all, and the
+        // user must have approved this one (no helper is exempt).
+        if (!reportRules(identity).allowed) {
+          throw ServiceError('online_blocked');
+        }
         final helper = command == 'local-helper' ? localHelpers().$3 : null;
-        if (helper == null || !helperStaysLocal(helper)) {
-          if (!reportRules(identity).allowed) {
-            throw ServiceError('online_blocked');
-          }
+        if (command == 'local-helper' && helper == null) {
+          throw ServiceError('no_helper');
+        }
+        if (!reportHelpersApproved().contains(
+          helperConsentId(command as String, helper),
+        )) {
+          throw ServiceError('helper_not_approved');
         }
         final log = reads.activityLog;
         if (!log.enabled) throw ServiceError('log_off');

@@ -30,7 +30,7 @@ class Provider:
     installer: Callable | None = None  # installer() -> install_ctl.Installer (made once by install_ctl)
     download: object = None           # harnesses.Download: what the app installs, as data (install_ctl.Declared)
     connect_key: str = ""             # the provider id agents get in their settings ("llama-local")
-    connect_label: str = ""           # its display name there ("llama.cpp (local)")
+    connect_label: str = ""           # its display name there ("llama.cpp")
     stays_up: bool = False            # the watcher unloads its model instead of stopping it
     unload: tuple | None = None       # (path, JSON body) of its unload request
     install: tuple = ()               # ways to install / remove it (harnesses.Way), best first

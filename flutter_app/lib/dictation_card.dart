@@ -26,7 +26,7 @@ Map<String, dynamic> fallbackDictationSnapshot(Map<String, dynamic> settings) {
     'recording': false,
     'transcribing': false,
     'cost_hint': engine == 'online'
-        ? 'Online dictation sends audio to an online provider and uses API credit. Local Whisper or Omarchy dictation is free and stays on this PC.'
+        ? 'Online dictation sends audio to an online provider and uses API credit.'
         : '',
     'omarchy': const {
       'supported': false,
@@ -68,7 +68,7 @@ Map<String, dynamic> fallbackDictationSnapshot(Map<String, dynamic> settings) {
         },
       ],
       'ready': false,
-      'label': 'Local Whisper',
+      'label': 'Whisper',
     },
     'local': const {
       'runtimes': <String>[],
@@ -182,22 +182,20 @@ class DictationControls extends StatelessWidget {
           items: [
             DropdownMenuItem(
               value: 'auto',
-              child: Text(tr('Automatic (best available on this PC)')),
+              child: Text(tr('Automatic (best available)')),
             ),
             if (omarchySupported)
               DropdownMenuItem(
                 value: 'omarchy',
-                child: Text(
-                  tr('Omarchy dictation & Monologue (free, on this PC)'),
-                ),
+                child: Text(tr('Omarchy dictation & Monologue')),
               ),
             DropdownMenuItem(
               value: 'whisper',
-              child: Text(tr('Local Whisper (free, on this PC)')),
+              child: Text(tr('Whisper program (whisper.cpp)')),
             ),
             DropdownMenuItem(
               value: 'local',
-              child: Text(tr('Local LLM speech model (free, on this PC)')),
+              child: Text(tr('Speech model of a local LLM server')),
             ),
             DropdownMenuItem(
               value: 'online',
@@ -210,6 +208,17 @@ class DictationControls extends StatelessWidget {
                   if (value != null) onEngineChanged(value);
                 },
         ),
+        // The audio goes to a model server: name it (with its address) and
+        // say that it may go further. Always shown while that engine is on.
+        if (engine == 'local' || active == 'local') ...[
+          const SizedBox(height: AppSpace.sm),
+          Text(
+            key: const ValueKey('dictation-forward-warning'),
+            tr(
+              '{0} may pass your audio on to other services (for example a cloud model); Maprisma cannot check this.',
+            ).replaceAll('{0}', '${local['label'] ?? tr('Local LLM')}'),
+          ),
+        ],
         if (costHint.isNotEmpty) ...[
           const SizedBox(height: AppSpace.sm),
           Material(

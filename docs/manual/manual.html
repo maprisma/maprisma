@@ -220,7 +220,7 @@
       <b>Switch off</b>). MCP servers, skills and local model folders end with dashed <b>+</b> cards
       (<b>Add MCP server</b>, <b>Add skills</b>, <b>Add model</b>).</li>
     <li><b>Your first agent</b> (<b>Help</b> › <b>Your first agent</b>) — guided checklist to get one
-      agent working. Pick a route under <b>With an online account</b> or <b>On this PC</b> and work
+      agent working. Pick a route under <b>With an online account</b> or <b>With a local LLM server</b> and work
       through its steps (marked with <b>Next step: …</b> and action buttons such as <b>Install</b>,
       <b>Install mise</b>, <b>Install Node.js</b>, <b>Download it</b>, <b>Sign in…</b>, <b>Providers
       and models</b>, <b>Connections</b> and <b>Send the test question</b>). Buttons at the top open
@@ -536,8 +536,7 @@
 <!-- ============================== 5 Local LLMs ============================== -->
 <section class="chapter" id="local-llms">
   <h1>Local LLMs</h1>
-  <p class="lead">A local LLM runtime runs language models on your own graphics card, so prompts
-  never leave the computer. The app installs, starts and stops them for you.</p>
+  <p class="lead">A local LLM runtime serves language models you download, using your own graphics card and without the API tokens of an online service. Whether a runtime passes a question on to other services (Ollama, for example, can use cloud models) is up to it; Maprisma cannot check this. The app installs, starts and stops them for you.</p>
 
   <h2 id="install-runtime">Installing a local LLM</h2>
   <p>Right-click a grey (not installed) local LLM on the map › <b>Install…</b>. You choose the
@@ -937,7 +936,7 @@
       <tr><td><b>AI features</b>: <b>Look up new agents</b></td><td>Ask an installed agent where an unknown agent keeps its settings (on by default).</td></tr>
       <tr><td><b>AI features</b>: <b>Daily AI checks</b></td><td>Once a day, an agent looks on the web for new versions of your MCP servers (off by default; it uses the agent's tokens). See <a href="#smart-check">Smart Check</a>.</td></tr>
       <tr><td><b>AI features</b>: <b>Agent for AI checks</b></td><td>Claude Code or Codex: does the AI checks and look-ups and takes the <b>Do it with …</b> and <b>Fix it with …</b> tasks.</td></tr>
-      <tr><td><b>AI features</b>: <b>Local helper</b></td><td>An agent with a model of your local LLM for the AI help that needs no web (off until you choose one). See <a href="#local-helper">The local helper</a>.</td></tr>
+      <tr><td><b>AI features</b>: <b>Local helper</b></td><td>An agent with a model of a local LLM server for the AI help that needs no web (off until you choose one); each choice names the server it asks. See <a href="#local-helper">The local helper</a>.</td></tr>
       <tr><td><b>Models folder</b></td><td>One folder for all models, with <b>Reorganize models…</b>.</td></tr>
       <tr><td><b>Add-ons</b> <span class="badge">Maprisma</span></td><td><b>Look for add-ons online</b>, the Add-ons page, and <b>Setup</b>.</td></tr>
       <tr><td><b>About</b></td><td>The version, the author and the license; <b>Website</b> opens the project on GitHub and <b>Report an Issue</b> its issue list.</td></tr>
@@ -1006,8 +1005,7 @@
   <h1>Smart Check</h1>
   <p class="lead">Smart Check lets an installed online agent — Claude Code or Codex — look at this PC's
   AI setup, find updates for your MCP servers and do fixes for you, and shows what that cost in tokens.
-  A <a href="#local-helper">local helper</a> — an agent with a model of your own local LLM — can take
-  the questions that need no web, on this PC and without tokens. Every run shows its progress in a box
+  A <a href="#local-helper">local helper</a> — an agent with a model of a local LLM server — can take the questions that need no web, without the API tokens of an online service; each question names the server it goes to. Every run shows its progress in a box
   over the window and is kept in the <a href="#smart-protocol">Protocol</a>.
   The two sparkles in the header open it; they show only while one of these agents is installed.
   Settings › <b>Agent for AI checks</b> picks which one.</p>
@@ -1070,16 +1068,13 @@
   agent's MCP servers, connectors, plugins and hooks.</p>
 
   <h2 id="local-helper">The local helper</h2>
-  <p>An agent connected to a local LLM can answer AI help with one of that LLM's models: on this PC, with
-  no web, no tokens of a plan and nothing leaving the computer. It answers what needs no web: Smart
-  Check's summary, which MCP server fits, and the tips on a local LLM's Performance card. Model advice
-  and MCP server updates still go to the online agent, since they need the web.</p>
-  <p>Only a local LLM that serves the model itself counts as local; <b>Ollama does not</b>. Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC. Ollama models are still listed, after the local ones and marked <b>Not local: may use a cloud model</b>; one is never suggested, and Reports take it only with the consent an online helper needs. Topic summaries never use it.</p>
+  <p>An agent connected to a local LLM server can answer AI help with one of that server's models, without the web search of an online agent and without the API tokens of an online service. Before each question Maprisma names where it goes — the agent, the runtime with its address (for example <b>llama.cpp at 127.0.0.1:8080</b>) and the model — and shows that the helper may pass the question on to other services (for example a cloud model). Maprisma cannot check this, so it promises no privacy for any helper. It answers what needs no web: Smart Check's summary, which MCP server fits, and the tips on a local LLM's Performance card. Model advice and MCP server updates still go to the online agent, since they need the web.</p>
+  <p>Ollama models are listed after those of llama.cpp, LM Studio and the other runtimes and are suggested only when nothing else fits. The activity log goes to a helper only with your consent for that very helper (agent, server and model): Reports ask for it under the chosen helper, and <b>Topic summaries by the local helper</b> is switched on for the chosen one. Another helper or model needs a new consent; switching it off withdraws it. Approvals from before version 2.2.1 do not carry over.</p>
   <p>The app suggests one — the largest chat model your graphics card holds (speech, embedding and
   tokenizer models are left out) — on Smart Check, with <b>Use it</b>. Settings › <b>AI features</b> ›
   <b>Local helper</b> lists every agent and model that can be it, the suggested one first, and
   <b>Off</b>. Nothing is used until you choose it. The app starts no local LLM for a question: start it on the map first, else the question fails. The helper runs with no tools, no MCP servers, no
-  extensions and no project files. Any agent whose add-on says how to ask it one question offline can
+  extensions and no project files. Any agent whose add-on says how to ask it one question without tools can
   be the helper; Pi is the first.</p>
 
   <h2 id="ai-checks-flutter">AI checks and the local helper in the Flutter preview</h2>
@@ -1376,13 +1371,13 @@
 <section class="chapter" id="reports">
   <h1>Reports</h1>
   <p>Open Reports in the header (in a narrow window under <b>More</b>). Log shows the recorded activity and its settings, with a date filter, copy, and TXT or JSON export. Logging is off by default and retains one week including today when enabled.</p>
-  <p>Topic reports sends sanitized activity summaries to the selected helper, using the chosen date range and optional project, agent or runtime, and focus. It sends counts and labels, without file contents or paths. Online helpers require explicit permission in Ask AI data rules. You can cancel generation, then copy, export or save a completed draft.</p>
+  <p>Topic reports sends sanitized activity summaries to the selected helper, using the chosen date range and optional project, agent or runtime, and focus. It sends counts and labels, without file contents or paths. Every helper, local or online, needs the activity-log permission in the Ask AI data rules and your consent for that helper, given with the switch under it that names where the entries go. You can cancel generation, then copy, export or save a completed draft.</p>
   <p>The Library stores reports privately on this PC until you delete them. Search, edit a title or note, or export as TXT, Markdown or JSON. The command line provides <code>maprisma-core reports list</code>, <code>show ID</code> and <code>export ID --format text|markdown|json</code>. The history MCP server offers <code>reports_list</code> and <code>reports_get</code>.</p>
 
   <h3>How reporting works</h3>
   <p><b>?</b> / <b>F1</b> — How reporting works.</p>
 <p><b>Collect history</b> — Collect history reads past sessions from supported agents. Collect activity from agent history controls collection. Use the agent's request as topic controls request topics. Topics are shortened and secret-looking text is redacted.</p>
-<p>Collect first, then choose a date range, filters and a focus and select Generate. The helper receives log entries, including request topics while that option is on. Online helpers require the activity-log permission in Maprisma Settings under AI.</p>
+<p>Collect first, then choose a date range, filters and a focus and select Generate. The helper receives log entries, including request topics while that option is on. Every helper needs the activity-log permission in Maprisma Settings under AI and its own consent on this page.</p>
 <p>Collect first, then generate. Use the focus for one project or question. History with incomplete timing or usage is marked partial, and missing usage stays unknown.</p>
 </section>
 
@@ -1443,7 +1438,7 @@
 <p>Partial GPU offload can be slower. A known GPU allocation above the card’s capacity is an error even with partial offload; when cache placement is unknown, the displayed KV estimate is labelled as an upper bound. vLLM stays on the GPU and uses its configured memory budget; a model that cannot fit is marked too large for this GPU. Restart and reload are refused while a connected agent is running, even when it uses only the CPU or the GPU is idle.</p>
 <p>The known memory needed by CPU layers must also fit in system RAM. Above total RAM is an error; above currently available RAM is a warning.</p>
 <h2 id="provider-configuration-ai">Ask AI and web guidance</h2>
-<p>Choose a helper, optionally dictate what matters most, and press Ask AI. Search the web for guidance uses a helper with web research, shows its source links and may use more tokens. Local helpers work without web access. The helper sees bounded hardware/model facts and verified settings, never credential files or Strata presets. Web pages and answers are treated as untrusted advice; the same validator checks every proposal. There is no automatic retry and at most two helper calls from central Ask AI.</p>
+<p>Choose a helper, optionally dictate what matters most, and press Ask AI. Search the web for guidance uses a helper with web research, shows its source links and may use more tokens. Local helpers get no web search; the page names where the question goes and that the helper may pass it on to other services. The helper sees bounded hardware/model facts and verified settings, never credential files or Strata presets. Web pages and answers are treated as untrusted advice; the same validator checks every proposal. There is no automatic retry and at most two helper calls from central Ask AI.</p>
 <p>An AI proposal fills Your value. Any edit makes it a manual proposal. Cancelling the review preserves your draft. Apply reviews the files, makes a backup and offers Undo. Restart now or Reload the model is a separate, guarded choice; otherwise the settings take effect at the next start/load. System Ollama, vLLM and Strata offer copyable guidance instead of writing their configuration.</p>
 </section>
 
@@ -1550,7 +1545,7 @@
   <p>Open <b>What is it doing?</b> from an agent’s details, or use its menu on the map. The report refreshes while open. Use <b>Copy</b> to copy the current report as text and Esc to close it. You can also open the report from the activity button below a running terminal. The timeline shows recent file modification times. A change in the same project may have come from another process.</p>
   <p>To let a compatible agent send its own progress, configure the installed Maprisma core as a local stdio MCP server with the argument <code>activity-mcp</code>. The <code>report_progress</code> tool accepts a step, a completed count, a total, and an optional note. The agent’s process must own the MCP server.</p>
   <p>In Settings, enable <b>AI activity log</b> to collect observed agent activity while the map is running. Logging is off by default and the default retention is seven calendar days including today. Review the retained log in Settings and use Copy, TXT or JSON to take the selected page elsewhere. To read the log through MCP, explicitly configure the separate <code>activity-log-mcp</code> command and call <code>activity_log_report</code>.</p>
-  <p>When a local helper that stays on this PC (not one on Ollama) has been selected in Settings, you can turn on <b>Topic summaries by local LLM</b>. The report may then classify a page of entries using sanitized project and file names. When both token samples belong to the same live Pi or Codex session, the report includes their difference.</p>
+  <p>When a local helper has been selected in Settings, you can turn on <b>Topic summaries by the local helper</b>. The switch names the helper with its server and says that it may pass the names on to other services (for example a cloud model); it applies only to that helper, so choosing another helper or model turns it off until you allow it again. The report may then classify a page of entries using sanitized project and file names. When both token samples belong to the same live Pi or Codex session, the report includes their difference.</p>
 </section>
 </body>
 </html>
