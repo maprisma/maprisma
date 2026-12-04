@@ -1883,6 +1883,33 @@ void main() {
     },
   );
   testWidgets(
+    'a local helper on Ollama is not called local: it may use a cloud model',
+    (tester) async {
+      final client = CoreClient(
+        _FakeSmartTransport((method, params) async => <String, dynamic>{}),
+      );
+      await mount(
+        tester,
+        edits: <Map<String, dynamic>>[],
+        smartCards: true,
+        smartHelpers: const [
+          {
+            'command': 'local-helper',
+            'name': 'Pi · Ollama · qwen3:30b',
+            'local': false,
+            'may_forward': true,
+          },
+        ],
+        client: client,
+      );
+      await tester.tap(find.byKey(const ValueKey('smart-card-agents')));
+      await tester.pumpAndSettle();
+      expect(find.text('Not local: may use a cloud model'), findsOneWidget);
+      expect(find.text('Local, no tokens'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'smart card states 1 to 6: 16 px status slot, helper cost before Ask, working cancel, clarify, redirect move, and error try again',
     (tester) async {
       final edits = <Map<String, dynamic>>[];

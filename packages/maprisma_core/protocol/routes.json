@@ -1408,10 +1408,21 @@
   "helper.snapshot": {
    "area": "helper",
    "kind": "read",
-   "note": "",
+   "note": "The local helper's candidates (local first, those on Ollama last and not local), the suggestion (never one on Ollama) and the confirmed one; chosen_local: it stays on this PC.",
    "params": {},
-   "result": null,
-   "source": null
+   "result": {
+    "candidates": [
+     {
+      "key": "object",
+      "label": "string",
+      "local": "bool"
+     }
+    ],
+    "chosen": "object|null",
+    "chosen_local": "bool",
+    "suggested": "object|null"
+   },
+   "source": "manual"
   },
   "i18n.lookup": {
    "area": "i18n",
@@ -1543,6 +1554,7 @@
      {
       "command": "string",
       "local": "bool",
+      "may_forward": "bool",
       "name": "string"
      }
     ]

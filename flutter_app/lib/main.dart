@@ -7082,8 +7082,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                               as Map<String, dynamic>? ??
                                           const {},
                                       onUpdate: _updateSettings,
+                                      // Topic summaries: only a helper
+                                      // that stays on this PC (not Ollama).
                                       localHelperReady:
-                                          _helpers?['chosen'] != null,
+                                          _helpers?['chosen_local'] == true,
                                       active: _windowFocused && !_keysBlocked,
                                     )
                                   : _showGuide

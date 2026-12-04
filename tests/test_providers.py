@@ -24,7 +24,8 @@ class RegistryTest(unittest.TestCase):
             self.assertTrue(callable(p.detect), p.key)
             self.assertTrue(callable(p.installer), p.key)
             self.assertTrue(p.connect_key.endswith("-local"), p.key)
-            self.assertEqual(p.connect_label, f"{p.name} (local)")
+            # Ollama is not called local: it can forward a question to a cloud model.
+            self.assertEqual(p.connect_label, p.name if p.key == "ollama" else f"{p.name} (local)")
             self.assertEqual(p.detect.__module__, f"provider_{p.key}")
 
 
@@ -35,7 +36,7 @@ class SameTablesAsBeforeTest(unittest.TestCase):
         self.assertEqual(connect.KEYS, {"llamacpp": "llama-local", "ollama": "ollama-local",
                                         "lmstudio": "lmstudio-local", "vllm": "vllm-local", "jan": "jan-local",
                                         "koboldcpp": "koboldcpp-local", "strata": "strata-local"})
-        self.assertEqual(connect.LABELS, {"llamacpp": "llama.cpp (local)", "ollama": "Ollama (local)",
+        self.assertEqual(connect.LABELS, {"llamacpp": "llama.cpp (local)", "ollama": "Ollama",
                                           "lmstudio": "LM Studio (local)", "vllm": "vLLM (local)",
                                           "jan": "Jan (local)", "koboldcpp": "KoboldCpp (local)", "strata": "Strata (local)"})
 

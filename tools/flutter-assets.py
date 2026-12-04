@@ -89,6 +89,7 @@ KEYS = (
     # The local helper.
     "Local helper",
     "An agent with a model of your local LLM answers the AI help that needs no web (which MCP server fits, help with local LLMs) on this PC, without tokens. Suggested: the largest chat model your graphics card holds.",
+    "Ollama models come last and are not local: Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.",
     "None set up",
     "Off",
     "(suggested)",
@@ -724,6 +725,7 @@ KEYS = (
     "Find or connect a model…",
     "Fits in VRAM",
     "Local, no tokens",
+    "Not local: may use a cloud model",
     "Move to {0}",
     "No AI helper is set up yet.",
     "PC: {0} RAM · {1} free",

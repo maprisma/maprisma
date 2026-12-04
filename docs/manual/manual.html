@@ -1074,11 +1074,11 @@
   no web, no tokens of a plan and nothing leaving the computer. It answers what needs no web: Smart
   Check's summary, which MCP server fits, and the tips on a local LLM's Performance card. Model advice
   and MCP server updates still go to the online agent, since they need the web.</p>
+  <p>Only a local LLM that serves the model itself counts as local; <b>Ollama does not</b>. Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC. Ollama models are still listed, after the local ones and marked <b>Not local: may use a cloud model</b>; one is never suggested, and Reports take it only with the consent an online helper needs. Topic summaries never use it.</p>
   <p>The app suggests one — the largest chat model your graphics card holds (speech, embedding and
   tokenizer models are left out) — on Smart Check, with <b>Use it</b>. Settings › <b>AI features</b> ›
   <b>Local helper</b> lists every agent and model that can be it, the suggested one first, and
-  <b>Off</b>. Nothing is used until you choose it. Before it answers, the app starts the local LLM and
-  loads the model (a step in the progress box). The helper runs with no tools, no MCP servers, no
+  <b>Off</b>. Nothing is used until you choose it. The app starts no local LLM for a question: start it on the map first, else the question fails. The helper runs with no tools, no MCP servers, no
   extensions and no project files. Any agent whose add-on says how to ask it one question offline can
   be the helper; Pi is the first.</p>
 
@@ -1550,7 +1550,7 @@
   <p>Open <b>What is it doing?</b> from an agent’s details, or use its menu on the map. The report refreshes while open. Use <b>Copy</b> to copy the current report as text and Esc to close it. You can also open the report from the activity button below a running terminal. The timeline shows recent file modification times. A change in the same project may have come from another process.</p>
   <p>To let a compatible agent send its own progress, configure the installed Maprisma core as a local stdio MCP server with the argument <code>activity-mcp</code>. The <code>report_progress</code> tool accepts a step, a completed count, a total, and an optional note. The agent’s process must own the MCP server.</p>
   <p>In Settings, enable <b>AI activity log</b> to collect observed agent activity while the map is running. Logging is off by default and the default retention is seven calendar days including today. Review the retained log in Settings and use Copy, TXT or JSON to take the selected page elsewhere. To read the log through MCP, explicitly configure the separate <code>activity-log-mcp</code> command and call <code>activity_log_report</code>.</p>
-  <p>When a local helper has been selected in Settings, you can turn on <b>Topic summaries by local LLM</b>. The report may then classify a page of entries using sanitized project and file names. When both token samples belong to the same live Pi or Codex session, the report includes their difference.</p>
+  <p>When a local helper that stays on this PC (not one on Ollama) has been selected in Settings, you can turn on <b>Topic summaries by local LLM</b>. The report may then classify a page of entries using sanitized project and file names. When both token samples belong to the same live Pi or Codex session, the report includes their difference.</p>
 </section>
 </body>
 </html>

@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart' show providerFacts;
 import 'desktop.dart' show whichIn;
 import 'installers.dart' show detectGpu;
+import 'local_helper.dart' show notLocalRuntimes;
 import 'posix_ffi.dart';
 import 'provider_facts.dart' show visibleProviderFacts;
 import 'py_values.dart' show pyCompare;
@@ -247,6 +248,12 @@ final class HealthReport {
       0,
       (a, s) => a + (s['skills'] as List).length,
     );
+    // The local LLMs whose models stay on this PC (not Ollama: it can forward
+    // a question to a cloud model): only they get "offline, free" hints.
+    final privateRts = [
+      for (final rt in rts)
+        if (!notLocalRuntimes.contains(rt['key'])) rt,
+    ];
     final localAgents = {
       for (final rt in rts)
         for (final a in rt['agents'] as List? ?? const []) '$a',
@@ -416,10 +423,15 @@ final class HealthReport {
         finding(
           'hint',
           tr('No agent uses your local LLMs yet'),
-          f(
-            'Draw a line on the map from an agent to {0}: it then works offline and free of charge as well.',
-            [rts.first['name']],
-          ),
+          privateRts.isNotEmpty
+              ? f(
+                  'Draw a line on the map from an agent to {0}: it then works offline and free of charge as well.',
+                  [privateRts.first['name']],
+                )
+              : f(
+                  'Draw a line on the map from an agent to {0} to use its models as well. Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.',
+                  [rts.first['name']],
+                ),
         ),
       );
     }
@@ -438,7 +450,7 @@ final class HealthReport {
           'hint',
           tr('No local LLM installed'),
           tr(
-            'Optional: a local LLM (llama.cpp or Ollama) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.',
+            'Optional: a local LLM (llama.cpp or LM Studio) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.',
           ),
           ['install', firstLocalLlm()],
           'providers',
@@ -803,13 +815,15 @@ final class HealthReport {
       );
     }
     if (rts.isNotEmpty && coderModels.isEmpty && vram >= 6 * gib) {
-      final rt = rts.first;
+      final rt = privateRts.firstOrNull ?? rts.first;
       (u['steps'] as List).add(
         finding(
           'hint',
           f('A coding model for {0}', [rt['name']]),
           f(
-            'Search “coder” and take one marked as fitting ({0} or smaller): code without costs or limits.',
+            privateRts.isNotEmpty
+                ? 'Search “coder” and take one marked as fitting ({0} or smaller): code without costs or limits.'
+                : 'Search “coder” and take one marked as fitting ({0} or smaller).',
             [fitsText(vram)],
           ),
           ['models', '${rt['key']}', 'coder'],

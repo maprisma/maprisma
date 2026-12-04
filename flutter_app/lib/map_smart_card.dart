@@ -1750,6 +1750,10 @@ class _MapSmartCardState extends State<MapSmartCard> {
           ? ''
           : helper['local'] == true
           ? 'Local, no tokens'
+          // A local helper on Ollama: not local, Ollama can forward a
+          // question to a cloud model.
+          : helper['may_forward'] == true
+          ? 'Not local: may use a cloud model'
           : widget.showBar
           ? 'Uses plan/tokens'
           : 'Online · uses plan/tokens',

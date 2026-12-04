@@ -1,5 +1,6 @@
 import 'adapters.dart';
 import 'desktop.dart' show whichIn;
+import 'provider_scans.dart' show addressPort;
 import 'system_help.dart' show guardBackground;
 
 /// local_helper: an agent connected to a local LLM that answers AI help
@@ -9,6 +10,12 @@ import 'system_help.dart' show guardBackground;
 /// it in can be it; which agent, provider and model is the user's choice
 /// (Settings › AI help), and the app suggests one: the largest chat model the
 /// graphics card holds.
+///
+/// Only a helper on a local LLM that serves the model itself counts as
+/// local. Ollama does not: its chat API takes a bare model name and can
+/// forward a question to a cloud model (`*-cloud` models, a remote host), so
+/// a helper on Ollama is offered after the local ones, never suggested, never
+/// called local, and never allowed past a gate that admits local helpers only.
 
 /// Model names that are not chat models: speech, embeddings, rerankers,
 /// tokenizers, vision parts.
@@ -18,6 +25,9 @@ final notChat = RegExp(
   caseSensitive: false,
 );
 const gpuShare = 0.85;
+
+/// Local LLMs whose models may not stay on this PC (see above).
+const notLocalRuntimes = {'ollama'};
 const minBytes = 2 * 1024 * 1024 * 1024;
 
 typedef HelperCandidate = ({
@@ -52,6 +62,8 @@ List<Adapter> advisers(
 /// candidates: every (agent, local LLM it is connected to, chat model of
 /// that LLM). providersOf: the agent's providers (name, local, runtime);
 /// runtimes: (key, name, installed, models); sizeOf: a model's file size.
+/// The ones that stay on this PC come first, those on Ollama last. A provider
+/// on the port an installed Ollama listens on is Ollama, whatever its name.
 List<HelperCandidate> helperCandidates(
   List<Adapter> agents,
   List<Map> Function(Adapter) providersOf,
@@ -59,6 +71,11 @@ List<HelperCandidate> helperCandidates(
   int Function(Map runtime, String model) sizeOf,
 ) {
   final found = <HelperCandidate>[];
+  final ollamaPorts = {
+    for (final r in runtimes)
+      if (r['installed'] == true && notLocalRuntimes.contains(r['key']))
+        addressPort('${r['address'] ?? ''}'),
+  }..remove(null);
   for (final agent in agents) {
     List<Map> providers;
     try {
@@ -77,6 +94,10 @@ List<HelperCandidate> helperCandidates(
           )
           .firstOrNull;
       if (rt == null) continue;
+      if (!notLocalRuntimes.contains(rt['key']) &&
+          ollamaPorts.contains(provider['port'])) {
+        continue;
+      }
       for (final model in rt['models'] as List? ?? const []) {
         final name = '$model';
         if (notChat.hasMatch(name)) continue;
@@ -96,8 +117,16 @@ List<HelperCandidate> helperCandidates(
       }
     }
   }
-  return found;
+  return [
+    ...found.where(helperStaysLocal),
+    ...found.where((c) => !helperStaysLocal(c)),
+  ];
 }
+
+/// staysLocal: the helper's model is served by a local LLM itself, so its
+/// questions stay on this PC (not Ollama, see above).
+bool helperStaysLocal(HelperCandidate c) =>
+    !notLocalRuntimes.contains(c.runtime);
 
 /// suggest: the largest chat model that fits the card (with room for its
 /// context); without sizes or a card the first one.
