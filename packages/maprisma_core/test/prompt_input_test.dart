@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/prompt_input.dart';
 import 'package:maprisma_core/src/pty_sessions.dart';
 import 'package:test/test.dart';
@@ -12,6 +13,7 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('maprisma-prompt-');
       addTearDown(() => tmp.deleteSync(recursive: true));
       final runtime = Directory('${tmp.path}/run')..createSync();
+      Process.runSync('chmod', ['0700', runtime.path]);
       final folder = promptFilesDir({
         'XDG_RUNTIME_DIR': runtime.path,
       }, '${tmp.path}/state');
@@ -152,5 +154,104 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     expect(out.toString(), contains('got:the question 4711 tty:yes'));
+  });
+
+  test('agy stream-json: a line over the cap is left out, never decoded, '
+      'and the next line still answers (review 2.2.4 Medium 1)', () async {
+    const ok =
+        '{"event":"result","result":{"status":"SUCCESS","response":"Ready."}}\n';
+    // A huge newline-less stream in many chunks, then a result line.
+    final flood = List.filled(200, 'y' * 50);
+    final text = await Stream.fromIterable([
+      ...flood,
+      '\n',
+      '{"event":"result","result":{"status":"SUCCESS","response":"${'z' * 500}"}}\n',
+      ok,
+    ]).transform(const AgyStreamJsonText(maxLine: 256)).join();
+    expect(text, contains('Ready.\n'));
+    expect(text, isNot(contains('yyyy')));
+    expect(text, isNot(contains('zzzz')));
+    expect(RegExp('left out').allMatches(text).length, 2, reason: text);
+    // An oversized unfinished line at the end is left out too.
+    final tail = await Stream.fromIterable([
+      ok,
+      'q' * 300,
+    ]).transform(const AgyStreamJsonText(maxLine: 256)).join();
+    expect(tail, startsWith('Ready.\n'));
+    expect(tail, isNot(contains('qqqq')));
+    // \r\n lines are lines.
+    final crlf = await Stream.fromIterable([
+      ok.replaceAll('\n', '\r\n'),
+    ]).transform(const AgyStreamJsonText()).join();
+    expect(crlf, 'Ready.\n');
+  });
+
+  test('prompt folders: XDG_RUNTIME_DIR only when it is a real 0700 folder '
+      'of ours (review 2.2.4 Medium 2)', () {
+    final tmp = Directory.systemTemp.createTempSync('maprisma-prompt-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final fallback = '${tmp.path}/state';
+    final open = Directory('${tmp.path}/open')..createSync();
+    Process.runSync('chmod', ['0755', open.path]);
+    expect(promptFilesDir({'XDG_RUNTIME_DIR': open.path}, fallback), fallback);
+    final private = Directory('${tmp.path}/private')..createSync();
+    Process.runSync('chmod', ['0700', private.path]);
+    final link = Link('${tmp.path}/link')..createSync(private.path);
+    expect(promptFilesDir({'XDG_RUNTIME_DIR': link.path}, fallback), fallback);
+    expect(
+      promptFilesDir({'XDG_RUNTIME_DIR': private.path}, fallback),
+      '${private.path}/maprisma/prompts',
+    );
+  });
+
+  test('prompt folders that are links are refused; pruning never follows '
+      'one (review 2.2.4 Medium 2)', () {
+    final tmp = Directory.systemTemp.createTempSync('maprisma-prompt-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final elsewhere = Directory('${tmp.path}/elsewhere')..createSync();
+    Process.runSync('chmod', ['0755', elsewhere.path]);
+    final old = File('${elsewhere.path}/notes.md')
+      ..writeAsStringSync('mine')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+    final folder = '${tmp.path}/prompts';
+    Link(folder).createSync(elsewhere.path);
+    expect(
+      () => writePromptFile('p', folder),
+      throwsA(isA<FileSystemException>()),
+    );
+    prunePromptFiles(folder);
+    expect(old.existsSync(), isTrue);
+    expect(elsewhere.statSync().mode & 0x1ff, 0x1ed);
+    // In a real folder: an old file's link is removed, its target is not.
+    final real = Directory('${tmp.path}/real')..createSync();
+    final linked = Link('${real.path}/old.md')..createSync(old.path);
+    final kept = File('${real.path}/new.md')..writeAsStringSync('new');
+    final stale = File('${real.path}/stale.md')
+      ..writeAsStringSync('stale')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+    prunePromptFiles(real.path);
+    expect(old.existsSync(), isTrue);
+    expect(linked.existsSync(), isTrue); // not a file of ours: left alone
+    expect(kept.existsSync(), isTrue);
+    expect(stale.existsSync(), isFalse);
+    // writePromptFile prunes the pinned folder itself.
+    stale
+      ..writeAsStringSync('stale')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+    final fresh = writePromptFile('new prompt', real.path, posix: Posix());
+    expect(stale.existsSync(), isFalse);
+    expect(File(fresh).existsSync(), isTrue);
+    expect(real.statSync().mode & 0x1ff, 0x1c0);
+  });
+
+  test('a look-up without argv, or with a prompt file, is refused '
+      '(review 2.2.4 Low 7)', () {
+    expect(() => researchArgv([], '/bin/a', '/s'), throwsFormatException);
+    for (final placeholder in promptFilePlaceholders) {
+      expect(
+        () => researchArgv(['a', placeholder], '/bin/a', '/s'),
+        throwsFormatException,
+      );
+    }
   });
 }

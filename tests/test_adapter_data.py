@@ -58,6 +58,8 @@ def snapshot(harness, home: Path) -> dict:
            if f.name not in CALLABLES}
     if not harness.plan_limits:
         out.pop("plan_limits")         # only an adapter that has it (the snapshots before it stay as they were)
+    if not harness.refused:
+        out.pop("refused")             # only an add-on signed before 2.2.4 has refused tables
     out["access"] = plain(harness.access()) if harness.access else None
     if harness.security:
         report = agent_security.Report(harness.command, True)
@@ -208,6 +210,18 @@ class CheckTest(unittest.TestCase):
         data = self.claude()
         data["security"]["settings"][0]["choices"][0]["risk"] = 7
         self.refused(data, "0 (safe) to 3 (high)")
+
+    def test_a_refused_table_is_not_filled_in_from_the_apps_own(self):
+        # An add-on signed before 2.2.4 whose look-up puts the prompt into argv: left out, and the
+        # app's own [research] does not take its place (fail closed, as addons.dart).
+        facts = tomllib.loads((adapter_data.ADAPTERS / "claude.toml").read_text())
+        facts["research"] = {"argv": ["claude", "-p", "{prompt}"], "output": "text"}
+        old = adapter_data.harness(facts, "agent-claude/agent.toml", adapter_data.hooks_module("claude"))
+        self.assertEqual(old.refused, ("research",))
+        self.assertEqual(old.research, ())
+        merged = harnesses._with_newer_facts(old)
+        self.assertEqual(merged.research, ())
+        self.assertNotEqual(harnesses.get("claude").research, ())          # the app's own still has one
 
     def test_every_adapter_file_loads(self):
         for path in sorted(adapter_data.ADAPTERS.glob("*.toml")):

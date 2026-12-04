@@ -6154,6 +6154,8 @@ void main() {
         () async {
           await plugin.shutdown();
           final runtime = Directory('${temporary.path}/run')..createSync();
+          // A real XDG runtime folder: this account's, 0700.
+          Process.runSync('chmod', ['0700', runtime.path]);
           profiles.single
             ..remove('stdin')
             ..['plan_argv'] = [

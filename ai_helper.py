@@ -173,12 +173,18 @@ def totals(command: str, days: int = 30) -> plugin_ai.Totals:
 
 # --- a task in a terminal tab ----------------------------------------------------------------------
 
+_TASK_NAME_KEY = os.urandom(32)        # this process's secret (system_help.dart _taskNameKey)
+
+
 def task_prompt_path(prompt: str) -> Path:
     """Where a task's text waits for its agent: this account's cache (inside the home folder the
-    session starts in), named by the prompt's hash so preview and apply agree."""
+    session starts in), named by the prompt's keyed hash: preview and apply (one process) agree,
+    and no one else can work out a prompt from the name in argv."""
     import hashlib
+    import hmac
     import identity
-    return identity.cache_dir() / 'tasks' / (hashlib.sha256(prompt.encode()).hexdigest()[:32] + '.md')
+    name = hmac.new(_TASK_NAME_KEY, prompt.encode(), hashlib.sha256).hexdigest()[:32]
+    return identity.cache_dir() / 'tasks' / (name + '.md')
 
 
 def task_instruction(prompt: str) -> str:

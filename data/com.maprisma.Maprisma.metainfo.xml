@@ -30,7 +30,7 @@
         <p>Prompts never go into process arguments, which every local account can read: agents get
           them on stdin (Antigravity as a stream-json event), and an agent that cannot read stdin, or
           a task in a terminal tab, gets a private file (readable only by you) that is removed after
-          the run. Agent add-ons signed for earlier versions still load, but their test question,
+          the run; a task's file is removed a day later, when the next task starts. Agent add-ons signed for earlier versions still load, but their test question,
           look-ups and project runs stay off until the add-ons are updated.</p>
       </description>
     </release>

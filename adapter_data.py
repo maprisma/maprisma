@@ -601,6 +601,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
     """The Harness of a checked adapter file; hooks: its hook functions (a module), where it says "hook".
     Its ask, research and project tables are left out when they would put the prompt into argv
     (argv_prompt_tables: an add-on signed before 2.2.4)."""
+    refused = tuple(argv_prompt_tables(data))
     data = without_argv_prompts(data)
     check(data, name)
     data = in_use(data)
@@ -668,6 +669,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         program_dir=data.get("program_dir", ""), web_search=data.get("web_search", False),
         chat_app=data.get("chat_app", False), herdr=data.get("herdr", ""), start=tuple(data.get("start", ())),
         logout=tuple(data.get("access", {}).get("logout", ())),
+        refused=refused,
         research=tuple(data["research"]["argv"]) if "research" in data else (),
         research_output=data["research"].get("output", "text") if "research" in data else "text",
         task=tuple(data["task"]["argv"]) if "task" in data else (),

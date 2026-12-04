@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show Random;
 import 'process_group.dart' show ProcessGroup;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Hmac, sha256;
 import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'adapters.dart';
@@ -165,15 +165,26 @@ List<String> guardTask(
   ]);
 }
 
+/// A secret of this process only: task file names are keyed hashes of their
+/// prompts, so preview and apply (one process, a preview lasts ten minutes)
+/// name the same file while no one else can work out a prompt from a name
+/// in argv.
+final List<int> _taskNameKey = [
+  for (var i = 0, r = Random.secure(); i < 32; i++) r.nextInt(256),
+];
+
 /// ai_helper.task_prompt_path: where a task's text waits for its agent, in
 /// this account's cache (inside the home folder the session starts in, so the
-/// agent may read it): named by the prompt's hash, so preview and apply agree.
+/// agent may read it): named by the prompt's keyed hash ([_taskNameKey]).
 String taskPromptPath(String prompt, Map<String, String> env, String home) {
   final configured = env['XDG_CACHE_HOME'] ?? '';
   final root = configured.isNotEmpty && p.isAbsolute(configured)
       ? configured
       : p.join(home, '.cache');
-  final name = sha256.convert(utf8.encode(prompt)).toString().substring(0, 32);
+  final name = Hmac(
+    sha256,
+    _taskNameKey,
+  ).convert(utf8.encode(prompt)).toString().substring(0, 32);
   return p.join(root, 'maprisma', 'tasks', '$name.md');
 }
 
@@ -189,12 +200,19 @@ String taskInstruction(String prompt, Map<String, String> env, String home) =>
 /// removed here first (the agent read its file when its tab started).
 void writeTaskPrompt(String prompt, Map<String, String> env, String home) {
   final path = taskPromptPath(prompt, env, home);
-  final dir = p.dirname(path);
-  Directory(dir).createSync(recursive: true);
   final posix = Posix();
-  posix.chmodPath(dir, 0x1c0);
-  prunePromptFiles(dir);
-  posix.atomicWrite(path, utf8.encode(prompt));
+  final dir = pinPromptDir(p.dirname(path), posix);
+  try {
+    pruneAt(posix, dir);
+    writePrivateFileAt(
+      posix,
+      dir,
+      p.basename(path),
+      utf8.encode(prompt.replaceAll('\x00', '')),
+    );
+  } finally {
+    posix.close(dir);
+  }
 }
 
 /// ai_helper.task_argv: the agent started with a first message that points to
@@ -626,6 +644,7 @@ Future<Map<String, dynamic>> analyzeMap(
     for (final x in (adapter.table('research')['argv'] as List? ?? const []))
       '$x',
   ];
+  if (research.isEmpty) throw StateError('No look-up for this agent');
   final output = '${adapter.table('research')['output'] ?? 'text'}';
   final work = '$home/.cache/maprisma/research';
   if (!Directory(work).existsSync()) {
