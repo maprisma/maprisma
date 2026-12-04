@@ -48,7 +48,15 @@
   "~/.gemini/antigravity"
  ],
  "homepage": "https://antigravity.google",
- "ask": [],
+ "ask": [
+  "agy",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--mode=plan",
+  "--sandbox"
+ ],
  "games": [],
  "effort": [],
  "configure": [],

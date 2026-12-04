@@ -25,7 +25,12 @@ const legacyNamespace = 'asterism-addon';
 const legacyKey =
     'AAAAC3NzaC1lZDI1NTE5AAAAIEIPZnfPIkyy+IX1J0jfB5g/U8U5jjJTapOogzlKrxlo';
 const legacyReason = "made for Asterism, this app's old name";
-const maprismaVersion = '2.2.3';
+
+/// The reason of a loaded agent add-on whose ask, research or project runs
+/// were left out: they would put the prompt into argv (signed before 2.2.4).
+const promptArgvReason =
+    'puts prompts into process arguments: its ask, look-up and project runs are off until the add-ons are updated';
+const maprismaVersion = '2.2.4';
 const apiVersion = 1;
 const addonKinds = {'feature', 'agent', 'provider', 'extension'};
 const addonCapabilities = {'agent', 'provider', 'installer', 'updater'};
@@ -628,7 +633,15 @@ final class AddonRegistry {
               )) {
             throw const FormatException('the agent exists already');
           }
-          added.add(Adapter(withNewerFacts(parsed.facts, own?.facts)));
+          // Tables that would put the prompt into argv stay out, also
+          // where the app's own adapter has them (fail closed: the add-on
+          // is to be updated, adapters.dart Adapter.refused).
+          final merged = {...withNewerFacts(parsed.facts, own?.facts)}
+            ..removeWhere((key, _) => parsed.refused.contains(key));
+          added.add(Adapter(merged));
+          if (parsed.refused.isNotEmpty) {
+            item.reason = '$promptArgvReason (${parsed.refused.join(', ')})';
+          }
         } else {
           for (final key in item.provides) {
             if (!addedProviders.contains(key)) addedProviders.add(key);
@@ -685,6 +698,8 @@ final class AddonRegistry {
           'provides': item.provides,
           'sign_ins': signIns(item),
           'legacy': item.reason == legacyReason,
+          // Loaded, but its ask, look-up and project runs are off: update it.
+          'outdated': item.reason.startsWith(promptArgvReason),
           'removable':
               p.dirname(item.folder) == userDir &&
               FileSystemEntity.typeSync(item.folder, followLinks: false) !=

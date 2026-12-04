@@ -1,3 +1,4 @@
+import 'prompt_input.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
@@ -642,17 +643,15 @@ Future<Map<String, dynamic>> askTuning(
   final schemaFile = '$work/schema-$tuningTask.json';
   Posix().atomicWrite(schemaFile, utf8.encode(pyJsonDumps(tuningSchema)));
   final prompt = tuningPrompt(facts);
-  final stdin = advised != null || !research.contains('{prompt}')
-      ? utf8.encode(prompt)
-      : null;
+  // The prompt on stdin, never in argv (2.2.4).
+  final stdin = promptStdinBytes(prompt, true);
   final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-  final fill = {'{prompt}': prompt, '{schema}': schemaFile};
   final argv =
       advised?.$1 ??
       guardBackground(
         adapter,
         command,
-        [binary, for (final a in research.skip(1)) fill[a] ?? a],
+        researchArgv(research, binary, schemaFile),
         env,
         home,
       );

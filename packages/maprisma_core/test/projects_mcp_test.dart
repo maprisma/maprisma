@@ -301,14 +301,14 @@ void main() {
           'id': 'fixture',
           'name': 'Fixture Agent',
           'installed': true,
-          'plan_argv': ['/fixture/agent', 'plan', '{prompt}'],
-          'run_argv': ['/fixture/agent', 'run', '{prompt}'],
+          'stdin': true,
+          'plan_argv': ['/fixture/agent', 'plan'],
+          'run_argv': ['/fixture/agent', 'run'],
           'run_commands_argv': [
             '/fixture/agent',
             'commands',
             '--add-dir',
             '.git',
-            '{prompt}',
           ],
           'access_modes': ['read-only', 'project-edit', 'project-commands'],
           'capabilities': {

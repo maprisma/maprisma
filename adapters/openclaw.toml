@@ -60,13 +60,13 @@ reader = "openclaw"
 
 # The AI helper of the other Maprisma apps (tools/export-helpers.py -> data/helpers.json, docs/adapter-format.md).
 
-[ask]                                  # one model turn without tools, run locally (no gateway)
-# Source: `openclaw infer model run --help` of OpenClaw 2026.10.4 ("Run a one-shot model turn");
-# agent exec has no --config-override (its tool policy is only a config file).
-argv = ["openclaw", "infer", "model", "run", "--local", "--prompt", "{prompt}"]
-verified = false                       # documentation only, not yet tried with it
+# No [ask] since 2.2.4: its one model turn without tools (`openclaw infer model run`, 2026.10.4) takes the
+# prompt only as --prompt <text>, which would show it in the process list, and a tool-free turn cannot
+# read a prompt file; agent exec --message-file - reads stdin but has every tool (its tool policy is only
+# a config file).
 
 [task]                                 # its terminal chat (local), the first message sent (--message)
 # Source: https://docs.openclaw.ai/cli/tui
-argv = ["openclaw", "chat", "--message", "{prompt}"]
+# The prompt waits in a private file (0600); argv only names it (2.2.4).
+argv = ["openclaw", "chat", "--message", "{prompt_file_instruction}"]
 verified = false

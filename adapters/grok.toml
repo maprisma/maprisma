@@ -37,13 +37,10 @@ env = ["XAI_API_KEY"]
 # No [task]: grok starts its interactive TUI only without arguments; no first prompt is documented.
 # Source: https://docs.x.ai/build/cli/reference
 
-[ask]                                  # one prompt (-p), plain text; dontAsk denies every tool without an allow
-                                       # rule, the read-only sandbox blocks writes and network
-# Source: https://docs.x.ai/build/cli/reference, https://docs.x.ai/build/cli/headless-scripting,
-# https://docs.x.ai/build/enterprise (Permissions: dontAsk), https://docs.x.ai/build/features/sandbox
-argv = ["grok", "--no-auto-update", "-p", "{prompt}", "--output-format", "plain", "--permission-mode", "dontAsk",
-        "--sandbox", "read-only"]
-verified = false                       # documentation only, not yet tried with it
+# No [ask] since 2.2.4: its headless mode takes the prompt only as -p <PROMPT> (docs.x.ai/build/cli/reference,
+# headless-scripting), which would show it in the process list; no stdin is documented, and with dontAsk
+# (every tool denied) it could not read a prompt file. Earlier (verified = false): grok --no-auto-update -p <PROMPT>
+# --output-format plain --permission-mode dontAsk --sandbox read-only.
 
 # No [project] (AI Project Center) yet: grok is only a lazy mise entry here (not installed), and its docs
 # leave open which tools dontAsk still allows, the tool names for --allow, how headless -p handles approval

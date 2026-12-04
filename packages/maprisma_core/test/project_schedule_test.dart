@@ -777,8 +777,9 @@ void main() {
           'id': 'fixture',
           'name': 'Fixture agent',
           'installed': true,
-          'plan_argv': ['/fixture/agent', 'read-only', '{prompt}'],
-          'run_argv': ['/fixture/agent', 'workspace-write', '{prompt}'],
+          'stdin': true,
+          'plan_argv': ['/fixture/agent', 'read-only'],
+          'run_argv': ['/fixture/agent', 'workspace-write'],
         },
       ];
       processes = [];

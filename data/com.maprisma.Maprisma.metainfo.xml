@@ -25,6 +25,15 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.4" date="2026-12-04">
+      <description>
+        <p>Prompts never go into process arguments, which every local account can read: agents get
+          them on stdin (Antigravity as a stream-json event), and an agent that cannot read stdin, or
+          a task in a terminal tab, gets a private file (readable only by you) that is removed after
+          the run. Agent add-ons signed for earlier versions still load, but their test question,
+          look-ups and project runs stay off until the add-ons are updated.</p>
+      </description>
+    </release>
     <release version="2.2.3" date="2026-12-04">
       <description>
         <p>Binds the local helper's label and consent to the provider endpoint configured in the

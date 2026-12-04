@@ -108,12 +108,15 @@ reader = "cursor"
 # Source: https://cursor.com/docs/cli/reference/parameters (-p, --mode ask, --sandbox, --output-format),
 # https://cursor.com/docs/cli/overview, https://cursor.com/docs/cli/headless (the docs call it "agent";
 # "cursor-agent" is the name this adapter knows it by)
-argv = ["cursor-agent", "-p", "--mode", "ask", "--sandbox", "enabled", "--output-format", "text", "{prompt}"]
+# Since 2.2.4: its help documents no prompt on stdin, so the prompt waits in a private file that Ask mode
+# reads; argv only names it.
+argv = ["cursor-agent", "-p", "--mode", "ask", "--sandbox", "enabled", "--output-format", "text", "{prompt_file_instruction}"]
 verified = false                       # documentation only, not yet tried with it
 
 [task]                                 # interactive, with a first prompt (the positional "Initial prompt")
 # Source: https://cursor.com/docs/cli/reference/parameters
-argv = ["cursor-agent", "{prompt}"]
+# The prompt waits in a private file (0600); argv only names it (2.2.4).
+argv = ["cursor-agent", "{prompt_file_instruction}"]
 verified = false
 
 

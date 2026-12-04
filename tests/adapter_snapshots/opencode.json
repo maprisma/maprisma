@@ -39,7 +39,7 @@
  "ask": [
   "opencode",
   "run",
-  "{prompt}"
+  "{prompt_file_instruction}"
  ],
  "games": [],
  "effort": [],

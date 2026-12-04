@@ -76,8 +76,11 @@ class NeedsTest(unittest.TestCase):
 class VerifyTest(unittest.TestCase):
     def test_the_test_uses_the_agents_own_ask_command(self):
         argv = fa.verify_argv("claude")
-        self.assertIn(fa.TEST_PROMPT, argv)
+        self.assertNotIn(fa.TEST_PROMPT, argv)           # never in argv (2.2.4): on its stdin
         self.assertIn("--strict-mcp-config", argv)
+        opencode = fa.verify_argv("opencode")              # no stdin: the file in the test's folder
+        self.assertIn(f"Your task is in ./{fa.TEST_PROMPT_FILE}. Read that file and follow it.", opencode)
+        self.assertNotIn("{effort}", fa.verify_argv("hermes"))
         for route in fa.load().routes:                   # every route's agent can be tested
             self.assertIsNotNone(fa.verify_argv(route.agent), route.agent)
         self.assertEqual(fa.answer_ok(b"  Yes, ready.\n", True), "Yes, ready.")

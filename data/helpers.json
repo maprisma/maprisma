@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "helpers": [
     {
       "id": "claude",
@@ -12,15 +12,14 @@
           "--tools",
           "",
           "--strict-mcp-config",
-          "--no-session-persistence",
-          "{prompt}"
+          "--no-session-persistence"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "claude",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": true
@@ -39,14 +38,14 @@
           "--ephemeral",
           "--color",
           "never",
-          "{prompt}"
+          "-"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "codex",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": true
@@ -60,7 +59,7 @@
         "argv": [
           "gemini",
           "-i",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -72,20 +71,20 @@
       "ask": {
         "argv": [
           "agy",
-          "-p",
-          "{prompt}",
+          "--input-format",
+          "stream-json",
           "--output-format",
-          "text",
+          "stream-json",
           "--mode=plan",
           "--sandbox"
         ],
-        "stdin": false
+        "stdin": "agy-stream-json"
       },
       "task": {
         "argv": [
           "agy",
           "-i",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -99,7 +98,7 @@
         "argv": [
           "opencode",
           "--prompt",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -108,24 +107,11 @@
       "id": "cursor-agent",
       "name": "Cursor CLI",
       "command": "cursor-agent",
-      "ask": {
-        "argv": [
-          "cursor-agent",
-          "-p",
-          "--mode",
-          "ask",
-          "--sandbox",
-          "enabled",
-          "--output-format",
-          "text",
-          "{prompt}"
-        ],
-        "stdin": false
-      },
+      "ask": null,
       "task": {
         "argv": [
           "cursor-agent",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -137,8 +123,6 @@
       "ask": {
         "argv": [
           "copilot",
-          "-p",
-          "{prompt}",
           "-s",
           "--no-ask-user",
           "--deny-tool=shell",
@@ -146,13 +130,13 @@
           "--deny-tool=url",
           "--deny-tool=memory"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "copilot",
           "-i",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -166,33 +150,11 @@
         "argv": [
           "goose",
           "run",
-          "-t",
-          "{prompt}",
+          "-i",
+          "{prompt_file}",
           "-s"
         ]
       },
-      "verified": false
-    },
-    {
-      "id": "grok",
-      "name": "Grok",
-      "command": "grok",
-      "ask": {
-        "argv": [
-          "grok",
-          "--no-auto-update",
-          "-p",
-          "{prompt}",
-          "--output-format",
-          "plain",
-          "--permission-mode",
-          "dontAsk",
-          "--sandbox",
-          "read-only"
-        ],
-        "stdin": false
-      },
-      "task": null,
       "verified": false
     },
     {
@@ -202,20 +164,22 @@
       "ask": {
         "argv": [
           "hermes",
+          "chat",
+          "--query-file",
+          "-",
+          "--oneshot",
           "-t",
           "todo",
-          "--ignore-rules",
-          "-z",
-          "{prompt}"
+          "--ignore-rules"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "hermes",
           "chat",
-          "-q",
-          "{prompt}"
+          "--query-file",
+          "{prompt_file}"
         ]
       },
       "verified": false
@@ -229,15 +193,14 @@
           "omp",
           "-p",
           "--no-tools",
-          "--no-extensions",
-          "{prompt}"
+          "--no-extensions"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "omp",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -246,24 +209,13 @@
       "id": "openclaw",
       "name": "OpenClaw",
       "command": "openclaw",
-      "ask": {
-        "argv": [
-          "openclaw",
-          "infer",
-          "model",
-          "run",
-          "--local",
-          "--prompt",
-          "{prompt}"
-        ],
-        "stdin": false
-      },
+      "ask": null,
       "task": {
         "argv": [
           "openclaw",
           "chat",
           "--message",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false
@@ -277,16 +229,15 @@
           "pi",
           "-p",
           "--no-tools",
-          "--no-approve",
-          "{prompt}"
+          "--no-approve"
         ],
-        "stdin": false
+        "stdin": true
       },
       "task": {
         "argv": [
           "pi",
           "--",
-          "{prompt}"
+          "{prompt_file_instruction}"
         ]
       },
       "verified": false

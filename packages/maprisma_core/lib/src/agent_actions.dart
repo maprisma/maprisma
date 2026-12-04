@@ -5,6 +5,8 @@ import 'agent_start.dart' show isAgentSessionVar;
 import 'core_tasks.dart' show newHandle, coreHandle, HandleMap;
 import 'desktop.dart';
 import 'identity.dart';
+import 'posix_ffi.dart';
+import 'prompt_input.dart';
 import 'pty_sessions.dart';
 import 'settings.dart';
 
@@ -31,6 +33,10 @@ final _word = RegExp(r'^[A-Za-z0-9@:/._=+,-]{1,300}$');
 final _program = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$');
 final _package = RegExp(r'^[a-z0-9@][a-z0-9@._+-]{0,99}$');
 const testPrompt = 'Reply with one short sentence: are you ready?';
+
+/// Where the test question waits in the test's own folder (its working
+/// folder): the agent's stdin, or the file a `{prompt_file}` names.
+const testPromptFile = 'maprisma-test-question.md';
 
 final class Step {
   Step(
@@ -241,11 +247,15 @@ final class Recipes {
 }
 
 final class ActionPlan {
-  ActionPlan(this.public, this.argv, [this.step]);
+  ActionPlan(this.public, this.argv, [this.step, this.stdin]);
   final Map<String, dynamic> public;
   final List<String> argv;
   final Step? step;
-  String get signature => jsonEncode([public, argv, step?.run]);
+
+  /// The test question's stdin mode (true, "agy-stream-json"), or null when
+  /// its argv names the question's file instead (never the question itself).
+  final Object? stdin;
+  String get signature => jsonEncode([public, argv, step?.run, stdin]);
 }
 
 /// flutter_agent_actions: reviewed agent actions; no command, argv or URL
@@ -274,7 +284,10 @@ final class AgentActions {
   /// After an update started in its terminal: the check asks again.
   void Function(String command)? onUpdated;
   final _previews = HandleMap<(DateTime, Map<String, dynamic>, ActionPlan)>();
-  final _verifications = <String, (String, Directory, String)>{};
+
+  /// A running test: its agent, folder, output tail and whether the answer
+  /// comes as agy's stream-json events.
+  final _verifications = <String, (String, Directory, String, bool)>{};
 
   /// The environment with the user's program folders (add_user_program_dirs).
   /// The user's environment with mise's shims and ~/.local/bin on PATH
@@ -430,6 +443,7 @@ final class AgentActions {
     if (!agent.installed) throw const FormatException('Agent is not installed');
     final access = agent.adapter.table('access');
     List<String> argv;
+    Object? stdin;
     if (action == 'logout') {
       final logout = access['logout'] as List? ?? const [];
       if (params.containsKey('login') || logout.isEmpty) {
@@ -440,16 +454,22 @@ final class AgentActions {
       if (params.containsKey('login')) {
         throw const FormatException('Invalid test request');
       }
-      final ask = [
-        for (final a in agent.adapter.table('ask')['argv'] as List? ?? const [])
-          '$a',
-      ];
-      if (ask.isEmpty || !ask.contains('{prompt}')) {
+      final table = agent.adapter.table('ask');
+      final ask = [for (final a in table['argv'] as List? ?? const []) '$a'];
+      // The question on stdin (from its file) or in its file named in argv;
+      // never in argv (2.2.4). Thinking time: the agent's default.
+      stdin = validPromptStdin(table['stdin']) ? table['stdin'] : null;
+      if (ask.isEmpty ||
+          ask.any((a) => a.contains(promptPlaceholder)) ||
+          stdin == null && !ask.any(promptFilePlaceholders.contains)) {
         throw const FormatException('No fixed test command');
       }
       argv = [
         whichIn(ask.first, path) ?? ask.first,
-        for (final a in ask.skip(1)) a == '{prompt}' ? testPrompt : a,
+        ...fillPromptFile([
+          for (final a in ask.skip(1))
+            if (a != '{effort}') a,
+        ], './$testPromptFile'),
       ];
       public['note'] = testPrompt;
     } else {
@@ -472,7 +492,7 @@ final class AgentActions {
     public
       ..['commands'] = [shellJoin(argv)]
       ..['runnable'] = true;
-    return ActionPlan(public, argv);
+    return ActionPlan(public, argv, null, stdin);
   }
 
   Map<String, dynamic> preview(Map<String, dynamic> params) {
@@ -537,18 +557,34 @@ final class AgentActions {
       final cwd = temporary?.path ?? identity.home;
       String ident;
       try {
+        String? question;
+        if (temporary != null) {
+          // The test's own folder (0700): the question as the agent's stdin
+          // or as the file its argv names (0600).
+          question = '${temporary.path}/$testPromptFile';
+          Posix().atomicWrite(
+            question,
+            promptStdinBytes(testPrompt, plan.stdin ?? true),
+          );
+        }
         ident = sessions.start(
           params['command'] as String,
           plan.argv,
           cwd,
           env,
+          stdinPath: plan.stdin == null ? null : question,
         );
       } catch (_) {
         temporary?.deleteSync(recursive: true);
         rethrow;
       }
       if (temporary != null) {
-        _verifications[ident] = (params['command'] as String, temporary, '');
+        _verifications[ident] = (
+          params['command'] as String,
+          temporary,
+          '',
+          plan.stdin == agyStreamJson,
+        );
       }
       result = {'session': ident, 'command': plan.public['name'], 'path': cwd};
     }
@@ -560,15 +596,22 @@ final class AgentActions {
   void observe(String ident, Map<String, dynamic> result) {
     final kept = _verifications[ident];
     if (kept == null) return;
-    final (command, temporary, tail) = kept;
+    final (command, temporary, tail, agy) = kept;
     final text = tail + (result['text'] as String);
     final cut = text.length > 4096 ? text.substring(text.length - 4096) : text;
-    _verifications[ident] = (command, temporary, cut);
+    _verifications[ident] = (command, temporary, cut, agy);
     if (result['ended'] != true) return;
     try {
-      final cleaned = cut
+      var cleaned = cut
           .replaceAll(RegExp(r'\x1b\[[0-?]*[ -/]*[@-~]'), '')
           .trim();
+      if (agy) {
+        try {
+          cleaned = (agyStreamJsonAnswer(cleaned) ?? '').trim();
+        } on FormatException {
+          cleaned = '';
+        }
+      }
       if (result['exit_code'] == 0 && cleaned.length >= 2) {
         final saved = settings.load()['first_agent'];
         final state = saved is Map

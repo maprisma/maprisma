@@ -7,31 +7,213 @@ import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/scan_files.dart';
 
 void main() {
-  test(
-    'project setup cannot launch a different command or omit its prompt',
-    () {
-      const base = {'command': 'worker', 'name': 'Worker'};
-      for (final setup in [
-        ['sh', '{prompt}'],
-        ['worker'],
-        ['worker', '--prompt={prompt}'],
-        ['worker', '{prompt}', '{prompt}'],
+  test('project setup cannot launch a different command', () {
+    const base = {'command': 'worker', 'name': 'Worker'};
+    expect(
+      () => Adapter({
+        ...base,
+        'project': {
+          'stdin': true,
+          'plan': ['worker'],
+          'run': ['worker'],
+          'setup': ['sh'],
+          'permissions': 'Read only',
+        },
+      }),
+      throwsA(isA<AdapterError>()),
+    );
+  });
+
+  group('no prompt in argv (2.2.4)', () {
+    const base = {'command': 'x', 'name': 'X'};
+    Map<String, dynamic> project(Map<String, dynamic> extra) => {
+      'plan': ['x', 'plan'],
+      'run': ['x', 'run'],
+      'permissions': 'p',
+      ...extra,
+    };
+
+    test('ask, research and project with {prompt} or without stdin are '
+        'left out, the rest of the add-on stays', () {
+      for (final (key, table) in [
+        (
+          'ask',
+          {
+            'argv': ['x', '-p', '{prompt}'],
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '-p', '{prompt}'],
+            'stdin': true,
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '-p'],
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '-p'],
+            'stdin': 'text',
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '--q={prompt_file}'],
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '{prompt_file}', '{prompt_file_instruction}'],
+          },
+        ),
+        (
+          'ask',
+          {
+            'argv': ['x', '{prompt_file}'],
+            'stdin': true,
+          },
+        ),
+        (
+          'research',
+          {
+            'argv': ['x', '-'],
+          },
+        ),
+        (
+          'research',
+          {
+            'argv': ['x', '{prompt}'],
+            'stdin': true,
+          },
+        ),
+        (
+          'research',
+          {
+            'argv': ['x', '{prompt_file}'],
+          },
+        ),
+        (
+          'project',
+          project({
+            'plan': ['x', '{prompt}'],
+          }),
+        ),
+        (
+          'project',
+          project({
+            'stdin': true,
+            'run': ['x', '{prompt}'],
+          }),
+        ),
+        ('project', project({})),
+        (
+          'project',
+          project({
+            'plan': ['x', '{prompt_file}'],
+            'run': ['x', 'run'],
+          }),
+        ),
+      ]) {
+        final a = Adapter({
+          ...base,
+          'home': '~/.x',
+          key: table,
+          'task': {
+            'argv': ['x', '{prompt}'],
+          },
+        });
+        expect(a.refused, [key], reason: '$table');
+        expect(a.table(key), isEmpty, reason: '$table');
+        expect(a.facts['home'], '~/.x');
+        expect(a.table('task'), isNotEmpty);
+      }
+    });
+
+    test('the prompt on stdin or in a private file is taken', () {
+      final a = Adapter({
+        ...base,
+        'ask': {
+          'argv': ['x', '{effort}', '-p'],
+          'stdin': true,
+        },
+        'research': {
+          'argv': ['x', '--schema', '{schema}', '-'],
+          'stdin': true,
+        },
+        'project': project({'stdin': 'agy-stream-json'}),
+        'task': {
+          'argv': ['x', '-i', '{prompt_file_instruction}'],
+        },
+      });
+      expect(a.refused, isEmpty);
+      expect(a.table('ask')['stdin'], true);
+      expect(a.table('project')['stdin'], 'agy-stream-json');
+      final files = Adapter({
+        ...base,
+        'ask': {
+          'argv': ['x', '{prompt_file_instruction}'],
+        },
+        'project': project({
+          'plan': ['x', '-i', '{prompt_file}'],
+          'run': ['x', '{prompt_file_instruction}'],
+        }),
+        'task': {
+          'argv': ['x', '-i', '{prompt_file}'],
+        },
+      });
+      expect(files.refused, isEmpty);
+      for (final bad in [
+        {
+          'argv': ['x'],
+        },
+        {
+          'argv': ['x', '{prompt}', '{prompt_file}'],
+        },
+        {
+          'argv': ['x', '--file={prompt_file}'],
+        },
       ]) {
         expect(
-          () => Adapter({
-            ...base,
-            'project': {
-              'plan': ['worker', '{prompt}'],
-              'run': ['worker', '{prompt}'],
-              'setup': setup,
-              'permissions': 'Read only',
-            },
-          }),
+          () => Adapter({...base, 'task': bad}),
           throwsA(isA<AdapterError>()),
+          reason: '$bad',
         );
       }
-    },
-  );
+    });
+
+    test('no shipped adapter puts a prompt into argv', () {
+      for (final source in builtinAdapterSources.values) {
+        final a = Adapter.parse(source as String);
+        expect(a.refused, isEmpty, reason: a.command);
+        expect(source.contains('"{prompt}"'), isFalse, reason: a.command);
+        for (final key in ['ask', 'research', 'project']) {
+          for (final argv in [
+            a.table(key)['argv'],
+            for (final phase in Adapter.projectPhases) a.table(key)[phase],
+          ]) {
+            if (argv is! List) continue;
+            expect(
+              argv.any((v) => '$v'.contains('{prompt}')),
+              isFalse,
+              reason: '${a.command} $key',
+            );
+          }
+        }
+      }
+      final agy = builtinAdapters().firstWhere((a) => a.command == 'agy');
+      expect(agy.table('ask')['stdin'], 'agy-stream-json');
+      expect(agy.table('ask')['argv'], isNot(contains('-p')));
+      expect(agy.table('project')['stdin'], 'agy-stream-json');
+    });
+  });
 
   test('Pi managed project profile grants only read and search tools', () {
     final profile = builtinAdapters()
@@ -83,8 +265,9 @@ void main() {
       'command': 'x',
       'name': 'X',
       'project': {
-        'plan': ['x', '{prompt}'],
-        'run': ['x', '{prompt}'],
+        'stdin': true,
+        'plan': ['x'],
+        'run': ['x'],
         'permissions': 'p',
         'env': env,
       },
@@ -150,15 +333,16 @@ void main() {
     final a = Adapter({
       ...base,
       'ask': {
-        'argv': ['x', '-p', '{prompt}'],
+        'argv': ['x', '-p'],
+        'stdin': true,
         'verified': false,
       },
       'task': {
-        'argv': ['x', '{prompt}'],
+        'argv': ['x', '{prompt_file_instruction}'],
       },
     });
     expect(a.table('ask'), isEmpty);
-    expect(a.table('task')['argv'], ['x', '{prompt}']);
+    expect(a.table('task')['argv'], ['x', '{prompt_file_instruction}']);
     expect(
       () => Adapter({
         ...base,
@@ -183,12 +367,13 @@ void main() {
       for (final data in [
         {
           'ask': {
-            'argv': ['sh', '{prompt}'],
+            'argv': ['sh'],
+            'stdin': true,
           },
         },
         {
-          'ask': {
-            'argv': ['x', 'embedded{prompt}'],
+          'task': {
+            'argv': ['x', 'embedded{prompt_file}'],
           },
         },
         {

@@ -1,3 +1,4 @@
+import 'prompt_input.dart';
 import 'provider_config.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -2073,13 +2074,13 @@ SmartAgent? smartLookup(
             'Search the web. In at most eight short lines say what is true and how '
             'the user can do it. Answer with one JSON object and nothing else:\n'
             '{"answer": "<the text>", "sources": ["<https addresses you used>"]}';
-    final stdin = research.contains('{prompt}') ? null : utf8.encode(prompt);
+    // The prompt on stdin, never in argv (2.2.4).
+    final stdin = promptStdinBytes(prompt, true);
     final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-    final fill = {'{prompt}': prompt, '{schema}': schema};
     final argv = guardBackground(
       adapter,
       command,
-      [binary, for (final a in research.skip(1)) fill[a] ?? a],
+      researchArgv(research, binary, schema),
       env,
       home,
     );

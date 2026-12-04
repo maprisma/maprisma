@@ -122,7 +122,8 @@ class AddonsTest(unittest.TestCase):
         claude = claude.replace('command = "claude"', 'command = "gemini-test"')
         claude = claude.replace('argv = ["claude", "-p"', 'argv = ["gemini-test", "-p"')   # its ask command too
         claude = claude.replace('argv = ["claude", "doctor"]', 'argv = ["gemini-test", "doctor"]')   # and Configure
-        claude = claude.replace('argv = ["claude", "{prompt}"]', 'argv = ["gemini-test", "{prompt}"]')   # and its task
+        claude = claude.replace('argv = ["claude", "{prompt_file_instruction}"]',
+                                'argv = ["gemini-test", "{prompt_file_instruction}"]')   # and its task
         # Project launch profiles belong to that renamed agent as well.
         claude = claude.replace('plan = ["claude",', 'plan = ["gemini-test",')
         claude = claude.replace('run = ["claude",', 'run = ["gemini-test",')

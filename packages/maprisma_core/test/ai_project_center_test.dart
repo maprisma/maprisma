@@ -105,6 +105,8 @@ void main() {
   // When set and it returns an error, the next launch fails with it.
   ServiceError? Function()? launchFail;
   late List<FakeProjectProcess> processes;
+
+  /// Each launch: its argv, then the prompt it got on stdin (never in argv).
   late List<List<String>> commands;
   late List<String> directories;
   late List<Map<String, String>> environments;
@@ -146,8 +148,9 @@ void main() {
       'id': 'partner',
       'name': 'Partner agent',
       'installed': installed,
-      'plan_argv': ['/fixture/partner', 'read-only', '{prompt}'],
-      'run_argv': ['/fixture/partner', 'workspace-write', '{prompt}'],
+      'stdin': true,
+      'plan_argv': ['/fixture/partner', 'read-only'],
+      'run_argv': ['/fixture/partner', 'workspace-write'],
       // Task 104: every fact, so a plan's keywords leave no gap here.
       'capabilities': {
         'project-edit': {
@@ -219,9 +222,10 @@ void main() {
         'id': 'fixture',
         'name': 'Fixture agent',
         'installed': true,
-        'plan_argv': ['/fixture/agent', 'read-only', '{prompt}'],
-        'run_argv': ['/fixture/agent', 'workspace-write', '{prompt}'],
-        'setup_argv': ['/fixture/agent', 'no-tools', '{prompt}'],
+        'stdin': true,
+        'plan_argv': ['/fixture/agent', 'read-only'],
+        'run_argv': ['/fixture/agent', 'workspace-write'],
+        'setup_argv': ['/fixture/agent', 'no-tools'],
         // Task 104: every fact, so a plan's keywords leave no gap here.
         'capabilities': {
           'project-edit': {
@@ -255,7 +259,7 @@ void main() {
       runtimeProfiles: () => runtimes,
       filesystem: TestPosix(),
       runner: (argv, cwd, environment, input, _, _) async {
-        commands.add(argv);
+        commands.add([...argv, ?input]);
         directories.add(cwd);
         environments.add(environment);
         final failure = launchFail?.call();
@@ -340,11 +344,7 @@ void main() {
     'an adapter permission change invalidates an already approved plan',
     () async {
       final item = await approve(await save(plan: 'The checked plan.'));
-      profiles.single['run_argv'] = [
-        '/fixture/agent',
-        'changed-permissions',
-        '{prompt}',
-      ];
+      profiles.single['run_argv'] = ['/fixture/agent', 'changed-permissions'];
       await expectLater(
         plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
         throwsA(errorCode('project_plan_not_approved')),
@@ -623,7 +623,10 @@ void main() {
         commands.single,
         containsAllInOrder(['--model', 'example/model-v1', '--agents']),
       );
-      final definitions = jsonDecode(commands.single.last) as Map;
+      // The recorded launch ends with the prompt on stdin; the definitions
+      // are the argv word before it.
+      final definitions =
+          jsonDecode(commands.single[commands.single.length - 2]) as Map;
       expect(definitions.keys, ['reviewer']);
       expect((definitions['reviewer'] as Map)['tools'], [
         'Read',
@@ -769,7 +772,6 @@ void main() {
         '/bin/sh',
         '-c',
         'printf "A complete plan.\\n"',
-        '{prompt}',
       ];
       plugin = AiProjectCenterPlugin(
         temporary.path,
@@ -798,7 +800,6 @@ void main() {
         '/bin/sh',
         '-c',
         'sleep 30 & printf "%s" "\$!" > "${childFile.path}"; wait',
-        '{prompt}',
       ];
       plugin = AiProjectCenterPlugin(
         temporary.path,
@@ -856,7 +857,7 @@ void main() {
         if (!allowed) throw ServiceError('action_refused');
       },
       runner: (argv, cwd, environment, input, _, _) async {
-        commands.add(argv);
+        commands.add([...argv, ?input]);
         final process = FakeProjectProcess();
         processes.add(process);
         return process;
@@ -1027,12 +1028,7 @@ void main() {
     'setup uses only its no-tools helper, preserves results, and applies a reviewed team without launching it',
     () async {
       addPartner();
-      profiles.first['setup_argv'] = [
-        '/fixture/agent',
-        '--tools',
-        '',
-        '{prompt}',
-      ];
+      profiles.first['setup_argv'] = ['/fixture/agent', '--tools', ''];
       var item = await setupResult(
         await save(),
         request: 'Use fixture with partner.',
@@ -2002,7 +1998,7 @@ void main() {
       agentProfiles: () => profiles,
       filesystem: TestPosix(),
       runner: (argv, cwd, environment, input, _, _) async {
-        commands.add(argv);
+        commands.add([...argv, ?input]);
         final process = FakeProjectProcess();
         processes.add(process);
         return process;
@@ -2184,7 +2180,7 @@ void main() {
       filesystem: TestPosix(),
       environment: {'GOOSE_MODE': 'approve', 'KEEP': 'me'},
       runner: (argv, cwd, environment, input, _, _) async {
-        commands.add(argv);
+        commands.add([...argv, ?input]);
         environments.add(environment);
         final process = FakeProjectProcess();
         processes.add(process);
@@ -2267,7 +2263,7 @@ void main() {
 
   test('a template that ends option parsing is refused', () async {
     profiles.single['model_option'] = '--model';
-    profiles.single['plan_argv'] = ['/fixture/agent', '--', '{prompt}'];
+    profiles.single['plan_argv'] = ['/fixture/agent', '--'];
     final item = await save(
       team: [
         {'agent': 'fixture', 'role': 'lead', 'model': 'm'},
@@ -2386,7 +2382,7 @@ void main() {
         filesystem: TestPosix(),
         storeLimit: size + 6000,
         runner: (argv, cwd, environment, input, _, _) async {
-          commands.add(argv);
+          commands.add([...argv, ?input]);
           final process = FakeProjectProcess();
           processes.add(process);
           return process;
@@ -2484,7 +2480,7 @@ void main() {
         starting.complete();
         await release.future;
         if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
-        commands.add(argv);
+        commands.add([...argv, ?input]);
         final process = FakeProjectProcess();
         processes.add(process);
         return process;
@@ -2556,7 +2552,7 @@ void main() {
         expect(item['status'], 'ready');
         expect(plugin.summary()['ready'], 1);
         // A launch-affecting profile fact changes outside Maprisma.
-        profiles.first['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+        profiles.first['run_argv'] = ['/fixture/agent', 'changed'];
         // Within the same generation and 60 seconds the display cache holds.
         expect(plugin.summary()['ready'], 1);
         plugin.discoveryGeneration++;
@@ -2571,7 +2567,7 @@ void main() {
       plugin.displayClock = () => now;
       await approve(await save(plan: 'A saved plan.'));
       expect(plugin.summary()['ready'], 1);
-      profiles.first['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+      profiles.first['run_argv'] = ['/fixture/agent', 'changed'];
       now = now.add(const Duration(seconds: 59));
       expect(plugin.summary()['ready'], 1);
       now = now.add(const Duration(seconds: 2));
@@ -2584,7 +2580,7 @@ void main() {
       );
       await approve(await save(title: 'B', plan: 'A saved plan.'));
       expect(plugin.summary()['ready'], 2);
-      profiles.first['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+      profiles.first['run_argv'] = ['/fixture/agent', 'changed'];
       // Running A takes a fresh snapshot (and is refused: its approval no
       // longer matches); B's cached approval goes with it.
       await expectLater(
@@ -2673,7 +2669,7 @@ void main() {
         expect(plugin.summary()['ready'], 1);
         // Changed while the lead runs; the reviewer's start reads it fresh
         // (and is refused), and B's cached approval goes with it.
-        profiles.first['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+        profiles.first['run_argv'] = ['/fixture/agent', 'changed'];
         await processes.single.finish('Lead done.');
         await waitUntil(() => plugin.summary()['running'] == 0);
         first = await project(plugin, first['id'] as String);
@@ -2734,7 +2730,7 @@ void main() {
       plugin.displayClock = () => now;
       await approve(await save(plan: 'A saved plan.'));
       expect(plugin.summary()['ready'], 1);
-      profiles.first['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+      profiles.first['run_argv'] = ['/fixture/agent', 'changed'];
       now = now.subtract(const Duration(hours: 1));
       expect(plugin.summary()['ready'], 0);
     });
@@ -2786,7 +2782,7 @@ void main() {
         runtimeProfiles: () => runtimes,
         filesystem: TestPosix(),
         runner: (argv, cwd, environment, input, _, _) async {
-          commands.add(argv);
+          commands.add([...argv, ?input]);
           directories.add(cwd);
           final process = FakeProjectProcess();
           processes.add(process);
@@ -3545,7 +3541,7 @@ void main() {
 
     test('a template the dispatch would refuse shows on the board', () async {
       final item = await approve(await save(plan: 'A saved plan.'));
-      profiles.single['run_argv'] = ['/fixture/agent', '--', '{prompt}'];
+      profiles.single['run_argv'] = ['/fixture/agent', '--'];
       plugin.discoveryGeneration++;
       final c = await card(item['id'] as String);
       // The approval itself covers the argv: Approve again, with the reason.
@@ -4393,7 +4389,7 @@ void main() {
       ]);
       // The adapter changes meanwhile: the continuation needs a new approval.
       final original = profiles.single['run_argv'];
-      profiles.single['run_argv'] = ['/fixture/agent', 'changed', '{prompt}'];
+      profiles.single['run_argv'] = ['/fixture/agent', 'changed'];
       const text = 'Use the staging database.';
       final sent = await message(item, text, mode: 'now');
       expect(sent['continued'], isFalse);
@@ -4433,7 +4429,7 @@ void main() {
         agentProfiles: () => profiles,
         filesystem: TestPosix(),
         runner: (argv, cwd, environment, input, _, _) async {
-          commands.add(argv);
+          commands.add([...argv, ?input]);
           if (++launches == 2) {
             throw ServiceError('project_agent_unavailable');
           }
@@ -4472,7 +4468,7 @@ void main() {
           agentProfiles: () => profiles,
           filesystem: TestPosix(),
           runner: (argv, cwd, environment, input, _, _) async {
-            commands.add(argv);
+            commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
             processes.add(process);
             return process;
@@ -4548,7 +4544,7 @@ void main() {
         filesystem: TestPosix(),
         storeLimit: size + 3000,
         runner: (argv, cwd, environment, input, _, _) async {
-          commands.add(argv);
+          commands.add([...argv, ?input]);
           final process = FakeProjectProcess();
           processes.add(process);
           return process;
@@ -4758,15 +4754,17 @@ void main() {
           'id': 'fixture',
           'name': 'Fixture agent',
           'installed': true,
-          'plan_argv': [lead.path, 'read-only', '{prompt}'],
-          'run_argv': [lead.path, 'workspace-write', '{prompt}'],
+          'stdin': true,
+          'plan_argv': [lead.path, 'read-only'],
+          'run_argv': [lead.path, 'workspace-write'],
         },
         {
           'id': 'broken',
           'name': 'Broken agent',
           'installed': true,
-          'plan_argv': [broken.path, 'read-only', '{prompt}'],
-          'run_argv': [broken.path, 'workspace-write', '{prompt}'],
+          'stdin': true,
+          'plan_argv': [broken.path, 'read-only'],
+          'run_argv': [broken.path, 'workspace-write'],
         },
       ];
       plugin = AiProjectCenterPlugin(
@@ -4973,32 +4971,24 @@ void main() {
       },
     );
 
-    test('an argv prompt over the limit is refused before launch; stdin is '
-        'not limited', () async {
-      Future<(Map<String, dynamic>, List<String?>)> attempt(bool stdin) async {
+    test('a prompt over the limit is refused before launch, on stdin too; '
+        'below it the whole prompt goes on stdin, never into argv', () async {
+      Future<Map<String, dynamic>> attempt(int limit) async {
         await plugin.shutdown();
         temporary.deleteSync(recursive: true);
         temporary = Directory.current.createTempSync('.project-center-test-');
         workspace = (Directory(
           '${temporary.path}/workspace',
         )..createSync()).path;
-        if (stdin) {
-          profiles.single
-            ..['stdin'] = true
-            ..['plan_argv'] = ['/fixture/agent', 'read-only']
-            ..['run_argv'] = ['/fixture/agent', 'workspace-write'];
-        }
         processes.clear();
         commands.clear();
-        final inputs = <String?>[];
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
           filesystem: TestPosix(),
-          promptLimit: 4000,
+          promptLimit: limit,
           runner: (argv, cwd, environment, input, _, _) async {
-            commands.add(argv);
-            inputs.add(input);
+            commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
             processes.add(process);
             return process;
@@ -5020,15 +5010,15 @@ void main() {
         await waitUntil(() => processes.length == 1);
         await message(await project(plugin, item['id'] as String), 'm' * 2000);
         await processes[0].finish('Lead done.');
-        if (stdin) {
+        if (limit > 4000) {
           await waitUntil(() => processes.length == 2);
           await processes[1].finish('Done.');
         }
         await waitUntil(() => plugin.summary()['running'] == 0);
-        return (await project(plugin, item['id'] as String), inputs);
+        return project(plugin, item['id'] as String);
       }
 
-      final (refused, _) = await attempt(false);
+      final refused = await attempt(4000);
       expect(refused['status'], 'failed');
       expect(
         (refused['events'] as List).last['text'],
@@ -5036,9 +5026,12 @@ void main() {
       );
       expect(refused['messages_queued'], 1);
       expect(commands, hasLength(1));
-      final (passed, inputs) = await attempt(true);
+      final passed = await attempt(64 * 1024);
       expect(passed['status'], 'completed');
-      expect(utf8.encode(inputs[1]!).length, greaterThan(4000));
+      // The recorded launch: argv (two words), then what went on stdin.
+      expect(commands[1], hasLength(3));
+      expect(commands[1].take(2), ['/fixture/agent', 'workspace-write']);
+      expect(utf8.encode(commands[1].last).length, greaterThan(4000));
       expect(passed['messages_queued'], 0);
     });
 
@@ -5560,9 +5553,8 @@ void main() {
     void commandsProfile({bool push = true, String? marker}) {
       profiles.single.addAll({
         'access_modes': ['read-only', 'project-edit', 'project-commands'],
-        'run_commands_argv': ['/fixture/agent', 'commands', '{prompt}'],
-        if (push)
-          'run_commands_push_argv': ['/fixture/agent', 'push', '{prompt}'],
+        'run_commands_argv': ['/fixture/agent', 'commands'],
+        if (push) 'run_commands_push_argv': ['/fixture/agent', 'push'],
         'denied_marker': ?marker,
         'capabilities': {
           'read-only': facts([]),
@@ -5731,7 +5723,6 @@ void main() {
           'commands',
           '--add-dir',
           '.git',
-          '{prompt}',
         ];
         var item = await save(
           plan: 'Edit it.\n```needs\nedit\n```',
@@ -5770,7 +5761,7 @@ void main() {
               ..createSync();
             Link(git.path).createSync(outside.path);
             if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
-            commands.add(argv);
+            commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
             processes.add(process);
             return process;
@@ -5821,7 +5812,6 @@ void main() {
               'commands',
               '--add-dir',
               '.git',
-              '{prompt}',
             ];
             var item = await save(
               plan: 'Commit it.\n```needs\nedit\ncommit\n```',
@@ -5864,7 +5854,6 @@ void main() {
             'commands',
             '--add-dir',
             '.git',
-            '{prompt}',
           ];
           final item = await save(
             plan: 'Commit it.\n```needs\nedit\ncommit\n```',
@@ -5899,7 +5888,7 @@ void main() {
               Directory(workspace).deleteSync(recursive: true);
               Link(workspace).createSync(outside.path);
               if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
-              commands.add(argv);
+              commands.add([...argv, ?input]);
               final process = FakeProjectProcess();
               processes.add(process);
               return process;
@@ -5930,7 +5919,6 @@ void main() {
           'commands',
           '--add-dir',
           '.git',
-          '{prompt}',
         ];
         final chmod = Process.runSync('chmod', ['0777', workspace]);
         expect(chmod.exitCode, 0);
@@ -6133,5 +6121,123 @@ void main() {
         await waitUntil(() => plugin.summary()['running'] == 0);
       },
     );
+  });
+
+  group('no prompt in argv (2.2.4)', () {
+    test('a template that would carry the prompt is refused', () async {
+      for (final (stdin, argv) in [
+        (true, ['/fixture/agent', '{prompt}']),
+        (true, ['/fixture/agent', '-i', '{prompt_file}']),
+        ('agy-stream-json', ['/fixture/agent', '{prompt_file_instruction}']),
+        (null, ['/fixture/agent', 'read-only']),
+        (null, ['/fixture/agent', '--file={prompt_file}']),
+        (null, ['/fixture/agent', '{prompt_file}', '{prompt_file}']),
+        ('text', ['/fixture/agent', 'read-only']),
+      ]) {
+        profiles.single['stdin'] = stdin;
+        if (stdin == null) profiles.single.remove('stdin');
+        profiles.single['plan_argv'] = argv;
+        final item = await save();
+        await expectLater(
+          plugin.call('plan', {'id': item['id'], 'revision': item['revision']}),
+          throwsA(errorCode('project_profile_invalid')),
+          reason: '$stdin $argv',
+        );
+      }
+      expect(commands, isEmpty);
+    });
+
+    for (final placeholder in ['{prompt_file}', '{prompt_file_instruction}']) {
+      test(
+        'an agent without stdin gets a private file ($placeholder): 0600 '
+        'in a 0700 folder, only its name in argv, removed after the run',
+        () async {
+          await plugin.shutdown();
+          final runtime = Directory('${temporary.path}/run')..createSync();
+          profiles.single
+            ..remove('stdin')
+            ..['plan_argv'] = [
+              '/fixture/agent',
+              'read-only',
+              '-i',
+              placeholder,
+            ];
+          final seen = <(List<String>, String?, String, int, int)>[];
+          plugin = AiProjectCenterPlugin(
+            temporary.path,
+            agentProfiles: () => profiles,
+            filesystem: TestPosix(),
+            environment: {'XDG_RUNTIME_DIR': runtime.path, 'PATH': '/usr/bin'},
+            runner: (argv, cwd, environment, input, _, _) async {
+              final folder = '${runtime.path}/maprisma/prompts';
+              final files = Directory(folder).listSync();
+              expect(files, hasLength(1));
+              final file = files.single.path;
+              seen.add((
+                argv,
+                input,
+                File(file).readAsStringSync(),
+                File(file).statSync().mode & 0x1ff,
+                Directory(folder).statSync().mode & 0x1ff,
+              ));
+              final process = FakeProjectProcess();
+              processes.add(process);
+              return process;
+            },
+          );
+          final item = await save(title: 'A private goal 4711.');
+          await plugin.call('plan', {
+            'id': item['id'],
+            'revision': item['revision'],
+          });
+          await waitUntil(() => processes.length == 1);
+          final (argv, input, text, fileMode, folderMode) = seen.single;
+          expect(input, isNull);
+          expect(text, contains('A private goal 4711.'));
+          expect(fileMode, 0x180);
+          expect(folderMode, 0x1c0);
+          expect(argv.take(3), ['/fixture/agent', 'read-only', '-i']);
+          final path = Directory(
+            '${runtime.path}/maprisma/prompts',
+          ).listSync().single.path;
+          expect(
+            argv[3],
+            placeholder == '{prompt_file}'
+                ? path
+                : 'Your task is in $path. Read that file and follow it.',
+          );
+          expect(argv.join(' '), isNot(contains('4711')));
+          await processes.single.finish('1. Plan.');
+          await waitUntil(() => plugin.summary()['running'] == 0);
+          expect(File(path).existsSync(), isFalse);
+        },
+      );
+    }
+
+    test('agy reads one stream-json event on stdin; its answer is the result '
+        'event\'s response', () async {
+      profiles.single['stdin'] = 'agy-stream-json';
+      final item = await save(title: 'Goal with "quotes" and \\ slash.');
+      await plugin.call('plan', {
+        'id': item['id'],
+        'revision': item['revision'],
+      });
+      await waitUntil(() => processes.length == 1);
+      expect(commands.single.take(2), ['/fixture/agent', 'read-only']);
+      final event = jsonDecode(commands.single.last) as Map;
+      expect(event['event'], 'user');
+      final content = ((event['message'] as Map)['content'] as List).single;
+      expect(content['type'], 'text');
+      expect(content['text'], contains('Goal with "quotes" and \\ slash.'));
+      expect(commands.single.last, endsWith('}\n'));
+      await processes.single.finish(
+        '{"event":"init","session":"s"}\n'
+        '{"event":"step_update","step":{"text":"thinking"}}\n'
+        '{"event":"result","result":{"status":"SUCCESS","response":"1. The plan."}}\n',
+      );
+      await waitUntil(() => plugin.summary()['running'] == 0);
+      final finished = await project(plugin, item['id'] as String);
+      expect(finished['plan'], '1. The plan.\n');
+    });
   });
 }

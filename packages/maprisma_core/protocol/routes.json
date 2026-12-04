@@ -175,6 +175,7 @@
       "legacy": "bool",
       "loaded": "bool",
       "name": "string",
+      "outdated": "bool",
       "privacy": "int",
       "provides": [
        "string"
@@ -265,6 +266,7 @@
       "legacy": "bool",
       "loaded": "bool",
       "name": "string",
+      "outdated": "bool",
       "privacy": "int",
       "provides": [
        "string"

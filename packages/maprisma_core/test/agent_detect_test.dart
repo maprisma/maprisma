@@ -220,14 +220,14 @@ void main() {
       }
       // An add-on's own [project] table stays its own.
       final theirs = Adapter.parse(
-        '$before\n[project]\nplan = ["claude", "-p", "theirs", "{prompt}"]\n'
-        'run = ["claude", "-p", "theirs", "{prompt}"]\n'
+        '$before\n[project]\nstdin = true\nplan = ["claude", "-p", "theirs"]\n'
+        'run = ["claude", "-p", "theirs"]\n'
         'permissions = "Theirs."\n',
       );
       final kept = Adapter(
         withNewerFacts(theirs.facts, own.facts),
       ).table('project');
-      expect(kept['plan'], ['claude', '-p', 'theirs', '{prompt}']);
+      expect(kept['plan'], ['claude', '-p', 'theirs']);
       expect(kept['permissions'], 'Theirs.');
       expect(kept['setup'], isNull);
     },

@@ -1,3 +1,4 @@
+import 'prompt_input.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -410,13 +411,13 @@ Future<List<McpFound>> checkNow(
     final schemaFile = '$work/schema-mcp-updates.json';
     posix.atomicWrite(schemaFile, utf8.encode(pyJsonDumps(updatesSchema)));
     final prompt = promptFor(servers);
-    final stdin = research.contains('{prompt}') ? null : utf8.encode(prompt);
+    // The prompt on stdin, never in argv (2.2.4).
+    final stdin = promptStdinBytes(prompt, true);
     final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-    final fill = {'{prompt}': prompt, '{schema}': schemaFile};
     final argv = guardBackground(
       adapter,
       command,
-      [binary, for (final a in research.skip(1)) fill[a] ?? a],
+      researchArgv(research, binary, schemaFile),
       env,
       home,
     );

@@ -59,6 +59,10 @@ extension FeatureRoutes on CoreService {
               'name': agent.name,
               'aliases': [agent.adapter.label],
               'installed': agent.installed,
+              // How the prompt goes in (2.2.4): on stdin (true or
+              // "agy-stream-json"), else a private file named in argv.
+              if (agent.adapter.table('project')['stdin'] != null)
+                'stdin': agent.adapter.table('project')['stdin'],
               'plan_argv': agent.adapter.table('project')['plan'],
               'run_argv': agent.adapter.table('project')['run'],
               'setup_argv': agent.adapter.table('project')['setup'],

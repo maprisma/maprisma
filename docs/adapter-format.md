@@ -59,7 +59,7 @@ little code for what facts cannot say (hooks.py)".
 | `chat_app = true` | LM Studio Bionic | a chat app, not a coding agent in a terminal |
 | `herdr = "<name>"` | Cursor CLI | herdr's name for it when it is not the command |
 | `access.logout = [argv]` | Claude Code, Codex | its own sign-out, run in a terminal when its line to a provider is dropped |
-| `research = {argv}` | Claude Code, Codex | one web look-up with no other tools (`{prompt}`, `{schema}`: the answer's JSON schema file) |
+| `research = {argv, stdin}` | Claude Code, Codex | one web look-up with no other tools, the prompt on stdin (`stdin = true`, required since 2.2.4; `{schema}`: the answer's JSON schema file) |
 | `rewrite = {argv}` | Claude Code, Codex | one prompt on stdin with no tools at all (`{answer}`: the file it writes its answer to) |
 | `closed = {background, task, mcp_off}` | Claude Code, Codex | what closes it in when the map starts it (`agent_guard`): options put right after its program for its look-ups and rewrites (`background`) and for its task tabs (`task`: it must ask before each change, whatever its own settings say), and `mcp_off` once per MCP server in its `mcp` file (`{name}`; a name outside `A–Z a–z 0–9 _ -` refuses the run). Without it the map starts none of these for it |
 | `tools = {file, key}` | Pi, Oh My Pi | the tools it is given (a JSON list) |
@@ -70,7 +70,26 @@ little code for what facts cannot say (hooks.py)".
 | `warn = {title, explain, fix}` on a security setting | Claude Code | a low risk shown while a choice of risk 1 is set |
 
 `research`, `rewrite`, `ask` and `configure` commands start with the agent's own command and hold
-each placeholder as an argument of its own: never a shell, never another program. An agent add-on
+each placeholder as an argument of its own: never a shell, never another program.
+
+**No prompt in argv (2.2.4).** Every local account can read a process's arguments
+(`/proc/<pid>/cmdline`), so no prompt text is ever put there. A run without a terminal (`[ask]`,
+`[research]`, every `[project]` phase, `[rewrite]`, `[advise]`) gets its prompt on stdin:
+`stdin = true` (the text, UTF-8, NULs dropped) or `stdin = "agy-stream-json"` (one stream-json
+user event, `{"event":"user","message":{"role":"user","content":[{"type":"text","text":…}]}}`,
+and the answer read from the stream-json `result` event; Antigravity). An agent that cannot read
+stdin gets a private file instead: `{prompt_file}` is its path, `{prompt_file_instruction}` the
+fixed sentence "Your task is in <path>. Read that file and follow it." (exactly one of them, as an
+argument of its own; not for `[research]`). The file is new for each run (mode 0600, random name)
+in a 0700 folder, `$XDG_RUNTIME_DIR/maprisma/prompts` (else the app's private state folder), and
+removed when the run ends. A `[task]` runs in a terminal tab (its stdin is the terminal): its one
+placeholder is `{prompt_file_instruction}` or `{prompt_file}`; its file is
+`~/.cache/maprisma/tasks/<digest>.md` (0600 in a 0700 folder, inside the home folder the tab starts
+in, so the agent reads it without asking), removed after a day at the next task. `{prompt}`
+is refused in `[ask]`, `[research]` and `[project]`: an add-on signed before 2.2.4 keeps its other
+facts, but those tables are left out (`Adapter.refused`, `adapter_data.argv_prompt_tables`) and the
+Add-ons page asks for an update; in its `[task]` `{prompt}` still means the instruction, never the
+text. An agent add-on
 signed before these facts existed gets them from the app's own adapter for the same command
 (`harnesses.NEWER_FACTS`) until it is signed again.
 
@@ -87,31 +106,36 @@ app as `/usr/lib/maprisma/data/helpers.json` (`tools/build-release.py`, the AUR 
 bundle to `/usr/lib/maprisma`):
 
 ```json
-{"version": 2, "helpers": [
+{"version": 5, "helpers": [
   {"id": "claude", "name": "Claude Code", "command": "claude",
-   "ask": {"argv": ["claude", "-p", "--tools", "", "…", "{prompt}"], "stdin": false},
-   "task": {"argv": ["claude", "{prompt}"]}, "verified": true}, …]}
+   "ask": {"argv": ["claude", "-p", "--tools", "", "…", "--no-session-persistence"], "stdin": true},
+   "task": {"argv": ["claude", "{prompt_file_instruction}"]}, "verified": true}, …]}
 ```
 
 - One entry per adapter that has an `[ask]` or a `[task]`; `id` is the file stem (= `command`).
   Order of preference: Claude Code, Codex, Gemini, Antigravity, OpenCode, Cursor, Copilot, then the
   rest alphabetically.
 - `ask`: one prompt, one answer on stdout, no tools or read-only (`null` when the agent has no
-  safe way to do it). `stdin`: the prompt goes on stdin instead of an argument. Maprisma's Thinking
-  time (`{effort}`) is left out: the agent's default.
+  safe way to do it). Since version 5 only asks that take the prompt on stdin are exported:
+  `stdin` is `true` (the prompt's text on stdin) or `"agy-stream-json"` (one stream-json user
+  event on stdin, the answer in the stream-json `result` event); there is no `{prompt}` in `argv`
+  (an ask that needs a prompt file is exported as `null`). maprisma-kit 0.3.4 ships version 4 and
+  drops every entry whose `stdin` is not `true`; the installed file has version 5 so that it wins.
+  Maprisma's Thinking time (`{effort}`) is left out: the agent's default.
 - `task`: the agent started interactively in a terminal with a first prompt (`null` when it takes
   none). It asks before each step by its own settings; Maprisma's own task tabs add `closed.task`,
-  the export does not.
-- `{prompt}` is a placeholder the caller replaces as ONE argv element; never through a shell. Most
-  agents take it as a positional argument: a prompt that starts with `-` may be read as an option,
-  so a caller makes sure it does not (Pi's task puts `--` before it).
+  the export does not. Its `argv` holds `{prompt_file_instruction}` (the caller writes the prompt to
+  a private file, mode 0600, and puts "Your task is in <path>. Read that file and follow it." there
+  as ONE argv element) or `{prompt_file}` (the file's path); never the prompt itself, never through
+  a shell.
 - An `[ask]` with `helper = false` stays Maprisma's own (OpenCode's first-agent test) and is exported as
   `null`: its tools cannot be switched off.
 - `verified`: `false` when an entry says `verified = false` (taken from the agent's documentation
   only, not yet tried with it). Maprisma itself does not use such an entry (`adapter_data.in_use`,
   `Adapter.inUse`): no Test button, no "Do it with …", no first-agent test question, until someone
   has tried it and removed the line. Each entry has its source URL as a comment in the TOML.
-- `version` goes up by one whenever the helpers change. After changing an `[ask]` or `[task]`:
+- `version` goes up by one whenever the helpers change (at least 5: `tools/export-helpers.py`
+  `MIN_VERSION`). After changing an `[ask]` or `[task]`:
   `tools/export-helpers.py` and commit `data/helpers.json`; `tests/test_export_helpers.py` fails
   while it is out of date, and the release build refuses to start.
 
@@ -254,8 +278,10 @@ Local LLM adapters (`provider_*.py`) can follow the same way afterwards; they ho
 The optional `[project]` table declares `plan`, `run` and optional `setup` argv,
 `permissions`, `model_option`, optional `provider_option`, `access_modes`, and
 optional `native_subagents`, `subagent_option`, `subagent_definitions`. Every argv
-starts with this adapter's own command and contains exactly one `{prompt}`
-argument. These are reviewed session profiles, never arbitrary user shell text.
+starts with this adapter's own command; the prompt goes on stdin (`stdin = true`
+or `"agy-stream-json"` in `[project]`, for every phase) or, for an agent that cannot read stdin,
+into a private file (exactly one `{prompt_file}` or `{prompt_file_instruction}` argument per argv;
+goose), never into argv. These are reviewed session profiles, never arbitrary user shell text.
 Optional `[project.env.plan]`, `[project.env.run]` and `[project.env.setup]`
 tables set fixed variables for that phase's process only, for an agent whose
 approval mode has no flag. Only audited names are accepted (see below;
