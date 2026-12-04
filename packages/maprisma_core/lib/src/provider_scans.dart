@@ -142,7 +142,10 @@ Endpoint? parseEndpoint(Object? url, [int? defaultPort]) {
   var authority = candidate.substring(candidate.indexOf('://') + 3);
   authority = authority.split(RegExp(r'[/?#]')).first;
   authority = authority.substring(authority.lastIndexOf('@') + 1);
-  final explicit = authority.indexOf(':', authority.lastIndexOf(']') + 1) >= 0;
+  final colon = authority.indexOf(':', authority.lastIndexOf(']') + 1);
+  // "127.0.0.1:" / "[::1]:": a port left empty is no address (addressPort).
+  if (colon == authority.length - 1) return null;
+  final explicit = colon >= 0;
   int? port;
   if (explicit) {
     port = uri.port;
