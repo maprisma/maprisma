@@ -580,10 +580,10 @@ class SettingsView extends StatelessWidget {
         isExpanded: true,
         decoration: InputDecoration(
           labelText: _t('Local helper'),
-          helperText: _t(
-            'An agent with a model of your local LLM answers the AI help that needs no web (which MCP server fits, help with local LLMs) on this PC, without tokens. Suggested: the largest chat model your graphics card holds.',
-          ),
-          helperMaxLines: 4,
+          helperText:
+              '${_t('An agent with a model of your local LLM answers the AI help that needs no web (which MCP server fits, help with local LLMs) on this PC, without tokens. Suggested: the largest chat model your graphics card holds.')} '
+              '${_t('Ollama models come last and are not local: Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.')}',
+          helperMaxLines: 6,
         ),
         items: [
           DropdownMenuItem(
@@ -594,7 +594,7 @@ class SettingsView extends StatelessWidget {
             DropdownMenuItem(
               value: keyOf(c['key']),
               child: Text(
-                '${c['label']}${keyOf(c['key']) == keyOf(suggested?['key']) ? ' ${_t('(suggested)')}' : ''}',
+                '${c['label']}${keyOf(c['key']) == keyOf(suggested?['key']) ? ' ${_t('(suggested)')}' : ''}${c['local'] == false ? ' · ${_t('Not local: may use a cloud model')}' : ''}',
                 overflow: TextOverflow.ellipsis,
               ),
             ),

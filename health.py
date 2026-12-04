@@ -175,6 +175,9 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     skill_names = [Path(s.path).name + " " + " ".join(s.skills) for s in inventory.skill_sets]
     skill_count = sum(len(s.skills) for s in inventory.skill_sets)
     local_agents = {a for rt in runtimes for a in rt.agents}
+    # The local LLMs whose models stay on this PC (not Ollama: it can forward a question to a cloud
+    # model): only they get "offline, free" hints.
+    private_runtimes = [rt for rt in runtimes if rt.key != "ollama"]
 
     # This PC ------------------------------------------------------------------------------------
     area = Area("pc", _("This PC"), "\U000f0379")
@@ -236,14 +239,17 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     if runtimes and installed and not local_agents:
         area.findings.append(Finding("hint", _("No agent uses your local LLMs yet"),
                                      _("Draw a line on the map from an agent to {0}: it then works offline and free "
-                                       "of charge as well.").format(runtimes[0].name)))
+                                       "of charge as well.").format(private_runtimes[0].name) if private_runtimes else
+                                     _("Draw a line on the map from an agent to {0} to use its models as well. Ollama "
+                                       "can forward a question to a cloud model, so Maprisma does not promise that it "
+                                       "stays on this PC.").format(runtimes[0].name)))
     areas.append(area)
 
     # Local LLMs and models ----------------------------------------------------------------------
     area = Area("local", _("Local LLMs and models"), "\U000f0b79")
     if not runtimes:
         area.findings.append(Finding("hint", _("No local LLM installed"),
-                                     _("Optional: a local LLM (llama.cpp or Ollama) runs models on this PC, private "
+                                     _("Optional: a local LLM (llama.cpp or LM Studio) runs models on this PC, private "
                                        "and without costs. Right-click llama.cpp on the map → Install."),
                                      ("install", first_local_llm()), "providers"))
     for rt in runtimes:
@@ -361,10 +367,12 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
         use.steps.append(Finding("error", _("Install a coding agent"),
                                  desktop.text("install_coding_agent")))
     if runtimes and not coder_models and pc.vram >= 6 * GiB:
-        rt = runtimes[0]
+        rt = (private_runtimes or runtimes)[0]
         use.steps.append(Finding("hint", _("A coding model for {0}").format(rt.name),
-                                 _("Search “coder” and take one marked as fitting ({0} or smaller): code without "
-                                   "costs or limits.").format(fits_text(pc.vram)), ("models", rt.key, "coder"),
+                                 (_("Search “coder” and take one marked as fitting ({0} or smaller): code without "
+                                    "costs or limits.") if private_runtimes else
+                                  _("Search “coder” and take one marked as fitting ({0} or smaller).")
+                                  ).format(fits_text(pc.vram)), ("models", rt.key, "coder"),
                                  "models"))
     if coding and not skill_count:
         use.steps.append(Finding("hint", _("Add skills"), _("Ready-made workflows (tests, reviews, releases)."),

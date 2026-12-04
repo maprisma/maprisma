@@ -184,7 +184,7 @@ A parameter written `name?` may be left out.
 
 | Route | Kind | Params | Result |
 |---|---|---|---|
-| `helper.snapshot` | read | — | ? |
+| `helper.snapshot` | read | — | `candidates`, `chosen`, `chosen_local`, `suggested` The local helper's candidates (local first, those on Ollama last and not local), the suggestion (never one on Ollama) and the confirmed one; chosen_local: it stays on this PC. |
 
 ## i18n
 

@@ -722,7 +722,8 @@ final class CoreService {
     final vram = ContextReader(reads.files, config).vramTotal();
     return (
       found,
-      suggestHelper(found, vram),
+      // Only one that stays on this PC is suggested (local_helper).
+      suggestHelper(found.where(helperStaysLocal).toList(), vram),
       chosenHelper(found, settings.value(settings.load(), 'ai_local_helper')),
     );
   }
@@ -4455,12 +4456,20 @@ final class CoreService {
       final (found, suggested, chosen) = localHelpers();
       return {
         'candidates': [
-          for (final c in found) {'key': helperKey(c), 'label': helperName(c)},
+          for (final c in found)
+            {
+              'key': helperKey(c),
+              'label': helperName(c),
+              'local': helperStaysLocal(c),
+            },
         ],
         'suggested': suggested == null
             ? null
             : {'key': helperKey(suggested), 'label': helperName(suggested)},
         'chosen': chosen == null ? null : helperKey(chosen),
+        // The chosen one keeps a question on this PC (not Ollama): only then
+        // may it take what admits local helpers only (topic summaries).
+        'chosen_local': chosen != null && helperStaysLocal(chosen),
       };
     }
     if (method == 'details.mcp' || method == 'details.skills') {
@@ -4908,7 +4917,8 @@ final class CoreService {
     if (sample.isEmpty) return report;
     try {
       final helper = localHelpers().$3;
-      if (helper == null) return report;
+      // Project and file names go to a helper that stays on this PC only.
+      if (helper == null || !helperStaysLocal(helper)) return report;
       final adapter = reads.catalog.adapter(helper.agent);
       if (adapter == null) return report;
       final (argv, format) = adviseArgv(
@@ -4928,7 +4938,8 @@ final class CoreService {
       ];
       final (output, ok) = await boundedOutput(
         argv,
-        environment: identity.environment,
+        // As every helper run: the provider watch starts no local LLM for it.
+        environment: {...identity.environment, 'MAPRISMA_NO_PROVIDERS': '1'},
         inheritEnvironment: false,
         maxBytes: 2048,
         timeout: const Duration(seconds: 8),

@@ -107,7 +107,12 @@ def cases(home):
                                                                        agents=['pi'])]}
     coders = {**small, 'pc': {**small['pc'], 'vram': 12 * GIB, 'gpu': 'odd card name'}, 'providers': {},
               'runtimes': [rt('llamacpp', 'llama.cpp', models=['plain'], agents=[])], 'facts': {}}
-    return [full, empty, small, coders]
+    # Ollama is not local (it can forward a question to a cloud model): no "offline, free" promise for it, and
+    # the hints name a local LLM that stays on this PC when there is one.
+    ollama_only = {**coders, 'runtimes': [rt('ollama', 'Ollama', models=['plain'], agents=[])]}
+    mixed = {**coders, 'runtimes': [rt('ollama', 'Ollama', models=['plain'], agents=[]),
+                                    rt('llamacpp', 'llama.cpp', models=['plain'], agents=[])]}
+    return [full, empty, small, coders, ollama_only, mixed]
 
 
 @unittest.skipIf(DART is None, 'native Dart SDK not available')
@@ -163,6 +168,21 @@ class DartHealthReportParityTest(unittest.TestCase):
         self.assertTrue(empty['summary'].startswith('1 thing to fix'))
         self.assertEqual([f['action'] for f in empty['areas'][2]['findings']], [['install', 'llamacpp']])
         self.assertEqual([f['column'] for f in empty['areas'][2]['findings']], ['providers'])
+        self.assertNotIn('Ollama', empty['areas'][2]['findings'][0]['text'])
+
+        def texts(report):
+            return [f['text'] for a in report['areas'] for f in a['findings']] + \
+                   [s['text'] for u in report['uses'] for s in u['steps']]
+        ollama_only, mixed = results[0][0][4], results[0][0][5]
+        self.assertFalse([t for t in texts(ollama_only) if 'free of charge' in t or 'without costs' in t])
+        self.assertIn('Draw a line on the map from an agent to Ollama to use its models as well. Ollama can forward a '
+                      'question to a cloud model, so Maprisma does not promise that it stays on this PC.',
+                      texts(ollama_only))
+        self.assertIn('Draw a line on the map from an agent to llama.cpp: it then works offline and free of charge '
+                      'as well.', texts(mixed))
+        coder = [s for u in mixed['uses'] for s in u['steps'] if s['title'].startswith('A coding model for')]
+        self.assertEqual([s['title'] for s in coder], ['A coding model for llama.cpp'])
+        self.assertTrue(coder[0]['text'].endswith('code without costs or limits.'))
 
 
 if __name__ == '__main__':

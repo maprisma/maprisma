@@ -248,7 +248,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("ollama", "Ollama", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="ollama-local", connect_label="Ollama (local)",
+                    connect_key="ollama-local", connect_label="Ollama",
                     install=(Way("installer"), Way("package", packages=(("pacman", "ollama"),))),
                     data=("~/.ollama",),
                     configure=(Configure("Ollama's menu", ("ollama", "launch")),),

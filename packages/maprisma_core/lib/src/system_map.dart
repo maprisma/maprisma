@@ -566,7 +566,7 @@ List<Map<String, dynamic>> healthRows(
       'hint',
       tr('No local LLM installed'),
       tr(
-        'Optional: a local LLM (llama.cpp or Ollama) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.',
+        'Optional: a local LLM (llama.cpp or LM Studio) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.',
       ),
       ['install', first],
     ));

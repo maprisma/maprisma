@@ -47,9 +47,12 @@ extension ReportsFeatureRoutes on CoreService {
               (h) =>
                   h['local'] == true ||
                   rules.allowed &&
-                      reportRewriteWithoutTools(
-                        reportAdapter(h['command'] as String),
-                      ),
+                      // A local helper on Ollama is not local: it needs the
+                      // consent an online helper needs.
+                      (h['command'] == 'local-helper' ||
+                          reportRewriteWithoutTools(
+                            reportAdapter(h['command'] as String),
+                          )),
             )
             .toList();
         final chosen = settings.load()['smart_helper'];
@@ -67,10 +70,14 @@ extension ReportsFeatureRoutes on CoreService {
         if (!smartHelpers().any((h) => h['command'] == command)) {
           throw ServiceError('no_helper');
         }
-        if (command != 'local-helper') {
-          if (!reportRewriteWithoutTools(reportAdapter(command as String))) {
-            throw ServiceError('no_helper');
-          }
+        if (command != 'local-helper' &&
+            !reportRewriteWithoutTools(reportAdapter(command as String))) {
+          throw ServiceError('no_helper');
+        }
+        // Only a local helper that stays on this PC (not Ollama) goes without
+        // the consent to send the log to an online helper.
+        final helper = command == 'local-helper' ? localHelpers().$3 : null;
+        if (helper == null || !helperStaysLocal(helper)) {
           if (!reportRules(identity).allowed) {
             throw ServiceError('online_blocked');
           }

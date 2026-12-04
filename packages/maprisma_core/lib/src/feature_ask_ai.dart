@@ -13,7 +13,7 @@ extension AskAiFeatureRoutes on CoreService {
   SmartProposals get smartProposals => _askAiFeature.proposals;
 
   /// The agents that can answer a smart card (docs/plan-smart-helpers.md): the
-  /// confirmed local helper first, then the agent for AI checks, then the
+  /// confirmed local helper first (local only when it stays on this PC), then the agent for AI checks, then the
   /// others, each with a guarded start that has no tools.
   List<Map<String, dynamic>> smartHelpers() {
     final local = localHelpers().$3;
@@ -27,8 +27,15 @@ extension AskAiFeatureRoutes on CoreService {
     }
 
     return [
+      // The chosen local helper first. On Ollama it is not local: Ollama can
+      // forward a question to a cloud model (local_helper).
       if (local != null)
-        {'command': 'local-helper', 'name': helperName(local), 'local': true},
+        {
+          'command': 'local-helper',
+          'name': helperName(local),
+          'local': helperStaysLocal(local),
+          if (!helperStaysLocal(local)) 'may_forward': true,
+        },
       for (final c in [
         if (checkers.contains(chosen)) chosen,
         ...checkers.where((c) => c != chosen),

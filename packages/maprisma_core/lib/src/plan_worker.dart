@@ -25,6 +25,7 @@ import 'existing_ai.dart' as existing_ai;
 import 'system_map.dart' show SystemMapReader;
 import 'system_actions.dart' show checkTool;
 import 'smart_card.dart';
+import 'local_helper.dart' show helperStaysLocal;
 import 'system_help.dart' show analyzeMap, firstJson;
 import 'mcp_updates.dart' as mcp_updates;
 import 'agent_details.dart' show refreshUsage;
@@ -1446,8 +1447,11 @@ Future<int> runWorker(List<String> args) async {
         if (adapter == null || !local && !reportRewriteWithoutTools(adapter)) {
           throw ServiceError('no_helper');
         }
+        // Only a helper that stays on this PC (not Ollama) passes without
+        // the consent to send the log online, checked again before the run.
+        final private = selected != null && helperStaysLocal(selected);
         void gate() {
-          if (!local && !reportRules(identity).allowed) {
+          if (!private && !reportRules(identity).allowed) {
             throw ServiceError('online_blocked');
           }
         }

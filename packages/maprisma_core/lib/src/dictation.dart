@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'desktop.dart';
 import 'health_report.dart' show voiceRe;
 import 'identity.dart';
+import 'local_helper.dart' show notLocalRuntimes;
 import 'protocol.dart' show ServiceError;
 import 'read_service.dart';
 import 'service_i18n.dart';
@@ -489,7 +490,8 @@ final class DictationService {
     final runtimes = <String>[];
     final models = <Map<String, dynamic>>[];
     for (final rt in reads.inventory.providers.scan()) {
-      if (!rt.installed) continue;
+      // "Free, on this PC": not Ollama, which can forward to a cloud model.
+      if (!rt.installed || notLocalRuntimes.contains(rt.key)) continue;
       runtimes.add(rt.name);
       for (final model in rt.models) {
         if (voiceRe.hasMatch(model)) {

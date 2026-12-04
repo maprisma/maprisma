@@ -684,7 +684,7 @@
  "Only the cards fit at this width. Maximize the window (Super + Alt + F) to see the map beside them.": "A questa larghezza entrano solo le schede. Massimizza la finestra (Super + Alt + F) per vedere la mappa accanto.",
  "Only your agents, local LLMs and MCP servers: installed and set up": "Solo i tuoi agenti, LLM locali e server MCP: installati e configurati",
  "Open": "Apri",
- "Optional: a local LLM (llama.cpp or Ollama) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.": "Facoltativo: un LLM locale (llama.cpp o Ollama) esegue modelli su questo PC, in privato e senza costi. Clic destro su llama.cpp nella mappa → Installa.",
+ "Optional: a local LLM (llama.cpp or LM Studio) runs models on this PC, private and without costs. Right-click llama.cpp on the map → Install.": "Facoltativo: un LLM locale (llama.cpp o LM Studio) esegue modelli su questo PC, in privato e senza costi. Clic destro su llama.cpp nella mappa → Installa.",
  "Overview": "Panoramica",
  "Pick a models folder of its own (not / or your home folder).": "Scegli una cartella dei modelli a sé (non / né la tua cartella home).",
  "Plan": "Piano",
@@ -4075,5 +4075,9 @@
   "Synthwave": "Synthwave",
   "Cozy": "Accogliente",
   "Disco": "Disco",
-  "Zen": "Zen"
+  "Zen": "Zen",
+  "Draw a line on the map from an agent to {0} to use its models as well. Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.": "Traccia nella mappa una linea da un agente a {0} per usare anche i suoi modelli. Ollama può inoltrare una domanda a un modello cloud, quindi Maprisma non promette che resti su questo PC.",
+  "Search “coder” and take one marked as fitting ({0} or smaller).": "Cerca «coder» e prendine uno segnato come adatto ({0} o meno).",
+  "Not local: may use a cloud model": "Non locale: può usare un modello cloud",
+  "Ollama models come last and are not local: Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.": "I modelli Ollama vengono per ultimi e non sono locali: Ollama può inoltrare una domanda a un modello cloud, quindi Maprisma non promette che resti su questo PC."
 }

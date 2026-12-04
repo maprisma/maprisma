@@ -60,6 +60,30 @@ void main() {
   );
 
   test(
+    'a speech model in Ollama is no "free, on this PC" local engine',
+    () async {
+      writeExecutable('${temp.path}/bin', 'ollama', '#!/bin/sh\n');
+      final tag = File(
+        '${temp.path}/.ollama/models/manifests/registry.ollama.ai/library/whisper/latest',
+      );
+      tag.parent.createSync(recursive: true);
+      tag.writeAsStringSync('{}');
+      final core = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '${temp.path}/bin',
+          'MAPRISMA_DESKTOP': 'generic',
+        },
+      );
+      final snap = await core.dispatchAsync('dictation.snapshot', {});
+      final local = snap['local'] as Map;
+      expect(local['models'], isEmpty);
+      expect(local['runtimes'], isNot(contains('Ollama')));
+      expect(local['configured'], isFalse);
+    },
+  );
+
+  test(
     'auto priority prefers omarchy, then whisper, then local, then online',
     () async {
       final fixture = {
