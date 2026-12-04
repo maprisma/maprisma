@@ -1883,7 +1883,7 @@ void main() {
     },
   );
   testWidgets(
-    'a local helper on Ollama is not called local: it may use a cloud model',
+    'the local helper names its server and always shows that it may pass the question on',
     (tester) async {
       final client = CoreClient(
         _FakeSmartTransport((method, params) async => <String, dynamic>{}),
@@ -1895,17 +1895,22 @@ void main() {
         smartHelpers: const [
           {
             'command': 'local-helper',
-            'name': 'Pi · Ollama · qwen3:30b',
-            'local': false,
-            'may_forward': true,
+            'name': 'Pi · Ollama at 127.0.0.1:11434 · qwen3:30b',
+            'local': true,
           },
         ],
         client: client,
       );
       await tester.tap(find.byKey(const ValueKey('smart-card-agents')));
       await tester.pumpAndSettle();
-      expect(find.text('Not local: may use a cloud model'), findsOneWidget);
-      expect(find.text('Local, no tokens'), findsNothing);
+      expect(
+        find.text(
+          'Pi · Ollama at 127.0.0.1:11434 · qwen3:30b may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('no tokens'), findsNothing);
+      expect(find.textContaining('on this PC'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1961,7 +1966,10 @@ void main() {
       final agentsCard = find.byKey(const ValueKey('smart-card-agents'));
       await tester.tap(agentsCard);
       await tester.pumpAndSettle();
-      expect(find.text('Local, no tokens'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('smart-forward-warning')),
+        findsOneWidget,
+      );
       expect(find.text('Set up or connect an agent…'), findsOneWidget);
 
       // Switching helper shows Uses plan/tokens before Ask; no request sent yet.
@@ -2066,7 +2074,7 @@ void main() {
       expect(
         find.descendant(
           of: modelsCard,
-          matching: find.text('Local, no tokens'),
+          matching: find.byKey(const ValueKey('smart-forward-warning')),
         ),
         findsOneWidget,
       );
@@ -2316,7 +2324,7 @@ void main() {
         'Ask AI · {0}',
         'Ask for this column…',
         'Back',
-        'Local, no tokens',
+        '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
         'Uses plan/tokens',
         'Ask',
         'Find an MCP server or skill…',
@@ -2405,7 +2413,13 @@ void main() {
       expect(find.text('KI fragen…'), findsOneWidget);
       await tester.tap(find.text('KI fragen…'));
       await tester.pumpAndSettle();
-      expect(find.text('Lokal, keine Tokens'), findsOneWidget);
+      expect(
+        find.text(
+          'Lokaler Helfer kann deine Frage an andere Dienste weitergeben (zum Beispiel an ein Cloud-Modell); Maprisma kann das nicht prüfen.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Lokal, keine Tokens'), findsNothing);
       expect(find.text('Modell finden oder verbinden…'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'qwen');
       // Enter in the field asks (as the Launcher); Ctrl+Enter is a new line.

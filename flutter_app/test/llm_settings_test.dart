@@ -136,7 +136,7 @@ void main() {
                   },
                   'label': 'Pi · llama.cpp · small',
                 },
-                // Ollama: last and not local (it can forward to a cloud model).
+                // Ollama: last (a preference; no helper is promised local).
                 {
                   'key': {
                     'agent': 'pi',
@@ -144,7 +144,6 @@ void main() {
                     'model': 'qwen3:30b',
                   },
                   'label': 'Pi · Ollama · qwen3:30b',
-                  'local': false,
                 },
               ],
               'suggested': {
@@ -174,14 +173,14 @@ void main() {
     await tester.tap(find.text('Off'));
     await tester.pumpAndSettle();
     expect(find.text('Pi · llama.cpp · big (suggested)').last, findsOneWidget);
+    expect(find.text('Pi · Ollama · qwen3:30b'), findsWidgets);
     expect(
-      find.text('Pi · Ollama · qwen3:30b · Not local: may use a cloud model'),
-      findsWidgets,
-    );
-    expect(
-      find.textContaining('Ollama can forward a question'),
+      find.textContaining(
+        'the helper may pass a question on to other services',
+      ),
       findsOneWidget,
     );
+    expect(find.textContaining('on this PC'), findsNothing);
     await tester.tap(find.text('Pi · llama.cpp · small').last);
     await tester.pumpAndSettle();
     expect(updated, {

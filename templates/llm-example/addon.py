@@ -49,7 +49,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("examplellm", "Example LLM", "local", detect=_detect, engine=Engine(),
-                    connect_key="example-local", connect_label="Example LLM (local)",
+                    connect_key="example-local", connect_label="Example LLM",
                     data=("~/.example-llm",))
 
 

@@ -49,7 +49,7 @@ void main() {
     expect(models.last['rows'].last, ['In all', '<0.01 €']);
     expect(
       (card['notes'] as List).first,
-      'No API cost: qwen3:8b (120k) (tokens of models without a price, such as local LLMs).',
+      'No price known: qwen3:8b (120k) (tokens of models the price list does not have, for example models of a local LLM server).',
     );
     expect((card['notes'] as List).last, contains('as of 2026-10-23'));
   });

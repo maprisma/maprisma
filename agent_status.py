@@ -594,7 +594,7 @@ def agent_checks(agent, info, record: dict, inventory, hints: dict, logged_in: b
     uses_local = bool(provider) and provider in local_names
     access = access_table().get(agent.command)
     if uses_local:
-        checks.append(Check("ok", _("No account needed"), _("It uses a local LLM on this computer.")))
+        checks.append(Check("ok", _("No account needed"), _("Its model comes from a local LLM server, so it needs no sign-in of its own.")))
     elif sign_in_expired(record, access, root, environ):
         login = access.login if access is not None else ""
         checks.append(Check("missing", _("Sign-in expired"),

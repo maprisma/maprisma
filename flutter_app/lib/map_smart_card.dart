@@ -647,6 +647,22 @@ class _MapSmartCardState extends State<MapSmartCard> {
     if (mounted && widget.open) setState(() => _voiceStatus = status);
   }
 
+  /// Before every Ask: who gets the question, and that it may go further.
+  /// Always shown while a helper is chosen (no setting hides it).
+  Widget _forwardWarning() {
+    final helper = _activeHelper;
+    if (helper == null || !widget.takesRequests) return const SizedBox.shrink();
+    return Text(
+      widget
+          .tr(
+            '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+          )
+          .replaceAll('{0}', '${helper['name']}'),
+      key: const ValueKey('smart-forward-warning'),
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+  }
+
   Widget _voiceNotice() {
     if (!_voiceStatus.usable) return const SizedBox.shrink();
     final local = const {
@@ -1745,15 +1761,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
         widget.helpersFailed) {
       return const SizedBox.shrink();
     }
+    // The local helper's name carries its server and address; no cost or
+    // privacy claim is made for it (_forwardWarning says what may happen).
     final cost = widget.tr(
-      helper == null
+      helper == null || helper['local'] == true
           ? ''
-          : helper['local'] == true
-          ? 'Local, no tokens'
-          // A local helper on Ollama: not local, Ollama can forward a
-          // question to a cloud model.
-          : helper['may_forward'] == true
-          ? 'Not local: may use a cloud model'
           : widget.showBar
           ? 'Uses plan/tokens'
           : 'Online · uses plan/tokens',
@@ -2599,6 +2611,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
           ),
         ),
         _voiceNotice(),
+        _forwardWarning(),
         if (widget.checkingHelpers)
           Text(tr('Checking…'))
         else if (widget.helpersFailed) ...[
@@ -2802,6 +2815,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
             onSubmitted: (_) => submit(),
           ),
           _voiceNotice(),
+          _forwardWarning(),
         ],
       ),
     );
@@ -2891,6 +2905,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
             ),
           ),
         ),
+        const SizedBox(height: AppSpace.xs),
+        _forwardWarning(),
         const SizedBox(height: AppSpace.sm),
         _buildPromptExamples(colors),
         if (_promptNote.isNotEmpty) ...[
@@ -2907,6 +2923,21 @@ class _MapSmartCardState extends State<MapSmartCard> {
             _dictationError,
             key: const ValueKey('smart-dictation-error'),
             style: TextStyle(fontSize: 11, color: colors.error),
+          ),
+        ],
+        if (showMic && dictActive == 'local' && !_showDictationSetup) ...[
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            key: const ValueKey('smart-dictation-forward-warning'),
+            widget
+                .tr(
+                  '{0} may pass your audio on to other services (for example a cloud model); Maprisma cannot check this.',
+                )
+                .replaceAll(
+                  '{0}',
+                  '${(dict?['local'] as Map?)?['label'] ?? widget.tr('Local LLM')}',
+                ),
+            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
           ),
         ],
         if (showMic && dictCostHint.isNotEmpty && !_showDictationSetup) ...[
@@ -3333,7 +3364,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
               ),
           ],
         ),
-        if (!widget.showBar) _responseField(clarification: true),
+        if (widget.showBar) ...[
+          const SizedBox(height: 6),
+          _forwardWarning(),
+        ] else
+          _responseField(clarification: true),
       ],
     );
   }

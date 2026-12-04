@@ -28,11 +28,13 @@
     <release version="2.2.1" date="2026-12-04">
       <description>
         <p>Migrates shared window style, voice dictation, mic button, and Hyprland tiling checks
-          to the shared maprisma-kit v0.1.0 library.</p>
-        <p>Ollama is no longer treated as local: it can forward a question to a cloud model, so
-          a local helper on Ollama is listed after the local ones and marked as not local, is never
-          suggested, needs the online consent for reports and never writes topic summaries; hints,
-          dictation and the agents' Ollama entry no longer promise that it stays on this PC.</p>
+          to the shared maprisma-kit v0.2.0 library.</p>
+        <p>No helper or local LLM server is promised to keep data on this PC any more: every
+          question names where it goes (helper, server address and model) with a warning that the
+          helper may pass it on to other services. Reports and topic summaries send the activity
+          log only with your consent for that very helper; earlier approvals do not carry over.
+          Ollama models come after llama.cpp and LM Studio, and local dictation sends one request
+          to the named speech model.</p>
       </description>
     </release>
     <release version="2.2.0" date="2026-11-25">

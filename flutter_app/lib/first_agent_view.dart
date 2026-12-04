@@ -153,7 +153,7 @@ class FirstAgentView extends StatelessWidget {
                     tr(
                       kind == 'online'
                           ? 'With an online account'
-                          : 'On this PC',
+                          : 'With a local LLM server',
                     ),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),

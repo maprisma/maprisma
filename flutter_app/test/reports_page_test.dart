@@ -13,7 +13,13 @@ import 'dart:convert';
 const _emptyLog = {'entries': <Object>[]};
 const _helpers = {
   'helpers': [
-    {'command': 'local-helper', 'name': 'Local helper', 'local': true},
+    {
+      'command': 'local-helper',
+      'name': 'Local helper',
+      'local': true,
+      'id': 'local-helper:pi:llama-local:llamacpp:m',
+      'approved': true,
+    },
   ],
   'chosen': 'local-helper',
   'online_allowed': false,
@@ -46,7 +52,8 @@ void main() {
                 settings: settings,
                 onUpdate: (values) async =>
                     setState(() => settings.addAll(values)),
-                localHelperReady: true,
+                topicsHelperId: 'local-helper:pi:llama-local:llamacpp:m',
+                topicsHelperLabel: 'Pi · llama.cpp at 127.0.0.1:8080 · m',
                 active: true,
               ),
             ),
@@ -72,6 +79,105 @@ void main() {
         find.text('Turn on the activity log to collect entries.'),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'a helper gets the log only with its own consent, shown with where it goes',
+    (tester) async {
+      var tab = 1;
+      final settings = <String, dynamic>{};
+      var helpers = <String, dynamic>{
+        'helpers': [
+          {
+            'command': 'local-helper',
+            'name': 'Pi · llama.cpp at 127.0.0.1:8080 · m',
+            'local': true,
+            'id': 'local-helper:pi:llama-local:llamacpp:m',
+            'approved': false,
+          },
+        ],
+        'chosen': 'local-helper',
+        'online_allowed': true,
+      };
+      final client = CoreClient.fromCall((method, _) async {
+        if (method == 'activitylog.report') return _emptyLog;
+        if (method == 'reports.helpers') return helpers;
+        return <String, dynamic>{};
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, setState) => ReportsPage(
+                client: client,
+                tr: (text) => text,
+                tab: tab,
+                onTab: (value) => setState(() => tab = value),
+                onBack: () {},
+                settings: settings,
+                onUpdate: (values) async {
+                  setState(() => settings.addAll(values));
+                  final ids = values['ai_report_helpers'] as List?;
+                  if (ids != null) {
+                    helpers = {
+                      ...helpers,
+                      'helpers': [
+                        for (final h in helpers['helpers'] as List)
+                          {...h as Map, 'approved': ids.contains(h['id'])},
+                      ],
+                    };
+                  }
+                },
+                topicsHelperId: 'local-helper:pi:llama-local:llamacpp:m',
+                topicsHelperLabel: 'Pi · llama.cpp at 127.0.0.1:8080 · m',
+                active: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Pi · llama.cpp at 127.0.0.1:8080 · m may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+        ),
+        findsOneWidget,
+      );
+      FilledButton generate() => tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Generate'),
+      );
+      expect(generate().onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('report-helper-consent')));
+      await tester.pumpAndSettle();
+      expect(settings['ai_report_helpers'], [
+        'local-helper:pi:llama-local:llamacpp:m',
+      ]);
+      expect(generate().onPressed, isNotNull);
+      // Taking it back is the same switch.
+      await tester.tap(find.byKey(const ValueKey('report-helper-consent')));
+      await tester.pumpAndSettle();
+      expect(settings['ai_report_helpers'], isEmpty);
+      expect(generate().onPressed, isNull);
+
+      // Topic summaries: on for exactly this helper, named with its server.
+      tab = 0;
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Log'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('to Pi · llama.cpp at 127.0.0.1:8080 · m. It may'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('topic-summaries')));
+      await tester.tap(find.byKey(const ValueKey('topic-summaries')));
+      await tester.pumpAndSettle();
+      expect(
+        settings['ai_activity_topics_helper'],
+        'local-helper:pi:llama-local:llamacpp:m',
+      );
+      await tester.tap(find.byKey(const ValueKey('topic-summaries')));
+      await tester.pumpAndSettle();
+      expect(settings['ai_activity_topics_helper'], '');
     },
   );
 
@@ -129,7 +235,8 @@ void main() {
               onBack: () {},
               settings: const {},
               onUpdate: (_) async {},
-              localHelperReady: true,
+              topicsHelperId: 'local-helper:pi:llama-local:llamacpp:m',
+              topicsHelperLabel: 'Pi · llama.cpp at 127.0.0.1:8080 · m',
               active: true,
             ),
           ),
@@ -238,7 +345,8 @@ void main() {
                 onBack: () {},
                 settings: const {'ai_activity_log': false},
                 onUpdate: (_) async {},
-                localHelperReady: false,
+                topicsHelperId: null,
+                topicsHelperLabel: '',
                 active: true,
               ),
             ),
@@ -295,7 +403,8 @@ void main() {
               onBack: () {},
               settings: const {'ai_activity_log': true},
               onUpdate: (_) async {},
-              localHelperReady: false,
+              topicsHelperId: null,
+              topicsHelperLabel: '',
               active: true,
               historyImport: history,
             ),
@@ -375,7 +484,8 @@ void main() {
                     },
                     settings: const {},
                     onUpdate: (_) async {},
-                    localHelperReady: true,
+                    topicsHelperId: 'local-helper:pi:llama-local:llamacpp:m',
+                    topicsHelperLabel: 'Pi · llama.cpp at 127.0.0.1:8080 · m',
                     active: true,
                   ),
           ),
@@ -435,7 +545,8 @@ void main() {
                   onTab: (_) {},
                   onBack: () {},
                   settings: settings,
-                  localHelperReady: false,
+                  topicsHelperId: null,
+                  topicsHelperLabel: '',
                   active: true,
                   onUpdate: (values) async {
                     updates.add(values.keys.single);
@@ -580,7 +691,8 @@ void main() {
               'ai_activity_import': true,
             },
             onUpdate: (_) async {},
-            localHelperReady: false,
+            topicsHelperId: null,
+            topicsHelperLabel: '',
             active: true,
           ),
         ),

@@ -110,7 +110,9 @@ void main() {
       adapters: [agy, claude],
     );
     expect(catalog().detect('agy', agy), (true, '1.4.11', 'mise'));
-    Directory(p.join(db, 'antigravity-cli-1.5.18-1')).createSync(recursive: true);
+    Directory(
+      p.join(db, 'antigravity-cli-1.5.18-1'),
+    ).createSync(recursive: true);
     Directory(p.join(db, 'claude-code-2.1.332-1')).createSync(recursive: true);
     expect(catalog().detect('agy', agy), (true, '1.5.18', 'package'));
     expect(catalog().detect('claude', claude), (true, '2.1.332', 'package'));

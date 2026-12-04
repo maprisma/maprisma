@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 import 'desktop.dart';
 import 'health_report.dart' show voiceRe;
 import 'identity.dart';
-import 'local_helper.dart' show notLocalRuntimes;
+import 'local_helper.dart' show lastRuntimes;
 import 'protocol.dart' show ServiceError;
 import 'read_service.dart';
 import 'service_i18n.dart';
@@ -149,7 +149,7 @@ final class DictationService {
 
     final activeLabel = switch (active) {
       'omarchy' => omarchy['label'] as String? ?? 'Omarchy',
-      'whisper' => whisper['label'] as String? ?? 'Local Whisper',
+      'whisper' => whisper['label'] as String? ?? 'Whisper',
       'local' => local['label'] as String? ?? 'Local LLM',
       'online' => online['label'] as String? ?? 'Online provider',
       _ => '',
@@ -377,8 +377,8 @@ final class DictationService {
         'catalog': whisperStarterModels,
         'ready': ready,
         'label': ready && activeModel.isNotEmpty
-            ? 'Local Whisper · ${activeModel.replaceAll(RegExp(r'\.(bin|gguf)$'), '')}'
-            : 'Local Whisper',
+            ? 'Whisper · ${activeModel.replaceAll(RegExp(r'\.(bin|gguf)$'), '')}'
+            : 'Whisper',
       };
     }
     String? binary =
@@ -457,9 +457,22 @@ final class DictationService {
       'catalog': whisperStarterModels,
       'ready': ready,
       'label': ready
-          ? 'Local Whisper · ${activeModel.replaceAll(RegExp(r'\.(bin|gguf)$'), '')}'
-          : 'Local Whisper',
+          ? 'Whisper · ${activeModel.replaceAll(RegExp(r'\.(bin|gguf)$'), '')}'
+          : 'Whisper',
     };
+  }
+
+  /// The transcription endpoint of a model's server, when its address is a
+  /// loopback one; null otherwise.
+  static String? _loopbackSpeechEndpoint(Map m) {
+    final addr = (m['address'] as String? ?? '').trim();
+    if (addr.isEmpty) return null;
+    final uri = Uri.tryParse(addr.startsWith('http') ? addr : 'http://$addr');
+    if (uri == null ||
+        !const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host)) {
+      return null;
+    }
+    return uri.replace(path: '/v1/audio/transcriptions').toString();
   }
 
   Map<String, dynamic> _scanLocal(
@@ -473,25 +486,37 @@ final class DictationService {
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
       final ready = m['ready'] == true;
+      final target = models
+          .where(
+            (m) => m['running'] == true && _loopbackSpeechEndpoint(m) != null,
+          )
+          .firstOrNull;
       return {
         'runtimes': (m['runtimes'] is List ? m['runtimes'] as List : const [])
             .whereType<String>()
             .toList(),
         'models': models,
+        'target': ?target,
         'ready': ready,
         'configured': m['configured'] == true || models.isNotEmpty || ready,
         'label':
             m['label'] as String? ??
-            (models.isNotEmpty
+            (target != null
+                ? '${target['runtime_name']} at ${target['address']} · ${target['model']}'
+                : models.isNotEmpty
                 ? '${models.first['runtime_name']} · ${models.first['model']}'
                 : 'Local LLM'),
       };
     }
     final runtimes = <String>[];
     final models = <Map<String, dynamic>>[];
-    for (final rt in reads.inventory.providers.scan()) {
-      // "Free, on this PC": not Ollama, which can forward to a cloud model.
-      if (!rt.installed || notLocalRuntimes.contains(rt.key)) continue;
+    // In the order of preference, Ollama last (local_helper.lastRuntimes).
+    final scanned = reads.inventory.providers.scan().toList();
+    for (final rt in [
+      ...scanned.where((r) => !lastRuntimes.containsKey(r.key)),
+      ...scanned.where((r) => lastRuntimes.containsKey(r.key)),
+    ]) {
+      if (!rt.installed) continue;
       runtimes.add(rt.name);
       for (final model in rt.models) {
         if (voiceRe.hasMatch(model)) {
@@ -506,20 +531,24 @@ final class DictationService {
       }
     }
     final recorder = _recorderBinary() != null;
-    final ready =
-        recorder &&
-        models.isNotEmpty &&
-        (models.any(
-              (m) =>
-                  m['running'] == true && (m['address'] as String).isNotEmpty,
-            ) ||
-            whisper['program_installed'] == true);
-    final label = models.isNotEmpty
+    // The one server the audio goes to: the first running one on a loopback
+    // address. Its name and address are shown before a recording; nothing
+    // else is tried when it fails (no other server, no Whisper instead).
+    final target = models
+        .where(
+          (m) => m['running'] == true && _loopbackSpeechEndpoint(m) != null,
+        )
+        .firstOrNull;
+    final ready = recorder && target != null;
+    final label = target != null
+        ? '${target['runtime_name']} at ${target['address']} · ${target['model']}'
+        : models.isNotEmpty
         ? '${models.first['runtime_name']} · ${models.first['model']}'
         : 'Local LLM';
     return {
       'runtimes': runtimes,
       'models': models,
+      'target': ?target,
       'ready': ready,
       'configured': models.isNotEmpty,
       'label': label,
@@ -527,9 +556,7 @@ final class DictationService {
   }
 
   String _onlineCostHint(String provider) => i18n
-      .text(
-        'Online dictation sends audio to {0} and uses API credit. Local Whisper or Omarchy dictation is free and stays on this PC.',
-      )
+      .text('Online dictation sends audio to {0} and uses API credit.')
       .replaceAll('{0}', provider.isNotEmpty ? provider : 'an online provider');
 
   Map<String, dynamic> _scanOnline(Map<String, dynamic>? fixture) {
@@ -1085,53 +1112,39 @@ final class DictationService {
     }
     if (engine == 'local') {
       final local = snap['local'] as Map<String, dynamic>? ?? const {};
-      final models = (local['models'] is List ? local['models'] as List : [])
-          .whereType<Map>();
-      for (final m in models) {
-        final addr = (m['address'] as String? ?? '').trim();
-        if (m['running'] == true && addr.isNotEmpty) {
-          final uri = Uri.tryParse(
-            addr.startsWith('http') ? addr : 'http://$addr',
-          );
-          if (uri != null &&
-              (uri.host == '127.0.0.1' ||
-                  uri.host == 'localhost' ||
-                  uri.host == '::1')) {
-            final endpoint = uri
-                .replace(path: '/v1/audio/transcriptions')
-                .toString();
-            final modelName = m['model'] as String? ?? 'whisper-1';
-            final res = await _runProcess('curl', [
-              '-sS',
-              '--max-time',
-              '60',
-              '-X',
-              'POST',
-              endpoint,
-              '-F',
-              'file=@$wavPath',
-              '-F',
-              'model=$modelName',
-            ]);
-            if (res.$1 == 0) {
-              final parsed = _extractJsonText(res.$2);
-              if (parsed.isNotEmpty) return parsed;
-            }
-          }
-        }
+      final target = local['target'];
+      final endpoint = target is Map ? _loopbackSpeechEndpoint(target) : null;
+      if (target is! Map || endpoint == null) {
+        throw ServiceError(
+          'action_refused',
+          i18n.text(
+            'No speech model (such as Whisper) was found in your local LLMs yet.',
+          ),
+        );
       }
-      final whisper = snap['whisper'] as Map<String, dynamic>? ?? const {};
-      final bin = whisper['binary'] as String? ?? '';
-      final modelPath = whisper['active_model_path'] as String? ?? '';
-      if (bin.isNotEmpty && modelPath.isNotEmpty) {
-        return _runWhisperCli(bin, modelPath, wavPath);
+      // One request to the server named before the recording; a failure is
+      // an error, never another server or engine.
+      final modelName = target['model'] as String? ?? 'whisper-1';
+      final res = await _runProcess('curl', [
+        '-sS',
+        '--max-time',
+        '60',
+        '-X',
+        'POST',
+        endpoint,
+        '-F',
+        'file=@$wavPath',
+        '-F',
+        'model=$modelName',
+      ]);
+      final parsed = res.$1 == 0 ? _extractJsonText(res.$2) : '';
+      if (parsed.isEmpty) {
+        throw ServiceError(
+          'action_refused',
+          i18n.text('The speech model did not answer.'),
+        );
       }
-      throw ServiceError(
-        'action_refused',
-        i18n.text(
-          'No speech model (such as Whisper) was found in your local LLMs yet.',
-        ),
-      );
+      return parsed;
     }
     if (engine == 'online') {
       final (_, key, endpoint, model) = _findOnlineKey();

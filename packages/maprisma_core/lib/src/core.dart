@@ -722,21 +722,20 @@ final class CoreService {
     final vram = ContextReader(reads.files, config).vramTotal();
     return (
       found,
-      // Only one that stays on this PC is suggested (local_helper).
-      suggestHelper(found.where(helperStaysLocal).toList(), vram),
+      // In the order of preference: Ollama only when no other fits.
+      suggestHelper(found.where((c) => !helperLast(c)).toList(), vram) ??
+          suggestHelper(found.where(helperLast).toList(), vram),
       chosenHelper(found, settings.value(settings.load(), 'ai_local_helper')),
     );
   }
 
   String helperName(HelperCandidate c) {
-    final names = {
-      for (final rt
-          in reads.inventory
-              .collect(reads.catalog.scan(), remember: false)
-              .runtimes)
-        rt.key: rt.name,
-    };
-    return helperLabel(c, _nameOf(c.agent), names[c.runtime] ?? '');
+    final rt = reads.inventory
+        .collect(reads.catalog.scan(), remember: false)
+        .runtimes
+        .where((r) => r.key == c.runtime)
+        .firstOrNull;
+    return helperLabel(c, _nameOf(c.agent), rt?.name ?? '', rt?.address ?? '');
   }
 
   /// The map's usage statistics box (usage_box, Settings › Usage
@@ -4460,16 +4459,19 @@ final class CoreService {
             {
               'key': helperKey(c),
               'label': helperName(c),
-              'local': helperStaysLocal(c),
+              'id': helperConsentId('local-helper', c),
             },
         ],
         'suggested': suggested == null
             ? null
             : {'key': helperKey(suggested), 'label': helperName(suggested)},
         'chosen': chosen == null ? null : helperKey(chosen),
-        // The chosen one keeps a question on this PC (not Ollama): only then
-        // may it take what admits local helpers only (topic summaries).
-        'chosen_local': chosen != null && helperStaysLocal(chosen),
+        // The chosen one by name and server, and its id for consents (topic
+        // summaries are sent only to the helper the user approved).
+        'chosen_label': chosen == null ? null : helperName(chosen),
+        'chosen_id': chosen == null
+            ? null
+            : helperConsentId('local-helper', chosen),
       };
     }
     if (method == 'details.mcp' || method == 'details.skills') {
@@ -4901,9 +4903,9 @@ final class CoreService {
   ) async {
     final report = dispatch('activitylog.report', params);
     final saved = settings.load();
-    if (settings.value(saved, 'ai_activity_local_topics') != true) {
-      return report;
-    }
+    final approved =
+        '${settings.value(saved, 'ai_activity_topics_helper') ?? ''}';
+    if (approved.isEmpty) return report;
     final rows = (report['entries'] as List).cast<Map<String, dynamic>>();
     final sample = rows
         .where(
@@ -4917,8 +4919,14 @@ final class CoreService {
     if (sample.isEmpty) return report;
     try {
       final helper = localHelpers().$3;
-      // Project and file names go to a helper that stays on this PC only.
-      if (helper == null || !helperStaysLocal(helper)) return report;
+      // Project and file names go only to the helper the user approved for
+      // them (by agent, provider, server and model), and only while the Ask
+      // AI rules let the activity log go to a helper at all.
+      if (helper == null ||
+          helperConsentId('local-helper', helper) != approved ||
+          !reportRules(identity).allowed) {
+        return report;
+      }
       final adapter = reads.catalog.adapter(helper.agent);
       if (adapter == null) return report;
       final (argv, format) = adviseArgv(
@@ -4951,7 +4959,8 @@ final class CoreService {
         ),
       );
       if (!ok ||
-          settings.value(settings.load(), 'ai_activity_local_topics') != true) {
+          '${settings.value(settings.load(), 'ai_activity_topics_helper') ?? ''}' !=
+              approved) {
         return report;
       }
       final topics = jsonDecode(utf8.decode(output).trim());

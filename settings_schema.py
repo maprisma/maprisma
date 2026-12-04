@@ -63,6 +63,10 @@ def _texts(v) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
+def _helper_ids(v) -> bool:
+    return isinstance(v, list) and len(v) <= 64 and all(isinstance(x, str) and 0 < len(x) <= 300 for x in v)
+
+
 def _mapping(v) -> bool:
     return isinstance(v, dict)
 
@@ -161,7 +165,8 @@ SCHEMA: dict[str, Setting] = {
                                     "Days of local activity history to keep"),
     "ai_activity_import": Setting(True, _bool, "Collect activity from agent history"),
     "ai_activity_import_topics": Setting(True, _bool, "Use the agent request as activity topic"),
-    "ai_activity_local_topics": Setting(False, _bool, "Use a detected local model for activity topics"),
+    "ai_activity_topics_helper": Setting("", _text, "Topic summaries: the helper the user approved for them (agent, provider, server and model as helperConsentId in the core builds it; \"\": off). Replaces ai_activity_local_topics, which is not carried over"),
+    "ai_report_helpers": Setting([], _helper_ids, "Reports: the helpers the user approved for the activity log, by consent id (an agent's command, local-helper:agent:provider:server:model); revoked by taking one out"),
     "usage_box": Setting(True, _bool, "Settings › Usage statistics box: shown on a working agent's line"),
     "usage_box_items": Setting(list(USAGE_BOX_ITEMS), lambda v: _texts(v) and set(v) <= set(USAGE_BOX_ITEMS),
                                "Settings › Usage statistics box: what it shows (usage_box.ITEMS)"),
@@ -234,7 +239,9 @@ RETIRED = ("plugin_migration", "launcher_entry",   # the AI Agents Map plugin's 
            "chess_window",                        # where chess opened (chess moved to AI Playground)
            # AI Playground's (a plugin of its own now, with its own settings)
            "chess_thinking", "chess_strength", "chess_rival_strength", "chess_board", "chess_pieces",
-           "chess_coordinates", "playground_tab", "playground_agents", "duel_scores")
+           "chess_coordinates", "playground_tab", "playground_agents", "duel_scores",
+           # granted because a helper counted as local; no helper is promised to be (consent per helper now)
+           "ai_activity_local_topics")
 
 
 def value(settings: dict, key: str):

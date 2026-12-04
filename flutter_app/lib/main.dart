@@ -3024,7 +3024,20 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           content: SizedBox(
             width: 760,
             child: SingleChildScrollView(
-              child: SelectableText(plan['prompt'] as String),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(plan['prompt'] as String),
+                  const SizedBox(height: 12),
+                  Text(
+                    tr(
+                      '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+                    ).replaceAll('{0}', '${plan['name']}'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -3351,7 +3364,20 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           content: SizedBox(
             width: 760,
             child: SingleChildScrollView(
-              child: SelectableText(plan['prompt'] as String),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(plan['prompt'] as String),
+                  const SizedBox(height: 12),
+                  Text(
+                    tr(
+                      '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+                    ).replaceAll('{0}', '${plan['name']}'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -7082,10 +7108,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                               as Map<String, dynamic>? ??
                                           const {},
                                       onUpdate: _updateSettings,
-                                      // Topic summaries: only a helper
-                                      // that stays on this PC (not Ollama).
-                                      localHelperReady:
-                                          _helpers?['chosen_local'] == true,
+                                      // Topic summaries: the chosen local
+                                      // helper, on only once approved.
+                                      topicsHelperId:
+                                          _helpers?['chosen_id'] as String?,
+                                      topicsHelperLabel:
+                                          '${_helpers?['chosen_label'] ?? ''}',
                                       active: _windowFocused && !_keysBlocked,
                                     )
                                   : _showGuide

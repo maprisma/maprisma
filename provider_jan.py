@@ -152,7 +152,7 @@ class Engine(llm_engine.LlamaRouter):
 
 
 PROVIDER = Provider("jan", "Jan", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="jan-local", connect_label="Jan (local)",
+                    connect_key="jan-local", connect_label="Jan",
                     install=(Way("installer"),),
                     configure=(Configure("Open Jan", ("jan-desktop",), window=True),),
                     homepage="https://jan.ai")

@@ -365,7 +365,7 @@ class Engine(llm_engine.LlamaRouter):
 
 
 PROVIDER = Provider("llamacpp", "llama.cpp", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="llama-local", connect_label="llama.cpp (local)",
+                    connect_key="llama-local", connect_label="llama.cpp",
                     install=(Way("installer"),),
                     data=("~/.cache/llama.cpp",),
                     homepage="https://github.com/ggml-org/llama.cpp")

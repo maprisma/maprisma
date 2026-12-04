@@ -21,7 +21,8 @@ class ReportsPage extends StatefulWidget {
     required this.onBack,
     required this.settings,
     required this.onUpdate,
-    required this.localHelperReady,
+    required this.topicsHelperId,
+    required this.topicsHelperLabel,
     required this.active,
     this.historyImport,
   });
@@ -33,7 +34,11 @@ class ReportsPage extends StatefulWidget {
   final VoidCallback onBack;
   final Map<String, dynamic> settings;
   final Future<void> Function(Map<String, dynamic>) onUpdate;
-  final bool localHelperReady;
+
+  /// The chosen local helper's consent id and name with its server (null:
+  /// none chosen), for topic summaries.
+  final String? topicsHelperId;
+  final String topicsHelperLabel;
   final bool active;
   final HistoryImportController? historyImport;
 
@@ -446,7 +451,10 @@ class ReportsPageState extends State<ReportsPage> {
   Widget _error(String code) => Text(
     tr(switch (code) {
       'no_helper' => 'No report helper is available.',
-      'online_blocked' => 'Online helpers are off for activity reports.',
+      'online_blocked' =>
+        'Sending the activity log to helpers is off in the Ask AI rules.',
+      'helper_not_approved' =>
+        'Allow this helper to receive the activity entries first.',
       'no_entries' => 'No entries match the report filters.',
       'log_off' => 'Turn on the activity log to collect entries.',
       'helper_failed' => 'The report helper failed.',
@@ -608,8 +616,33 @@ class ReportsPageState extends State<ReportsPage> {
                         Text(tr('Ask AI rules could not be read.'))
                       else if (_helpers?['online_allowed'] == false)
                         Text(
-                          tr('Online helpers are off for activity reports.'),
+                          tr(
+                            'Sending the activity log to helpers is off in the Ask AI rules.',
+                          ),
                         ),
+                      if (_selectedHelper case final Map helper) ...[
+                        // Where the entries go, and that they may go further:
+                        // always shown; then this helper's own consent.
+                        Text(
+                          key: const ValueKey('report-forward-warning'),
+                          tr(
+                            '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+                          ).replaceAll('{0}', '${helper['name']}'),
+                        ),
+                        SwitchListTile(
+                          key: const ValueKey('report-helper-consent'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            tr(
+                              'Allow {0} to receive the activity entries (project and file names)',
+                            ).replaceAll('{0}', '${helper['name']}'),
+                          ),
+                          value: helper['approved'] == true,
+                          onChanged: _running
+                              ? null
+                              : (on) => _approve('${helper['id']}', on),
+                        ),
+                      ],
                       if (_helpers != null && _helper == null)
                         Text(tr('No report helper is available.')),
                     ],
@@ -709,14 +742,14 @@ class ReportsPageState extends State<ReportsPage> {
                 ),
               if (_draftId != null)
                 OutlinedButton(
-                  onPressed: _running || _saving || _helper == null
+                  onPressed: _running || _saving || !_helperApproved
                       ? null
                       : _generate,
                   child: Text(tr('Generate')),
                 )
               else
                 FilledButton(
-                  onPressed: _running || _saving || _helper == null
+                  onPressed: _running || _saving || !_helperApproved
                       ? null
                       : _generate,
                   child: Text(tr('Generate')),
@@ -886,21 +919,50 @@ class ReportsPageState extends State<ReportsPage> {
                   : (value) => _update('ai_activity_import_topics', value),
             ),
           ),
+          // On only for the chosen local helper the user approved here;
+          // another helper or model is off until approved again.
           SettingRow(
-            title: tr('Topic summaries by local LLM'),
-            subtitle: widget.localHelperReady
-                ? null
-                : tr('No report helper is available.'),
+            title: tr('Topic summaries by the local helper'),
+            subtitle: widget.topicsHelperId == null
+                ? tr('No report helper is available.')
+                : tr(
+                    'Sends project and file names from the activity log to {0}. It may pass them on to other services (for example a cloud model); Maprisma cannot check this.',
+                  ).replaceAll('{0}', widget.topicsHelperLabel),
             control: Switch(
-              value: settings['ai_activity_local_topics'] == true,
-              onChanged: widget.localHelperReady
-                  ? (value) => _update('ai_activity_local_topics', value)
-                  : null,
+              key: const ValueKey('topic-summaries'),
+              value:
+                  widget.topicsHelperId != null &&
+                  settings['ai_activity_topics_helper'] ==
+                      widget.topicsHelperId,
+              onChanged: widget.topicsHelperId == null
+                  ? null
+                  : (on) => _update(
+                      'ai_activity_topics_helper',
+                      on ? widget.topicsHelperId! : '',
+                    ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Map? get _selectedHelper => (_helpers?['helpers'] as List? ?? const [])
+      .cast<Map>()
+      .where((h) => h['command'] == _helper)
+      .firstOrNull;
+
+  bool get _helperApproved => _selectedHelper?['approved'] == true;
+
+  /// Approves or revokes one helper for the activity log (by its consent id).
+  Future<void> _approve(String id, bool on) async {
+    final approved = {
+      for (final x in widget.settings['ai_report_helpers'] as List? ?? const [])
+        '$x',
+    };
+    on ? approved.add(id) : approved.remove(id);
+    await widget.onUpdate({'ai_report_helpers': approved.toList()});
+    await _loadHelpers();
   }
 
   Future<void> _update(String key, Object value) async {

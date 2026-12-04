@@ -250,7 +250,7 @@ Map<String, dynamic>? costCard({
   if (unpriced.isNotEmpty) {
     notes.add(
       tr(
-        'No API cost: {0} (tokens of models without a price, such as local LLMs).',
+        'No price known: {0} (tokens of models the price list does not have, for example models of a local LLM server).',
       ).replaceAll(
         '{0}',
         [

@@ -523,9 +523,18 @@ exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json b
         online(false);
         expect((await generate())['error']['code'], 'online_blocked');
         online(true);
+        // The Ask AI rule is not enough: this helper needs its own consent.
+        expect((await generate())['error']['code'], 'helper_not_approved');
+        Future<void> approve(List<String> ids) => call('settings.update', {
+          'values': {'ai_report_helpers': ids},
+        });
+        await approve(['claude']);
         final helpers =
             (await call('reports.helpers'))['result']['helpers'] as List;
-        expect(helpers.map((h) => h['command']), contains('claude'));
+        expect(
+          helpers.singleWhere((h) => h['command'] == 'claude'),
+          containsPair('approved', true),
+        );
         final revoked = (await generate())['result']['task'] as String;
         online(false);
         marker.createSync();
@@ -535,7 +544,19 @@ exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json b
         });
         expect(File('${home.path}/report-prompt').existsSync(), isFalse);
 
+        // Consent taken back while the worker waits: it checks again.
         online(true);
+        marker.deleteSync();
+        final unapproved = (await generate())['result']['task'] as String;
+        await approve([]);
+        marker.createSync();
+        expect(await finish(unapproved), {
+          'error': 'helper_not_approved',
+          'code': 'helper_not_approved',
+        });
+        expect(File('${home.path}/report-prompt').existsSync(), isFalse);
+        await approve(['claude']);
+
         marker.deleteSync();
         final vanished = (await generate())['result']['task'] as String;
         Directory('${identity.dataDir}/ai-log').deleteSync(recursive: true);

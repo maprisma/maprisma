@@ -35,7 +35,7 @@
     "node"
    ],
    "title": "Pi with llama.cpp",
-   "access": "Runs on this PC: llama.cpp serves a model, Pi talks to it. Downloads need the internet once; then nothing leaves the PC.",
+   "access": "llama.cpp serves a downloaded model and Pi talks to it; no online account is needed. Downloads need the internet once.",
    "name": "Pi"
   },
   {
@@ -47,7 +47,7 @@
     "mise"
    ],
    "title": "OpenCode with Ollama",
-   "access": "Runs on this PC: Ollama serves a model, OpenCode talks to it. Downloads need the internet once; then nothing leaves the PC.",
+   "access": "Ollama serves a downloaded model and OpenCode talks to it; no online account is needed for its own models. Downloads need the internet once.",
    "name": "OpenCode"
   }
  ],

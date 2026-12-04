@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'dictation_card.dart';
+import 'topic_summaries_switch.dart';
 import 'window_popup.dart';
 import 'app_theme.dart';
 import 'skin.dart';
@@ -580,9 +581,9 @@ class SettingsView extends StatelessWidget {
         isExpanded: true,
         decoration: InputDecoration(
           labelText: _t('Local helper'),
-          helperText:
-              '${_t('An agent with a model of your local LLM answers the AI help that needs no web (which MCP server fits, help with local LLMs) on this PC, without tokens. Suggested: the largest chat model your graphics card holds.')} '
-              '${_t('Ollama models come last and are not local: Ollama can forward a question to a cloud model, so Maprisma does not promise that it stays on this PC.')}',
+          helperText: _t(
+            'An agent with a model of a local LLM server answers the AI help that needs no web (which MCP server fits, help with local LLMs). Each choice names the server it asks; the helper may pass a question on to other services (for example a cloud model), and Maprisma cannot check this. Suggested: the largest chat model your graphics card holds.',
+          ),
           helperMaxLines: 6,
         ),
         items: [
@@ -594,7 +595,7 @@ class SettingsView extends StatelessWidget {
             DropdownMenuItem(
               value: keyOf(c['key']),
               child: Text(
-                '${c['label']}${keyOf(c['key']) == keyOf(suggested?['key']) ? ' ${_t('(suggested)')}' : ''}${c['local'] == false ? ' · ${_t('Not local: may use a cloud model')}' : ''}',
+                '${c['label']}${keyOf(c['key']) == keyOf(suggested?['key']) ? ' ${_t('(suggested)')}' : ''}',
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -1191,13 +1192,14 @@ class SettingsView extends StatelessWidget {
               ? null
               : (value) => onUpdate({'ai_activity_import_topics': value}),
         ),
-        if (helpers?['chosen'] != null)
-          SwitchListTile(
-            title: Text(_t('Topic summaries by local LLM')),
-            value: settings['ai_activity_local_topics'] == true,
-            onChanged: busy
-                ? null
-                : (v) => onUpdate({'ai_activity_local_topics': v}),
+        if (helpers?['chosen_id'] case final String id)
+          TopicSummariesSwitch(
+            helperId: id,
+            helperLabel: '${helpers?['chosen_label'] ?? ''}',
+            settings: settings,
+            enabled: !busy,
+            tr: _t,
+            onUpdate: onUpdate,
           ),
         if (onOpenReports != null)
           TextButton(
@@ -1255,6 +1257,16 @@ class SettingsView extends StatelessWidget {
           ),
         const SizedBox(height: 8),
         Text(_t('Offered first for AI help; its tokens are used for it.')),
+        if (checkers.isNotEmpty)
+          Text(
+            key: const ValueKey('checks-forward-warning'),
+            _t(
+              '{0} may pass your question on to other services (for example a cloud model); Maprisma cannot check this.',
+            ).replaceAll(
+              '{0}',
+              '${(checkers.where((c) => c['command'] == settings['ai_checks_agent']).firstOrNull ?? checkers.first)['name']}',
+            ),
+          ),
         const SizedBox(height: 16),
         SwitchListTile(
           key: const ValueKey('ai-checks'),

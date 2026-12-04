@@ -5,8 +5,9 @@ import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/local_helper.dart';
 import 'package:test/test.dart';
 
-// Ollama is not local: its chat API can forward a question to a cloud model,
-// so a helper on it comes after the local ones and never counts as local.
+// No helper is promised to keep data on this PC: every one names its server,
+// Ollama's models come last (a preference only), and the activity log goes to
+// a helper only with the user's consent for that very helper.
 void main() {
   final pi = Adapter.parse('command = "pi"\nname = "Pi"\n');
   const gb = 1024 * 1024 * 1024;
@@ -28,7 +29,7 @@ void main() {
   List<HelperCandidate> found(List<Map> providers) =>
       helperCandidates([pi], (_) => providers, runtimes, (_, model) => 9 * gb);
 
-  test('Ollama candidates come last and are not local', () {
+  test('Ollama candidates come last', () {
     final all = found([
       {
         'name': 'ollama-local',
@@ -47,7 +48,7 @@ void main() {
       [for (final c in all) c.model],
       ['gemma-4-26B', 'qwen3:30b', 'gpt-oss:120b-cloud'],
     );
-    expect([for (final c in all) helperStaysLocal(c)], [true, false, false]);
+    expect([for (final c in all) helperLast(c)], [false, true, true]);
   });
 
   test(
@@ -61,29 +62,70 @@ void main() {
           'port': 11434,
         },
       ]);
-      expect(all, isEmpty);
+      expect({for (final c in all) c.runtime}, {'ollama'});
+      expect(all.every(helperLast), isTrue);
     },
   );
 
-  test('only a local one is suggested', () {
-    final all = found([
-      {
-        'name': 'ollama-local',
-        'local': true,
-        'runtime': 'Ollama',
-        'port': 11434,
-      },
-    ]);
-    expect(all, isNotEmpty);
+  test('an Ollama address without a port means its usual port', () {
+    final all = helperCandidates(
+      [pi],
+      (_) => [
+        {
+          'name': 'llama-local',
+          'local': true,
+          'runtime': 'llama.cpp',
+          'port': 11434,
+        },
+      ],
+      [
+        rt('ollama', 'Ollama', 'localhost', ['qwen3:30b']),
+        rt('llamacpp', 'llama.cpp', '127.0.0.1:8080', ['gemma-4-26B']),
+      ],
+      (_, model) => 9 * gb,
+    );
     expect(
-      suggestHelper(all.where(helperStaysLocal).toList(), 24 * gb),
-      isNull,
+      [for (final c in all) (c.runtime, c.model)],
+      [('ollama', 'qwen3:30b')],
+    );
+    expect(
+      helperLabel(all.single, 'Pi', 'Ollama', 'localhost'),
+      'Pi · Ollama at localhost:11434 · qwen3:30b',
+    );
+  });
+
+  test('the consent id names agent, provider, server and model', () {
+    final c = found([
+      {
+        'name': 'llama-local',
+        'local': true,
+        'runtime': 'llama.cpp',
+        'port': 8080,
+      },
+    ]).single;
+    expect(
+      helperConsentId('local-helper', c),
+      'local-helper:pi:llama-local:llamacpp:gemma-4-26B',
+    );
+    expect(helperConsentId('codex'), 'codex');
+    expect(
+      helperLabel(c, 'Pi', 'llama.cpp', '127.0.0.1:8080'),
+      'Pi · llama.cpp at 127.0.0.1:8080 · gemma-4-26B',
     );
   });
 
   group('a confirmed helper on Ollama', () {
     late Directory home;
     late CoreService service;
+    late Directory config;
+    const id = 'local-helper:pi:ollama-local:ollama:qwen3:30b';
+    void allowLog() => File('${config.path}/settings.json').writeAsStringSync(
+      jsonEncode({
+        'ask_ai': {
+          'data': {'maprisma.activity_log_online': true},
+        },
+      }),
+    );
     setUp(() {
       home = Directory.systemTemp.createTempSync('maprisma-ollama-helper-');
       final bin = Directory('${home.path}/bin')..createSync();
@@ -125,6 +167,8 @@ void main() {
           },
         },
       });
+      config = Directory('${home.path}/.config/maprisma-ai')
+        ..createSync(recursive: true);
       service = CoreService(environment: environment, migrate: false);
     });
     tearDown(() {
@@ -132,43 +176,57 @@ void main() {
       home.deleteSync(recursive: true);
     });
 
-    test('is offered, but not as local, not suggested and not for topics', () {
+    test('is offered with its server and a consent id', () {
       final snapshot = service.dispatch('helper.snapshot', {});
-      expect(snapshot['candidates'], [
-        {
-          'key': {
-            'agent': 'pi',
-            'provider': 'ollama-local',
-            'model': 'qwen3:30b',
-          },
-          'label': 'Pi · Ollama · qwen3:30b',
-          'local': false,
-        },
-      ]);
-      expect(snapshot['suggested'], isNull);
-      expect(snapshot['chosen'], isNotNull);
-      expect(snapshot['chosen_local'], false);
+      final candidates = snapshot['candidates'] as List;
+      expect(candidates.single['id'], id);
+      expect(candidates.single['label'], startsWith('Pi · Ollama at '));
+      expect(candidates.single.containsKey('local'), isFalse);
+      expect(snapshot.containsKey('chosen_local'), isFalse);
+      expect(snapshot['chosen_id'], id);
+      expect(snapshot['chosen_label'], candidates.single['label']);
       final helper = service.smartHelpers().first;
       expect(helper['command'], 'local-helper');
-      expect(helper['local'], false);
-      expect(helper['may_forward'], true);
+      expect(helper['name'], contains('Ollama at '));
+      expect(helper.containsKey('may_forward'), isFalse);
     });
 
-    test('reports take it only with the online consent', () {
-      final helpers = service.dispatch('reports.helpers', {});
-      expect(helpers['online_allowed'], false);
+    test('reports need the Ask AI rule and this helper\'s consent', () {
+      final listed =
+          (service.dispatch('reports.helpers', {})['helpers'] as List)
+              .where((h) => h['command'] == 'local-helper')
+              .single;
+      expect(listed['id'], id);
+      expect(listed['approved'], false);
+      Matcher fails(String code) =>
+          throwsA(isA<ServiceError>().having((e) => e.code, 'code', code));
+      void generate() =>
+          service.dispatch('reports.generate', {'helper': 'local-helper'});
+      // No helper is exempt from the Ask AI rule, local or not.
+      expect(generate, fails('online_blocked'));
+      allowLog();
+      expect(generate, fails('helper_not_approved'));
+      // An approval of another model or server does not count.
+      service.dispatch('settings.update', {
+        'values': {
+          'ai_report_helpers': [
+            'local-helper:pi:ollama-local:llamacpp:qwen3:30b',
+          ],
+        },
+      });
+      expect(generate, fails('helper_not_approved'));
+      service.dispatch('settings.update', {
+        'values': {
+          'ai_report_helpers': [id],
+        },
+      });
       expect(
-        (helpers['helpers'] as List).where(
-          (h) => h['command'] == 'local-helper',
-        ),
-        isEmpty,
+        (service.dispatch('reports.helpers', {})['helpers'] as List)
+            .singleWhere((h) => h['command'] == 'local-helper')['approved'],
+        true,
       );
-      expect(
-        () => service.dispatch('reports.generate', {'helper': 'local-helper'}),
-        throwsA(
-          isA<ServiceError>().having((e) => e.code, 'code', 'online_blocked'),
-        ),
-      );
+      // Past both gates: the next check is the log itself.
+      expect(generate, fails('log_off'));
     });
   });
 }

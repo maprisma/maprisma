@@ -3,19 +3,20 @@ import 'desktop.dart' show whichIn;
 import 'provider_scans.dart' show addressPort;
 import 'system_help.dart' show guardBackground;
 
-/// local_helper: an agent connected to a local LLM that answers AI help
-/// questions with one of that LLM's models, on this PC, without the web and
-/// without tokens of a plan. Any agent whose adapter has an advise fact (one
-/// question, offline, no tools, the model given by options) and what closes
-/// it in can be it; which agent, provider and model is the user's choice
-/// (Settings › AI help), and the app suggests one: the largest chat model the
-/// graphics card holds.
+/// local_helper: an agent connected to a local LLM server that answers AI
+/// help questions with one of that server's models, without the web and
+/// without tools. Any agent whose adapter has an advise fact (one question,
+/// no tools, the model given by options) and what closes it in can be it;
+/// which agent, provider and model is the user's choice (Settings › AI help),
+/// and the app suggests one: the largest chat model the graphics card holds.
 ///
-/// Only a helper on a local LLM that serves the model itself counts as
-/// local. Ollama does not: its chat API takes a bare model name and can
-/// forward a question to a cloud model (`*-cloud` models, a remote host), so
-/// a helper on Ollama is offered after the local ones, never suggested, never
-/// called local, and never allowed past a gate that admits local helpers only.
+/// Nothing promises that a question stays on this PC: a listener on a
+/// loopback port is no proof of inference here (a proxy, or Ollama's cloud
+/// models, can pass it on). Every send names the helper and its server's
+/// address, with the warning that it may pass the question on; private data
+/// needs the user's consent for that one helper (helperConsentId). The order
+/// is a preference only: llama.cpp, LM Studio and the others first, Ollama
+/// last.
 
 /// Model names that are not chat models: speech, embeddings, rerankers,
 /// tokenizers, vision parts.
@@ -26,8 +27,8 @@ final notChat = RegExp(
 );
 const gpuShare = 0.85;
 
-/// Local LLMs whose models may not stay on this PC (see above).
-const notLocalRuntimes = {'ollama'};
+/// Local LLM servers offered last (see above), with their usual port.
+const lastRuntimes = {'ollama': 11434};
 const minBytes = 2 * 1024 * 1024 * 1024;
 
 typedef HelperCandidate = ({
@@ -62,8 +63,9 @@ List<Adapter> advisers(
 /// candidates: every (agent, local LLM it is connected to, chat model of
 /// that LLM). providersOf: the agent's providers (name, local, runtime);
 /// runtimes: (key, name, installed, models); sizeOf: a model's file size.
-/// The ones that stay on this PC come first, those on Ollama last. A provider
-/// on the port an installed Ollama listens on is Ollama, whatever its name.
+/// Those on Ollama come last. A provider on the port an installed Ollama
+/// listens on (its usual one when its address names none) is Ollama,
+/// whatever its name.
 List<HelperCandidate> helperCandidates(
   List<Adapter> agents,
   List<Map> Function(Adapter) providersOf,
@@ -71,11 +73,13 @@ List<HelperCandidate> helperCandidates(
   int Function(Map runtime, String model) sizeOf,
 ) {
   final found = <HelperCandidate>[];
-  final ollamaPorts = {
+  final lastPorts = <Object?, String>{
     for (final r in runtimes)
-      if (r['installed'] == true && notLocalRuntimes.contains(r['key']))
-        addressPort('${r['address'] ?? ''}'),
-  }..remove(null);
+      if (r['installed'] == true && lastRuntimes.containsKey(r['key'])) ...{
+        lastRuntimes[r['key']]: '${r['key']}',
+        ?addressPort('${r['address'] ?? ''}'): '${r['key']}',
+      },
+  };
   for (final agent in agents) {
     List<Map> providers;
     try {
@@ -85,7 +89,7 @@ List<HelperCandidate> helperCandidates(
     }
     for (final provider in providers) {
       if (provider['local'] != true) continue;
-      final rt = runtimes
+      var rt = runtimes
           .where(
             (r) =>
                 r['installed'] == true &&
@@ -94,9 +98,14 @@ List<HelperCandidate> helperCandidates(
           )
           .firstOrNull;
       if (rt == null) continue;
-      if (!notLocalRuntimes.contains(rt['key']) &&
-          ollamaPorts.contains(provider['port'])) {
-        continue;
+      // Another name on Ollama's port: it is Ollama's, offered as such.
+      final last = lastPorts[provider['port']];
+      if (last != null && last != rt['key']) {
+        rt =
+            runtimes
+                .where((r) => r['installed'] == true && r['key'] == last)
+                .firstOrNull ??
+            rt;
       }
       for (final model in rt['models'] as List? ?? const []) {
         final name = '$model';
@@ -117,16 +126,19 @@ List<HelperCandidate> helperCandidates(
       }
     }
   }
-  return [
-    ...found.where(helperStaysLocal),
-    ...found.where((c) => !helperStaysLocal(c)),
-  ];
+  return [...found.where((c) => !helperLast(c)), ...found.where(helperLast)];
 }
 
-/// staysLocal: the helper's model is served by a local LLM itself, so its
-/// questions stay on this PC (not Ollama, see above).
-bool helperStaysLocal(HelperCandidate c) =>
-    !notLocalRuntimes.contains(c.runtime);
+/// last: a helper on a server offered last (Ollama). A preference only, no
+/// promise about where a question goes.
+bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
+
+/// consentId: the helper as the user approves it for private data (the
+/// activity log): an agent by its command, the local helper by agent,
+/// provider, server and model, so another model or server is asked again.
+String helperConsentId(String command, [HelperCandidate? c]) => c == null
+    ? command
+    : 'local-helper:${c.agent}:${c.provider}:${c.runtime}:${c.model}';
 
 /// suggest: the largest chat model that fits the card (with room for its
 /// context); without sizes or a card the first one.
@@ -183,9 +195,24 @@ HelperCandidate? chosenHelper(List<HelperCandidate> found, dynamic setting) {
   );
 }
 
-/// label: "Pi · llama.cpp · gemma-4-26B".
-String helperLabel(HelperCandidate c, String agentName, String runtimeName) => [
-  agentName,
-  runtimeName.isNotEmpty ? runtimeName : c.provider,
-  c.model,
-].where((s) => s.isNotEmpty).join(' · ');
+/// label: "Pi · llama.cpp at 127.0.0.1:8080 · gemma-4-26B": the helper
+/// with the server its question goes to.
+String helperLabel(
+  HelperCandidate c,
+  String agentName,
+  String runtimeName, [
+  String address = '',
+]) {
+  final server = runtimeName.isNotEmpty ? runtimeName : c.provider;
+  var at = address.trim();
+  if (at.isNotEmpty &&
+      addressPort(at) == null &&
+      lastRuntimes[c.runtime] != null) {
+    at = '${at.replaceFirst(RegExp(r'/+$'), '')}:${lastRuntimes[c.runtime]}';
+  }
+  return [
+    agentName,
+    at.isEmpty ? server : '$server at $at',
+    c.model,
+  ].where((s) => s.isNotEmpty).join(' · ');
+}

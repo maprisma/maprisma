@@ -119,7 +119,7 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
     expect(find.textContaining('No setup options'), findsNothing);
     expect(find.text('With an online account'), findsNothing);
-    expect(find.text('On this PC'), findsNothing);
+    expect(find.text('With a local LLM server'), findsNothing);
   });
 
   testWidgets(
@@ -134,7 +134,7 @@ void main() {
       );
       expect(find.textContaining('No setup options'), findsOneWidget);
       expect(find.text('With an online account'), findsNothing);
-      expect(find.text('On this PC'), findsNothing);
+      expect(find.text('With a local LLM server'), findsNothing);
       await tester.tap(find.text('Add-ons'));
       await tester.tap(find.text('Find existing AI'));
       expect(actions, ['addons', 'existing']);
@@ -155,7 +155,7 @@ void main() {
       expect(find.textContaining('Your previous setup choice'), findsOneWidget);
       expect(find.text('Fixture route'), findsOneWidget);
       expect(find.text('With an online account'), findsOneWidget);
-      expect(find.text('On this PC'), findsNothing);
+      expect(find.text('With a local LLM server'), findsNothing);
     },
   );
 

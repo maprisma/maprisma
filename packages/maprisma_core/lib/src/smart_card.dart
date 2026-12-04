@@ -2277,11 +2277,8 @@ Future<Map<String, dynamic>> smartAsk(
   ConfigCollector? configFacts,
   Future<Map<String, dynamic>> Function(List<String>, String)? pcFacts,
 }) async {
-  // Local: the local helper on a model that stays on this PC (not Ollama).
-  final helperFacts = data['helper'];
-  final local =
-      helperFacts is Map &&
-      !notLocalRuntimes.contains('${helperFacts['runtime']}');
+  // Local: answered by the local helper (its tier, no promise).
+  final local = data['helper'] != null;
   final answer = <String, dynamic>{
     'helper': data['shown'] ?? data['command'],
     'local': local,

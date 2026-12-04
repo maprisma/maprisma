@@ -287,7 +287,7 @@ class Engine(llm_engine.Engine):
 
 
 PROVIDER = Provider("lmstudio", "LM Studio", "local", detect=_detect, installer=_installer, engine=Engine(),
-                    connect_key="lmstudio-local", connect_label="LM Studio (local)",
+                    connect_key="lmstudio-local", connect_label="LM Studio",
                     install=(Way("installer"), Way("manual", url="https://lmstudio.ai/download")), data=("~/.lmstudio",),
                     configure=(Configure("Open LM Studio", ("lm-studio",), window=True),
                                Configure("Its server and loaded models", ("lms", "status"))),
