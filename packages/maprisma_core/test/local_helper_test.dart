@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/local_helper.dart';
+import 'package:maprisma_core/src/provider_scans.dart' show addressPort;
 import 'package:test/test.dart';
 
 // No helper is promised to keep data on this PC: every one names its server,
@@ -28,6 +29,120 @@ void main() {
 
   List<HelperCandidate> found(List<Map> providers) =>
       helperCandidates([pi], (_) => providers, runtimes, (_, model) => 9 * gb);
+
+  test('addressPort rejects bare IPv6 literals and invalid ports', () {
+    expect(addressPort('::1'), isNull);
+    expect(addressPort('2001:db8::1'), isNull);
+    expect(addressPort('http://::1/'), isNull);
+    expect(addressPort('[::1]'), isNull);
+    expect(addressPort('http://[::1]/'), isNull);
+    expect(addressPort('[::1]:11434'), 11434);
+    expect(addressPort('http://[::1]:11434/'), 11434);
+    expect(addressPort('127.0.0.1:8080'), 8080);
+    expect(addressPort('http://127.0.0.1:8080/v1'), 8080);
+    expect(addressPort('127.0.0.1'), isNull);
+    expect(addressPort('127.0.0.1:0'), isNull);
+    expect(addressPort('127.0.0.1:99999'), isNull);
+  });
+
+  test('Ollama, vLLM, Jan, KoboldCpp and Strata come after llama.cpp and LM Studio', () {
+    final allRuntimes = [
+      rt('ollama', 'Ollama', '127.0.0.1:11434', ['ollama-m']),
+      rt('vllm', 'vLLM', '127.0.0.1:8000', ['vllm-m']),
+      rt('jan', 'Jan', '127.0.0.1:6767', ['jan-m']),
+      rt('koboldcpp', 'KoboldCpp', '127.0.0.1:5001', ['kobold-m']),
+      rt('strata', 'Strata', '127.0.0.1:8080', ['strata-m']),
+      rt('llamacpp', 'llama.cpp', '127.0.0.1:8080', ['llama-m']),
+      rt('lmstudio', 'LM Studio', '127.0.0.1:1234', ['lms-m']),
+    ];
+    final all = helperCandidates(
+      [pi],
+      (_) => [
+        {'name': 'ollama-local', 'local': true, 'runtime': 'Ollama', 'port': 11434},
+        {'name': 'vllm-local', 'local': true, 'runtime': 'vLLM', 'port': 8000},
+        {'name': 'jan-local', 'local': true, 'runtime': 'Jan', 'port': 6767},
+        {'name': 'koboldcpp-local', 'local': true, 'runtime': 'KoboldCpp', 'port': 5001},
+        {'name': 'strata-local', 'local': true, 'runtime': 'Strata', 'port': 8080},
+        {'name': 'llama-local', 'local': true, 'runtime': 'llama.cpp', 'port': 8080},
+        {'name': 'lmstudio-local', 'local': true, 'runtime': 'LM Studio', 'port': 1234},
+      ],
+      allRuntimes,
+      (_, model) => 9 * gb,
+    );
+    expect(
+      [for (final c in all) c.runtime],
+      ['llamacpp', 'lmstudio', 'ollama', 'vllm', 'jan', 'koboldcpp', 'strata'],
+    );
+    expect(
+      [for (final c in all) helperLast(c)],
+      [false, false, true, true, true, true, true],
+    );
+  });
+
+  test('bare ::1 runtime address does not insert bogus port 1 into lastPorts', () {
+    final all = helperCandidates(
+      [pi],
+      (_) => [
+        {'name': 'llama-local', 'local': true, 'runtime': 'llama.cpp', 'port': 1},
+        {'name': 'ollama-local', 'local': true, 'runtime': 'Ollama', 'port': 11434},
+      ],
+      [
+        rt('ollama', 'Ollama', '::1', ['qwen3:30b']),
+        rt('llamacpp', 'llama.cpp', '127.0.0.1:8080', ['gemma-4-26B']),
+      ],
+      (_, model) => 9 * gb,
+    );
+    expect([for (final c in all) c.runtime], ['llamacpp', 'ollama']);
+    expect(all[1].address, '[::1]:11434');
+    expect(
+      helperLabel(all[1], 'Pi', 'Ollama', '::1'),
+      'Pi · Ollama at [::1]:11434 · qwen3:30b',
+    );
+  });
+
+  test('host-only addresses normalize default ports for demoted runtimes', () {
+    final all = helperCandidates(
+      [pi],
+      (_) => [
+        {'name': 'vllm-local', 'local': true, 'runtime': 'vLLM'},
+        {'name': 'jan-local', 'local': true, 'runtime': 'Jan'},
+        {'name': 'koboldcpp-local', 'local': true, 'runtime': 'KoboldCpp'},
+        {'name': 'strata-local', 'local': true, 'runtime': 'Strata'},
+      ],
+      [
+        rt('vllm', 'vLLM', '::1', ['vllm-m']),
+        rt('jan', 'Jan', '127.0.0.1', ['jan-m']),
+        rt('koboldcpp', 'KoboldCpp', 'localhost', ['kobold-m']),
+        rt('strata', 'Strata', '127.0.0.1', ['strata-m']),
+      ],
+      (_, model) => 9 * gb,
+    );
+    expect(
+      [for (final c in all) (c.runtime, c.address)],
+      [
+        ('vllm', '[::1]:8000'),
+        ('jan', '127.0.0.1:6767'),
+        ('koboldcpp', 'localhost:5001'),
+        ('strata', '127.0.0.1:8080'),
+      ],
+    );
+  });
+
+  test('Strata on port 8080 does not hijack llama.cpp on 8080, but does when llama.cpp moved', () {
+    final moved = helperCandidates(
+      [pi],
+      (_) => [
+        {'name': 'llama-local', 'local': true, 'runtime': 'llama.cpp', 'port': 8080},
+      ],
+      [
+        rt('strata', 'Strata', '127.0.0.1:8080', ['strata-m']),
+        rt('llamacpp', 'llama.cpp', '127.0.0.1:9090', ['llama-m']),
+      ],
+      (_, model) => 9 * gb,
+    );
+    expect([for (final c in moved) c.runtime], ['strata']);
+    expect(moved.every(helperLast), isTrue);
+  });
 
   test('Ollama candidates come last', () {
     final all = found([

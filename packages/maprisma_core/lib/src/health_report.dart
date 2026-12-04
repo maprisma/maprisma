@@ -128,7 +128,7 @@ String cardName(Map pc) {
 }
 
 /// health.first_local_llm: the first local LLM the app installs itself
-/// (Ollama last, as a preference).
+/// (llama.cpp and LM Studio first; Ollama, vLLM, Jan, KoboldCpp, Strata last).
 String firstLocalLlm() {
   final local = [
     for (final x in visibleProviderFacts['local'] as List)
@@ -237,6 +237,9 @@ final class HealthReport {
     final installed = agents.where((a) => a['installed'] == true).toList();
     final names = {for (final a in agents) '${a['command']}': '${a['name']}'};
     final rts = runtimes.where((r) => r['installed'] == true).toList();
+    final preferredRt =
+        rts.where((r) => !lastRuntimes.containsKey(r['key'])).firstOrNull ??
+        rts.firstOrNull;
     final models = {
       for (final rt in rts)
         for (final m in rt['models'] as List) '$m',
@@ -417,14 +420,14 @@ final class HealthReport {
         ),
       );
     }
-    if (rts.isNotEmpty && installed.isNotEmpty && localAgents.isEmpty) {
+    if (preferredRt != null && installed.isNotEmpty && localAgents.isEmpty) {
       agentArea.add(
         finding(
           'hint',
           tr('No agent uses your local LLMs yet'),
           f(
             'Draw a line on the map from an agent to {0} to use its models as well.',
-            [rts.first['name']],
+            [preferredRt['name']],
           ),
         ),
       );
@@ -808,8 +811,8 @@ final class HealthReport {
         ),
       );
     }
-    if (rts.isNotEmpty && coderModels.isEmpty && vram >= 6 * gib) {
-      final rt = rts.first;
+    if (preferredRt != null && coderModels.isEmpty && vram >= 6 * gib) {
+      final rt = preferredRt;
       (u['steps'] as List).add(
         finding(
           'hint',
@@ -861,7 +864,7 @@ final class HealthReport {
         ),
       );
     }
-    if (rts.isNotEmpty && vision.isEmpty) {
+    if (preferredRt != null && vision.isEmpty) {
       (u['steps'] as List).add(
         finding(
           'hint',
@@ -869,7 +872,7 @@ final class HealthReport {
           tr(
             'A vision model (names with VL, or Gemma) lets local agents read screenshots and photos.',
           ),
-          ['models', '${rts.first['key']}', 'vl'],
+          ['models', '${preferredRt['key']}', 'vl'],
           'models',
         ),
       );
@@ -896,8 +899,8 @@ final class HealthReport {
           tr(
             'Whisper (speech to text) or a TTS model (text to speech) run well locally.',
           ),
-          rts.isNotEmpty
-              ? ['models', '${rts.first['key']}', 'whisper']
+          preferredRt != null
+              ? ['models', '${preferredRt['key']}', 'whisper']
               : const [],
           'models',
         ),

@@ -107,12 +107,14 @@ def cases(home):
                                                                        agents=['pi'])]}
     coders = {**small, 'pc': {**small['pc'], 'vram': 12 * GIB, 'gpu': 'odd card name'}, 'providers': {},
               'runtimes': [rt('llamacpp', 'llama.cpp', models=['plain'], agents=[])], 'facts': {}}
-    # Ollama is not local (it can forward a question to a cloud model): no "offline, free" promise for it, and
-    # the hints name a local LLM that stays on this PC when there is one.
+    # No local/offline/free promise for any local LLM; llama.cpp and LM Studio are preferred
+    # before Ollama, vLLM, Jan, KoboldCpp and Strata in health suggestions.
     ollama_only = {**coders, 'runtimes': [rt('ollama', 'Ollama', models=['plain'], agents=[])]}
     mixed = {**coders, 'runtimes': [rt('ollama', 'Ollama', models=['plain'], agents=[]),
                                     rt('llamacpp', 'llama.cpp', models=['plain'], agents=[])]}
-    return [full, empty, small, coders, ollama_only, mixed]
+    demoted_and_lmstudio = {**coders, 'runtimes': [rt('vllm', 'vLLM', models=['plain'], agents=[]),
+                                                   rt('lmstudio', 'LM Studio', models=['plain'], agents=[])]}
+    return [full, empty, small, coders, ollama_only, mixed, demoted_and_lmstudio]
 
 
 @unittest.skipIf(DART is None, 'native Dart SDK not available')
@@ -173,16 +175,24 @@ class DartHealthReportParityTest(unittest.TestCase):
         def texts(report):
             return [f['text'] for a in report['areas'] for f in a['findings']] + \
                    [s['text'] for u in report['uses'] for s in u['steps']]
-        ollama_only, mixed = results[0][0][4], results[0][0][5]
-        self.assertFalse([t for t in texts(ollama_only) if 'free of charge' in t or 'without costs' in t])
-        self.assertIn('Draw a line on the map from an agent to Ollama to use its models as well. Ollama can forward a '
-                      'question to a cloud model, so Maprisma does not promise that it stays on this PC.',
+        ollama_only, mixed, demoted_and_lmstudio = results[0][0][4], results[0][0][5], results[0][0][6]
+        forbidden = ('offline', 'free of charge', 'without costs', 'stays on this PC')
+        for report in (ollama_only, mixed, demoted_and_lmstudio):
+            for text in texts(report):
+                for phrase in forbidden:
+                    self.assertNotIn(phrase, text)
+        self.assertIn('Draw a line on the map from an agent to Ollama to use its models as well.',
                       texts(ollama_only))
-        self.assertIn('Draw a line on the map from an agent to llama.cpp: it then works offline and free of charge '
-                      'as well.', texts(mixed))
+        self.assertIn('Draw a line on the map from an agent to llama.cpp to use its models as well.',
+                      texts(mixed))
         coder = [s for u in mixed['uses'] for s in u['steps'] if s['title'].startswith('A coding model for')]
         self.assertEqual([s['title'] for s in coder], ['A coding model for llama.cpp'])
-        self.assertTrue(coder[0]['text'].endswith('code without costs or limits.'))
+        self.assertEqual(coder[0]['text'], 'Search “coder” and take one marked as fitting (9.5 GB or smaller).')
+        self.assertIn('Draw a line on the map from an agent to LM Studio to use its models as well.',
+                      texts(demoted_and_lmstudio))
+        lm_coder = [s for u in demoted_and_lmstudio['uses'] for s in u['steps']
+                    if s['title'].startswith('A coding model for')]
+        self.assertEqual([s['title'] for s in lm_coder], ['A coding model for LM Studio'])
 
 
 if __name__ == '__main__':

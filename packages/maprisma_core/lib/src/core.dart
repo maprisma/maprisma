@@ -722,7 +722,8 @@ final class CoreService {
     final vram = ContextReader(reads.files, config).vramTotal();
     return (
       found,
-      // In the order of preference: Ollama only when no other fits.
+      // In the order of preference: llama.cpp and LM Studio first; Ollama,
+      // vLLM, Jan, KoboldCpp and Strata only when neither fits.
       suggestHelper(found.where((c) => !helperLast(c)).toList(), vram) ??
           suggestHelper(found.where(helperLast).toList(), vram),
       chosenHelper(found, settings.value(settings.load(), 'ai_local_helper')),

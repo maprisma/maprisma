@@ -73,11 +73,27 @@ int portNumber(String text) {
   return port > 0 && port < 65536 ? port : 0;
 }
 
-/// The port of a runtime's address ("127.0.0.1:9090", "http://host:9090/"),
-/// or null.
+/// The port of a runtime's address ("127.0.0.1:9090", "[::1]:11434",
+/// "http://host:9090/"), or null (including for bare multi-colon IPv6 literals
+/// such as "::1").
 int? addressPort(String address) {
-  final m = RegExp(r':(\d{1,5})/?$').firstMatch(address.trim());
-  return m == null ? null : int.parse(m[1]!);
+  final trimmed = address.trim().replaceFirst(RegExp(r'/+$'), '');
+  if (trimmed.isEmpty) return null;
+  final authority = trimmed.contains('://')
+      ? trimmed.substring(trimmed.indexOf('://') + 3).split('/').first
+      : trimmed;
+  if (authority.startsWith('[')) {
+    final end = authority.indexOf(']');
+    if (end < 0) return null;
+    final rest = authority.substring(end + 1);
+    if (!rest.startsWith(':')) return null;
+    final port = portNumber(rest.substring(1));
+    return port == 0 ? null : port;
+  }
+  final colon = authority.indexOf(':');
+  if (colon < 0 || colon != authority.lastIndexOf(':')) return null;
+  final port = portNumber(authority.substring(colon + 1));
+  return port == 0 ? null : port;
 }
 
 /// The local LLM an agent's local provider points at: the installed one
