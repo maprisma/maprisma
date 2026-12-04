@@ -675,5 +675,25 @@ void main() {
     final two = helperConsentId('local-helper', c('h:1$long/b', 'm'));
     expect(one, isNot(two));
     expect(one.length, lessThanOrEqualTo(300));
+
+    // Also when normalized through formatEndpoint / candidateAddress (no premature
+    // 120-char truncation and no '#' inside formatEndpoint, which parseEndpoint strips).
+    final addrA = candidateAddress({
+      'address': 'https://127.0.0.1:8443$long/a',
+    });
+    final addrB = candidateAddress({
+      'address': 'https://127.0.0.1:8443$long/b',
+    });
+    expect(addrA, isNot(addrB));
+    expect(addrA, isNot(contains('#')));
+    expect(parseEndpoint(addrA)?.path, '$long/a');
+    expect(
+      helperConsentId('local-helper', c(addrA, 'm')),
+      isNot(helperConsentId('local-helper', c(addrB, 'm'))),
+    );
+    // Display label still bounds long paths to 120 chars.
+    final displayLabel = helperLabel(c(addrA, 'm'), 'Pi', 'llama.cpp', addrA);
+    expect(displayLabel, isNot(contains('$long/a')));
+    expect(displayLabel, contains('https://127.0.0.1:8443/${'x' * 119}'));
   });
 }
