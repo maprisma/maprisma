@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "helpers": [
     {
       "id": "claude",
@@ -78,7 +78,7 @@
           "--mode=plan",
           "--sandbox"
         ],
-        "stdin": "agy-stream-json"
+        "stdin": true
       },
       "task": {
         "argv": [

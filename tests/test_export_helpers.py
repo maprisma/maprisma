@@ -38,7 +38,7 @@ class ExportHelpersTest(unittest.TestCase):
                     self.assertEqual(set(entry['ask']), {'argv', 'stdin'})
                     self.assertEqual(entry['ask']['argv'][0], entry['command'])
                     # never a prompt in argv: other local accounts read /proc/<pid>/cmdline
-                    self.assertIn(entry['ask']['stdin'], (True, 'agy-stream-json'))
+                    self.assertIs(entry['ask']['stdin'], True)      # maprisma-kit 0.3.4 accepts only true
                     self.assertNotIn('{effort}', entry['ask']['argv'])
                     self.assertFalse([a for a in entry['ask']['argv'] if re.search(r'\{[a-z_]+\}', a)])
                 if entry['task']:
@@ -65,7 +65,8 @@ class ExportHelpersTest(unittest.TestCase):
         self.assertEqual(claude['task'], {'argv': ['claude', '{prompt_file_instruction}']})
         self.assertEqual(claude['ask']['argv'][:2], ['claude', '-p'])
         self.assertIs(claude['ask']['stdin'], True)
-        self.assertEqual(found['agy']['ask']['stdin'], 'agy-stream-json')
+        self.assertIs(found['agy']['ask']['stdin'], True)
+        self.assertIn('--input-format', found['agy']['ask']['argv'])
         self.assertIsNone(found['cursor-agent']['ask'])  # its prompt waits in a file: Maprisma's own
         self.assertNotIn('grok', found)                  # no stdin, no file it could read: no ask
         self.assertIs(claude['verified'], True)
@@ -85,8 +86,8 @@ class ExportHelpersTest(unittest.TestCase):
                           'task': {'argv': ['x', '{prompt_file_instruction}']}, 'verified': False})
         self.assertEqual(entry('[ask]\nargv = ["x", "{effort}", "-p"]\nstdin = true\n')['ask'],
                          {'argv': ['x', '-p'], 'stdin': True})
-        self.assertEqual(entry('[ask]\nargv = ["x"]\nstdin = "agy-stream-json"\n')['ask'],
-                         {'argv': ['x'], 'stdin': 'agy-stream-json'})
+        self.assertEqual(entry('[ask]\nargv = ["x", "--input-format", "stream-json"]\nstdin = "agy-stream-json"\n')['ask'],
+                         {'argv': ['x', '--input-format', 'stream-json'], 'stdin': True})
         self.assertIsNone(entry('[ask]\nargv = ["x", "{prompt_file_instruction}"]\n'))
         for bad in ('[task]\nargv = ["sh", "-c", "{prompt_file}"]\n', '[task]\nargv = ["x"]\n',
                     '[task]\nargv = ["x", "{prompt}"]\n', '[ask]\nargv = ["x", "{prompt}"]\nstdin = true\n',
