@@ -15,7 +15,7 @@ const reportingHelpSections = <(String, String)>[
   ),
   (
     'Topic reports',
-    'Collect first, then choose a date range, filters and a focus and select Generate. The helper receives log entries, including request topics while that option is on. Online helpers require the activity-log permission in Maprisma Settings under AI.',
+    'Collect first, then choose a date range, filters and a focus and select Generate. The helper receives log entries, including request topics while that option is on. Every helper needs the activity-log permission in Maprisma Settings under AI and its own consent on this page.',
   ),
   (
     'Library',

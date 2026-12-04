@@ -367,6 +367,14 @@ void main() {
         ]) {
           expect(copied, contains(tr(key)));
         }
+        const topicHelpKey =
+            'Collect first, then choose a date range, filters and a focus and select Generate. The helper receives log entries, including request topics while that option is on. Every helper needs the activity-log permission in Maprisma Settings under AI and its own consent on this page.';
+        expect(strings[topicHelpKey], isNotNull);
+        if (language != 'en') {
+          expect(strings[topicHelpKey], isNot(topicHelpKey));
+        }
+        expect(copied, contains(tr(topicHelpKey)));
+        expect(copied, isNot(contains('Online helpers require')));
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsNothing);

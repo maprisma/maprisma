@@ -1728,6 +1728,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       setState(() => (_snapshot?['settings'] as Map?)?.addAll(values));
       await _refresh();
       if (values.containsKey('ai_checks')) unawaited(_checkMcp());
+      if (values.containsKey('ai_local_helper')) unawaited(_loadHelpers());
     } catch (_) {
       if (revision == _settingsRevision) _actionFailed();
     }
@@ -3552,7 +3553,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _guideReturn = false; // chosen from the menu
       _showSettings = !_showSettings;
       if (_showSettings && _shortName == null) _loadShortName();
-      if (_showSettings && _helpers == null) _loadHelpers();
+      if (_showSettings) unawaited(_loadHelpers());
       if (_showSettings) _loadChanges();
       _showConnections = false;
       _showProviders = false;
@@ -4563,14 +4564,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// The local helper's choices for Settings (helper.snapshot).
   Map<String, dynamic>? _helpers;
+  int _helpersRevision = 0;
 
   Future<void> _loadHelpers() async {
-    _helpers = const {};
+    final revision = ++_helpersRevision;
     try {
       final found = await _client.helperSnapshot();
-      if (mounted) setState(() => _helpers = found);
+      if (mounted && revision == _helpersRevision) {
+        setState(() => _helpers = found);
+      }
     } catch (_) {
-      // Settings show no helper choice.
+      // Keep any last-known helper snapshot on a transient failure.
     }
   }
 

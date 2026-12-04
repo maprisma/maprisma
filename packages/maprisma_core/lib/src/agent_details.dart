@@ -272,6 +272,9 @@ final class DetailReaders {
       if (key is String && key.isNotEmpty) names[key] = p['name'] as String;
     }
     final port = local && uri.hasPort ? uri.port : null;
+    final address = local
+        ? '${uri.host.contains(':') ? '[${uri.host}]' : uri.host}${port != null ? ':$port' : ''}'
+        : '';
     final runtime = local ? names[name] ?? ports[port] ?? '' : '';
     return {
       // CLI identity is distinct from the short display label. Pi custom
@@ -280,9 +283,11 @@ final class DetailReaders {
       'name': boundedText(name, 40),
       'local': local,
       'runtime': runtime,
-      // The configured port: the map joins it to the local LLM detected
-      // there (localRuntime), the usual ports above only when none is.
+      // The configured port and host:port: the map joins it to the local LLM
+      // detected there (localRuntime), and local_helper uses the actual
+      // destination in labels and consent ids.
       'port': port,
+      'address': address,
       'models': models,
       'active': active,
     };

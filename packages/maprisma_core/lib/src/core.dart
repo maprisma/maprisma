@@ -735,7 +735,12 @@ final class CoreService {
         .runtimes
         .where((r) => r.key == c.runtime)
         .firstOrNull;
-    return helperLabel(c, _nameOf(c.agent), rt?.name ?? '', rt?.address ?? '');
+    return helperLabel(
+      c,
+      _nameOf(c.agent),
+      rt?.name ?? '',
+      c.address.isNotEmpty ? c.address : (rt?.address ?? ''),
+    );
   }
 
   /// The map's usage statistics box (usage_box, Settings › Usage
