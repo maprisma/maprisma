@@ -253,6 +253,151 @@ void main() {
     },
   );
 
+  test('endpoints keep scheme and path, never credentials or query', () {
+    // agent_details.parse_endpoint / format_endpoint
+    expect(
+      normalizeHelperAddress('https://user:secret@127.0.0.1/api/?key=1#f'),
+      'https://127.0.0.1:443/api',
+    );
+    expect(
+      normalizeHelperAddress('http://127.0.0.1:8080/v1'),
+      '127.0.0.1:8080',
+    );
+    expect(
+      normalizeHelperAddress('http://LOCALHOST:8080/v1/'),
+      'localhost:8080',
+    );
+    expect(
+      normalizeHelperAddress('http://127.0.0.1/proxy'),
+      '127.0.0.1:80/proxy',
+    );
+    // An explicit http:// or https:// default port is not the server's usual
+    // one; only a schemeless host-only address takes that.
+    expect(normalizeHelperAddress('http://127.0.0.1', 11434), '127.0.0.1:80');
+    expect(
+      normalizeHelperAddress('https://127.0.0.1', 11434),
+      'https://127.0.0.1:443',
+    );
+    expect(normalizeHelperAddress('127.0.0.1', 11434), '127.0.0.1:11434');
+    expect(normalizeHelperAddress('localhost:80'), 'localhost:80');
+    expect(normalizeHelperAddress('127.0.0.1'), '127.0.0.1');
+    // Bare and bracketed IPv6.
+    expect(normalizeHelperAddress('::1', 11434), '[::1]:11434');
+    expect(normalizeHelperAddress('[::1]:8080/v1'), '[::1]:8080');
+    expect(normalizeHelperAddress('http://[::1]'), '[::1]:80');
+    // Unusable: no host, another scheme, bad port, spaces.
+    for (final bad in [
+      '',
+      'ftp://127.0.0.1:21',
+      'http://127.0.0.1:0',
+      'http://127.0.0.1:99999',
+      'http://127.0.0.1:80 80',
+      '::zz:1',
+    ]) {
+      expect(normalizeHelperAddress(bad), '', reason: bad);
+    }
+  });
+
+  test(
+    'a provider is matched to the server detected on its configured port',
+    () {
+      final all = helperCandidates(
+        [pi],
+        (_) => [
+          {
+            'name': 'llama-local',
+            'local': true,
+            'runtime': 'llama.cpp',
+            'port': 1234,
+            'address': '127.0.0.1:1234',
+          },
+        ],
+        [
+          rt('llamacpp', 'llama.cpp', '127.0.0.1:8080', ['gemma-4-26B']),
+          rt('lmstudio', 'LM Studio', '127.0.0.1:1234', ['qwen3-8b']),
+        ],
+        (_, model) => 9 * gb,
+      );
+      expect(
+        [for (final c in all) (c.runtime, c.model, c.address)],
+        [('lmstudio', 'qwen3-8b', '127.0.0.1:1234')],
+      );
+    },
+  );
+
+  test('the configured endpoint, not the detected one, names the helper', () {
+    final c = found([
+      {
+        'name': 'llama-local',
+        'local': true,
+        'runtime': 'llama.cpp',
+        'port': 8080,
+        'address': 'https://127.0.0.1:8080/proxy',
+      },
+    ]).single;
+    expect(c.address, 'https://127.0.0.1:8080/proxy');
+    expect(
+      helperLabel(c, 'Pi', 'llama.cpp', c.address),
+      'Pi · llama.cpp at https://127.0.0.1:8080/proxy · gemma-4-26B',
+    );
+    // The consent id normalizes whatever address a candidate carries.
+    final raw = (
+      agent: 'pi',
+      provider: 'llama-local',
+      runtime: 'llamacpp',
+      model: 'gemma-4-26B',
+      size: 0,
+      address: 'http://user:pw@127.0.0.1:8080/v1/?x=1',
+    );
+    expect(
+      helperConsentId('local-helper', raw),
+      'local-helper:pi:llama-local:llamacpp:127.0.0.1:8080:gemma-4-26B',
+    );
+  });
+
+  test('the live helper follows the agent\'s config and fails closed', () {
+    final picked = found([
+      {
+        'name': 'llama-local',
+        'local': true,
+        'runtime': 'llama.cpp',
+        'port': 8080,
+        'address': '127.0.0.1:8080',
+      },
+    ]).single;
+    var providers = <Map>[
+      {
+        'name': 'llama-local',
+        'local': true,
+        'runtime': 'llama.cpp',
+        'port': 9090,
+        'address': '127.0.0.1:9090',
+      },
+    ];
+    final moved = liveHelper(picked, (_) => providers)!;
+    expect(moved.address, '127.0.0.1:9090');
+    expect(
+      helperConsentId('local-helper', moved),
+      isNot(helperConsentId('local-helper', picked)),
+    );
+    // Moved to another host: no longer local, no helper at all.
+    providers = [
+      {
+        'name': 'llama-local',
+        'local': false,
+        'runtime': '',
+        'port': null,
+        'address': 'https://llm.example.com:443',
+      },
+    ];
+    expect(liveHelper(picked, (_) => providers), isNull);
+    expect(liveHelper(picked, (_) => const []), isNull);
+    expect(
+      liveHelper(picked, (_) => throw const FileSystemException()),
+      isNull,
+    );
+  });
+
   group('a confirmed helper on Ollama', () {
     late Directory home;
     late CoreService service;
@@ -387,6 +532,41 @@ void main() {
       );
       expect(moved['chosen_label'], contains('127.0.0.1:11435'));
       expect(generate, fails('helper_not_approved'));
+    });
+
+    test('a stale helper is checked against the agent\'s live config', () {
+      final chosen = service.localHelpers().$3!;
+      expect(
+        helperConsentId('local-helper', service.liveLocalHelper(chosen)!),
+        id,
+      );
+      void baseUrl(String? url) =>
+          File('${home.path}/.pi/agent/models.json').writeAsStringSync(
+            jsonEncode({
+              'providers': {
+                if (url != null)
+                  'ollama-local': {
+                    'baseUrl': url,
+                    'models': [
+                      {'id': 'qwen3:30b'},
+                    ],
+                  },
+              },
+            }),
+          );
+      // Another scheme or path is another destination: consent again.
+      baseUrl('https://127.0.0.1:11434/v1');
+      expect(
+        helperConsentId('local-helper', service.liveLocalHelper(chosen)!),
+        'local-helper:pi:ollama-local:ollama:https://127.0.0.1:11434:qwen3:30b',
+      );
+      baseUrl('http://127.0.0.1:11434/proxy');
+      expect(service.liveLocalHelper(chosen)!.address, '127.0.0.1:11434/proxy');
+      // Moved off this machine or removed: no helper, nothing is sent.
+      baseUrl('https://llm.example.com/v1');
+      expect(service.liveLocalHelper(chosen), isNull);
+      baseUrl(null);
+      expect(service.liveLocalHelper(chosen), isNull);
     });
   });
 }

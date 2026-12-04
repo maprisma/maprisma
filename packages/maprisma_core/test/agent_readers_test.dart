@@ -38,6 +38,35 @@ void main() {
     expect(provider['local'], true);
   });
 
+  test('a provider records the endpoint it is configured with', () {
+    // agent_details.provider_for_url with parse_endpoint / format_endpoint
+    Map at(Object? url) => readers().provider('p', url);
+    final https = at('https://user:pw@127.0.0.1/api/?token=x#f');
+    expect(
+      (https['local'], https['port'], https['address']),
+      (true, 443, 'https://127.0.0.1:443/api'),
+    );
+    // Explicit http:// without a port is port 80, not a server's usual one.
+    final plain = at('http://localhost/v1');
+    expect((plain['port'], plain['address']), (80, 'localhost:80'));
+    expect(at('http://127.0.0.1:9090/v1')['address'], '127.0.0.1:9090');
+    expect(at('http://[::1]:11434')['address'], '[::1]:11434');
+    // Schemeless (Goose's OLLAMA_HOST): local, its port left to the server.
+    final bare = at('localhost');
+    expect(
+      (bare['local'], bare['port'], bare['address']),
+      (true, null, 'localhost'),
+    );
+    final remote = at('https://api.example.com/v1');
+    expect(
+      (remote['local'], remote['port'], remote['address']),
+      (false, null, 'https://api.example.com:443'),
+    );
+    expect(at('api.example.com')['address'], '');
+    expect(at(null)['address'], '');
+    expect(at('not a url')['local'], false);
+  });
+
   setUp(() {
     home = Directory.systemTemp.createTempSync('agent-readers');
     env = {
