@@ -7,6 +7,7 @@ import 'health_report.dart' show voiceRe;
 import 'identity.dart';
 import 'local_helper.dart' show lastRuntimes;
 import 'protocol.dart' show ServiceError;
+import 'provider_scans.dart' show addressPort;
 import 'read_service.dart';
 import 'service_i18n.dart';
 import 'settings.dart';
@@ -71,6 +72,7 @@ final class DictationService {
   String? _recordingId;
   String? _recordingMode;
   String? _activeEngine;
+  Map<String, dynamic>? _pinnedLocalTarget;
   Directory? _recordingDir;
   String? _recordingWav;
   int? _recordingPid;
@@ -462,17 +464,78 @@ final class DictationService {
     };
   }
 
+  /// Normalizes a speech server address for both display and endpoint
+  /// resolution: strips trailing slashes and applies the runtime's default
+  /// port when a host-only address omits it (e.g. `OLLAMA_HOST=127.0.0.1`
+  /// becomes `127.0.0.1:11434`).
+  static String _normalizedSpeechAddress(Map m) {
+    final raw = (m['address'] as String? ?? '')
+        .trim()
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (raw.isEmpty) return '';
+    final runtime = '${m['runtime'] ?? ''}';
+    final defaultPort = lastRuntimes[runtime];
+    if (defaultPort != null && addressPort(raw) == null) {
+      final hasScheme = raw.contains('://');
+      final candidate = hasScheme ? raw : 'http://${raw == '::1' ? '[::1]' : raw}';
+      final parsed = Uri.tryParse(candidate);
+      if (parsed != null &&
+          (parsed.scheme == 'http' || parsed.scheme == 'https') &&
+          parsed.host.isNotEmpty &&
+          !parsed.hasPort) {
+        if (hasScheme) {
+          return Uri(
+            scheme: parsed.scheme,
+            host: parsed.host,
+            port: defaultPort,
+          ).toString();
+        }
+        final host = parsed.host.contains(':')
+            ? '[${parsed.host}]'
+            : parsed.host;
+        return '$host:$defaultPort';
+      }
+    }
+    return raw;
+  }
+
   /// The transcription endpoint of a model's server, when its address is a
-  /// loopback one; null otherwise.
+  /// loopback HTTP(S) one with an explicit port (after default-port
+  /// normalization); null otherwise.
   static String? _loopbackSpeechEndpoint(Map m) {
-    final addr = (m['address'] as String? ?? '').trim();
+    final addr = _normalizedSpeechAddress(m);
     if (addr.isEmpty) return null;
-    final uri = Uri.tryParse(addr.startsWith('http') ? addr : 'http://$addr');
+    final hasScheme = addr.contains('://');
+    final candidate = hasScheme
+        ? addr
+        : 'http://${addr == '::1' ? '[::1]' : addr}';
+    final uri = Uri.tryParse(candidate);
     if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        !uri.hasPort ||
+        uri.port <= 0 ||
+        uri.port > 65535 ||
         !const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host)) {
       return null;
     }
-    return uri.replace(path: '/v1/audio/transcriptions').toString();
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.port,
+      path: '/v1/audio/transcriptions',
+    ).toString();
+  }
+
+  static Map<String, dynamic>? _pinLocalTarget(Map<String, dynamic> snap) {
+    final local = snap['local'] as Map<String, dynamic>? ?? const {};
+    final raw = local['target'];
+    final endpoint = raw is Map ? _loopbackSpeechEndpoint(raw) : null;
+    if (raw is! Map || endpoint == null) return null;
+    return {
+      'endpoint': endpoint,
+      'model': raw['model'] as String? ?? 'whisper-1',
+      'label': local['label'] as String? ?? 'Local LLM',
+    };
   }
 
   Map<String, dynamic> _scanLocal(
@@ -483,7 +546,12 @@ final class DictationService {
       final m = Map<String, dynamic>.from(fixture['local'] as Map);
       final models = (m['models'] is List ? m['models'] as List : const [])
           .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
+          .map((e) {
+            final copy = Map<String, dynamic>.from(e);
+            final normalized = _normalizedSpeechAddress(copy);
+            if (normalized.isNotEmpty) copy['address'] = normalized;
+            return copy;
+          })
           .toList();
       final ready = m['ready'] == true;
       final target = models
@@ -518,6 +586,10 @@ final class DictationService {
     ]) {
       if (!rt.installed) continue;
       runtimes.add(rt.name);
+      final normalizedAddress = _normalizedSpeechAddress({
+        'runtime': rt.key,
+        'address': rt.address,
+      });
       for (final model in rt.models) {
         if (voiceRe.hasMatch(model)) {
           models.add({
@@ -525,7 +597,7 @@ final class DictationService {
             'runtime_name': rt.name,
             'model': model,
             'running': rt.running,
-            'address': rt.address,
+            'address': normalizedAddress,
           });
         }
       }
@@ -677,9 +749,11 @@ final class DictationService {
     final active = snap['active'] as String;
     _abortRecording();
     final id = 'rec-${DateTime.now().microsecondsSinceEpoch}';
+    final pinnedTarget = active == 'local' ? _pinLocalTarget(snap) : null;
     if (_testFixture() != null) {
       _recordingId = id;
       _activeEngine = active;
+      _pinnedLocalTarget = pinnedTarget;
       _recordingMode = active == 'omarchy' ? 'omarchy' : 'wav';
       return {'recording': id, 'engine': active, 'mode': _recordingMode!};
     }
@@ -699,11 +773,21 @@ final class DictationService {
     _abortRecording();
 
     final id = 'rec-${DateTime.now().microsecondsSinceEpoch}';
+    final pinnedTarget = active == 'local' ? _pinLocalTarget(snap) : null;
     if (_testFixture() != null) {
       _recordingId = id;
       _activeEngine = active;
+      _pinnedLocalTarget = pinnedTarget;
       _recordingMode = active == 'omarchy' ? 'omarchy' : 'wav';
       return {'recording': id, 'engine': active, 'mode': _recordingMode!};
+    }
+    if (active == 'local' && pinnedTarget == null) {
+      throw ServiceError(
+        'action_refused',
+        i18n.text(
+          'No speech model (such as Whisper) was found in your local LLMs yet.',
+        ),
+      );
     }
 
     if (active == 'omarchy') {
@@ -831,6 +915,7 @@ final class DictationService {
 
     _recordingId = id;
     _activeEngine = active;
+    _pinnedLocalTarget = pinnedTarget;
     _recordingMode = 'wav';
     _recordingDir = dir;
     _recordingWav = wavPath;
@@ -985,9 +1070,11 @@ final class DictationService {
     final wavPath = _recordingWav;
     final pid = _recordingPid;
     final proc = _recorderProcess;
+    final pinnedLocalTarget = _pinnedLocalTarget;
     _recordingId = null;
     _recordingMode = null;
     _activeEngine = null;
+    _pinnedLocalTarget = null;
     _recordingPid = null;
     _recorderProcess = null;
     _transcribing = true;
@@ -1036,7 +1123,12 @@ final class DictationService {
 
       final snap = snapshot();
       final transcribeWatch = Stopwatch()..start();
-      final text = await _transcribeWav(wavPath, engine, snap);
+      final text = await _transcribeWav(
+        wavPath,
+        engine,
+        snap,
+        pinnedLocalTarget: pinnedLocalTarget,
+      );
       transcribeWatch.stop();
       final online = snap['online'] as Map<String, dynamic>? ?? const {};
       return {
@@ -1096,8 +1188,9 @@ final class DictationService {
   Future<String> _transcribeWav(
     String wavPath,
     String engine,
-    Map<String, dynamic> snap,
-  ) async {
+    Map<String, dynamic> snap, {
+    Map<String, dynamic>? pinnedLocalTarget,
+  }) async {
     if (engine == 'whisper') {
       final whisper = snap['whisper'] as Map<String, dynamic>? ?? const {};
       final bin = whisper['binary'] as String? ?? '';
@@ -1111,10 +1204,12 @@ final class DictationService {
       return _runWhisperCli(bin, modelPath, wavPath);
     }
     if (engine == 'local') {
-      final local = snap['local'] as Map<String, dynamic>? ?? const {};
-      final target = local['target'];
-      final endpoint = target is Map ? _loopbackSpeechEndpoint(target) : null;
-      if (target is! Map || endpoint == null) {
+      final endpoint = pinnedLocalTarget?['endpoint'] as String?;
+      final modelName = pinnedLocalTarget?['model'] as String?;
+      if (endpoint == null ||
+          endpoint.isEmpty ||
+          modelName == null ||
+          modelName.isEmpty) {
         throw ServiceError(
           'action_refused',
           i18n.text(
@@ -1122,9 +1217,8 @@ final class DictationService {
           ),
         );
       }
-      // One request to the server named before the recording; a failure is
-      // an error, never another server or engine.
-      final modelName = target['model'] as String? ?? 'whisper-1';
+      // One request to the server pinned when the recording started; a failure
+      // is an error, never another server or engine.
       final res = await _runProcess('curl', [
         '-sS',
         '--max-time',
@@ -1134,7 +1228,7 @@ final class DictationService {
         endpoint,
         '-F',
         'file=@$wavPath',
-        '-F',
+        '--form-string',
         'model=$modelName',
       ]);
       final parsed = res.$1 == 0 ? _extractJsonText(res.$2) : '';
@@ -1235,6 +1329,7 @@ final class DictationService {
     _recordingId = null;
     _recordingMode = null;
     _activeEngine = null;
+    _pinnedLocalTarget = null;
     _recordingPid = null;
     _recorderProcess = null;
     _recordingWav = null;

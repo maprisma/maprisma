@@ -376,6 +376,7 @@ Future<void> main() async {
               runtime: c[2] as String,
               model: c[3] as String,
               size: c[4] as int,
+              address: c.length > 5 ? c[5] as String : '',
             ),
         ];
         List? out(lh.HelperCandidate? c) => c == null

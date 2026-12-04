@@ -37,7 +37,57 @@ typedef HelperCandidate = ({
   String runtime,
   String model,
   int size,
+  String address,
 });
+
+/// Normalizes a local LLM server address to `host:port` (or `host` when no
+/// port or default port applies) for both labels and consent ids.
+String normalizeHelperAddress(String raw, [int? defaultPort]) {
+  final cleaned = raw.trim().replaceFirst(RegExp(r'/+$'), '');
+  if (cleaned.isEmpty) return '';
+  final hasScheme = cleaned.contains('://');
+  final candidate = hasScheme
+      ? cleaned
+      : 'http://${cleaned == '::1' ? '[::1]' : cleaned}';
+  final uri = Uri.tryParse(candidate);
+  if (uri != null && uri.host.isNotEmpty) {
+    final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+    final port = uri.hasPort && uri.port > 0 && uri.port <= 65535
+        ? uri.port
+        : defaultPort;
+    return port != null ? '$host:$port' : host;
+  }
+  if (defaultPort != null && addressPort(cleaned) == null) {
+    return '$cleaned:$defaultPort';
+  }
+  return cleaned;
+}
+
+String _candidateAddress(Map provider, Map rt) {
+  final defaultPort = lastRuntimes[rt['key']];
+  final rtAddr = normalizeHelperAddress('${rt['address'] ?? ''}', defaultPort);
+  final rawProvAddr = '${provider['address'] ?? ''}'.trim();
+  final rawPort = provider['port'];
+  final provPort = rawPort is int && rawPort > 0 && rawPort <= 65535
+      ? rawPort
+      : null;
+  if (rawProvAddr.isNotEmpty) {
+    return normalizeHelperAddress(rawProvAddr, provPort ?? defaultPort);
+  }
+  if (provPort != null) {
+    if (rtAddr.isNotEmpty && addressPort(rtAddr) == provPort) {
+      return rtAddr;
+    }
+    final parsed = rtAddr.isNotEmpty ? Uri.tryParse('http://$rtAddr') : null;
+    final host = parsed != null &&
+            const {'127.0.0.1', 'localhost', '::1', '0.0.0.0'}
+                .contains(parsed.host)
+        ? (parsed.host.contains(':') ? '[${parsed.host}]' : parsed.host)
+        : '127.0.0.1';
+    return '$host:$provPort';
+  }
+  return rtAddr;
+}
 
 Map<String, String> helperKey(HelperCandidate c) => {
   'agent': c.agent,
@@ -107,6 +157,7 @@ List<HelperCandidate> helperCandidates(
                 .firstOrNull ??
             rt;
       }
+      final address = _candidateAddress(provider, rt);
       for (final model in rt['models'] as List? ?? const []) {
         final name = '$model';
         if (notChat.hasMatch(name)) continue;
@@ -122,6 +173,7 @@ List<HelperCandidate> helperCandidates(
           runtime: '${rt['key']}',
           model: name,
           size: size,
+          address: address,
         ));
       }
     }
@@ -135,10 +187,11 @@ bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
 
 /// consentId: the helper as the user approves it for private data (the
 /// activity log): an agent by its command, the local helper by agent,
-/// provider, server and model, so another model or server is asked again.
+/// provider, server, normalized address (host:port) and model, so changing
+/// the model, server or port asks again.
 String helperConsentId(String command, [HelperCandidate? c]) => c == null
     ? command
-    : 'local-helper:${c.agent}:${c.provider}:${c.runtime}:${c.model}';
+    : 'local-helper:${c.agent}:${c.provider}:${c.runtime}:${c.address}:${c.model}';
 
 /// suggest: the largest chat model that fits the card (with room for its
 /// context); without sizes or a card the first one.
@@ -204,12 +257,8 @@ String helperLabel(
   String address = '',
 ]) {
   final server = runtimeName.isNotEmpty ? runtimeName : c.provider;
-  var at = address.trim();
-  if (at.isNotEmpty &&
-      addressPort(at) == null &&
-      lastRuntimes[c.runtime] != null) {
-    at = '${at.replaceFirst(RegExp(r'/+$'), '')}:${lastRuntimes[c.runtime]}';
-  }
+  final raw = address.trim().isNotEmpty ? address.trim() : c.address;
+  final at = normalizeHelperAddress(raw, lastRuntimes[c.runtime]);
   return [
     agentName,
     at.isEmpty ? server : '$server at $at',

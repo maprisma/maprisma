@@ -86,6 +86,166 @@ void main() {
   );
 
   test(
+    'host-only OLLAMA_HOST normalizes to :11434; non-HTTP schemes and portless non-Ollama addresses are rejected',
+    () async {
+      final hostOnly = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '${temp.path}/empty-bin',
+          'MAPRISMA_DESKTOP': 'generic',
+          'MAPRISMA_TEST_DICTATION': jsonEncode({
+            'local': {
+              'ready': true,
+              'models': [
+                {
+                  'runtime': 'llamacpp',
+                  'runtime_name': 'llama.cpp',
+                  'model': 'whisper-portless',
+                  'running': true,
+                  'address': '127.0.0.1',
+                },
+                {
+                  'runtime': 'llamacpp',
+                  'runtime_name': 'llama.cpp',
+                  'model': 'whisper-bad-scheme',
+                  'running': true,
+                  'address': 'httpx://127.0.0.1:8080',
+                },
+                {
+                  'runtime': 'ollama',
+                  'runtime_name': 'Ollama',
+                  'model': 'whisper:latest',
+                  'running': true,
+                  'address': '127.0.0.1',
+                },
+              ],
+            },
+          }),
+        },
+      );
+      await hostOnly.dispatchAsync('settings.update', {
+        'values': {'dictation_engine': 'local'},
+      });
+      final snap = await hostOnly.dispatchAsync('dictation.snapshot', {});
+      expect(snap['active'], 'local');
+      expect(snap['active_label'], 'Ollama at 127.0.0.1:11434 · whisper:latest');
+      final target = (snap['local'] as Map)['target'] as Map;
+      expect(target['runtime'], 'ollama');
+      expect(target['address'], '127.0.0.1:11434');
+      hostOnly.dispose();
+    },
+  );
+
+  test(
+    'local dictation pins its speech server at startAsync and sends model with --form-string',
+    () async {
+      final binDir = '${temp.path}/bin';
+      final curlArgsFile = File('${temp.path}/curl-args.txt');
+      writeExecutable(
+        binDir,
+        'pw-record',
+        '#!/bin/sh\n'
+            'out=""\n'
+            'for arg in "\$@"; do out="\$arg"; done\n'
+            'echo "RIFF-fake-wav-data" > "\$out"\n'
+            'trap "exit 0" INT TERM\n'
+            'while :; do sleep 0.05; done\n',
+      );
+      writeExecutable(
+        binDir,
+        'curl',
+        '#!/bin/sh\n'
+            'printf "%s\\n" "\$@" > "${curlArgsFile.path}"\n'
+            'echo \'{"text":"Pinned server reply"}\'\n',
+      );
+      final llamaBin = writeExecutable(
+        binDir,
+        'llama-server',
+        '#!/bin/sh\nwhile :; do sleep 1; done\n',
+      );
+      final ollamaBin = writeExecutable(
+        binDir,
+        'ollama',
+        '#!/bin/sh\nwhile :; do sleep 1; done\n',
+      );
+      final llamaModel = File(
+        '${temp.path}/.cache/llama.cpp/@whisper-small.gguf',
+      );
+      llamaModel.parent.createSync(recursive: true);
+      llamaModel.writeAsStringSync('gguf');
+      final ollamaModel = File(
+        '${temp.path}/.ollama/models/manifests/registry.ollama.ai/library/whisper/latest',
+      );
+      ollamaModel.parent.createSync(recursive: true);
+      ollamaModel.writeAsStringSync('{}');
+
+      const llamaPort = 18089;
+      const ollamaPort = 18134;
+      final llamaProc = await Process.start(
+        llamaBin.path,
+        ['--host', '127.0.0.1', '--port', '$llamaPort', '-m', llamaModel.path],
+      );
+      final ollamaProc = await Process.start(
+        ollamaBin.path,
+        ['serve'],
+        environment: {'OLLAMA_HOST': '127.0.0.1:$ollamaPort'},
+      );
+      addTearDown(() {
+        llamaProc.kill(ProcessSignal.sigkill);
+        ollamaProc.kill(ProcessSignal.sigkill);
+      });
+
+      final core = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '$binDir:/usr/bin:/bin',
+          'MAPRISMA_DESKTOP': 'generic',
+        },
+      );
+      addTearDown(core.dispose);
+      await core.dispatchAsync('settings.update', {
+        'values': {'dictation_engine': 'local'},
+      });
+      final snapBefore = await core.dispatchAsync('dictation.snapshot', {});
+      expect(snapBefore['active'], 'local');
+      expect(
+        snapBefore['active_label'],
+        'llama.cpp at 127.0.0.1:$llamaPort · @whisper-small',
+      );
+
+      final started = await core.dispatchAsync('dictation.start', {});
+      expect(started['engine'], 'local');
+
+      // Stop llama-server before stopAsync while Ollama stays up: transcription
+      // MUST still hit the pinned llama.cpp endpoint, never switch to Ollama.
+      llamaProc.kill(ProcessSignal.sigkill);
+      await llamaProc.exitCode;
+      final snapAfter = await core.dispatchAsync('dictation.snapshot', {});
+      expect(
+        snapAfter['active_label'],
+        contains('Ollama at 127.0.0.1:$ollamaPort'),
+      );
+
+      final stopped = await core.dispatchAsync('dictation.stop', {
+        'recording': started['recording'],
+      });
+      expect(stopped['text'], 'Pinned server reply');
+      final args = curlArgsFile.readAsLinesSync();
+      expect(
+        args,
+        contains('http://127.0.0.1:$llamaPort/v1/audio/transcriptions'),
+      );
+      expect(
+        args,
+        isNot(contains('http://127.0.0.1:$ollamaPort/v1/audio/transcriptions')),
+      );
+      final fsIdx = args.indexOf('--form-string');
+      expect(fsIdx, greaterThan(-1));
+      expect(args[fsIdx + 1], 'model=@whisper-small');
+    },
+  );
+
+  test(
     'auto priority prefers omarchy, then whisper, then local, then online',
     () async {
       final fixture = {

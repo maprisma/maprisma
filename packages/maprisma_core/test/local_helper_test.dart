@@ -94,7 +94,7 @@ void main() {
     );
   });
 
-  test('the consent id names agent, provider, server and model', () {
+  test('the consent id names agent, provider, server, address and model', () {
     final c = found([
       {
         'name': 'llama-local',
@@ -105,7 +105,7 @@ void main() {
     ]).single;
     expect(
       helperConsentId('local-helper', c),
-      'local-helper:pi:llama-local:llamacpp:gemma-4-26B',
+      'local-helper:pi:llama-local:llamacpp:127.0.0.1:8080:gemma-4-26B',
     );
     expect(helperConsentId('codex'), 'codex');
     expect(
@@ -114,11 +114,35 @@ void main() {
     );
   });
 
+  test(
+    'a provider configured on another loopback port shows that port and changes consent id',
+    () {
+      final c = found([
+        {
+          'name': 'llama-local',
+          'local': true,
+          'runtime': 'llama.cpp',
+          'port': 9999,
+          'address': '127.0.0.1:9999',
+        },
+      ]).single;
+      expect(c.address, '127.0.0.1:9999');
+      expect(
+        helperLabel(c, 'Pi', 'llama.cpp'),
+        'Pi · llama.cpp at 127.0.0.1:9999 · gemma-4-26B',
+      );
+      expect(
+        helperConsentId('local-helper', c),
+        'local-helper:pi:llama-local:llamacpp:127.0.0.1:9999:gemma-4-26B',
+      );
+    },
+  );
+
   group('a confirmed helper on Ollama', () {
     late Directory home;
     late CoreService service;
     late Directory config;
-    const id = 'local-helper:pi:ollama-local:ollama:qwen3:30b';
+    const id = 'local-helper:pi:ollama-local:ollama:127.0.0.1:11434:qwen3:30b';
     void allowLog() => File('${config.path}/settings.json').writeAsStringSync(
       jsonEncode({
         'ask_ai': {
@@ -206,11 +230,12 @@ void main() {
       expect(generate, fails('online_blocked'));
       allowLog();
       expect(generate, fails('helper_not_approved'));
-      // An approval of another model or server does not count.
+      // An approval of another model, server or port does not count.
       service.dispatch('settings.update', {
         'values': {
           'ai_report_helpers': [
-            'local-helper:pi:ollama-local:llamacpp:qwen3:30b',
+            'local-helper:pi:ollama-local:llamacpp:127.0.0.1:11434:qwen3:30b',
+            'local-helper:pi:ollama-local:ollama:127.0.0.1:11435:qwen3:30b',
           ],
         },
       });
@@ -227,6 +252,26 @@ void main() {
       );
       // Past both gates: the next check is the log itself.
       expect(generate, fails('log_off'));
+      // Changing the agent's configured port invalidates the prior approval.
+      File('${home.path}/.pi/agent/models.json').writeAsStringSync(
+        jsonEncode({
+          'providers': {
+            'ollama-local': {
+              'baseUrl': 'http://127.0.0.1:11435/v1',
+              'models': [
+                {'id': 'qwen3:30b'},
+              ],
+            },
+          },
+        }),
+      );
+      final moved = service.dispatch('helper.snapshot', {});
+      expect(
+        moved['chosen_id'],
+        'local-helper:pi:ollama-local:ollama:127.0.0.1:11435:qwen3:30b',
+      );
+      expect(moved['chosen_label'], contains('127.0.0.1:11435'));
+      expect(generate, fails('helper_not_approved'));
     });
   });
 }
