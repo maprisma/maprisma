@@ -15,8 +15,8 @@ import 'system_help.dart' show guardBackground;
 /// models, can pass it on). Every send names the helper and its server's
 /// address, with the warning that it may pass the question on; private data
 /// needs the user's consent for that one helper (helperConsentId). The order
-/// is a preference only: llama.cpp, LM Studio and the others first, Ollama
-/// last.
+/// is a preference only: llama.cpp and LM Studio first; Ollama, vLLM, Jan,
+/// KoboldCpp and Strata after them.
 
 /// Model names that are not chat models: speech, embeddings, rerankers,
 /// tokenizers, vision parts.
@@ -27,8 +27,23 @@ final notChat = RegExp(
 );
 const gpuShare = 0.85;
 
-/// Local LLM servers offered last (see above), with their usual port.
-const lastRuntimes = {'ollama': 11434};
+/// Local LLM servers offered after llama.cpp and LM Studio (see above),
+/// with their usual port.
+const lastRuntimes = {
+  'ollama': 11434,
+  'vllm': 8000,
+  'jan': 6767,
+  'koboldcpp': 5001,
+  'strata': 8080,
+};
+const _firstPorts = {'llamacpp': 8080, 'lmstudio': 1234};
+
+bool _runtimeOnPort(Map rt, Object? port) {
+  if (port is! int) return false;
+  final at = addressPort('${rt['address'] ?? ''}');
+  if (at != null) return at == port;
+  return (lastRuntimes[rt['key']] ?? _firstPorts[rt['key']]) == port;
+}
 const minBytes = 2 * 1024 * 1024 * 1024;
 
 typedef HelperCandidate = ({
@@ -113,9 +128,11 @@ List<Adapter> advisers(
 /// candidates: every (agent, local LLM it is connected to, chat model of
 /// that LLM). providersOf: the agent's providers (name, local, runtime);
 /// runtimes: (key, name, installed, models); sizeOf: a model's file size.
-/// Those on Ollama come last. A provider on the port an installed Ollama
-/// listens on (its usual one when its address names none) is Ollama,
-/// whatever its name.
+/// Those on servers in [lastRuntimes] (Ollama, vLLM, Jan, KoboldCpp, Strata)
+/// come after llama.cpp and LM Studio. A provider on a port an installed
+/// [lastRuntimes] server listens on (its usual one when its address names none)
+/// is matched to that server unless the provider's own runtime is already on
+/// that port (e.g. llama.cpp and Strata both default to 8080).
 List<HelperCandidate> helperCandidates(
   List<Adapter> agents,
   List<Map> Function(Adapter) providersOf,
@@ -148,9 +165,12 @@ List<HelperCandidate> helperCandidates(
           )
           .firstOrNull;
       if (rt == null) continue;
-      // Another name on Ollama's port: it is Ollama's, offered as such.
+      // Another name on a demoted server's port (unless its own runtime is
+      // already on that port, e.g. llama.cpp and Strata sharing 8080).
       final last = lastPorts[provider['port']];
-      if (last != null && last != rt['key']) {
+      if (last != null &&
+          last != rt['key'] &&
+          !_runtimeOnPort(rt, provider['port'])) {
         rt =
             runtimes
                 .where((r) => r['installed'] == true && r['key'] == last)
@@ -181,8 +201,9 @@ List<HelperCandidate> helperCandidates(
   return [...found.where((c) => !helperLast(c)), ...found.where(helperLast)];
 }
 
-/// last: a helper on a server offered last (Ollama). A preference only, no
-/// promise about where a question goes.
+/// last: a helper on a server offered after llama.cpp and LM Studio (Ollama,
+/// vLLM, Jan, KoboldCpp, Strata). A preference only, no promise about where a
+/// question goes.
 bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
 
 /// consentId: the helper as the user approves it for private data (the

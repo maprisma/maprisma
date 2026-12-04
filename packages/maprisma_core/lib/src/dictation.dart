@@ -7,7 +7,6 @@ import 'health_report.dart' show voiceRe;
 import 'identity.dart';
 import 'local_helper.dart' show lastRuntimes;
 import 'protocol.dart' show ServiceError;
-import 'provider_scans.dart' show addressPort;
 import 'read_service.dart';
 import 'service_i18n.dart';
 import 'settings.dart';
@@ -475,7 +474,7 @@ final class DictationService {
     if (raw.isEmpty) return '';
     final runtime = '${m['runtime'] ?? ''}';
     final defaultPort = lastRuntimes[runtime];
-    if (defaultPort != null && addressPort(raw) == null) {
+    if (defaultPort != null) {
       final hasScheme = raw.contains('://');
       final candidate = hasScheme ? raw : 'http://${raw == '::1' ? '[::1]' : raw}';
       final parsed = Uri.tryParse(candidate);
@@ -578,7 +577,8 @@ final class DictationService {
     }
     final runtimes = <String>[];
     final models = <Map<String, dynamic>>[];
-    // In the order of preference, Ollama last (local_helper.lastRuntimes).
+    // In the order of preference, llama.cpp and LM Studio first, the other
+    // local LLM servers after them (local_helper.lastRuntimes).
     final scanned = reads.inventory.providers.scan().toList();
     for (final rt in [
       ...scanned.where((r) => !lastRuntimes.containsKey(r.key)),

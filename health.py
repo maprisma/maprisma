@@ -151,12 +151,16 @@ def card_name(pc: PC) -> str:
     return (pc.gpu or pc.vendor.upper())[:60]
 
 
+# Local LLM servers offered after llama.cpp and LM Studio (mirrors local_helper.lastRuntimes).
+LAST_RUNTIMES = frozenset({"ollama", "vllm", "jan", "koboldcpp", "strata"})
+
+
 def first_local_llm() -> str:
-    """The local LLM suggested first: the first one the app installs itself (Ollama last)."""
+    """The local LLM suggested first: the first one the app installs itself (llama.cpp / LM Studio first)."""
     import install_ctl
     import providers
     local = list(providers.local())
-    ordered = [p for p in local if p.key != "ollama"] + [p for p in local if p.key == "ollama"]
+    ordered = [p for p in local if p.key not in LAST_RUNTIMES] + [p for p in local if p.key in LAST_RUNTIMES]
     return next((p.key for p in ordered if install_ctl.installer(p.key) is not None),
                 next((p.key for p in ordered), ""))
 
@@ -171,6 +175,8 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     installed = [a for a in agent_list if a.installed]
     names = {a.command: a.name for a in agent_list}
     runtimes = [rt for rt in inventory.runtimes if rt.installed]
+    preferred_rt = next((rt for rt in runtimes if rt.key not in LAST_RUNTIMES),
+                        runtimes[0] if runtimes else None)
     models = sorted({m for rt in runtimes for m in rt.models})
     mcp_names = [m.name + " " + (m.target or "") for m in inventory.mcp]
     used_mcp = [m for m in inventory.mcp if m.agents]
@@ -235,10 +241,10 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     if ready:
         area.findings.insert(0, Finding("ok", ngettext("1 agent ready", "{0} agents ready", len(ready)).format(len(ready)),
                                         ", ".join(ready)))
-    if runtimes and installed and not local_agents:
+    if preferred_rt and installed and not local_agents:
         area.findings.append(Finding("hint", _("No agent uses your local LLMs yet"),
                                      _("Draw a line on the map from an agent to {0} to use its models as "
-                                       "well.").format(runtimes[0].name)))
+                                       "well.").format(preferred_rt.name)))
     areas.append(area)
 
     # Local LLMs and models ----------------------------------------------------------------------
@@ -364,8 +370,8 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     if not coding:
         use.steps.append(Finding("error", _("Install a coding agent"),
                                  desktop.text("install_coding_agent")))
-    if runtimes and not coder_models and pc.vram >= 6 * GiB:
-        rt = runtimes[0]
+    if preferred_rt and not coder_models and pc.vram >= 6 * GiB:
+        rt = preferred_rt
         use.steps.append(Finding("hint", _("A coding model for {0}").format(rt.name),
                                  _("Search “coder” and take one marked as fitting ({0} or "
                                    "smaller).").format(fits_text(pc.vram)), ("models", rt.key, "coder"),
@@ -385,10 +391,10 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
         use.steps.append(Finding("hint", _("Add an image tool"),
                                  _("An MCP server for images lets agents edit pictures: Add MCP server, search “image”."),
                                  ("addmcp", "image"), "mcp"))
-    if runtimes and not vision:
+    if preferred_rt and not vision:
         use.steps.append(Finding("hint", _("A model that can see"),
                                  _("A vision model (names with VL, or Gemma) lets local agents read screenshots and photos."),
-                                 ("models", runtimes[0].key, "vl"), "models"))
+                                 ("models", preferred_rt.key, "vl"), "models"))
     uses.append(use)
 
     use = UseCase("voice", _("Voice"), "\U000f036c", _("Read texts aloud, write down what you say, subtitles."))
@@ -398,7 +404,7 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     if not use.have:
         use.steps.append(Finding("hint", _("A speech model"),
                                  _("Whisper (speech to text) or a TTS model (text to speech) run well locally."),
-                                 ("models", runtimes[0].key, "whisper") if runtimes else (), "models"))
+                                 ("models", preferred_rt.key, "whisper") if preferred_rt else (), "models"))
     uses.append(use)
 
     use = UseCase("research", _("Research and writing"), "\U000f0349",

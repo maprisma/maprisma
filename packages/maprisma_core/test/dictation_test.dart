@@ -137,6 +137,110 @@ void main() {
   );
 
   test(
+    'bare IPv6 loopback ::1 normalizes to bracketed default port for Ollama and vLLM',
+    () async {
+      final ipv6Ollama = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '${temp.path}/empty-bin',
+          'MAPRISMA_DESKTOP': 'generic',
+          'MAPRISMA_TEST_DICTATION': jsonEncode({
+            'local': {
+              'ready': true,
+              'models': [
+                {
+                  'runtime': 'ollama',
+                  'runtime_name': 'Ollama',
+                  'model': 'whisper:latest',
+                  'running': true,
+                  'address': '::1',
+                },
+              ],
+            },
+          }),
+        },
+      );
+      await ipv6Ollama.dispatchAsync('settings.update', {
+        'values': {'dictation_engine': 'local'},
+      });
+      final snapOllama = await ipv6Ollama.dispatchAsync('dictation.snapshot', {});
+      expect(snapOllama['active'], 'local');
+      expect(snapOllama['active_label'], 'Ollama at [::1]:11434 · whisper:latest');
+      final targetOllama = (snapOllama['local'] as Map)['target'] as Map;
+      expect(targetOllama['address'], '[::1]:11434');
+      ipv6Ollama.dispose();
+
+      final ipv6Vllm = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '${temp.path}/empty-bin',
+          'MAPRISMA_DESKTOP': 'generic',
+          'MAPRISMA_TEST_DICTATION': jsonEncode({
+            'local': {
+              'ready': true,
+              'models': [
+                {
+                  'runtime': 'vllm',
+                  'runtime_name': 'vLLM',
+                  'model': 'openai/whisper-large-v3',
+                  'running': true,
+                  'address': '::1',
+                },
+              ],
+            },
+          }),
+        },
+      );
+      await ipv6Vllm.dispatchAsync('settings.update', {
+        'values': {'dictation_engine': 'local'},
+      });
+      final snapVllm = await ipv6Vllm.dispatchAsync('dictation.snapshot', {});
+      expect(snapVllm['active'], 'local');
+      expect(
+        snapVllm['active_label'],
+        'vLLM at [::1]:8000 · openai/whisper-large-v3',
+      );
+      final targetVllm = (snapVllm['local'] as Map)['target'] as Map;
+      expect(targetVllm['address'], '[::1]:8000');
+      ipv6Vllm.dispose();
+    },
+  );
+
+  test(
+    'dictation orders llama.cpp and LM Studio before Ollama, vLLM, Jan, KoboldCpp and Strata',
+    () async {
+      writeExecutable('${temp.path}/bin', 'ollama', '#!/bin/sh\n');
+      writeExecutable('${temp.path}/bin', 'vllm', '#!/bin/sh\n');
+      writeExecutable('${temp.path}/bin', 'koboldcpp', '#!/bin/sh\n');
+      writeExecutable('${temp.path}/bin', 'lms', '#!/bin/sh\n');
+      final core = CoreService(
+        environment: {
+          'HOME': temp.path,
+          'PATH': '${temp.path}/bin',
+          'MAPRISMA_DESKTOP': 'generic',
+        },
+      );
+      final snap = await core.dispatchAsync('dictation.snapshot', {});
+      final runtimes = ((snap['local'] as Map)['runtimes'] as List)
+          .cast<String>();
+      expect(runtimes.first, 'LM Studio');
+      expect(
+        runtimes.indexOf('LM Studio'),
+        lessThan(runtimes.indexOf('Ollama')),
+      );
+      expect(
+        runtimes.indexOf('LM Studio'),
+        lessThan(runtimes.indexOf('vLLM')),
+      );
+      expect(
+        runtimes.indexOf('LM Studio'),
+        lessThan(runtimes.indexOf('KoboldCpp')),
+      );
+      core.dispose();
+    },
+  );
+
+  test(
     'local dictation pins its speech server at startAsync and sends model with --form-string',
     () async {
       final binDir = '${temp.path}/bin';

@@ -25,6 +25,13 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.2" date="2026-12-04">
+      <description>
+        <p>Places vLLM, Jan, KoboldCpp and Strata after llama.cpp and LM Studio alongside Ollama
+          in local helper, dictation and health/install suggestion ordering, keeping default-port
+          normalization accurate (including bare IPv6 loopback addresses such as ::1).</p>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-12-04">
       <description>
         <p>Migrates shared window style, voice dictation, mic button, and Hyprland tiling checks
