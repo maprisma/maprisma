@@ -7,11 +7,13 @@ order (PREFERRED first, then the rest alphabetically). The file is installed wit
 (The helpers export):
 
     {"version": 5, "helpers": [{"id": "claude", "name": "Claude Code", "command": "claude",
-      "ask": {"argv": [...], "stdin": true | "agy-stream-json"} | null, "task": {"argv": [...]} | null,
+      "ask": {"argv": [...], "stdin": true} | null, "task": {"argv": [...]} | null,
       "verified": true}, ...]}
 
 No prompt is ever in argv (other local accounts read /proc/<pid>/cmdline): an ask takes it on stdin
-(an ask that needs a prompt file is not exported), a task names a private file with its one
+(an ask that needs a prompt file is not exported; an adapter's stdin = "agy-stream-json" is exported as
+"stdin": true, because maprisma-kit 0.3.4 accepts only true and tells the stream-json form by the argv's
+"--input-format stream-json"), a task names a private file with its one
 "{prompt_file_instruction}" (or "{prompt_file}") that a caller replaces as ONE argv element, never
 through a shell. "version" is at least MIN_VERSION (5): maprisma-kit 0.3.4 ships its own catalog as
 version 4, and an installed file must be newer to be picked over it.
@@ -67,7 +69,9 @@ def helper(stem: str, data: dict) -> dict | None:
         stdin = data['ask'].get('stdin')
         if any(stdin is m if isinstance(m, bool) else stdin == m for m in STDIN) \
                 and not any(a in PROMPT_FILES for a in argv):      # a prompt-file ask: Maprisma's own
-            ask = {'argv': argv, 'stdin': stdin}
+            if stdin == 'agy-stream-json' and '--input-format stream-json' not in ' '.join(argv):
+                raise ExportError(f'{stem}: ask stdin = "agy-stream-json" needs "--input-format stream-json" in argv')
+            ask = {'argv': argv, 'stdin': True}      # maprisma-kit reads the stream-json form from argv
             verified = verified and data['ask'].get('verified', True) is not False
     if 'task' in data:
         argv = _argv(data['task'], f'{stem}: task', command)

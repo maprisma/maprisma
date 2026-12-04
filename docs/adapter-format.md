@@ -117,10 +117,12 @@ bundle to `/usr/lib/maprisma`):
   rest alphabetically.
 - `ask`: one prompt, one answer on stdout, no tools or read-only (`null` when the agent has no
   safe way to do it). Since version 5 only asks that take the prompt on stdin are exported:
-  `stdin` is `true` (the prompt's text on stdin) or `"agy-stream-json"` (one stream-json user
-  event on stdin, the answer in the stream-json `result` event); there is no `{prompt}` in `argv`
-  (an ask that needs a prompt file is exported as `null`). maprisma-kit 0.3.4 ships version 4 and
-  drops every entry whose `stdin` is not `true`; the installed file has version 5 so that it wins.
+  `stdin` is always `true`; there is no `{prompt}` in `argv` (an ask that needs a prompt file is
+  exported as `null`). An adapter's `stdin = "agy-stream-json"` is exported as `true` too: its argv
+  carries `--input-format stream-json`, from which maprisma-kit (`catalogAskFormat`) sends one
+  stream-json user event on stdin and reads the answer from the `result` event. maprisma-kit 0.3.4
+  ships version 4 and drops every entry whose `stdin` is not `true`; the installed file has version
+  5 so that it wins.
   Maprisma's Thinking time (`{effort}`) is left out: the agent's default.
 - `task`: the agent started interactively in a terminal with a first prompt (`null` when it takes
   none). It asks before each step by its own settings; Maprisma's own task tabs add `closed.task`,
