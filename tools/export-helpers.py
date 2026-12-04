@@ -6,11 +6,15 @@ order (PREFERRED first, then the rest alphabetically). The file is installed wit
 /usr/lib/maprisma/data/helpers.json (tools/build-release.py); its format is in docs/adapter-format.md
 (The helpers export):
 
-    {"version": 3, "helpers": [{"id": "claude", "name": "Claude Code", "command": "claude",
-      "ask": {"argv": [...], "stdin": false} | null, "task": {"argv": [...]} | null,
+    {"version": 5, "helpers": [{"id": "claude", "name": "Claude Code", "command": "claude",
+      "ask": {"argv": [...], "stdin": true | "agy-stream-json"} | null, "task": {"argv": [...]} | null,
       "verified": true}, ...]}
 
-"{prompt}" stays a placeholder that a caller replaces as ONE argv element, never through a shell.
+No prompt is ever in argv (other local accounts read /proc/<pid>/cmdline): an ask takes it on stdin
+(an ask that needs a prompt file is not exported), a task names a private file with its one
+"{prompt_file_instruction}" (or "{prompt_file}") that a caller replaces as ONE argv element, never
+through a shell. "version" is at least MIN_VERSION (5): maprisma-kit 0.3.4 ships its own catalog as
+version 4, and an installed file must be newer to be picked over it.
 An [ask]'s "{effort}" (Maprisma's Thinking time) is left out: the agent's default. "verified" is
 false when an entry is marked verified = false in the adapter (taken from the agent's documentation
 only). An [ask] with helper = false (its tools cannot be switched off) is not exported. "version" goes up by one whenever the helpers change.
@@ -30,6 +34,9 @@ ROOT = Path(__file__).resolve().parent.parent
 ADAPTERS = ROOT / 'adapters'
 OUTPUT = ROOT / 'data' / 'helpers.json'
 PREFERRED = ('claude', 'codex', 'gemini', 'agy', 'opencode', 'cursor-agent', 'copilot')
+MIN_VERSION = 5
+PROMPT_FILES = ('{prompt_file}', '{prompt_file_instruction}')
+STDIN = (True, 'agy-stream-json')
 
 
 class ExportError(ValueError):
@@ -40,8 +47,11 @@ def _argv(table: dict, where: str, command: str, drop: tuple = ()) -> list[str]:
     argv = [a for a in table.get('argv', []) if a not in drop]
     if not argv or not all(isinstance(a, str) for a in argv) or argv[0] != command:
         raise ExportError(f'{where}: argv must be texts starting with “{command}”')
-    if argv.count('{prompt}') > 1 or any('{prompt}' in a and a != '{prompt}' for a in argv):
-        raise ExportError(f'{where}: “{{prompt}}” at most once, as an argument of its own')
+    if any('{prompt}' in a for a in argv):
+        raise ExportError(f'{where}: “{{prompt}}” in argv (the prompt goes on stdin or into a private file)')
+    if sum(a in PROMPT_FILES for a in argv) > 1 or any(
+            any(f in a for f in PROMPT_FILES) and a not in PROMPT_FILES for a in argv):
+        raise ExportError(f'{where}: one prompt file placeholder at most, as an argument of its own')
     return argv
 
 
@@ -54,12 +64,15 @@ def helper(stem: str, data: dict) -> dict | None:
     verified = True
     if 'ask' in data and data['ask'].get('helper', True) is not False:     # helper = false: not safe for them
         argv = _argv(data['ask'], f'{stem}: ask', command, drop=('{effort}',))
-        ask = {'argv': argv, 'stdin': '{prompt}' not in argv}
-        verified = verified and data['ask'].get('verified', True) is not False
+        stdin = data['ask'].get('stdin')
+        if any(stdin is m if isinstance(m, bool) else stdin == m for m in STDIN) \
+                and not any(a in PROMPT_FILES for a in argv):      # a prompt-file ask: Maprisma's own
+            ask = {'argv': argv, 'stdin': stdin}
+            verified = verified and data['ask'].get('verified', True) is not False
     if 'task' in data:
         argv = _argv(data['task'], f'{stem}: task', command)
-        if '{prompt}' not in argv:
-            raise ExportError(f'{stem}: task.argv needs “{{prompt}}”')
+        if not any(a in PROMPT_FILES for a in argv):
+            raise ExportError(f'{stem}: task.argv needs “{{prompt_file_instruction}}” or “{{prompt_file}}”')
         task = {'argv': argv}
         verified = verified and data['task'].get('verified', True) is not False
     if ask is None and task is None:
@@ -86,7 +99,7 @@ def export(current: dict | None, found: list[dict]) -> dict:
     version = current.get('version', 0) if isinstance(current, dict) else 0
     if not (isinstance(current, dict) and current.get('helpers') == found):
         version += 1
-    return {'version': version, 'helpers': found}
+    return {'version': max(version, MIN_VERSION), 'helpers': found}
 
 
 def text(content: dict) -> str:

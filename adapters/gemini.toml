@@ -53,7 +53,8 @@ env_file = "~/.gemini/.env"
                                        # switches to YOLO when it leaves the plan in headless runs)
 # Source: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/cli-reference.md (-p, -o, --approval-mode),
 # docs/reference/policy-engine.md ("In non-interactive mode, this is treated as deny"), docs/cli/plan-mode.md
-argv = ["gemini", "--approval-mode", "default", "-o", "text", "-p", "{prompt}"]
+# Since 2.2.4 the prompt waits in a private file its read tool reads (stdin not checked with it); argv names it.
+argv = ["gemini", "--approval-mode", "default", "-o", "text", "-p", "{prompt_file_instruction}"]
 verified = false                       # documentation only, not yet tried with it
 # Not a helper (2026-11-13, Codex review): "default" denies only tools that need approval; read tools
 # (read_file, glob, grep, web_fetch) still run, and the user's own policy files can allow more, so a
@@ -63,7 +64,8 @@ helper = false
 
 [task]                                 # interactive, with a first prompt (-i, --prompt-interactive)
 # Source: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/cli-reference.md
-argv = ["gemini", "-i", "{prompt}"]
+# The prompt waits in a private file (0600); argv only names it (2.2.4).
+argv = ["gemini", "-i", "{prompt_file_instruction}"]
 verified = false
 
 

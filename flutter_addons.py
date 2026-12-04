@@ -53,6 +53,7 @@ class AdapterRegistry:
             "sign_ins": sign_ins(item),
             "removable": item.folder.parent == addons.USER_DIR and not item.folder.is_symlink(),
             "legacy": item.reason == addons.LEGACY_REASON,
+            "outdated": item.reason.startswith(addons.PROMPT_ARGV_REASON),
         } for item in self.items]}
 
     def installed(self, enabled: set[str]) -> set[str]:

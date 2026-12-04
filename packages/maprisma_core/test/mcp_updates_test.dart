@@ -25,6 +25,7 @@ void main() {
     'name': 'Fake',
     'research': {
       'argv': ['fake', '-p'],
+      'stdin': true,
       'output': 'text',
     },
     'closed': {'background': <String>[]},

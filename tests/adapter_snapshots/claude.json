@@ -45,8 +45,7 @@
   "--tools",
   "",
   "--strict-mcp-config",
-  "--no-session-persistence",
-  "{prompt}"
+  "--no-session-persistence"
  ],
  "games": [
   "chess"
@@ -125,7 +124,7 @@
  "research_output": "claude-json",
  "task": [
   "claude",
-  "{prompt}"
+  "{prompt_file_instruction}"
  ],
  "rewrite": [
   "claude",

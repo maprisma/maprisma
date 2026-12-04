@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/system_help.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -31,5 +32,52 @@ void main() {
     // Written again (a second start): still one private file.
     writeTaskPrompt(prompt, env, '/home/x');
     expect(Directory(p.dirname(path)).listSync(), hasLength(1));
+  });
+
+  test('a task tab gets only the file or the sentence naming it; old task '
+      'files are removed', () {
+    final tmp = Directory.systemTemp.createTempSync('maprisma-task-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final bin = Directory('${tmp.path}/bin')..createSync();
+    File('${bin.path}/x')
+      ..writeAsStringSync('#!/bin/sh\n')
+      ..setLastModifiedSync(DateTime.now());
+    Process.runSync('chmod', ['0700', '${bin.path}/x']);
+    final env = {'XDG_CACHE_HOME': tmp.path, 'PATH': bin.path};
+    const prompt = 'Fix this: secret path /home/x/.ssh';
+    final path = taskPromptPath(prompt, env, '/home/x');
+    for (final (placeholder, expected) in [
+      ('{prompt_file}', path),
+      ('{prompt_file_instruction}', taskInstruction(prompt, env, '/home/x')),
+      // An add-on signed before 2.2.4: {prompt} means the sentence too.
+      ('{prompt}', taskInstruction(prompt, env, '/home/x')),
+    ]) {
+      final adapter = Adapter({
+        'command': 'x',
+        'name': 'X',
+        'task': {
+          'argv': ['x', '-i', placeholder],
+        },
+        'closed': {
+          'task': ['--ask'],
+        },
+      });
+      final argv = taskArgv(adapter, 'x', prompt, env, '/home/x')!;
+      expect(argv.first, '${bin.path}/x');
+      expect(argv, containsAllInOrder(['--ask', '-i', expected]));
+      expect(argv.join(' '), isNot(contains('secret')));
+    }
+    expect(
+      taskInstruction(prompt, env, '/home/x'),
+      'Your task is in $path. Read that file and follow it.',
+    );
+    // A day-old task file goes when the next task is written.
+    final folder = Directory(p.dirname(path))..createSync(recursive: true);
+    final old = File('${folder.path}/old.md')
+      ..writeAsStringSync('old task')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
+    writeTaskPrompt(prompt, env, '/home/x');
+    expect(old.existsSync(), isFalse);
+    expect(File(path).existsSync(), isTrue);
   });
 }

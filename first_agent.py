@@ -196,16 +196,24 @@ def suggested(models: list, vram: int) -> Model | None:
 
 # --- working: the test -------------------------------------------------------------------------------
 
+TEST_PROMPT_FILE = "maprisma-test-question.md"     # in the test's own folder (its working folder)
+
+
 def verify_argv(command: str) -> list[str] | None:
-    """The agent's own one-question command (its adapter's ask fact: no tools, no session kept) with the
-    fixed test prompt; None when it has none."""
+    """The agent's own one-question command (its adapter's ask fact: no tools, no session kept); None
+    when it has none. The fixed test prompt is never in argv (2.2.4): the caller puts it into
+    TEST_PROMPT_FILE in the test's folder: the agent's stdin (agent_actions.dart) or the file a
+    "{prompt_file}" / "{prompt_file_instruction}" names. Thinking time: the agent's default."""
     import harnesses
     harness = harnesses.get(command)
     argv = list(harness.ask) if harness is not None else []
-    if not argv or "{prompt}" not in argv:
+    if not argv or any("{prompt}" in a for a in argv):
         return None
+    path = f"./{TEST_PROMPT_FILE}"
+    fill = {"{prompt_file}": path,
+            "{prompt_file_instruction}": f"Your task is in {path}. Read that file and follow it."}
     binary = shutil.which(argv[0]) or argv[0]
-    return [binary] + [TEST_PROMPT if a == "{prompt}" else a for a in argv[1:]]
+    return [binary] + [fill.get(a, a) for a in argv[1:] if a != "{effort}"]
 
 
 def answer_ok(out: bytes, ok: bool) -> str:

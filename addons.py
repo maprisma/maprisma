@@ -48,13 +48,17 @@ LEGACY_NAMESPACE = "asterism-addon"
 LEGACY_SIGNERS = (f'{PRINCIPAL} namespaces="{LEGACY_NAMESPACE}" '
                   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEIPZnfPIkyy+IX1J0jfB5g/U8U5jjJTapOogzlKrxlo')
 LEGACY_REASON = "made for Asterism, this app's old name"
+# A loaded agent add-on whose ask, research or project tables were left out: they would put the
+# prompt into argv (signed before 2.2.4; adapter_data.argv_prompt_tables, addons.dart promptArgvReason).
+PROMPT_ARGV_REASON = ("puts prompts into process arguments: its ask, look-up and project runs are off until "
+                      "the add-ons are updated")
 
 USER_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "maprisma/addons"
 # The add-ons that come with the app (signed like any other), next to its own files: /usr/lib/maprisma/
 # addons from the package, inside the AppImage; a newer copy in USER_DIR (from the catalog) wins.
 SYSTEM_DIR = Path(__file__).resolve().parent / "addons"
 
-MAPRISMA_VERSION = "2.2.3"       # an add-on whose "needs" names a newer Maprisma is refused
+MAPRISMA_VERSION = "2.2.4"       # an add-on whose "needs" names a newer Maprisma is refused
 KINDS = ("feature", "agent", "provider", "extension")
 MAX_FILES = 64
 MAX_FILE = 1024 * 1024
@@ -352,6 +356,9 @@ def load(addon: Addon, hooks: addon_api.Hooks = addon_api.HOOKS) -> Addon:
             agent_hooks = adapter_data.hooks_from(hooks_file, f"{addon.id}/hooks.py") if hooks_file \
                 else adapter_data.hooks_module(str(facts.get("command", "")))
             api.add_harness(adapter_data.harness(facts, f"{addon.id}/agent.toml", agent_hooks))
+            refused = adapter_data.argv_prompt_tables(facts)
+            if refused:
+                addon.reason = f"{PROMPT_ARGV_REASON} ({', '.join(refused)})"
         if addon.kind == "provider" and "addon.py" not in addon.files:
             # A data add-on: the built-in providers it names, shown through it.
             built_in = {p.key: p for p in providers.built_in_local() + providers.built_in_online()}

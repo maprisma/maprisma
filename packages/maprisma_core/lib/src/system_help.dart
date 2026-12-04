@@ -9,6 +9,7 @@ import 'package:toml/toml.dart';
 import 'adapters.dart';
 import 'desktop.dart' show whichIn;
 import 'posix_ffi.dart';
+import 'prompt_input.dart';
 import 'py_values.dart' show pyJsonDumps;
 import 'system_map_cache.dart';
 import 'core_tasks.dart' show HandleMap;
@@ -179,23 +180,28 @@ String taskPromptPath(String prompt, Map<String, String> env, String home) {
 /// ai_helper.task_instruction: all that goes on the command line, which other
 /// accounts can read; the task itself stays in the private file.
 String taskInstruction(String prompt, Map<String, String> env, String home) =>
-    'Your task is in ${taskPromptPath(prompt, env, home)}. '
-    'Read that file and follow it.';
+    promptFileInstruction(taskPromptPath(prompt, env, home));
 
 /// ai_helper.write_task_prompt: the task's text, readable only by this
 /// account (folder 0700, file 0600, never through a link), just before the
-/// session starts.
+/// session starts. A task tab's stdin is its terminal, so its prompt waits
+/// in this file (2.2.4: never in argv); task files older than a day are
+/// removed here first (the agent read its file when its tab started).
 void writeTaskPrompt(String prompt, Map<String, String> env, String home) {
   final path = taskPromptPath(prompt, env, home);
   final dir = p.dirname(path);
   Directory(dir).createSync(recursive: true);
   final posix = Posix();
   posix.chmodPath(dir, 0x1c0);
+  prunePromptFiles(dir);
   posix.atomicWrite(path, utf8.encode(prompt));
 }
 
 /// ai_helper.task_argv: the agent started with a first message that points to
-/// its task file, closed in (null: it takes no tasks).
+/// its task file, closed in (null: it takes no tasks). `{prompt_file}` is the
+/// file's path, `{prompt_file_instruction}` (and `{prompt}` of an add-on
+/// signed before 2.2.4) the sentence naming it: the task's text is never in
+/// argv.
 List<String>? taskArgv(
   Adapter? adapter,
   String command,
@@ -214,7 +220,11 @@ List<String>? taskArgv(
     [
       binary,
       for (final a in task.skip(1))
-        a == '{prompt}' ? taskInstruction(prompt, env, home) : a,
+        a == promptFilePlaceholder
+            ? taskPromptPath(prompt, env, home)
+            : a == promptFileInstructionPlaceholder || a == promptPlaceholder
+            ? taskInstruction(prompt, env, home)
+            : a,
     ],
     env,
     home,
@@ -628,13 +638,13 @@ Future<Map<String, dynamic>> analyzeMap(
     utf8.encode(pyJsonDumps(smartSchema(node: true))),
   );
   final prompt = data['prompt'] as String;
-  final stdin = research.contains('{prompt}') ? null : utf8.encode(prompt);
+  // The prompt on stdin, never in argv (2.2.4).
+  final stdin = promptStdinBytes(prompt, true);
   final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-  final fill = {'{prompt}': prompt, '{schema}': schemaFile};
   final argv = guardBackground(
     adapter,
     command,
-    [binary, for (final a in research.skip(1)) fill[a] ?? a],
+    researchArgv(research, binary, schemaFile),
     env,
     home,
   );

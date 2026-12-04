@@ -269,13 +269,17 @@ final class PtySession {
 final class PtySessions {
   final items = HandleMap<PtySession>();
 
-  /// Start argv in a new PTY (24 rows, 80 columns); its handle.
+  /// Start argv in a new PTY (24 rows, 80 columns); its handle. With
+  /// [stdinPath] its stdin is that file (read-only, never through a link)
+  /// and only stdout and stderr are the terminal: a prompt that must not go
+  /// into argv (2.2.4), such as the first agent's test question.
   String start(
     String command,
     List<String> argv,
     String cwd,
-    Map<String, String> env,
-  ) {
+    Map<String, String> env, {
+    String? stdinPath,
+  }) {
     if (items.length >= 32) {
       throw const FormatException('Too many terminal sessions');
     }
@@ -299,9 +303,24 @@ final class PtySessions {
       try {
         _sigFill(all);
         _sigEmpty(none);
-        if (_faOpen(actions, 0, name, _oRdwr, 0) != 0 ||
-            _faDup2(actions, 0, 1) != 0 ||
-            _faDup2(actions, 0, 2) != 0 ||
+        // The terminal on 0, 1 and 2; with [stdinPath] on 1 and 2 only
+        // (opened first: the new session's controlling terminal) and that
+        // file on 0 (O_RDONLY | O_NOFOLLOW).
+        final streams = stdinPath == null
+            ? _faOpen(actions, 0, name, _oRdwr, 0) == 0 &&
+                  _faDup2(actions, 0, 1) == 0 &&
+                  _faDup2(actions, 0, 2) == 0
+            : _faOpen(actions, 1, name, _oRdwr, 0) == 0 &&
+                  _faDup2(actions, 1, 2) == 0 &&
+                  _faOpen(
+                        actions,
+                        0,
+                        stdinPath.toNativeUtf8(allocator: arena),
+                        0x20000,
+                        0,
+                      ) ==
+                      0;
+        if (!streams ||
             _faChdir(actions, cwd.toNativeUtf8(allocator: arena)) != 0 ||
             _faCloseFrom(actions, 3) != 0 ||
             _attrFlags(

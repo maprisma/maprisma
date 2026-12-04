@@ -195,6 +195,10 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                     ? widget.tr('This add-on could not be verified or loaded.')
                     : item['supported'] != true
                     ? widget.tr('Not available in this version')
+                    : item['outdated'] == true
+                    ? widget.tr(
+                        'Made for an older Maprisma: its test question, look-ups and project runs stay off until you update this add-on.',
+                      )
                     : item['summary'] as String? ?? '',
               ),
               onTap: () => widget.onMenu(context, item),

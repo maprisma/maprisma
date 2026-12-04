@@ -39,8 +39,7 @@
   "pi",
   "-p",
   "--no-tools",
-  "--no-approve",
-  "{prompt}"
+  "--no-approve"
  ],
  "games": [
   "chess"

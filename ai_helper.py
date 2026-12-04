@@ -218,8 +218,12 @@ def task_argv(command: str, prompt: str) -> list[str] | None:
     harness = harnesses.get(command)
     if harness is None or not harness.task:
         return None
-    facts = {command: plugin_ai.AgentFacts(name_of(command), harness.research, harness.research_output,
-                                           harness.task)}
+    # The task's text is never in argv (2.2.4): "{prompt_file}" is its file's path, and
+    # "{prompt_file_instruction}" (or "{prompt}" of an add-on signed before) the sentence naming it.
+    path = str(task_prompt_path(prompt))
+    task = tuple(path if a == "{prompt_file}" else "{prompt}" if a == "{prompt_file_instruction}" else a
+                 for a in harness.task)
+    facts = {command: plugin_ai.AgentFacts(name_of(command), harness.research, harness.research_output, task)}
     argv = plugin_ai.task_argv(command, task_instruction(prompt), facts=facts)
     return agent_guard.task(command, argv) if argv else argv
 

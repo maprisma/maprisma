@@ -62,7 +62,7 @@
   "--ephemeral",
   "--color",
   "never",
-  "{prompt}"
+  "-"
  ],
  "games": [
   "chess"
@@ -138,7 +138,7 @@
  "research_output": "codex-jsonl",
  "task": [
   "codex",
-  "{prompt}"
+  "{prompt_file_instruction}"
  ],
  "rewrite": [
   "codex",

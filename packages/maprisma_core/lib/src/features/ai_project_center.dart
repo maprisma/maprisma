@@ -12,6 +12,7 @@ import '../adapters.dart' show Adapter;
 import '../agent_start.dart' show isAgentSessionVar;
 import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
+import '../prompt_input.dart';
 import '../protocol.dart';
 import 'project_access.dart';
 import 'project_schedule.dart';
@@ -154,8 +155,8 @@ final class AiProjectCenterPlugin {
   /// The largest store written; [maxStore] except in tests.
   final int storeLimit;
 
-  /// The largest prompt passed as one argv word; [maxPromptBytes] except in
-  /// tests.
+  /// The largest prompt an assignment gets (on stdin or in its file);
+  /// [maxPromptBytes] except in tests.
   final int promptLimit;
 
   /// Grows with every accepted lifecycle request per project (pause, plan, run,
@@ -197,8 +198,9 @@ final class AiProjectCenterPlugin {
   /// below [maxPromptBytes].
   static const maxQueuedBytes = 16 * 1024;
 
-  /// A prompt passed as one argv word must stay below Linux's MAX_ARG_STRLEN
-  /// (32 pages, 128 KiB); the bounds above keep it near 102 KiB at most.
+  /// The bounds above keep a prompt near 102 KiB at most. Since 2.2.4 it
+  /// never goes into argv (stdin or a private file); this cap stays as the
+  /// bound of what one assignment is given.
   static const maxPromptBytes = 120 * 1024;
   static const _activeStates = {'planning', 'running', 'reviewing', 'pausing'};
 
@@ -1021,20 +1023,27 @@ final class AiProjectCenterPlugin {
   }
 
   /// The command template a dispatch accepts (the same check for approval,
-  /// launch, the board and the dispatch itself): a valid argv with `{prompt}`
-  /// as a word of its own unless the prompt goes to stdin, and nothing that
-  /// would turn the options after it into prompt words or name a session.
+  /// launch, the board and the dispatch itself): a valid argv that never
+  /// carries the prompt (2.2.4: other local accounts read argv in /proc).
+  /// The prompt goes on stdin (`stdin`: true or "agy-stream-json") or into a
+  /// private file named by one `{prompt_file}` / `{prompt_file_instruction}`
+  /// word; nothing may turn the options after it into prompt words or name a
+  /// session.
   static bool _validTemplate(Map<String, dynamic> profile, String key) {
     final value = profile[key];
     if (!_validArgv(value)) return false;
     if (!_validEnv(profile[_envKey(key)])) return false;
     final template = (value as List).cast<String>();
-    if (profile['stdin'] != true && !template.contains('{prompt}')) {
+    final files = template.where(promptFilePlaceholders.contains).length;
+    final stdin = profile['stdin'];
+    if (validPromptStdin(stdin) ? files != 0 : stdin != null || files != 1) {
       return false;
     }
     return !template.any(
       (arg) =>
-          arg.contains('{prompt}') && arg != '{prompt}' ||
+          arg.contains(promptPlaceholder) ||
+          promptFilePlaceholders.any(arg.contains) &&
+              !promptFilePlaceholders.contains(arg) ||
           arg.contains('{session}') ||
           arg == '--',
     );
@@ -1124,7 +1133,8 @@ final class AiProjectCenterPlugin {
     for (var i = 0; i < template.length; i++) {
       final arg = template[i];
       if (arg == option) {
-        if (i + 1 >= template.length || template[i + 1] == '{prompt}') {
+        if (i + 1 >= template.length ||
+            promptFilePlaceholders.contains(template[i + 1])) {
           throw ServiceError('project_profile_invalid');
         }
         final dir = template[++i];
@@ -2204,6 +2214,8 @@ final class AiProjectCenterPlugin {
     String lock,
   ) async {
     String? startFailure;
+    // The running member's private prompt file (an agent without stdin).
+    String? promptFile;
     try {
       while ((_projects[id]!['next_member'] as int) < members.length) {
         if (active.cancelled) break;
@@ -2244,10 +2256,12 @@ final class AiProjectCenterPlugin {
         final prompt = phase == 'setup'
             ? _setupPrompt(item)
             : _prompt(item, member, phase, messages, profile);
-        final stdin = profile['stdin'] == true;
-        // One argv word may not exceed MAX_ARG_STRLEN; refused before any
-        // launch (waiting messages stay queued).
-        if (!stdin && utf8.encode(prompt).length > promptLimit) {
+        // The prompt never goes into argv (2.2.4): on stdin, or in a fresh
+        // private file (0600, 0700 folder) removed when the run has ended.
+        final stdinMode = profile['stdin'];
+        final stdin = validPromptStdin(stdinMode);
+        // Refused before any launch (waiting messages stay queued).
+        if (utf8.encode(prompt).length > promptLimit) {
           throw ServiceError('project_prompt_too_large');
         }
         final template = (profile[key] as List).cast<String>();
@@ -2263,8 +2277,20 @@ final class AiProjectCenterPlugin {
         final launchTemplate = phase == 'setup'
             ? template
             : _safeAddDirs(template, cwd);
+        deletePromptFile(promptFile);
+        promptFile = null;
+        if (!stdin) {
+          final folder = promptFilesDir(
+            _environment,
+            p.join(directory, 'prompts'),
+          );
+          prunePromptFiles(folder);
+          promptFile = writePromptFile(prompt, folder, posix: Posix());
+        }
         final argv = [
-          for (final arg in launchTemplate) arg == '{prompt}' ? prompt : arg,
+          ...(promptFile == null
+              ? launchTemplate
+              : fillPromptFile(launchTemplate, promptFile)),
           ..._memberOptions(member, profile, runtimes),
         ];
         item['status'] = phase == 'setup'
@@ -2296,7 +2322,7 @@ final class AiProjectCenterPlugin {
               ...?(profile[_envKey(key)] as Map?)?.cast<String, String>(),
               'MAPRISMA_PROJECT_MANAGED': '1',
             },
-            stdin ? prompt : null,
+            stdin ? promptStdinText(prompt, stdinMode) : null,
             lock,
             // Per attempt: the store is still owned and the work not paused,
             // halted or shut down while the supervisor was starting, and
@@ -2361,37 +2387,45 @@ final class AiProjectCenterPlugin {
         DateTime lastSaved = DateTime.now();
         Object? outputError;
         final outputDone = Completer<void>();
-        final subscription = process.output.listen(
-          (text) {
-            final combined = '$output$text';
-            truncated = truncated || utf8.encode(combined).length > maxOutput;
-            output = _bounded(combined, maxOutput);
-            if (DateTime.now().difference(lastSaved).inMilliseconds >= 500 &&
-                _storageFault == null) {
-              try {
-                final progress = _copy(_projects[id]!);
-                progress[phase == 'setup' ? 'setup_output' : 'output'] = output;
-                progress[phase == 'setup'
-                        ? 'setup_output_truncated'
-                        : 'output_truncated'] =
-                    truncated;
-                _put(progress, increment: false);
-                lastSaved = DateTime.now();
-              } on Object catch (error) {
-                outputError = error;
-                active.cancelled = true;
-                unawaited(process.stop().catchError((Object _) {}));
-              }
-            }
-          },
-          onError: (Object error) {
-            outputError = error;
-            unawaited(process.stop().catchError((Object _) {}));
-          },
-          onDone: () {
-            if (!outputDone.isCompleted) outputDone.complete();
-          },
-        );
+        // agy's stream-json events become the text of its answer.
+        final subscription =
+            (stdinMode == agyStreamJson
+                    ? process.output.transform(const AgyStreamJsonText())
+                    : process.output)
+                .listen(
+                  (text) {
+                    final combined = '$output$text';
+                    truncated =
+                        truncated || utf8.encode(combined).length > maxOutput;
+                    output = _bounded(combined, maxOutput);
+                    if (DateTime.now().difference(lastSaved).inMilliseconds >=
+                            500 &&
+                        _storageFault == null) {
+                      try {
+                        final progress = _copy(_projects[id]!);
+                        progress[phase == 'setup' ? 'setup_output' : 'output'] =
+                            output;
+                        progress[phase == 'setup'
+                                ? 'setup_output_truncated'
+                                : 'output_truncated'] =
+                            truncated;
+                        _put(progress, increment: false);
+                        lastSaved = DateTime.now();
+                      } on Object catch (error) {
+                        outputError = error;
+                        active.cancelled = true;
+                        unawaited(process.stop().catchError((Object _) {}));
+                      }
+                    }
+                  },
+                  onError: (Object error) {
+                    outputError = error;
+                    unawaited(process.stop().catchError((Object _) {}));
+                  },
+                  onDone: () {
+                    if (!outputDone.isCompleted) outputDone.complete();
+                  },
+                );
         final code = await process.exitCode;
         // Output delivered before the confirmed end belongs to this result.
         try {
@@ -2402,6 +2436,8 @@ final class AiProjectCenterPlugin {
         await subscription.cancel();
         await process.stop();
         active.process = null;
+        deletePromptFile(promptFile);
+        promptFile = null;
         if (outputError != null) throw outputError!;
         item = _copy(_projects[id]!);
         item[phase == 'setup' ? 'setup_output' : 'output'] = output;
@@ -2578,6 +2614,8 @@ final class AiProjectCenterPlugin {
           active.cleanupFailed = true;
         }
       }
+      // A process that may still run keeps its file until the next prune.
+      if (!active.cleanupFailed) deletePromptFile(promptFile);
       if (active.cleanupFailed) {
         // Retain the attempt and its folder claim until cleanup is confirmed.
         // Neither Pause nor a successful agent exit may fabricate a checkpoint.

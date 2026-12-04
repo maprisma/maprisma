@@ -4081,5 +4081,6 @@
   "{0} may pass your audio on to other services (for example a cloud model); Maprisma cannot check this.": "{0} puede pasar tu audio a otros servicios (por ejemplo, a un modelo en la nube); Maprisma no puede comprobarlo.",
   "Sends project and file names from the activity log to {0}. It may pass them on to other services (for example a cloud model); Maprisma cannot check this.": "Envía nombres de proyectos y archivos del registro de actividad a {0}. Puede pasarlos a otros servicios (por ejemplo, a un modelo en la nube); Maprisma no puede comprobarlo.",
   "Allow this helper to receive the activity entries first.": "Primero permite a este ayudante recibir las entradas de actividad.",
-  "Allow {0} to receive the activity entries (project and file names)": "Permitir que {0} reciba las entradas de actividad (nombres de proyectos y archivos)"
+  "Allow {0} to receive the activity entries (project and file names)": "Permitir que {0} reciba las entradas de actividad (nombres de proyectos y archivos)",
+  "Made for an older Maprisma: its test question, look-ups and project runs stay off until you update this add-on.": "Hecho para un Maprisma anterior: su pregunta de prueba, búsquedas y ejecuciones de proyecto siguen desactivadas hasta que actualices este complemento."
 }

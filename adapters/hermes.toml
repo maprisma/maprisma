@@ -54,7 +54,9 @@ format = "yaml"
 key = "mcp_servers"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["hermes", "{effort}", "-t", "todo", "--ignore-rules", "-z", "{prompt}"]
+# Since 2.2.4 the prompt on stdin: chat --query-file - (`hermes chat --help`: "'-' reads stdin"), --oneshot.
+argv = ["hermes", "chat", "--query-file", "-", "--oneshot", "{effort}", "-t", "todo", "--ignore-rules"]
+stdin = true
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["--reasoning", "low"], normal = ["--reasoning", "medium"], deep = ["--reasoning", "high"], max = ["--reasoning", "max"] }   # Thinking time
 note = "only its in-memory task list (no files, terminal, web or MCP), no project rules or memory"
@@ -134,5 +136,6 @@ hook = true
 
 [task]                                 # chat seeded with the prompt (-q, --query), the session stays open
 # Source: https://hermes-agent.nousresearch.com/docs/reference/cli-commands
-argv = ["hermes", "chat", "-q", "{prompt}"]
+# Since 2.2.4 the query is a private file (--query-file; on a terminal it seeds the session, `hermes chat --help`).
+argv = ["hermes", "chat", "--query-file", "{prompt_file}"]
 verified = false

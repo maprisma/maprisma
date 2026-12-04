@@ -28,7 +28,7 @@ class ExportHelpersTest(unittest.TestCase):
         content = json.loads((ROOT / 'data/helpers.json').read_text())
         self.assertEqual(set(content), {'version', 'helpers'})
         self.assertIsInstance(content['version'], int)
-        self.assertGreaterEqual(content['version'], 1)
+        self.assertGreaterEqual(content['version'], 5)    # newer than maprisma-kit 0.3.4's catalog (4)
         for entry in content['helpers']:
             with self.subTest(helper=entry['id']):
                 self.assertEqual(set(entry), {'id', 'name', 'command', 'ask', 'task', 'verified'})
@@ -37,14 +37,17 @@ class ExportHelpersTest(unittest.TestCase):
                 if entry['ask']:
                     self.assertEqual(set(entry['ask']), {'argv', 'stdin'})
                     self.assertEqual(entry['ask']['argv'][0], entry['command'])
-                    self.assertEqual(entry['ask']['stdin'], '{prompt}' not in entry['ask']['argv'])
+                    # never a prompt in argv: other local accounts read /proc/<pid>/cmdline
+                    self.assertIn(entry['ask']['stdin'], (True, 'agy-stream-json'))
                     self.assertNotIn('{effort}', entry['ask']['argv'])
+                    self.assertFalse([a for a in entry['ask']['argv'] if re.search(r'\{[a-z_]+\}', a)])
                 if entry['task']:
                     self.assertEqual(set(entry['task']), {'argv'})
                     self.assertEqual(entry['task']['argv'][0], entry['command'])
-                    self.assertEqual(entry['task']['argv'].count('{prompt}'), 1)
-                for argv in (entry['ask'] or {}).get('argv', []), (entry['task'] or {}).get('argv', []):
-                    self.assertFalse([a for a in argv if re.search(r'\{[a-z]+\}', a) and a != '{prompt}'], argv)
+                    self.assertEqual(sum(a in ('{prompt_file}', '{prompt_file_instruction}')
+                                         for a in entry['task']['argv']), 1)
+                    self.assertFalse([a for a in entry['task']['argv'] if re.search(r'\{[a-z_]+\}', a)
+                                      and a not in ('{prompt_file}', '{prompt_file_instruction}')])
 
     def test_every_adapter_with_an_ask_or_a_task_is_a_helper_in_preference_order(self):
         ids = [entry['id'] for entry in export_helpers.helpers()]
@@ -59,8 +62,12 @@ class ExportHelpersTest(unittest.TestCase):
     def test_the_known_entries(self):
         found = {entry['id']: entry for entry in export_helpers.helpers()}
         claude = found['claude']
-        self.assertEqual(claude['task'], {'argv': ['claude', '{prompt}']})
+        self.assertEqual(claude['task'], {'argv': ['claude', '{prompt_file_instruction}']})
         self.assertEqual(claude['ask']['argv'][:2], ['claude', '-p'])
+        self.assertIs(claude['ask']['stdin'], True)
+        self.assertEqual(found['agy']['ask']['stdin'], 'agy-stream-json')
+        self.assertIsNone(found['cursor-agent']['ask'])  # its prompt waits in a file: Maprisma's own
+        self.assertNotIn('grok', found)                  # no stdin, no file it could read: no ask
         self.assertIs(claude['verified'], True)
         self.assertIsNone(found['opencode']['ask'])     # helper = false: its shell is not switched off
         self.assertIsNotNone(found['opencode']['task'])
@@ -73,25 +80,31 @@ class ExportHelpersTest(unittest.TestCase):
         def entry(text):
             return export_helpers.helper('x', tomllib.loads('command = "x"\nname = "X"\n' + text))
         self.assertIsNone(entry(''))
-        self.assertEqual(entry('[task]\nargv = ["x", "{prompt}"]\nverified = false\n'),
+        self.assertEqual(entry('[task]\nargv = ["x", "{prompt_file_instruction}"]\nverified = false\n'),
                          {'id': 'x', 'name': 'X', 'command': 'x', 'ask': None,
-                          'task': {'argv': ['x', '{prompt}']}, 'verified': False})
-        self.assertEqual(entry('[ask]\nargv = ["x", "{effort}", "-p", "{prompt}"]\n')['ask'],
-                         {'argv': ['x', '-p', '{prompt}'], 'stdin': False})
-        for bad in ('[task]\nargv = ["sh", "-c", "{prompt}"]\n', '[task]\nargv = ["x"]\n',
-                    '[ask]\nargv = ["x", "--q={prompt}"]\n'):
+                          'task': {'argv': ['x', '{prompt_file_instruction}']}, 'verified': False})
+        self.assertEqual(entry('[ask]\nargv = ["x", "{effort}", "-p"]\nstdin = true\n')['ask'],
+                         {'argv': ['x', '-p'], 'stdin': True})
+        self.assertEqual(entry('[ask]\nargv = ["x"]\nstdin = "agy-stream-json"\n')['ask'],
+                         {'argv': ['x'], 'stdin': 'agy-stream-json'})
+        self.assertIsNone(entry('[ask]\nargv = ["x", "{prompt_file_instruction}"]\n'))
+        for bad in ('[task]\nargv = ["sh", "-c", "{prompt_file}"]\n', '[task]\nargv = ["x"]\n',
+                    '[task]\nargv = ["x", "{prompt}"]\n', '[ask]\nargv = ["x", "{prompt}"]\nstdin = true\n',
+                    '[ask]\nargv = ["x", "--q={prompt_file}"]\n'):
             with self.subTest(bad=bad), self.assertRaises(export_helpers.ExportError):
                 entry(bad)
         helpers = [{'id': 'x'}]
-        self.assertEqual(export_helpers.export(None, helpers), {'version': 1, 'helpers': helpers})
-        self.assertEqual(export_helpers.export({'version': 4, 'helpers': helpers}, helpers)['version'], 4)
-        self.assertEqual(export_helpers.export({'version': 4, 'helpers': []}, helpers)['version'], 5)
+        self.assertEqual(export_helpers.export(None, helpers), {'version': 5, 'helpers': helpers})
+        self.assertEqual(export_helpers.export({'version': 6, 'helpers': helpers}, helpers)['version'], 6)
+        self.assertEqual(export_helpers.export({'version': 6, 'helpers': []}, helpers)['version'], 7)
+        self.assertEqual(export_helpers.export({'version': 3, 'helpers': []}, helpers)['version'], 5)
 
     def test_an_unverified_entry_is_exported_but_not_used_by_the_app(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'claude.toml'
             text = (ROOT / 'adapters/claude.toml').read_text().replace(
-                'argv = ["claude", "{prompt}"]\n', 'argv = ["claude", "{prompt}"]\nverified = false\n', 1)
+                'argv = ["claude", "{prompt_file_instruction}"]\n',
+                'argv = ["claude", "{prompt_file_instruction}"]\nverified = false\n', 1)
             self.assertIn('verified = false', text)
             path.write_text(text)
             harness = adapter_data.load(path)

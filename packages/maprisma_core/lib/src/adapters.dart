@@ -4,6 +4,7 @@ import 'package:toml/toml.dart';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart';
 import 'posix_ffi.dart';
+import 'prompt_input.dart';
 
 const adapterMaxBytes = 256 * 1024;
 
@@ -13,9 +14,79 @@ final class AdapterError extends FormatException {
 
 /// Facts only. Hook names select built-in Dart implementations, never loaded code.
 final class Adapter {
-  Adapter(Map<String, dynamic> facts) : facts = Map.unmodifiable(inUse(facts)) {
-    validate(facts);
+  /// [facts] checked; its ask, research and project tables are left out
+  /// (named in [refused]) when they would put the prompt into argv.
+  Adapter(Map<String, dynamic> facts)
+    : this._checked(_withoutArgvPrompts(facts));
+
+  Adapter._checked(({Map<String, dynamic> facts, List<String> refused}) checked)
+    : facts = Map.unmodifiable(inUse(checked.facts)),
+      refused = List.unmodifiable(checked.refused) {
+    validate(checked.facts);
   }
+
+  /// adapter_data.argv_prompt_tables: the tables of runs without a terminal
+  /// (ask, research, project) that would put the prompt into argv, which
+  /// other local accounts can read in /proc (an add-on signed before 2.2.4).
+  /// A prompt goes on stdin (`stdin = true` or `"agy-stream-json"`) or, for
+  /// an agent that cannot read stdin, into a private file (`{prompt_file}`,
+  /// `{prompt_file_instruction}`); research only on stdin.
+  static List<String> argvPromptTables(Map<String, dynamic> facts) {
+    List<String> strs(Object? value) =>
+        value is List && value.every((v) => v is String)
+        ? value.cast<String>()
+        : const [];
+    bool fileOk(List<String> argv) =>
+        argv.where(promptFilePlaceholders.contains).length == 1 &&
+        !argv.any(
+          (a) =>
+              a.contains(promptPlaceholder) ||
+              promptFilePlaceholders.any(a.contains) &&
+                  !promptFilePlaceholders.contains(a),
+        );
+    bool stdinOk(Map table, List<List<String>> argvs, {bool files = true}) {
+      if (argvs.any((argv) => argv.any((a) => a.contains(promptPlaceholder)))) {
+        return false;
+      }
+      final stdin = table['stdin'];
+      if (files ? validPromptStdin(stdin) : stdin == true) {
+        return !argvs.any(
+          (argv) => argv.any((a) => promptFilePlaceholders.any(a.contains)),
+        );
+      }
+      return files && !table.containsKey('stdin') && argvs.every(fileOk);
+    }
+
+    final ask = facts['ask'], research = facts['research'];
+    final project = facts['project'];
+    return [
+      if (ask is Map && !stdinOk(ask, [strs(ask['argv'])])) 'ask',
+      if (research is Map &&
+          !stdinOk(research, [strs(research['argv'])], files: false))
+        'research',
+      if (project is Map &&
+          !stdinOk(project, [
+            for (final phase in projectPhases)
+              if (project.containsKey(phase)) strs(project[phase]),
+          ]))
+        'project',
+    ];
+  }
+
+  static ({Map<String, dynamic> facts, List<String> refused})
+  _withoutArgvPrompts(Map<String, dynamic> facts) {
+    final refused = argvPromptTables(facts);
+    return (
+      facts: {
+        for (final e in facts.entries)
+          if (!refused.contains(e.key)) e.key: e.value,
+      },
+      refused: refused,
+    );
+  }
+
+  /// The tables left out because they would put the prompt into argv.
+  final List<String> refused;
 
   /// adapter_data.in_use: the facts the app uses; an [ask] or [task] marked
   /// verified = false (documentation only, exported for the other Maprisma
@@ -35,7 +106,8 @@ final class Adapter {
         'command': command,
         'name': label,
         'label': label,
-      });
+      }),
+      refused = const [];
   final Map<String, dynamic> facts;
   String get command => facts['command'] as String;
   String get name => facts['name'] as String;
@@ -211,12 +283,12 @@ final class Adapter {
       check('project', 'PROJECT', ['plan', 'run', 'permissions']);
       for (final operation in projectPhases.where(t('project').containsKey)) {
         final argv = t('project')[operation] as List;
+        // The prompt on stdin or in a private file, never in argv.
         if (argv.isEmpty ||
             argv.first != command ||
-            argv.where((v) => v == '{prompt}').length != 1 ||
-            argv.any(
-              (v) => (v as String).contains('{prompt}') && v != '{prompt}',
-            )) {
+            argvPromptTables({
+              'project': {...t('project'), 'plan': argv},
+            }).isNotEmpty) {
           throw const AdapterError('Invalid project argv');
         }
       }
@@ -257,10 +329,7 @@ final class Adapter {
       final argv = t('ask')['argv'] as List;
       if (argv.isEmpty ||
           argv.first != command ||
-          argv.where((v) => v == '{prompt}').length != 1 ||
-          argv.any(
-            (v) => (v as String).contains('{prompt}') && v != '{prompt}',
-          ) ||
+          argvPromptTables({'ask': t('ask')}).isNotEmpty ||
           argv.where((v) => v == '{effort}').length > 1 ||
           argv.any(
             (v) => (v as String).contains('{effort}') && v != '{effort}',
@@ -293,11 +362,14 @@ final class Adapter {
       ].contains(t(key)['output'] ?? 'text')) {
         throw const AdapterError('Unknown output');
       }
+      // research: the prompt on stdin (stdin = true); task: its one prompt
+      // placeholder ({prompt}, from add-ons before 2.2.4, means the
+      // {prompt_file_instruction}: the text never goes into argv).
       final placeholders = key == 'rewrite'
           ? ['{answer}']
           : key == 'task'
-          ? ['{prompt}']
-          : ['{prompt}', '{schema}'];
+          ? [promptPlaceholder, ...promptFilePlaceholders]
+          : ['{schema}'];
       final argv = t(key)['argv'] as List;
       if (argv.isEmpty ||
           argv.first != command ||
@@ -305,7 +377,9 @@ final class Adapter {
             (v) => (v as String).contains('{') && !placeholders.contains(v),
           ) ||
           placeholders.any((p) => argv.where((v) => v == p).length > 1) ||
-          key == 'task' && !argv.contains('{prompt}')) {
+          key == 'task' &&
+              argv.where((v) => placeholders.contains(v)).length != 1 ||
+          key == 'research' && t(key)['stdin'] != true) {
         throw const AdapterError('Invalid prompt argv');
       }
     }
