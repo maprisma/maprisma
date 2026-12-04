@@ -1,3 +1,7 @@
+import 'dart:convert' show utf8;
+
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'adapters.dart';
 import 'desktop.dart' show whichIn;
 import 'provider_scans.dart'
@@ -256,12 +260,37 @@ bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
 /// activity log): an agent by its command, the local helper by agent,
 /// provider, server, normalized endpoint (host:port, https://, path) and
 /// model, so changing the model, server, port, scheme or path asks again.
+///
+/// Unambiguous: agent, provider and server have `%` and `:` percent-encoded,
+/// the address is `[https://]host:port` and a path with them encoded too (a
+/// path over 120 characters: its first 100 and a hash of all of it), so only
+/// the model, last, keeps its own colons (`qwen3:30b`). Ordinary ids (no `%`
+/// or `:` in those fields, a path of at most 120 characters) are the same as
+/// before 2.2.4, so their approvals still count.
 String helperConsentId(String command, [HelperCandidate? c]) {
   if (c == null) return command;
+  String escape(String text) =>
+      text.replaceAll('%', '%25').replaceAll(':', '%3A');
   final raw = c.address.trim();
-  final normalized = normalizeHelperAddress(raw, helperDefaultPort(c.runtime));
-  final address = normalized.isNotEmpty ? normalized : raw;
-  return 'local-helper:${c.agent}:${c.provider}:${c.runtime}:$address:${c.model}';
+  final endpoint = parseEndpoint(raw, helperDefaultPort(c.runtime));
+  final String address;
+  if (endpoint == null || endpoint.host.isEmpty) {
+    address = escape(raw);
+  } else {
+    final host = endpoint.host.contains(':')
+        ? '[${endpoint.host}]'
+        : endpoint.host;
+    var path = endpoint.path == '/v1' ? '' : escape(endpoint.path);
+    if (path.length > 120) {
+      final digest = sha256.convert(utf8.encode(endpoint.path)).toString();
+      path = '${path.substring(0, 100)}#${digest.substring(0, 16)}';
+    }
+    address =
+        '${endpoint.scheme == 'https' ? 'https://' : ''}'
+        '$host:${endpoint.port ?? ''}$path';
+  }
+  return 'local-helper:${escape(c.agent)}:${escape(c.provider)}:'
+      '${escape(c.runtime)}:$address:${c.model}';
 }
 
 /// suggest: the largest chat model that fits the card (with room for its
