@@ -219,9 +219,28 @@ void main() {
       () => writePromptFile('p', folder),
       throwsA(isA<FileSystemException>()),
     );
+    // Trailing slash must not cause lstat to follow the symlink.
+    expect(
+      () => writePromptFile('p', '$folder/'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(
+      () => pinPromptDir('$folder/', Posix()),
+      throwsA(isA<FileSystemException>()),
+    );
     prunePromptFiles(folder);
+    prunePromptFiles('$folder/');
     expect(old.existsSync(), isTrue);
     expect(elsewhere.statSync().mode & 0x1ff, 0x1ed);
+    // A real folder with trailing slash still works.
+    final realTrail = Directory('${tmp.path}/real-trail')..createSync();
+    final staleTrail = File('${realTrail.path}/stale.md')
+      ..writeAsStringSync('stale')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+    prunePromptFiles('${realTrail.path}/');
+    expect(staleTrail.existsSync(), isFalse);
+    final writtenTrail = writePromptFile('hello', '${realTrail.path}/');
+    expect(File(writtenTrail).existsSync(), isTrue);
     // In a real folder: an old file's link is removed, its target is not.
     final real = Directory('${tmp.path}/real')..createSync();
     final linked = Link('${real.path}/old.md')..createSync(old.path);

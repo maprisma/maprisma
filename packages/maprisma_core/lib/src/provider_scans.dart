@@ -161,16 +161,17 @@ Endpoint? parseEndpoint(Object? url, [int? defaultPort]) {
   );
 }
 
-/// agent_details.format_endpoint: the endpoint for labels and consent ids,
-/// `host:port`, plus `https://` and a path other than `/v1` when set.
-String formatEndpoint(Endpoint e) {
+/// agent_details.format_endpoint: the normalized endpoint, `host:port`, plus
+/// `https://` and a path other than `/v1` when set. Pass [maxPath] for display
+/// callers (e.g. `helperLabel`) so long paths stay untruncated for consent ids.
+String formatEndpoint(Endpoint e, {int? maxPath}) {
   if (e.host.isEmpty) return '';
   final host = e.host.contains(':') ? '[${e.host}]' : e.host;
   final authority = e.port != null ? '$host:${e.port}' : host;
   final path = e.path == '/v1'
       ? ''
-      : e.path.length > 120
-      ? e.path.substring(0, 120)
+      : maxPath != null && e.path.length > maxPath
+      ? e.path.substring(0, maxPath)
       : e.path;
   return '${e.scheme == 'https' ? 'https://' : ''}$authority$path';
 }

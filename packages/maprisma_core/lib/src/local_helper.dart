@@ -69,9 +69,9 @@ int? helperDefaultPort(String runtime) =>
 /// other than `/v1` when set (formatEndpoint), for both labels and consent
 /// ids; "" when it is no usable address. [defaultPort] applies only to
 /// schemeless host-only addresses (`OLLAMA_HOST=127.0.0.1`).
-String normalizeHelperAddress(String raw, [int? defaultPort]) {
+String normalizeHelperAddress(String raw, [int? defaultPort, int? maxPath]) {
   final endpoint = parseEndpoint(raw, defaultPort);
-  return endpoint == null ? '' : formatEndpoint(endpoint);
+  return endpoint == null ? '' : formatEndpoint(endpoint, maxPath: maxPath);
 }
 
 /// candidate_address: the endpoint the agent will contact for this provider,
@@ -358,7 +358,11 @@ String helperLabel(
 ]) {
   final server = runtimeName.isNotEmpty ? runtimeName : c.provider;
   final raw = address.trim().isNotEmpty ? address.trim() : c.address.trim();
-  final normalized = normalizeHelperAddress(raw, helperDefaultPort(c.runtime));
+  final normalized = normalizeHelperAddress(
+    raw,
+    helperDefaultPort(c.runtime),
+    120,
+  );
   final at = normalized.isNotEmpty ? normalized : raw;
   return [
     agentName,

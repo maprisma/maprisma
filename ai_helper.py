@@ -192,27 +192,104 @@ def task_instruction(prompt: str) -> str:
     return f'Your task is in {task_prompt_path(prompt)}. Read that file and follow it.'
 
 
-def write_task_prompt(prompt: str) -> None:
-    """The task's text, readable only by this account (folder 0700, file 0600, never through a
-    link), just before the session starts."""
-    import tempfile
-    path = task_prompt_path(prompt)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink():
-        raise ValueError('Task folder unavailable')
-    os.chmod(path.parent, 0o700)
-    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+def _pin_prompt_dir(folder: Path) -> int:
+    """Pin folder as a real, owned 0700 directory (never a symlink); caller closes the fd."""
+    import stat
+    norm = os.path.normpath(str(folder))
+    uid = os.getuid()
+
+    def _ours(st: os.stat_result) -> bool:
+        return stat.S_ISDIR(st.st_mode) and st.st_uid == uid
+
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as out:
-            out.write(prompt)
-        os.replace(tmp, path)
-    except BaseException:
+        before = os.lstat(norm)
+    except FileNotFoundError:
+        before = None
+    if before is not None and not _ours(before):
+        raise ValueError('Task folder unavailable')
+
+    # Walk missing ancestors without following symlinks on the leaf or its immediate parent.
+    parent = os.path.dirname(norm)
+    if parent and parent != norm:
         try:
-            os.unlink(tmp)
+            pst = os.lstat(parent)
+            if not _ours(pst):
+                raise ValueError('Task folder unavailable')
+        except FileNotFoundError:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+    if before is None:
+        try:
+            os.mkdir(norm, 0o700)
+        except FileExistsError:
+            pass
+
+    flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    dir_fd = os.open(norm, flags)
+    try:
+        pinned = os.fstat(dir_fd)
+        now = os.lstat(norm)
+        if not _ours(pinned) or not _ours(now) or (now.st_dev, now.st_ino) != (pinned.st_dev, pinned.st_ino):
+            raise ValueError('Task folder unavailable')
+        os.fchmod(dir_fd, 0o700)
+        return dir_fd
+    except BaseException:
+        os.close(dir_fd)
+        raise
+
+
+def _prune_prompt_dir(dir_fd: int, max_age_seconds: float = 24 * 3600) -> None:
+    """Remove own regular .md files older than max_age_seconds inside dir_fd without following links."""
+    import stat
+    import time
+    uid = os.getuid()
+    cutoff = time.time() - max_age_seconds
+    try:
+        names = os.listdir(dir_fd)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith('.md'):
+            continue
+        try:
+            st = os.lstat(name, dir_fd=dir_fd)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_mtime >= cutoff:
+            continue
+        try:
+            os.unlink(name, dir_fd=dir_fd)
         except OSError:
             pass
-        raise
+
+
+def write_task_prompt(prompt: str) -> None:
+    """The task's text, readable only by this account (folder 0700 pinned by fd, file 0600 created
+    with O_EXCL|O_NOFOLLOW, NULs stripped), just before the session starts."""
+    import secrets
+    path = task_prompt_path(prompt)
+    data = prompt.replace('\x00', '').encode('utf-8', 'replace')
+    dir_fd = _pin_prompt_dir(path.parent)
+    try:
+        _prune_prompt_dir(dir_fd)
+        tmp_name = f'.{path.name}.{secrets.token_hex(8)}.tmp'
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+        fd = os.open(tmp_name, flags, 0o600, dir_fd=dir_fd)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'wb') as out:
+                fd = -1
+                out.write(data)
+            os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(dir_fd)
 
 
 def task_argv(command: str, prompt: str) -> list[str] | None:

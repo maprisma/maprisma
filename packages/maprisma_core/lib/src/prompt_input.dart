@@ -198,15 +198,16 @@ String promptFilesDir(
 }) {
   final runtime = env['XDG_RUNTIME_DIR'] ?? '';
   if (runtime.isEmpty || !p.isAbsolute(runtime)) return fallback;
+  final normRuntime = p.normalize(runtime);
   final io = posix ?? Posix();
-  final st = io.lstatOwn(runtime);
+  final st = io.lstatOwn(normRuntime);
   if (st == null ||
       st.mode & 0xf000 != 0x4000 ||
       st.uid != io.uid ||
       st.mode & 0x1ff != 0x1c0) {
     return fallback;
   }
-  return p.join(runtime, 'maprisma', 'prompts');
+  return p.join(normRuntime, 'maprisma', 'prompts');
 }
 
 /// [dir] pinned as a private prompt folder: created 0700 when missing (its
@@ -215,22 +216,23 @@ String promptFilesDir(
 /// Throws a FileSystemException otherwise: nothing is written, made 0700 or
 /// removed through a folder that is not this one.
 int pinPromptDir(String dir, Posix io) {
+  final norm = p.normalize(dir);
   bool ours(
     ({int mode, int uid, int size, int nlink, List<int> identity}) st,
   ) => st.mode & 0xf000 == 0x4000 && st.uid == io.uid;
-  final before = io.lstatOwn(dir);
+  final before = io.lstatOwn(norm);
   if (before != null && !ours(before)) {
-    throw FileSystemException('Unsafe prompt folder', dir);
+    throw FileSystemException('Unsafe prompt folder', norm);
   }
-  final fd = io.privateDirectory(dir);
+  final fd = io.privateDirectory(norm);
   try {
     final pinned = io.statFull(fd);
-    final now = io.lstatOwn(dir);
+    final now = io.lstatOwn(norm);
     if (!ours(pinned) ||
         now == null ||
         !ours(now) ||
         '${now.identity}' != '${pinned.identity}') {
-      throw FileSystemException('Unsafe prompt folder', dir);
+      throw FileSystemException('Unsafe prompt folder', norm);
     }
     io.chmod(fd, 0x1c0);
     return fd;
@@ -266,8 +268,9 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
 /// path. The caller deletes it with [deletePromptFile] when the run has
 /// ended.
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
+  final norm = p.normalize(dir);
   final io = posix ?? Posix();
-  final fd = pinPromptDir(dir, io);
+  final fd = pinPromptDir(norm, io);
   try {
     pruneAt(io, fd);
     final random = Random.secure();
@@ -279,7 +282,7 @@ String writePromptFile(String prompt, String dir, {Posix? posix}) {
       name,
       utf8.encode(prompt.replaceAll('\x00', '')),
     );
-    return p.join(dir, name);
+    return p.join(norm, name);
   } finally {
     io.close(fd);
   }
@@ -334,12 +337,13 @@ void prunePromptFiles(
   Duration age = const Duration(hours: 24),
   Posix? posix,
 }) {
+  final norm = p.normalize(dir);
   final io = posix ?? Posix();
-  final st = io.lstatOwn(dir);
+  final st = io.lstatOwn(norm);
   if (st == null || st.mode & 0xf000 != 0x4000 || st.uid != io.uid) return;
   int fd;
   try {
-    fd = pinPromptDir(dir, io);
+    fd = pinPromptDir(norm, io);
   } on FileSystemException {
     return;
   }

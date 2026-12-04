@@ -72,13 +72,64 @@ class AiHelperTest(unittest.TestCase):
         import stat
         import tempfile
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": tmp}):
-            ai_helper.write_task_prompt("secret task")
-            path = ai_helper.task_prompt_path("secret task")
+            ai_helper.write_task_prompt("secret\x00 task")
+            path = ai_helper.task_prompt_path("secret\x00 task")
             self.assertTrue(str(path).startswith(tmp + "/maprisma/tasks/"))
             self.assertEqual(path.read_text(), "secret task")
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
-            self.assertIn(str(path), ai_helper.task_instruction("secret task"))
+            self.assertIn(str(path), ai_helper.task_instruction("secret\x00 task"))
+
+    def test_write_task_prompt_pins_dir_refuses_links_and_prunes_old_files(self):
+        import stat
+        import time
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": tmp}):
+            elsewhere = Path(tmp) / "elsewhere"
+            elsewhere.mkdir()
+            os.chmod(elsewhere, 0o755)
+            cache = Path(tmp) / "maprisma"
+            cache.mkdir()
+            (cache / "tasks").symlink_to(elsewhere)
+            with self.assertRaises((OSError, ValueError)):
+                ai_helper.write_task_prompt("secret")
+            # Symlink target must never be chmodded or written into.
+            self.assertEqual(stat.S_IMODE(elsewhere.stat().st_mode), 0o755)
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+            # Replace with a real tasks dir: symlink at target file is replaced, not followed.
+            (cache / "tasks").unlink()
+            tasks_dir = cache / "tasks"
+            tasks_dir.mkdir()
+            victim = elsewhere / "victim.txt"
+            victim.write_text("keep")
+            target = ai_helper.task_prompt_path("real task")
+            target.symlink_to(victim)
+            # Also seed an old regular .md file and an old symlink .md file.
+            stale = tasks_dir / "stale.md"
+            stale.write_text("old")
+            old_t = time.time() - 48 * 3600
+            os.utime(stale, (old_t, old_t))
+            stale_link = tasks_dir / "linked.md"
+            stale_link.symlink_to(victim)
+            ai_helper.write_task_prompt("real task")
+            self.assertEqual(victim.read_text(), "keep")
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_text(), "real task")
+            self.assertFalse(stale.exists())
+            self.assertTrue(stale_link.is_symlink())
+
+            # Foreign owner on tasks folder is refused.
+            real_fstat = os.fstat
+            def fake_fstat(fd):
+                st = real_fstat(fd)
+                if stat.S_ISDIR(st.st_mode):
+                    return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                           st.st_uid + 1, st.st_gid, st.st_size,
+                                           st.st_atime, st.st_mtime, st.st_ctime))
+                return st
+            with mock.patch("os.fstat", side_effect=fake_fstat):
+                with self.assertRaises((OSError, ValueError)):
+                    ai_helper.write_task_prompt("foreign")
 
 
 if __name__ == "__main__":
