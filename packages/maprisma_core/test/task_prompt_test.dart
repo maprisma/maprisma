@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/system_help.dart';
@@ -79,5 +82,36 @@ void main() {
     writeTaskPrompt(prompt, env, '/home/x');
     expect(old.existsSync(), isFalse);
     expect(File(path).existsSync(), isTrue);
+  });
+
+  test('task files: never through a linked folder, NULs dropped, a name '
+      'no one can work out from the prompt (review 2.2.4 Medium 2, Low 8)', () {
+    final tmp = Directory.systemTemp.createTempSync('maprisma-task-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final env = {'XDG_CACHE_HOME': tmp.path};
+    const prompt = 'a task\x00 with a NUL';
+    // Not the bare sha256 of the prompt any more.
+    final path = taskPromptPath(prompt, env, '/home/x');
+    final bare = sha256.convert(utf8.encode(prompt)).toString();
+    expect(bare, isNot(startsWith(p.basenameWithoutExtension(path))));
+    expect(taskPromptPath(prompt, env, '/home/x'), path); // preview = apply
+    writeTaskPrompt(prompt, env, '/home/x');
+    expect(File(path).readAsStringSync(), 'a task with a NUL');
+    // A tasks folder that is a link to another folder of ours: refused, and
+    // that folder is neither made 0700 nor pruned.
+    final env2 = {'XDG_CACHE_HOME': '${tmp.path}/other'};
+    final target = Directory('${tmp.path}/target')..createSync();
+    Process.runSync('chmod', ['0755', target.path]);
+    final old = File('${target.path}/old.md')
+      ..writeAsStringSync('mine')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+    Directory('${tmp.path}/other/maprisma').createSync(recursive: true);
+    Link('${tmp.path}/other/maprisma/tasks').createSync(target.path);
+    expect(
+      () => writeTaskPrompt('x', env2, '/home/x'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(old.existsSync(), isTrue);
+    expect(target.statSync().mode & 0x1ff, 0x1ed);
   });
 }

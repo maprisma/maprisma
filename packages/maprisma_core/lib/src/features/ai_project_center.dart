@@ -2280,12 +2280,12 @@ final class AiProjectCenterPlugin {
         deletePromptFile(promptFile);
         promptFile = null;
         if (!stdin) {
-          final folder = promptFilesDir(
-            _environment,
-            p.join(directory, 'prompts'),
+          // Pinned, then pruned of old prompt files, then written.
+          promptFile = writePromptFile(
+            prompt,
+            promptFilesDir(_environment, p.join(directory, 'prompts')),
+            posix: Posix(),
           );
-          prunePromptFiles(folder);
-          promptFile = writePromptFile(prompt, folder, posix: Posix());
         }
         final argv = [
           ...(promptFile == null

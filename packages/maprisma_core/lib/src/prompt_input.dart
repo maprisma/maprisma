@@ -83,39 +83,69 @@ String? agyStreamJsonAnswer(String output) {
 /// agy's stream-json output as the text a person reads: each result event's
 /// response (or its error) and every line that is not JSON (its diagnostics,
 /// such as a project's denied marker), nothing of the other events. Each
-/// piece ends with a newline.
+/// piece ends with a newline. A line longer than [maxLine] characters (an
+/// event or a stream without newlines) is left out unread, with a short
+/// note: what is kept never grows past [maxLine].
 final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
-  const AgyStreamJsonText();
+  const AgyStreamJsonText({this.maxLine = 1 << 20});
+
+  /// The longest line read, in UTF-16 code units (1 MiB of ASCII).
+  final int maxLine;
+
+  static String _leftOut(int maxLine) =>
+      'agy: an output line longer than $maxLine characters was left out\n';
+
+  static Iterable<String> _line(String line) sync* {
+    final text = line.endsWith('\r')
+        ? line.substring(0, line.length - 1)
+        : line;
+    if (!text.trim().startsWith('{')) {
+      if (text.trim().isNotEmpty) yield '$text\n';
+      return;
+    }
+    try {
+      final answer = agyStreamJsonAnswer(text);
+      if (answer != null && answer.isNotEmpty) yield '$answer\n';
+    } on FormatException catch (error) {
+      yield '${error.message}\n';
+    }
+  }
 
   @override
   Stream<String> bind(Stream<String> stream) async* {
-    var pending = '';
-    Iterable<String> lines(String text) sync* {
-      for (final line in const LineSplitter().convert(text)) {
-        if (!line.trim().startsWith('{')) {
-          if (line.trim().isNotEmpty) yield '$line\n';
-          continue;
-        }
-        try {
-          final answer = agyStreamJsonAnswer(line);
-          if (answer != null && answer.isNotEmpty) yield '$answer\n';
-        } on FormatException catch (error) {
-          yield '${error.message}\n';
-        }
-      }
-    }
-
+    final line = StringBuffer();
+    var dropping = false;
     await for (final chunk in stream) {
-      final combined = pending + chunk;
-      final end = combined.lastIndexOf('\n');
-      if (end < 0) {
-        pending = combined;
-        continue;
+      final out = <String>[];
+      var start = 0;
+      while (start <= chunk.length) {
+        final end = chunk.indexOf('\n', start);
+        final piece = chunk.substring(start, end < 0 ? chunk.length : end);
+        if (!dropping) {
+          if (line.length + piece.length > maxLine) {
+            dropping = true;
+            line.clear();
+          } else {
+            line.write(piece);
+          }
+        }
+        if (end < 0) break;
+        if (dropping) {
+          out.add(_leftOut(maxLine));
+        } else {
+          out.addAll(_line(line.toString()));
+        }
+        line.clear();
+        dropping = false;
+        start = end + 1;
       }
-      pending = combined.substring(end + 1);
-      yield* Stream.fromIterable(lines(combined.substring(0, end)));
+      if (out.isNotEmpty) yield* Stream.fromIterable(out);
     }
-    if (pending.isNotEmpty) yield* Stream.fromIterable(lines(pending));
+    if (dropping) {
+      yield _leftOut(maxLine);
+    } else if (line.isNotEmpty) {
+      yield* Stream.fromIterable(_line(line.toString()));
+    }
   }
 }
 
@@ -143,7 +173,12 @@ List<String> researchArgv(
   String binary,
   String schemaFile,
 ) {
-  if (research.any((a) => a.contains(promptPlaceholder))) {
+  if (research.isEmpty) throw const FormatException('No look-up command');
+  if (research.any(
+    (a) =>
+        a.contains(promptPlaceholder) ||
+        promptFilePlaceholders.any((f) => a.contains(f)),
+  )) {
     throw const FormatException('The look-up would show its prompt');
   }
   return [
@@ -153,40 +188,97 @@ List<String> researchArgv(
 }
 
 /// Where private prompt files wait: `$XDG_RUNTIME_DIR/maprisma/prompts`
-/// (tmpfs, this account's only, gone at logout), else [fallback] (the app's
-/// private state folder).
-String promptFilesDir(Map<String, String> env, String fallback) {
+/// (tmpfs, this account's only, gone at logout) when that folder is a real
+/// folder (no link) of this account with mode 0700, as the XDG spec has it;
+/// else [fallback] (the app's private state folder).
+String promptFilesDir(
+  Map<String, String> env,
+  String fallback, {
+  Posix? posix,
+}) {
   final runtime = env['XDG_RUNTIME_DIR'] ?? '';
-  if (runtime.isNotEmpty &&
-      p.isAbsolute(runtime) &&
-      FileSystemEntity.isDirectorySync(runtime)) {
-    return p.join(runtime, 'maprisma', 'prompts');
+  if (runtime.isEmpty || !p.isAbsolute(runtime)) return fallback;
+  final io = posix ?? Posix();
+  final st = io.lstatOwn(runtime);
+  if (st == null ||
+      st.mode & 0xf000 != 0x4000 ||
+      st.uid != io.uid ||
+      st.mode & 0x1ff != 0x1c0) {
+    return fallback;
   }
-  return fallback;
+  return p.join(runtime, 'maprisma', 'prompts');
+}
+
+/// [dir] pinned as a private prompt folder: created 0700 when missing (its
+/// parents through [Posix.privateDirectory]'s trusted chain), never a link
+/// itself, this account's, made 0700; its descriptor (the caller closes it).
+/// Throws a FileSystemException otherwise: nothing is written, made 0700 or
+/// removed through a folder that is not this one.
+int pinPromptDir(String dir, Posix io) {
+  bool ours(
+    ({int mode, int uid, int size, int nlink, List<int> identity}) st,
+  ) => st.mode & 0xf000 == 0x4000 && st.uid == io.uid;
+  final before = io.lstatOwn(dir);
+  if (before != null && !ours(before)) {
+    throw FileSystemException('Unsafe prompt folder', dir);
+  }
+  final fd = io.privateDirectory(dir);
+  try {
+    final pinned = io.statFull(fd);
+    final now = io.lstatOwn(dir);
+    if (!ours(pinned) ||
+        now == null ||
+        !ours(now) ||
+        '${now.identity}' != '${pinned.identity}') {
+      throw FileSystemException('Unsafe prompt folder', dir);
+    }
+    io.chmod(fd, 0x1c0);
+    return fd;
+  } catch (_) {
+    io.close(fd);
+    rethrow;
+  }
+}
+
+/// A fresh 0600 file [name] in the pinned folder [dir] holding [bytes],
+/// never through a link; one by that name is replaced.
+void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
+  try {
+    io.unlinkAt(dir, name);
+  } on FileSystemException {
+    // not there
+  }
+  // O_WRONLY | O_CREAT | O_EXCL, never through a link.
+  final file = io.openAt(dir, name, 1 | 0x40 | 0x80 | Posix.noFollow, 0x180);
+  try {
+    io.chmod(file, 0x180);
+    io.write(file, bytes);
+  } catch (_) {
+    io.close(file);
+    io.unlinkAt(dir, name);
+    rethrow;
+  }
+  io.close(file);
 }
 
 /// The prompt in a fresh file (0600, random name, never through a link) in
-/// [dir] (created 0700, or made 0700); its path. The caller deletes it with
-/// [deletePromptFile] when the run has ended.
+/// [dir] (pinned with [pinPromptDir], old prompt files pruned first); its
+/// path. The caller deletes it with [deletePromptFile] when the run has
+/// ended.
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
   final io = posix ?? Posix();
-  final fd = io.privateDirectory(dir);
+  final fd = pinPromptDir(dir, io);
   try {
-    io.chmod(fd, 0x1c0);
+    pruneAt(io, fd);
     final random = Random.secure();
     final name =
         '${[for (var i = 0; i < 16; i++) random.nextInt(256).toRadixString(16).padLeft(2, '0')].join()}.md';
-    // O_WRONLY | O_CREAT | O_EXCL, never through a link.
-    final file = io.openAt(fd, name, 1 | 0x40 | 0x80 | Posix.noFollow, 0x180);
-    try {
-      io.chmod(file, 0x180);
-      io.write(file, utf8.encode(prompt.replaceAll('\x00', '')));
-    } catch (_) {
-      io.close(file);
-      io.unlinkAt(fd, name);
-      rethrow;
-    }
-    io.close(file);
+    writePrivateFileAt(
+      io,
+      fd,
+      name,
+      utf8.encode(prompt.replaceAll('\x00', '')),
+    );
     return p.join(dir, name);
   } finally {
     io.close(fd);
@@ -204,22 +296,56 @@ void deletePromptFile(String? path) {
   }
 }
 
-/// Prompt files older than [age] in [dir] (a run that never ended, a task
-/// tab's file): removed at the next write, so none waits for long.
-void prunePromptFiles(String dir, {Duration age = const Duration(hours: 24)}) {
-  final now = DateTime.now();
+/// Prompt files older than [age] in the pinned folder [dir]: this account's
+/// regular `.md` files (looked at without following links), removed through
+/// the folder's descriptor.
+void pruneAt(Posix io, int dir, {Duration age = const Duration(hours: 24)}) {
+  final cutoff = DateTime.now().subtract(age).microsecondsSinceEpoch * 1000;
+  List<FileSystemEntity> entries;
   try {
-    for (final entry in Directory(dir).listSync(followLinks: false)) {
-      if (entry is! File || !entry.path.endsWith('.md')) continue;
-      try {
-        if (now.difference(entry.statSync().modified) > age) {
-          entry.deleteSync();
-        }
-      } on FileSystemException {
-        // gone already
-      }
-    }
+    // The pinned folder itself, whatever its path points at now.
+    entries = Directory('/proc/self/fd/$dir').listSync(followLinks: false);
   } on FileSystemException {
-    // no folder yet
+    return;
+  }
+  for (final entry in entries) {
+    final name = p.basename(entry.path);
+    if (!name.endsWith('.md')) continue;
+    final st = io.statAt(dir, name);
+    if (st == null ||
+        st.mode & 0xf000 != 0x8000 ||
+        st.uid != io.uid ||
+        st.mtimeNs >= cutoff) {
+      continue;
+    }
+    try {
+      io.unlinkAt(dir, name);
+    } on FileSystemException {
+      // gone already
+    }
+  }
+}
+
+/// Prompt files older than [age] in [dir] (a run that never ended, a task
+/// tab's file), when [dir] is a real private prompt folder of this account
+/// ([pinPromptDir]); nothing when it is missing or not one.
+void prunePromptFiles(
+  String dir, {
+  Duration age = const Duration(hours: 24),
+  Posix? posix,
+}) {
+  final io = posix ?? Posix();
+  final st = io.lstatOwn(dir);
+  if (st == null || st.mode & 0xf000 != 0x4000 || st.uid != io.uid) return;
+  int fd;
+  try {
+    fd = pinPromptDir(dir, io);
+  } on FileSystemException {
+    return;
+  }
+  try {
+    pruneAt(io, fd, age: age);
+  } finally {
+    io.close(fd);
   }
 }

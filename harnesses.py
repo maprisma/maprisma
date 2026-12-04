@@ -192,6 +192,8 @@ class Harness:
     herdr: str = ""                   # herdr's name for it when it is not the command
     logout: tuple = ()                # argv of its own sign-out (run in a terminal)
     start: tuple = ()                 # arguments ▶ starts it with (DeepSeek Harness: its profile)
+    refused: tuple = ()               # its tables left out (adapter_data.argv_prompt_tables): an add-on
+                                      # signed before 2.2.4; never filled in from the app's own adapter
     research: tuple = ()              # argv: one prompt looked up on the web, no other tools
                                       # ("{prompt}", "{schema}": a JSON schema file for the answer)
     research_output: str = "text"     # how research answers: "text", or with its token use ("claude-json",
@@ -373,7 +375,11 @@ def _with_newer_facts(harness: Harness) -> Harness:
     own = next((h for h in built_in_adapters() if h.command == harness.command), None)
     if own is None or own is harness:
         return harness
-    filled = {n: getattr(own, n) for n in NEWER_FACTS if _empty(harness, n) and not _empty(own, n)}
+    # A table left out because it would put the prompt into argv stays out (fail closed).
+    # (Of the refused tables only research is a newer fact; ask and project never are.)
+    kept_out = {"research", "research_output"} if "research" in harness.refused else set()
+    filled = {n: getattr(own, n) for n in NEWER_FACTS
+              if n not in kept_out and _empty(harness, n) and not _empty(own, n)}
     if harness.plan_limits and own.plan_limits:
         # home_env and store are newer than rpc and argv: an add-on signed with the earlier table
         # gets them from the app's own adapter, as security.sandbox or access.logout.
@@ -381,7 +387,9 @@ def _with_newer_facts(harness: Harness) -> Harness:
         merged = mine[:2] + tuple(m or o for m, o in zip(mine[2:], own.plan_limits[2:]))
         if merged != tuple(harness.plan_limits):
             filled["plan_limits"] = merged
-    if "research" in filled or (harness.research_output == "text" and own.research_output != "text" and own.research) \
+    if "research" in kept_out:
+        pass
+    elif "research" in filled or (harness.research_output == "text" and own.research_output != "text" and own.research) \
             or ("{prompt}" in harness.research and own.research and "{prompt}" not in own.research):
         # The format belongs to its command; an add-on's look-up that only answers in text (signed
         # before research.output), or that puts the prompt into argv (signed before it went on stdin),
