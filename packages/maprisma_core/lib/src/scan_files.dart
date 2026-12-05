@@ -161,13 +161,15 @@ final class ScanFiles {
 
 /// ScanFiles.list for any caller with a Posix: at most [limit] entries of a
 /// folder of this account (or root's with [allowRootOwned]), read one at a
-/// time (readdir stops at the bound); [] when it cannot be read.
+/// time (readdir stops at the bound); [] when it cannot be read, or the
+/// FileSystemException itself with [rethrowUnreadable] (as listSync).
 List<String> listDirectory(
   Posix posix,
   String path, {
   int limit = 4000,
   bool allowRootOwned = false,
   bool anyOwner = false,
+  bool rethrowUnreadable = false,
 }) {
   if (!p.isAbsolute(path) || path.contains('\x00') || limit <= 0) return [];
   int? fd;
@@ -195,6 +197,7 @@ List<String> listDirectory(
     }
     return result;
   } on FileSystemException {
+    if (rethrowUnreadable) rethrow;
     return [];
   } finally {
     if (directory != nullptr) ScanFiles._closedir(directory);
@@ -247,6 +250,7 @@ List<FileSystemEntity> headEntries(String folder, int limit, [Posix? posix]) {
       folder,
       limit: limit,
       anyOwner: true,
+      rethrowUnreadable: true,
     ))
       switch (FileSystemEntity.typeSync(path, followLinks: false)) {
         FileSystemEntityType.directory => Directory(path),

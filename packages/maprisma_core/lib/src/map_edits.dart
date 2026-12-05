@@ -13,6 +13,7 @@ import 'mcp_plans.dart';
 import 'online_models.dart';
 import 'py_values.dart';
 import 'read_service.dart';
+import 'scan_files.dart' show listDirectory;
 import 'skill_plans.dart';
 import 'provider_facts.dart';
 
@@ -817,12 +818,21 @@ final class MapEdits {
       var count = 0;
       List<String> bounded(String directory) {
         final result = <String>[];
-        for (final entry in Directory(directory).listSync(followLinks: false)) {
+        // Read one entry at a time, only as far as the bounds below can
+        // still be met (never the whole folder first, as listSync would).
+        final room = 1001 - count < 201 ? 1001 - count : 201;
+        for (final entry in listDirectory(
+          reads.files.posix,
+          p.absolute(directory),
+          limit: room < 1 ? 1 : room,
+          anyOwner: true,
+          rethrowUnreadable: true,
+        )) {
           count++;
           if (result.length >= 200 || count > 1000) {
             throw const FormatException('Choose a smaller skill-set folder');
           }
-          result.add(entry.path);
+          result.add(entry);
         }
         return result;
       }
