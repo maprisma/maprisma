@@ -2130,34 +2130,24 @@ const _lookupRules =
 
 /// One prompt, one answer: no tools (the local helper's advise, or the agent's
 /// rewrite fact), closed in, the prompt on stdin. The run is logged with its
-/// token use, like every look-up.
+/// token use, like every look-up. The local helper's run uses one snapshot of
+/// its agent's providers file (helperRunFor: refused when its endpoint moved
+/// since it was listed) in a folder of its own (withHelperRun); [beforeRun]
+/// gets that snapshot's helper, so a consent check and the run see the same
+/// endpoint (null for an agent).
 SmartAgent smartAgent(
   Map data,
   Adapter adapter,
   Map<String, String> env,
   String home,
   String plugin, {
-  void Function()? beforeRun,
+  void Function(HelperCandidate? live)? beforeRun,
 }) {
   final command = data['command'] as String;
-  final helper = data['helper'];
-  final advised = helper is Map
-      ? adviseArgv(
-          adapter,
-          (
-            agent: command,
-            provider: '${helper['provider']}',
-            runtime: '${helper['runtime']}',
-            model: '${helper['model']}',
-            size: 0,
-            address: '${helper['address'] ?? ''}',
-            endpoint: '',
-            folder: '',
-          ),
-          env,
-          home,
-        )
-      : null;
+  final listed = listedHelper(data, adapter, home);
+  final advised = listed == null
+      ? null
+      : adviseArgv(adapter, listed, env, home);
   final rewrite = [
     for (final x in (adapter.table('rewrite')['argv'] as List? ?? const []))
       '$x',
@@ -2196,14 +2186,22 @@ SmartAgent smartAgent(
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     try {
-      beforeRun?.call();
-      final (out, done, cancelled) = await runLookUp(
-        argv,
-        utf8.encode(prompt),
-        // The local helper: pinned to its agent's settings folder (adviseArgv).
-        advised?.$3 ?? {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
-        work,
-      );
+      // The local helper: one parse of its agent's providers file, for the
+      // consent check and the run alike; never read again.
+      final run = listed == null ? null : helperRunFor(listed, adapter, home);
+      beforeRun?.call(run?.helper);
+      final (out, done, cancelled) = run == null
+          ? await runLookUp(argv, utf8.encode(prompt), {
+              ...env,
+              'MAPRISMA_NO_PROVIDERS': '1',
+            }, work)
+          : await withHelperRun(
+              run,
+              adapter,
+              env,
+              home,
+              (runEnv) => runLookUp(argv, utf8.encode(prompt), runEnv, work),
+            );
       if (cancelled) throw StateError('Stopped');
       final text = utf8.decode(out, allowMalformed: true);
       final (answer, used) = parseOutput(advised?.$2 ?? 'text', text);

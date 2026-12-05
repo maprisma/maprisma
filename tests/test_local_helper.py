@@ -41,7 +41,7 @@ class LocalHelperTest(unittest.TestCase):
     def test_pi_answers_offline_with_the_model_given(self):
         candidate = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma-4-26B")
         argv, output = local_helper.advise_argv(candidate)
-        self.assertEqual(argv[-4:], ["--provider", "llama-local", "--model", "gemma-4-26B"])
+        self.assertEqual(argv[-4:], ["--provider", "maprisma-helper", "--model", "gemma-4-26B"])
         for flag in ("--no-tools", "--no-mcp", "--no-extensions", "--no-context-files", "--offline", "-p"):
             self.assertIn(flag, argv)
         self.assertEqual(output, "text")

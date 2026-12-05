@@ -240,6 +240,67 @@ Future<bool> refreshUsage(
 /// The most a collector may print: a record is a few kilobytes.
 const usageRecordLimit = 4 * 1024 * 1024;
 
+/// agent_details.provider_for_url: one provider of an agent's file as the
+/// map and the local helper see it (DetailReaders.provider; local_helper
+/// helperSnapshot reads it from the same parse as the run's profile).
+Map<String, dynamic> providerFact(
+  String name,
+  dynamic url, {
+  int models = 0,
+  bool active = true,
+  String source = '',
+}) {
+  // agent_details.provider_for_url: the endpoint as the agent contacts it
+  // (scheme, host, port, path; no credentials, query or fragment).
+  final endpoint = parseEndpoint(url);
+  final local = endpoint != null && localHosts.contains(endpoint.host);
+  final ports = <int, String>{}, names = <String, String>{};
+  for (final p in visibleProviderFacts['local'] as List) {
+    for (final port in p['ports'] as List) {
+      ports.putIfAbsent(port as int, () => p['name'] as String);
+    }
+    // agent_details.local_names: a provider the app wrote names its local
+    // LLM, also when another one has that usual port (Strata and
+    // llama.cpp: 8080).
+    final key = p['connect_key'];
+    if (key is String && key.isNotEmpty) names[key] = p['name'] as String;
+  }
+  final port = local ? endpoint.port : null;
+  // Local ones, and remote ones that name a scheme or port: the label and
+  // consent id show where a question really goes.
+  final address =
+      endpoint != null &&
+          (local || '$url'.contains('://') || endpoint.port != null)
+      ? formatEndpoint(endpoint)
+      : '';
+  final runtime = local ? names[name] ?? ports[port] ?? '' : '';
+  final shown = boundedText(name, 40);
+  return {
+    // CLI identity is distinct from the short display label. Pi custom
+    // provider IDs can be longer than the map's 40-character name field.
+    'id': boundedText(name, 100),
+    'name': shown,
+    'local': local,
+    'runtime': runtime,
+    // The configured port and endpoint (host:port, plus https:// and a
+    // path other than /v1): the map joins the port to the local LLM
+    // detected there (localRuntime), and local_helper uses the endpoint in
+    // labels and consent ids.
+    'port': port,
+    'address': address,
+    // The endpoint exactly as the agent's file has it (what it sends to;
+    // the local helper's consent keys on it, never on the shortened
+    // address), and the agent's file it came from when its name is that
+    // file's exact name (local_helper: only such a provider is a helper).
+    'endpoint': url is String && endpoint != null && endpoint.host.isNotEmpty
+        ? url
+        : '',
+    'source': shown == name ? source : '',
+    'models': models,
+    'active': active,
+  };
+}
+
 final class DetailReaders {
   DetailReaders(this.files, this.desktop, this.i18n);
   final ScanFiles files;
@@ -251,57 +312,7 @@ final class DetailReaders {
     int models = 0,
     bool active = true,
     String source = '',
-  }) {
-    // agent_details.provider_for_url: the endpoint as the agent contacts it
-    // (scheme, host, port, path; no credentials, query or fragment).
-    final endpoint = parseEndpoint(url);
-    final local = endpoint != null && localHosts.contains(endpoint.host);
-    final ports = <int, String>{}, names = <String, String>{};
-    for (final p in visibleProviderFacts['local'] as List) {
-      for (final port in p['ports'] as List) {
-        ports.putIfAbsent(port as int, () => p['name'] as String);
-      }
-      // agent_details.local_names: a provider the app wrote names its local
-      // LLM, also when another one has that usual port (Strata and
-      // llama.cpp: 8080).
-      final key = p['connect_key'];
-      if (key is String && key.isNotEmpty) names[key] = p['name'] as String;
-    }
-    final port = local ? endpoint.port : null;
-    // Local ones, and remote ones that name a scheme or port: the label and
-    // consent id show where a question really goes.
-    final address =
-        endpoint != null &&
-            (local || '$url'.contains('://') || endpoint.port != null)
-        ? formatEndpoint(endpoint)
-        : '';
-    final runtime = local ? names[name] ?? ports[port] ?? '' : '';
-    final shown = boundedText(name, 40);
-    return {
-      // CLI identity is distinct from the short display label. Pi custom
-      // provider IDs can be longer than the map's 40-character name field.
-      'id': boundedText(name, 100),
-      'name': shown,
-      'local': local,
-      'runtime': runtime,
-      // The configured port and endpoint (host:port, plus https:// and a
-      // path other than /v1): the map joins the port to the local LLM
-      // detected there (localRuntime), and local_helper uses the endpoint in
-      // labels and consent ids.
-      'port': port,
-      'address': address,
-      // The endpoint exactly as the agent's file has it (what it sends to;
-      // the local helper's consent keys on it, never on the shortened
-      // address), and the agent's file it came from when its name is that
-      // file's exact name (local_helper: only such a provider is a helper).
-      'endpoint': url is String && endpoint != null && endpoint.host.isNotEmpty
-          ? url
-          : '',
-      'source': shown == name ? source : '',
-      'models': models,
-      'active': active,
-    };
-  }
+  }) => providerFact(name, url, models: models, active: active, source: source);
 
   int modelCount(dynamic models) => models is Map
       ? models.length.clamp(0, 9999)

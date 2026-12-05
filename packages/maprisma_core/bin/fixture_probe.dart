@@ -389,7 +389,7 @@ Future<void> main() async {
             .firstWhere((a) => a.command == 'pi')
             .adapter;
         final one = list([params['advise']]).single;
-        final (argv, output, _) = lh.adviseArgv(
+        final (argv, output) = lh.adviseArgv(
           adapter,
           one,
           identity.environment,
