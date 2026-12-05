@@ -25,6 +25,11 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.6" date="2026-12-05">
+      <description>
+        <p>Asking Copilot now also denies it file reads and its built-in GitHub MCP servers.</p>
+      </description>
+    </release>
     <release version="2.2.5" date="2026-12-05">
       <description>
         <p>The local helper's run is pinned to the agent's own settings folder its provider was read
