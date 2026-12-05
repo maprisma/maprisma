@@ -223,7 +223,12 @@ final class SkillPlans {
         final next = p.join(resolved, parts[i]);
         if (FileSystemEntity.typeSync(next, followLinks: false) ==
             FileSystemEntityType.link) {
-          final target = Link(next).targetSync();
+          final String target;
+          try {
+            target = Link(next).targetSync();
+          } on FileSystemException {
+            return path; // removed or replaced meanwhile (as skills_ctl._real)
+          }
           current = p.normalize(
             p.join(
               p.isAbsolute(target) ? target : p.join(resolved, target),
@@ -257,15 +262,12 @@ final class SkillPlans {
 
   /// At most [limit] names of [folder], read one at a time (never the whole
   /// folder first, as listSync would); [] when it cannot be read.
-  List<String> _childrenHead(String folder, int limit) {
-    try {
-      return [
-        for (final e in headEntries(p.absolute(folder), limit)) e.path,
-      ];
-    } on FileSystemException {
-      return [];
-    }
-  }
+  List<String> _childrenHead(String folder, int limit) => listDirectory(
+    files.posix,
+    p.absolute(folder),
+    limit: limit,
+    anyOwner: true,
+  );
 
   List<String> skillsOf(String folder) {
     final found = <String>[];

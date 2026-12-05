@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
+import 'package:maprisma_core/src/scan_files.dart' show headEntries;
 import 'package:maprisma_core/src/skill_plans.dart' show SkillPlans;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -7,7 +8,7 @@ import 'package:test/test.dart';
 /// SkillPlans.reach (AI Agents Map review of 2.4.1, same class here): the
 /// folders an agent reads are listed at most maxSkills names deep (never the
 /// whole folder first), and a link that is not a readable link any more is
-/// skipped instead of ending the whole look.
+/// skipped instead of ending the whole look (also inside real()).
 void main() {
   late Directory home;
   late CoreService core;
@@ -61,5 +62,36 @@ void main() {
         core.skills.reach('claude', p.join(home.path, 'set'));
     expect(links, isEmpty);
     expect(through, isEmpty);
+  });
+
+  test('an own folder that is itself a link is read where it points', () {
+    final own = ownDir();
+    final real = Directory(p.join(home.path, 'real-own'))..createSync();
+    final set = Directory(p.join(home.path, 'set', 'one'))
+      ..createSync(recursive: true);
+    Link(p.join(real.path, 'one')).createSync(set.path);
+    Directory(p.dirname(own)).createSync(recursive: true);
+    Link(own).createSync(real.path);
+    final (_, _, links) = core.skills.reach('claude', p.join(home.path, 'set'));
+    expect(links.map((l) => l.$1), [p.join(own, 'one')]);
+  });
+
+  test('an unreadable folder gives nothing; headEntries says so', () {
+    final own = ownDir();
+    final dir = Directory(own)..createSync(recursive: true);
+    Process.runSync('chmod', ['000', dir.path]);
+    addTearDown(() => Process.runSync('chmod', ['700', dir.path]));
+    if (Process.runSync('id', ['-u']).stdout.toString().trim() == '0') {
+      markTestSkipped('root reads every folder');
+      return;
+    }
+    final (through, _, links) =
+        core.skills.reach('claude', p.join(home.path, 'set'));
+    expect(links, isEmpty);
+    expect(through, isEmpty);
+    expect(
+      () => headEntries(dir.path, 10),
+      throwsA(isA<FileSystemException>()),
+    );
   });
 }
