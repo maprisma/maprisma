@@ -119,40 +119,33 @@ void main() {
             tr: (key) => key,
             checkers: const [],
             helpers: const {
+              // Only model servers: no agent is ever a local helper (2.2.8).
               'candidates': [
                 {
-                  'key': {
-                    'agent': 'pi',
-                    'provider': 'llama-local',
-                    'model': 'big',
-                  },
-                  'label': 'Pi · llama.cpp · big',
+                  'key': {'runtime': 'llamacpp', 'port': 8080, 'model': 'big'},
+                  'label': 'llama.cpp at 127.0.0.1:8080 · big',
                 },
                 {
                   'key': {
-                    'agent': 'pi',
-                    'provider': 'llama-local',
+                    'runtime': 'llamacpp',
+                    'port': 8080,
                     'model': 'small',
                   },
-                  'label': 'Pi · llama.cpp · small',
+                  'label': 'llama.cpp at 127.0.0.1:8080 · small',
                 },
                 // Ollama: last (a preference; no helper is promised local).
                 {
                   'key': {
-                    'agent': 'pi',
-                    'provider': 'ollama-local',
+                    'runtime': 'ollama',
+                    'port': 11434,
                     'model': 'qwen3:30b',
                   },
-                  'label': 'Pi · Ollama · qwen3:30b',
+                  'label': 'Ollama at 127.0.0.1:11434 · qwen3:30b',
                 },
               ],
               'suggested': {
-                'key': {
-                  'agent': 'pi',
-                  'provider': 'llama-local',
-                  'model': 'big',
-                },
-                'label': 'Pi · llama.cpp · big',
+                'key': {'runtime': 'llamacpp', 'port': 8080, 'model': 'big'},
+                'label': 'llama.cpp at 127.0.0.1:8080 · big',
               },
               'chosen': null,
             },
@@ -172,21 +165,23 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Off'));
     await tester.pumpAndSettle();
-    expect(find.text('Pi · llama.cpp · big (suggested)').last, findsOneWidget);
-    expect(find.text('Pi · Ollama · qwen3:30b'), findsWidgets);
     expect(
-      find.textContaining(
-        'the helper may pass a question on to other services',
-      ),
+      find.text('llama.cpp at 127.0.0.1:8080 · big (suggested)').last,
       findsOneWidget,
     );
+    expect(find.text('Ollama at 127.0.0.1:11434 · qwen3:30b'), findsWidgets);
+    expect(
+      find.textContaining('may pass a question on to other services'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('runs under your own account'), findsOneWidget);
     expect(find.textContaining('on this PC'), findsNothing);
-    await tester.tap(find.text('Pi · llama.cpp · small').last);
+    await tester.tap(find.text('llama.cpp at 127.0.0.1:8080 · small').last);
     await tester.pumpAndSettle();
     expect(updated, {
       'ai_local_helper': {
-        'agent': 'pi',
-        'provider': 'llama-local',
+        'runtime': 'llamacpp',
+        'port': 8080,
         'model': 'small',
       },
     });

@@ -71,7 +71,8 @@ extension ReportsFeatureRoutes on CoreService {
         ];
         final approved = reportHelpersApproved();
         for (final h in helpers) {
-          // A local helper without an exact endpoint has no id: never approved.
+          // The local helper's id names its server, port and model
+          // (helperConsentId): ids of the agent helpers before 2.2.8 are void.
           h['approved'] = '${h['id']}'.isNotEmpty && approved.contains(h['id']);
         }
         final chosen = settings.load()['smart_helper'];

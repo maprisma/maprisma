@@ -184,7 +184,7 @@ extension AskAiFeatureRoutes on CoreService {
       final body = utf8.encode(
         pyJsonDumps({
           'column': column,
-          'command': helper?.agent ?? command,
+          'command': command,
           'shown': command,
           'request': request.trim(),
           'answer': ?answer,
@@ -335,14 +335,7 @@ extension AskAiFeatureRoutes on CoreService {
                   },
             ];
           }(),
-          if (helper != null)
-            'helper': {
-              'provider': helper.provider,
-              'runtime': helper.runtime,
-              'model': helper.model,
-              // The run refuses when it has moved since (helperRunFor).
-              'endpoint': helper.endpoint,
-            },
+          if (helper != null) 'helper': helperJson(helper),
         }),
       );
       if (body.length > 256 * 1024) {

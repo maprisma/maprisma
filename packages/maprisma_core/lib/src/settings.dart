@@ -325,6 +325,15 @@ final class SettingsStore {
             v.every((x) => x is String && x.isNotEmpty && x.length <= 300);
       case 'ai_activity_topics_helper':
         return v is String && v.length <= 300;
+      case 'ai_local_helper':
+        // A model server's {runtime, port, model} (2.2.8), or {} (Off); the
+        // agent helpers' {agent, provider, model} before it read as Off.
+        return v is Map &&
+            (v.isEmpty ||
+                v.length == 3 &&
+                    v['runtime'] is String &&
+                    v['port'] is int &&
+                    v['model'] is String);
     }
     final fallback = defaults[key];
     if (fallback is bool) return v is bool;

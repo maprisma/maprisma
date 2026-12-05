@@ -72,9 +72,13 @@ little code for what facts cannot say (hooks.py)".
 `research`, `rewrite`, `ask` and `configure` commands start with the agent's own command and hold
 each placeholder as an argument of its own: never a shell, never another program.
 
+`[advise]` (an agent as the local helper) is retired since 2.2.8: the local helper is a model server
+the app asks itself (one `POST /v1/chat/completions` to `127.0.0.1:<port>`, local_server.dart). An
+add-on signed before still loads with its `[advise]` table; it is never read.
+
 **No prompt in argv (2.2.4).** Every local account can read a process's arguments
 (`/proc/<pid>/cmdline`), so no prompt text is ever put there. A run without a terminal (`[ask]`,
-`[research]`, every `[project]` phase, `[rewrite]`, `[advise]`) gets its prompt on stdin:
+`[research]`, every `[project]` phase, `[rewrite]`) gets its prompt on stdin:
 `stdin = true` (the text, UTF-8, NULs dropped) or `stdin = "agy-stream-json"` (one stream-json
 user event, `{"event":"user","message":{"role":"user","content":[{"type":"text","text":…}]}}`,
 and the answer read from the stream-json `result` event; Antigravity). An agent that cannot read
