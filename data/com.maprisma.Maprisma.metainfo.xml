@@ -25,6 +25,12 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.9" date="2026-12-05">
+      <description>
+        <p>Looking at which folders give an agent a skill set now reads at most 200 names of each
+          folder, one at a time, and skips a link that was removed meanwhile instead of stopping.</p>
+      </description>
+    </release>
     <release version="2.2.8" date="2026-12-05">
       <description>
         <p>The local helper is now a model server on this computer that Maprisma asks itself: one
