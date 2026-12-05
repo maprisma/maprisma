@@ -255,6 +255,18 @@ final class SkillPlans {
     }
   }
 
+  /// At most [limit] names of [folder], read one at a time (never the whole
+  /// folder first, as listSync would); [] when it cannot be read.
+  List<String> _childrenHead(String folder, int limit) {
+    try {
+      return [
+        for (final e in headEntries(p.absolute(folder), limit)) e.path,
+      ];
+    } on FileSystemException {
+      return [];
+    }
+  }
+
   List<String> skillsOf(String folder) {
     final found = <String>[];
     final entries = _children(folder)..sort(pyCompare);
@@ -300,14 +312,20 @@ final class SkillPlans {
         }
         continue;
       }
-      for (final entry in _children(path).take(maxSkills)) {
+      for (final entry in _childrenHead(path, maxSkills)) {
         if (!_isLink(entry)) continue;
         final target = real(entry);
         if (p.dirname(target) != folder && !p.isWithin(folder, target)) {
           continue;
         }
         if (own != null && p.normalize(path) == p.normalize(own)) {
-          links.add((entry, Link(entry).targetSync()));
+          final String link;
+          try {
+            link = Link(entry).targetSync();
+          } on FileSystemException {
+            continue; // removed or replaced since: not a link of this set
+          }
+          links.add((entry, link));
         } else if (!through.contains(path)) {
           through.add(path);
         }
