@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "helpers": [
     {
       "id": "claude",
@@ -127,8 +127,10 @@
           "--no-ask-user",
           "--deny-tool=shell",
           "--deny-tool=write",
+          "--deny-tool=read",
           "--deny-tool=url",
-          "--deny-tool=memory"
+          "--deny-tool=memory",
+          "--disable-builtin-mcps"
         ],
         "stdin": true
       },
