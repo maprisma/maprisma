@@ -25,7 +25,8 @@ import 'existing_ai.dart' as existing_ai;
 import 'system_map.dart' show SystemMapReader;
 import 'system_actions.dart' show checkTool;
 import 'smart_card.dart';
-import 'local_helper.dart' show HelperCandidate, helperConsentId;
+import 'local_helper.dart'
+    show HelperCandidate, helperConsentId, helperFromJson, helperJson;
 import 'system_help.dart' show analyzeMap, firstJson;
 import 'mcp_updates.dart' as mcp_updates;
 import 'agent_details.dart' show refreshUsage;
@@ -1286,15 +1287,18 @@ Future<int> runWorker(List<String> args) async {
       final data = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
       final service = CoreService(migrate: false);
       try {
-        final command = data['command'],
-            adapter = service.reportAdapter('$command');
-        if (adapter == null ||
+        final command = data['command'];
+        // The local helper is asked by its model server's port, no agent.
+        final local = data['helper'] != null;
+        final adapter = local ? null : service.reportAdapter('$command');
+        if (local && helperFromJson(data['helper']) == null ||
+            !local && adapter == null ||
             data['facts'] is! Map ||
             data['model'] is! String ||
             !configProfiles.contains(data['profile'])) {
           throw const FormatException('This helper is not ready');
         }
-        final shown = data['helper'] != null ? 'local-helper' : command;
+        final shown = local ? 'local-helper' : command;
         if (!service.configHelpers().any(
           (h) =>
               h['command'] == shown &&
@@ -1304,15 +1308,17 @@ Future<int> runWorker(List<String> args) async {
         }
         final facts = data['facts'] as Map;
         final run = data['web_search'] == true
-            ? smartLookup(
-                data,
-                adapter,
-                service.identity.environment,
-                service.identity.home,
-                service.identity.shortName,
-                responseSchema: configProposalSchema(facts),
-                makePrompt: (p) => p,
-              )
+            ? adapter == null
+                  ? null
+                  : smartLookup(
+                      data,
+                      adapter,
+                      service.identity.environment,
+                      service.identity.home,
+                      service.identity.shortName,
+                      responseSchema: configProposalSchema(facts),
+                      makePrompt: (p) => p,
+                    )
             : smartAgent(
                 data,
                 adapter,
@@ -1369,23 +1375,17 @@ Future<int> runWorker(List<String> args) async {
           data['command'] is! String ||
           data['facts'] is! Map ||
           data['settings_path'] is! String ||
-          helper != null &&
-              (helper is! Map ||
-                  ['provider', 'runtime', 'model'].any(
-                    (k) =>
-                        helper[k] is! String ||
-                        (helper[k] as String).isEmpty ||
-                        (helper[k] as String).length > 200 ||
-                        (helper[k] as String).codeUnits.any((c) => c < 32),
-                  ))) {
+          helper != null && helperFromJson(helper) == null) {
         throw const FormatException('Invalid tuning request');
       }
       final identity = AppIdentity();
-      final registry = _reloadAddons(data['settings_path'] as String);
-      final adapter = registry.adapters
-          .where((a) => a.command == data['command'])
-          .firstOrNull;
-      if (adapter == null) {
+      // The local helper needs no agent: its model server answers.
+      final adapter = helper != null
+          ? null
+          : _reloadAddons(
+              data['settings_path'] as String,
+            ).adapters.where((a) => a.command == data['command']).firstOrNull;
+      if (helper == null && adapter == null) {
         throw const FormatException('AI checker unavailable');
       }
       send({
@@ -1442,25 +1442,21 @@ Future<int> runWorker(List<String> args) async {
         }
         final selected = local ? service.localHelpers().$3 : null;
         if (local && selected == null) throw ServiceError('no_helper');
-        final agent = selected?.agent ?? command;
-        final adapter = service.reportAdapter(agent as String);
-        if (adapter == null || !local && !reportRewriteWithoutTools(adapter)) {
+        final adapter = local ? null : service.reportAdapter(command as String);
+        if (!local &&
+            (adapter == null || !reportRewriteWithoutTools(adapter))) {
           throw ServiceError('no_helper');
         }
         // No helper is exempt: the Ask AI rules must let the log go to a
         // helper, and the user must have approved this one; both are checked
-        // again before each run. The local helper's provider is read again
-        // from the agent's config each time: moved to another endpoint (or
-        // no longer local), it needs consent again. Before a run, smartAgent
-        // hands over the snapshot that run uses ([run]): the consent id is
-        // that snapshot's, never one of another read of the file.
+        // again before each run. The local helper's consent id is that of
+        // the very candidate (server, port, model) the request is built
+        // from: smartAgent hands it over before each run ([run]).
         void gate([HelperCandidate? run]) {
           if (!reportRules(identity).allowed) {
             throw ServiceError('online_blocked');
           }
-          final live = selected == null
-              ? null
-              : run ?? service.liveLocalHelper(selected);
+          final live = selected == null ? null : run ?? selected;
           final key = local && live == null
               ? ''
               : helperConsentId('$command', live);
@@ -1471,14 +1467,8 @@ Future<int> runWorker(List<String> args) async {
 
         final helper = smartAgent(
           {
-            'command': agent,
-            if (selected != null)
-              'helper': {
-                'provider': selected.provider,
-                'runtime': selected.runtime,
-                'model': selected.model,
-                'endpoint': selected.endpoint,
-              },
+            'command': command,
+            if (selected != null) 'helper': helperJson(selected),
           },
           adapter,
           identity.environment,
@@ -1512,15 +1502,7 @@ Future<int> runWorker(List<String> args) async {
       if (data is! Map ||
           data['command'] is! String ||
           data['settings_path'] is! String ||
-          helper != null &&
-              (helper is! Map ||
-                  ['provider', 'runtime', 'model'].any(
-                    (k) =>
-                        helper[k] is! String ||
-                        (helper[k] as String).isEmpty ||
-                        (helper[k] as String).length > 200 ||
-                        (helper[k] as String).codeUnits.any((c) => c < 32),
-                  ))) {
+          helper != null && helperFromJson(helper) == null) {
         throw const FormatException('Invalid request');
       }
       final identity = AppIdentity();

@@ -82,14 +82,9 @@ RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR, "stdin": BOOL}, {"argv":
 # look-ups and rewrites, for its task tabs, and per MCP server in its [mcp] file ("{name}").
 PROJECT = {"plan": STRS, "run": STRS, "setup": STRS, "run_commands": STRS, "run_commands_push": STRS, "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS, "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR, "subagent_definitions": TABLE, "env": TABLE}
 CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
-# One question answered by a model it is given (a local LLM's), offline and without tools: the prompt
-# on stdin; "model": the options that pick it ("{model}" once, "{provider}" at most once).
-# profile_env / profile_option / providers_file: the variable and the option that move its settings
-# folder ([details].dir), and the file there its providers come from: only a provider of that file is
-# used (local_helper.dart advisePin; only Pi's models.json form), and the local helper's run gets a
-# folder of its own written from it (local_helper.dart withHelperRun, 2.2.7); without them it is
-# never the local helper (2.2.5).
-ADVISE = {"argv": STRS, "model": STRS, "output": STR, "profile_env": STR, "profile_option": STR, "providers_file": STR}
+# [advise] (an agent as the local helper) is retired since 2.2.8: the local helper is a model server the
+# app asks itself (local_helper.dart, local_server.dart). The table is still accepted in add-ons signed
+# before ("advise" in TOP), and never read.
 OUTPUTS = ("text", "claude-json", "codex-jsonl")
 # Its session files, for how fast its latest reply came (the map's "t/s"): the folder, how many
 # folders deep the files are in it, and their format (one usage_box.FORMATS has).
@@ -343,26 +338,6 @@ def check(data: dict, name: str) -> None:
                 or (table == "research" and data[table].get("stdin") is not True):
             raise AdapterError(f"{name}: {table}.argv must start with “{data['command']}”; "
                                f"{', '.join(placeholders)} each once at most, as an argument of its own")
-    if "advise" in data:
-        _check(data["advise"], ADVISE, f"{name}: advise", ("argv", "model"))
-        argv, model = data["advise"]["argv"], data["advise"]["model"]
-        if not argv or argv[0] != data["command"] or any("{" in a for a in argv):
-            raise AdapterError(f"{name}: advise.argv must start with “{data['command']}” and hold no "
-                               "placeholder (the prompt goes on stdin)")
-        if not model or not model[0].startswith("-") or model.count("{model}") != 1 \
-                or model.count("{provider}") > 1 or any("{" in a and a not in ("{model}", "{provider}") for a in model):
-            raise AdapterError(f"{name}: advise.model must be options holding “{{model}}” once "
-                               "(and “{provider}” at most once), each as an argument of its own")
-        if data["advise"].get("output", "text") not in OUTPUTS:
-            raise AdapterError(f"{name}: advise.output is not one the app has ({', '.join(OUTPUTS)})")
-        pin = [data["advise"].get(k, "") for k in ("profile_env", "profile_option", "providers_file")]
-        if any(pin) and not (re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", pin[0]) and re.fullmatch(r"--[a-z0-9-]{1,40}", pin[1])
-                             and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", pin[2]) and pin[2] not in (".", "..")
-                             and data.get("details", {}).get("reader") and data.get("details", {}).get("dir")):
-            raise AdapterError(f"{name}: advise.profile_env, profile_option and providers_file go together (a "
-                               "variable, an option and a file name) and need a [details] reader with its dir")
-        if "closed" not in data:
-            raise AdapterError(f"{name}: advise needs a closed table (what closes it in)")
     if "closed" in data:
         _check(data["closed"], CLOSED, f"{name}: closed")
         for key in ("background", "task", "mcp_off"):
@@ -685,8 +660,6 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         research_output=data["research"].get("output", "text") if "research" in data else "text",
         task=tuple(data["task"]["argv"]) if "task" in data else (),
         rewrite=tuple(data["rewrite"]["argv"]) if "rewrite" in data else (), models=models,
-        advise=(tuple(data["advise"]["argv"]), tuple(data["advise"]["model"]), data["advise"].get("output", "text"))
-        if "advise" in data else (),
         closed=(tuple(data["closed"].get("background", ())), tuple(data["closed"].get("task", ())),
                 tuple(data["closed"].get("mcp_off", ())), data["closed"].get("home_env", "")) if "closed" in data else (),
         tools_setting=(data["tools"]["file"], data["tools"]["key"]) if "tools" in data else (),

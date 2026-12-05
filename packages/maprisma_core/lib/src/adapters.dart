@@ -383,48 +383,9 @@ final class Adapter {
         throw const AdapterError('Invalid prompt argv');
       }
     }
-    if (data.containsKey('advise')) {
-      check('advise', 'ADVISE', ['argv', 'model']);
-      final argv = t('advise')['argv'] as List,
-          model = t('advise')['model'] as List;
-      if (argv.isEmpty ||
-          argv.first != command ||
-          argv.any((v) => (v as String).contains('{')) ||
-          model.isEmpty ||
-          !(model.first as String).startsWith('-') ||
-          model.where((v) => v == '{model}').length != 1 ||
-          model.where((v) => v == '{provider}').length > 1 ||
-          model.any(
-            (v) =>
-                (v as String).contains('{') &&
-                !['{model}', '{provider}'].contains(v),
-          ) ||
-          !data.containsKey('closed') ||
-          ![
-            'text',
-            'claude-json',
-            'codex-jsonl',
-          ].contains(t('advise')['output'] ?? 'text')) {
-        throw const AdapterError('Invalid advise');
-      }
-      // The local helper's pin (local_helper.advisePin): the variable and
-      // the option that move its settings folder and the file of its
-      // providers go together, and need the [details] reader with its dir.
-      final pin = [
-        for (final k in ['profile_env', 'profile_option', 'providers_file'])
-          '${t('advise')[k] ?? ''}',
-      ];
-      final details = t('details');
-      if (pin.any((v) => v.isNotEmpty) &&
-          !(RegExp(r'^[A-Z_][A-Z0-9_]{0,63}$').hasMatch(pin[0]) &&
-              RegExp(r'^--[a-z0-9-]{1,40}$').hasMatch(pin[1]) &&
-              RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(pin[2]) &&
-              !const ['.', '..'].contains(pin[2]) &&
-              '${details['reader'] ?? ''}'.isNotEmpty &&
-              '${details['dir'] ?? ''}'.isNotEmpty)) {
-        throw const AdapterError('Invalid advise');
-      }
-    }
+    // [advise] (an agent as the local helper) is retired since 2.2.8: the
+    // local helper is a model server the app asks itself (local_server).
+    // The table is still accepted in add-ons signed before, and never read.
     if (data.containsKey('closed')) {
       check('closed', 'CLOSED');
       for (final key in ['background', 'task', 'mcp_off']) {

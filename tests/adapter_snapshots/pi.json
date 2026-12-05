@@ -89,26 +89,6 @@
  "research_output": "text",
  "task": [],
  "rewrite": [],
- "advise": [
-  [
-   "pi",
-   "-p",
-   "--no-session",
-   "--no-tools",
-   "--no-mcp",
-   "--no-extensions",
-   "--no-context-files",
-   "--no-approve",
-   "--offline"
-  ],
-  [
-   "--provider",
-   "{provider}",
-   "--model",
-   "{model}"
-  ],
-  "text"
- ],
  "closed": [
   [],
   [],

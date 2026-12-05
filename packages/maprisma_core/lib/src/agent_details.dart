@@ -241,8 +241,7 @@ Future<bool> refreshUsage(
 const usageRecordLimit = 4 * 1024 * 1024;
 
 /// agent_details.provider_for_url: one provider of an agent's file as the
-/// map and the local helper see it (DetailReaders.provider; local_helper
-/// helperSnapshot reads it from the same parse as the run's profile).
+/// map sees it (DetailReaders.provider).
 Map<String, dynamic> providerFact(
   String name,
   dynamic url, {

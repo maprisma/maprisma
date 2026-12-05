@@ -5,7 +5,6 @@ import 'package:maprisma_core/src/addons.dart';
 import 'package:maprisma_core/src/agent_catalog.dart';
 import 'package:maprisma_core/src/desktop.dart';
 import 'package:maprisma_core/src/identity.dart';
-import 'package:maprisma_core/src/local_helper.dart' show advisePin;
 import 'package:maprisma_core/src/scan_files.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -234,47 +233,25 @@ void main() {
     },
   );
 
-  test('an add-on signed before the helper pin gets the app\'s (2.2.5)', () {
+  test('[advise] is retired: accepted in a signed add-on, never filled in '
+      'from the app or read (2.2.8)', () {
     final own = builtinAdapters().firstWhere((a) => a.command == 'pi');
-    final ownAdvise = own.table('advise');
-    expect(ownAdvise['profile_env'], 'PI_CODING_AGENT_DIR');
+    expect(own.facts.containsKey('advise'), isFalse);
+    // An add-on signed before 2.2.8 still has its [advise] table: it loads,
+    // and nothing of the app's own is merged into it.
     final signed = {
       ...own.facts,
       'advise': {
-        for (final e in ownAdvise.entries)
-          if (!e.key.toString().startsWith('profile_') &&
-              e.key != 'providers_file')
-            e.key: e.value,
+        'argv': ['pi', '-p', '--offline'],
+        'model': ['--provider', '{provider}', '--model', '{model}'],
+        'profile_env': 'PI_CODING_AGENT_DIR',
       },
     };
-    expect(advisePin(Adapter(signed)), isNull);
     final merged = Adapter(withNewerFacts(signed, own.facts));
-    expect(advisePin(merged), (
-      env: 'PI_CODING_AGENT_DIR',
-      option: '--agent-dir',
-      file: 'models.json',
-    ));
-    expect(merged.table('advise')['argv'], ownAdvise['argv']);
-    // An add-on's own pin stays its own.
-    Map<String, dynamic> theirs(String file) => {
-      ...own.facts,
-      'advise': {
-        ...ownAdvise,
-        'profile_env': 'THEIR_DIR',
-        'profile_option': '--their-dir',
-        'providers_file': file,
-      },
-    };
-    expect(
-      advisePin(Adapter(withNewerFacts(theirs('models.json'), own.facts)))?.env,
-      'THEIR_DIR',
-    );
-    // Only Pi's models.json form can be written as a run's snapshot
-    // (local_helper.withHelperRun, 2.2.7).
-    expect(
-      advisePin(Adapter(withNewerFacts(theirs('theirs.json'), own.facts))),
-      isNull,
-    );
+    expect(merged.table('advise'), signed['advise']);
+    // Without it, none is added.
+    final none = Adapter(withNewerFacts({...own.facts}, own.facts));
+    expect(none.facts.containsKey('advise'), isFalse);
   });
 
   test('an add-on signed before install_marks gets the app\'s', () {

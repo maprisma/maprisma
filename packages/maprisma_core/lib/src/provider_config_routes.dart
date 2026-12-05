@@ -81,7 +81,7 @@ extension ProviderConfigurationRoutes on CoreService {
         method,
         utf8.encode(
           jsonEncode({
-            'command': helper?.agent ?? command,
+            'command': command,
             'facts': {...facts, 'writable': store.canWrite(facts, model)},
             'model': model,
             'profile': profile,
@@ -89,14 +89,7 @@ extension ProviderConfigurationRoutes on CoreService {
             'web_search': params['web_search'] == true,
             'language': i18n.language,
             'settings_path': identity.settingsPath,
-            if (helper != null)
-              'helper': {
-                'provider': helper.provider,
-                'runtime': helper.runtime,
-                'model': helper.model,
-                // The run refuses when it has moved since (helperRunFor).
-                'endpoint': helper.endpoint,
-              },
+            if (helper != null) 'helper': helperJson(helper),
           }),
         ),
         (answer) {

@@ -25,6 +25,15 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.8" date="2026-12-05">
+      <description>
+        <p>The local helper is now a model server on this computer that Maprisma asks itself: one
+          request to 127.0.0.1 on the server's port (8080, 11434 or 1234), sent only when the program
+          that accepts the connection runs under your own account. No agent such as Pi is started for
+          it any more. A helper chosen before, and its approvals for the activity log, are off until
+          you choose and approve again.</p>
+      </description>
+    </release>
     <release version="2.2.7" date="2026-12-05">
       <description>
         <p>Every question to the local helper now runs with a settings folder of its own, made for

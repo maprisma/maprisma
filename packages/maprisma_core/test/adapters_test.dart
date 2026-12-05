@@ -390,12 +390,7 @@ void main() {
         {
           'closed': {'home_env': 'x=y'},
         },
-        {
-          'advise': {
-            'argv': ['x'],
-            'model': ['--model', '{model}'],
-          },
-        },
+        {'advise': 'not a table'},
       ]) {
         expect(
           () => Adapter({'command': 'x', 'name': 'X', ...data}),

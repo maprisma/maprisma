@@ -14,6 +14,7 @@ import 'py_values.dart' show pyJsonDumps, pyRepr, pyStr, pyTruthy;
 import 'adapters.dart' show Adapter;
 import 'posix_ffi.dart';
 import 'local_helper.dart';
+import 'local_server.dart';
 import 'system_help.dart'
     show
         errorText,
@@ -594,38 +595,65 @@ String _line(dynamic value, int most) {
 }
 
 /// llm_tuning.ask (worker): one look-up by an agent for AI checks with the
-/// facts' prompt, closed in to the web alone (agent_guard.background); the
-/// answer checked against the facts. Nothing in it runs.
+/// facts' prompt, closed in to the web alone (agent_guard.background); or,
+/// for the local helper (`data['helper']`, helperJson), one request to its
+/// model server (askLocalServer: no agent is started). The answer is checked
+/// against the facts. Nothing in it runs.
 Future<Map<String, dynamic>> askTuning(
   Map data,
-  Adapter adapter,
+  Adapter? adapter,
   Map<String, String> env,
   String home,
   String plugin,
 ) async {
   final command = data['command'] as String;
   final facts = data['facts'] as Map;
-  final helper = data['helper'];
+  final prompt = tuningPrompt(facts);
+  if (data['helper'] != null) {
+    final helper = helperFromJson(data['helper']);
+    if (helper == null) {
+      throw const FormatException('Local helper unavailable');
+    }
+    HelperUsage? usage;
+    var ok = false, result = '';
+    try {
+      // The prompt itself says which JSON to answer with.
+      final (answer, used) = await withSigtermCancel(
+        (cancel) => askLocalServer(helper, prompt, cancel: cancel),
+      );
+      usage = used;
+      final (summary, suggestions) = validateTuning(
+        firstJson(answer, 'suggestions'),
+        facts,
+      );
+      ok = true;
+      result = '${suggestions.length} suggestions';
+      return {'summary': summary, 'suggestions': suggestions, 'agent': command};
+    } catch (error) {
+      result = errorText(error);
+      if (result.length > 120) result = result.substring(0, 120);
+      rethrow;
+    } finally {
+      recordRun(
+        runLogPath(env, home),
+        plugin,
+        tuningTask,
+        helper.name,
+        usage,
+        ok,
+        result: result,
+      );
+    }
+  }
+  if (adapter == null) throw const FormatException('AI checker unavailable');
   final research = [
     for (final x in (adapter.table('research')['argv'] as List? ?? const []))
       '$x',
   ];
-  if (helper == null && research.isEmpty) {
+  if (research.isEmpty) {
     throw const FormatException('AI checker unavailable');
   }
-  // The local helper (ai_helper.advise): its model answers offline, the
-  // prompt on stdin; the prompt itself says which JSON to answer with.
-  final listed = adapter.facts.containsKey('advise')
-      ? listedHelper(data, adapter, home)
-      : null;
-  final advised = listed == null
-      ? null
-      : adviseArgv(adapter, listed, env, home);
-  if (helper != null && advised == null) {
-    throw const FormatException('Local helper unavailable');
-  }
-  final output =
-      advised?.$2 ?? '${adapter.table('research')['output'] ?? 'text'}';
+  final output = '${adapter.table('research')['output'] ?? 'text'}';
   final work = '$home/.cache/maprisma/research';
   if (!Directory(work).existsSync()) {
     Directory(work).createSync(recursive: true);
@@ -633,37 +661,23 @@ Future<Map<String, dynamic>> askTuning(
   }
   final schemaFile = '$work/schema-$tuningTask.json';
   Posix().atomicWrite(schemaFile, utf8.encode(pyJsonDumps(tuningSchema)));
-  final prompt = tuningPrompt(facts);
   // The prompt on stdin, never in argv (2.2.4).
   final stdin = promptStdinBytes(prompt, true);
   final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-  final argv =
-      advised?.$1 ??
-      guardBackground(
-        adapter,
-        command,
-        researchArgv(research, binary, schemaFile),
-        env,
-        home,
-      );
+  final argv = guardBackground(
+    adapter,
+    command,
+    researchArgv(research, binary, schemaFile),
+    env,
+    home,
+  );
   ({int input, int cached, int output, double? cost})? usage;
   var ok = false, result = '';
   try {
-    // The local helper: one snapshot of its agent's providers file (refused
-    // when its endpoint moved since it was listed), in a folder of its own.
-    final run = listed == null ? null : helperRunFor(listed, adapter, home);
-    final (out, done, cancelled) = run == null
-        ? await runLookUp(argv, stdin, {
-            ...env,
-            'MAPRISMA_NO_PROVIDERS': '1',
-          }, work)
-        : await withHelperRun(
-            run,
-            adapter,
-            env,
-            home,
-            (runEnv) => runLookUp(argv, stdin, runEnv, work),
-          );
+    final (out, done, cancelled) = await runLookUp(argv, stdin, {
+      ...env,
+      'MAPRISMA_NO_PROVIDERS': '1',
+    }, work);
     if (cancelled) throw StateError('Stopped');
     final text = utf8.decode(out, allowMalformed: true);
     final (answer, used) = parseOutput(output, text);

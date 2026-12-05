@@ -1,8 +1,8 @@
-"""Development parity: the local helper (local_helper.suggest, chosen, NOT_CHAT and advise_argv) in the
+"""Development parity: the local helper (local_helper.suggest, chosen, NOT_CHAT and consent_id) in the
 Python reference and the Dart core: the largest chat model that fits the card with room for its context,
-too small ones, no card, no sizes known; the confirmed one while it is there and gone; speech, embedding
-and vision names; Pi's advise argv with the model and provider filled in. Skipped without a native Dart
-SDK."""
+too small ones, no card, no sizes known; the confirmed model server while it is there and gone, and an
+agent helper setting of 2.2.7 read as Off; speech, embedding and vision names; the consent id of a
+server, port and model. Skipped without a native Dart SDK."""
 import json
 import os
 import subprocess
@@ -25,13 +25,12 @@ sys.path.insert(0, sys.argv[1])
 import local_helper
 case = json.loads(sys.stdin.read())
 C = lambda raw: [local_helper.Candidate(*c) for c in raw]
-out = lambda c: None if c is None else [c.agent, c.provider, c.runtime, c.model, c.size]
-argv, output = local_helper.advise_argv(local_helper.Candidate(*case['advise']))
+out = lambda c: None if c is None else [c.runtime, c.name, c.port, c.model, c.size]
 print(json.dumps({
     'suggested': [out(local_helper.suggest(C(found), vram)) for found, vram in case['suggest']],
     'chosen': [out(local_helper.chosen(C(found), setting)) for found, setting in case['chosen']],
     'not_chat': [bool(local_helper.NOT_CHAT.search(n)) for n in case['names']],
-    'advise': [argv, output]}))
+    'consent': [local_helper.consent_id(local_helper.Candidate(*c)) for c in case['consent']]}))
 '''
 
 GB = 1024 ** 3
@@ -40,20 +39,22 @@ GB = 1024 ** 3
 @unittest.skipIf(DART is None, 'native Dart SDK not available')
 class DartLocalHelperParityTest(unittest.TestCase):
     def test_same_helper(self):
-        found = [['pi', 'llama-local', 'llamacpp', 'small', 1 * GB],
-                 ['pi', 'llama-local', 'llamacpp', 'mid', 9 * GB],
-                 ['pi', 'llama-local', 'llamacpp', 'big', 19 * GB],
-                 ['pi', 'llama-local', 'llamacpp', 'huge', 40 * GB]]
-        unsized = [['pi', 'ollama', 'ollama', 'gemma3', 0], ['pi', 'ollama', 'ollama', 'qwen3', 0]]
+        found = [['llamacpp', 'llama.cpp', 8080, 'small', 1 * GB],
+                 ['llamacpp', 'llama.cpp', 8080, 'mid', 9 * GB],
+                 ['llamacpp', 'llama.cpp', 8080, 'big', 19 * GB],
+                 ['llamacpp', 'llama.cpp', 8080, 'huge', 40 * GB]]
+        unsized = [['ollama', 'Ollama', 11434, 'gemma3', 0], ['ollama', 'Ollama', 11434, 'qwen3', 0]]
         case = {
             'suggest': [[found, 24 * GB], [found, 8 * GB], [found, 0], [unsized, 24 * GB],
                         [[found[0]], 24 * GB], [[], 24 * GB], [found[3:], 24 * GB]],
-            'chosen': [[found, {'agent': 'pi', 'provider': 'llama-local', 'model': 'mid'}],
-                       [found, {'agent': 'pi', 'provider': 'llama-local', 'model': 'gone'}],
+            'chosen': [[found, {'runtime': 'llamacpp', 'port': 8080, 'model': 'mid'}],
+                       [found, {'runtime': 'llamacpp', 'port': 8080, 'model': 'gone'}],
+                       [found, {'runtime': 'llamacpp', 'port': 11434, 'model': 'mid'}],
+                       [found, {'agent': 'pi', 'provider': 'llama-local', 'model': 'mid'}],
                        [found, {}], [found, None], [found, 'mid']],
             'names': ['gemma-4-26B', 'whisper-large-v3', 'nomic-embed-text', 'bge-reranker', 'mmproj-f16',
                       'kokoro-tts', 'flux-schnell', 'Qwen3-Coder-30B', 'sd-vae', 'parakeet-asr'],
-            'advise': ['pi', 'llama-local', 'llamacpp', 'gemma-4-26B', 17 * GB],
+            'consent': [['ollama', 'Ollama', 11434, 'qwen3:30b', 0], ['llamacpp', 'llama.cpp', 8080, 'gemma-4-26B', 0]],
         }
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
@@ -79,8 +80,8 @@ class DartLocalHelperParityTest(unittest.TestCase):
         self.assertIsNone(python['suggested'][4])                         # under 2 GB: too poor
         self.assertEqual(python['suggested'][3][3], 'gemma3')             # no sizes: the first
         self.assertEqual(python['chosen'][0][3], 'mid')
-        self.assertIn('--offline', python['advise'][0])
-        self.assertIn('gemma-4-26B', python['advise'][0])
+        self.assertIsNone(python['chosen'][3])                            # an agent helper of 2.2.7: Off
+        self.assertTrue(python['consent'][0].startswith('local-server-v3:'))
 
 
 if __name__ == '__main__':

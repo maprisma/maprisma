@@ -163,7 +163,7 @@ Endpoint? parseEndpoint(Object? url, [int? defaultPort]) {
 
 /// agent_details.format_endpoint: the normalized endpoint, `host:port`, plus
 /// `https://` and a path other than `/v1` when set. Pass [maxPath] for display
-/// callers (e.g. `helperLabel`) so long paths stay untruncated for consent ids.
+/// callers so long paths stay untruncated where an exact value matters.
 String formatEndpoint(Endpoint e, {int? maxPath}) {
   if (e.host.isEmpty) return '';
   final host = e.host.contains(':') ? '[${e.host}]' : e.host;

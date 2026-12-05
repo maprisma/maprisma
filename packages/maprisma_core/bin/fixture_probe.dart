@@ -367,34 +367,19 @@ Future<void> main() async {
           ],
         };
       } else if (request.method == 'dev.helper') {
-        // local_helper.suggest, chosen, NOT_CHAT and advise_argv.
+        // local_helper.suggest, chosen, NOT_CHAT and the consent id.
         List<lh.HelperCandidate> list(List raw) => [
           for (final c in raw)
             (
-              agent: c[0] as String,
-              provider: c[1] as String,
-              runtime: c[2] as String,
+              runtime: c[0] as String,
+              name: c[1] as String,
+              port: c[2] as int,
               model: c[3] as String,
               size: c[4] as int,
-              address: c.length > 5 ? c[5] as String : '',
-              endpoint: '',
-              folder: '',
             ),
         ];
-        List? out(lh.HelperCandidate? c) => c == null
-            ? null
-            : [c.agent, c.provider, c.runtime, c.model, c.size];
-        final adapter = core.reads.catalog
-            .scan()
-            .firstWhere((a) => a.command == 'pi')
-            .adapter;
-        final one = list([params['advise']]).single;
-        final (argv, output) = lh.adviseArgv(
-          adapter,
-          one,
-          identity.environment,
-          identity.home,
-        );
+        List? out(lh.HelperCandidate? c) =>
+            c == null ? null : [c.runtime, c.name, c.port, c.model, c.size];
         result = {
           'suggested': [
             for (final c in params['suggest'] as List)
@@ -408,7 +393,10 @@ Future<void> main() async {
             for (final n in params['names'] as List)
               lh.notChat.hasMatch(n as String),
           ],
-          'advise': [argv, output],
+          'consent': [
+            for (final c in list(params['consent'] as List))
+              lh.helperConsentId('local-helper', c),
+          ],
         };
       } else if (request.method == 'dev.usagebox') {
         // usage_box.read, head_model, newest_file and parts.
