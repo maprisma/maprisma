@@ -1,0 +1,65 @@
+import 'dart:io';
+import 'package:maprisma_core/maprisma_core.dart';
+import 'package:maprisma_core/src/skill_plans.dart' show SkillPlans;
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+/// SkillPlans.reach (AI Agents Map review of 2.4.1, same class here): the
+/// folders an agent reads are listed at most maxSkills names deep (never the
+/// whole folder first), and a link that is not a readable link any more is
+/// skipped instead of ending the whole look.
+void main() {
+  late Directory home;
+  late CoreService core;
+  setUp(() {
+    home = Directory.systemTemp.createTempSync('skill-reach');
+    core = CoreService(
+      environment: {
+        'HOME': home.path,
+        'PATH': '/usr/bin:/bin',
+        'MAPRISMA_DESKTOP': 'generic',
+        'LANG': 'C.UTF-8',
+      },
+    );
+  });
+  tearDown(() => home.deleteSync(recursive: true));
+
+  String ownDir() {
+    final own = core.skills.ownDir('claude');
+    if (own == null) markTestSkipped('claude has no own skills folder here');
+    return core.skills.expand(own!);
+  }
+
+  test('a link into the set is found in the agent\'s own folder', () {
+    final own = ownDir();
+    final set = Directory(p.join(home.path, 'set', 'one'))
+      ..createSync(recursive: true);
+    Directory(own).createSync(recursive: true);
+    Link(p.join(own, 'one')).createSync(set.path);
+    final (_, _, links) = core.skills.reach('claude', p.join(home.path, 'set'));
+    expect(links.map((l) => l.$1), [p.join(own, 'one')]);
+  });
+
+  test('a crowded folder is read only maxSkills names deep', () {
+    final own = ownDir();
+    final set = Directory(p.join(home.path, 'set'))..createSync();
+    Directory(own).createSync(recursive: true);
+    for (var i = 0; i < SkillPlans.maxSkills + 50; i++) {
+      Directory(p.join(set.path, 's$i')).createSync();
+      Link(p.join(own, 's$i')).createSync(p.join(set.path, 's$i'));
+    }
+    final (_, _, links) = core.skills.reach('claude', set.path);
+    expect(links.length, SkillPlans.maxSkills);
+  });
+
+  test('a folder that cannot be read gives nothing, not an error', () {
+    final own = ownDir();
+    File(own)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('not a folder');
+    final (through, _, links) =
+        core.skills.reach('claude', p.join(home.path, 'set'));
+    expect(links, isEmpty);
+    expect(through, isEmpty);
+  });
+}
