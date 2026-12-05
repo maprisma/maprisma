@@ -25,7 +25,7 @@ import 'existing_ai.dart' as existing_ai;
 import 'system_map.dart' show SystemMapReader;
 import 'system_actions.dart' show checkTool;
 import 'smart_card.dart';
-import 'local_helper.dart' show helperConsentId;
+import 'local_helper.dart' show HelperCandidate, helperConsentId;
 import 'system_help.dart' show analyzeMap, firstJson;
 import 'mcp_updates.dart' as mcp_updates;
 import 'agent_details.dart' show refreshUsage;
@@ -1451,14 +1451,16 @@ Future<int> runWorker(List<String> args) async {
         // helper, and the user must have approved this one; both are checked
         // again before each run. The local helper's provider is read again
         // from the agent's config each time: moved to another endpoint (or
-        // no longer local), it needs consent again.
-        void gate() {
+        // no longer local), it needs consent again. Before a run, smartAgent
+        // hands over the snapshot that run uses ([run]): the consent id is
+        // that snapshot's, never one of another read of the file.
+        void gate([HelperCandidate? run]) {
           if (!reportRules(identity).allowed) {
             throw ServiceError('online_blocked');
           }
           final live = selected == null
               ? null
-              : service.liveLocalHelper(selected);
+              : run ?? service.liveLocalHelper(selected);
           final key = local && live == null
               ? ''
               : helperConsentId('$command', live);
@@ -1475,6 +1477,7 @@ Future<int> runWorker(List<String> args) async {
                 'provider': selected.provider,
                 'runtime': selected.runtime,
                 'model': selected.model,
+                'endpoint': selected.endpoint,
               },
           },
           adapter,

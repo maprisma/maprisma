@@ -340,6 +340,8 @@ extension AskAiFeatureRoutes on CoreService {
               'provider': helper.provider,
               'runtime': helper.runtime,
               'model': helper.model,
+              // The run refuses when it has moved since (helperRunFor).
+              'endpoint': helper.endpoint,
             },
         }),
       );

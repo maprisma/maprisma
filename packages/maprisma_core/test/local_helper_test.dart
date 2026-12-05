@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:path/path.dart' as p;
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/local_helper.dart';
 import 'package:maprisma_core/src/local_helper.dart'
     as lh
     show helperCandidates;
+import 'package:maprisma_core/src/model_hub.dart' show boundedOutput;
+import 'package:maprisma_core/src/smart_card.dart' show smartAgent;
 import 'package:maprisma_core/src/provider_scans.dart'
     show addressPort, parseEndpoint;
 import 'package:test/test.dart';
@@ -521,22 +524,20 @@ background = []
         'address': '127.0.0.1:8080',
       },
     ]).single;
-    var providers = <Map>[
-      {
-        'name': 'llama-local',
-        'local': true,
-        'runtime': 'llama.cpp',
-        'port': 9090,
-        'address': '127.0.0.1:9090',
-      },
-    ];
-    HelperCandidate? live([List<Map>? list, Adapter? adapter]) => liveHelper(
-      picked,
-      adapter ?? pi,
-      home,
-      (_) => pinned(list ?? providers),
-    );
+    // One parse of the agent's models.json (its providers by name).
+    Object? providers = {
+      'llama-local': {'baseUrl': '127.0.0.1:9090'},
+    };
+    final reads = <String>[];
+    Map<String, dynamic> file(String path) {
+      reads.add(path);
+      return {'providers': providers};
+    }
+
+    HelperCandidate? live([Adapter? adapter]) =>
+        liveHelper(picked, adapter ?? pi, home, file);
     final moved = live()!;
+    expect(reads, ['$folder/models.json']);
     expect(moved.address, '127.0.0.1:9090');
     expect(moved.endpoint, '127.0.0.1:9090');
     expect(moved.folder, folder);
@@ -545,59 +546,42 @@ background = []
       isNot(helperConsentId('local-helper', picked)),
     );
     // Moved to another host: no longer local, no helper at all.
-    providers = [
-      {
-        'name': 'llama-local',
-        'local': false,
-        'runtime': '',
-        'port': null,
-        'address': 'https://llm.example.com:443',
-      },
-    ];
+    providers = {
+      'llama-local': {'baseUrl': 'https://llm.example.com:443'},
+    };
     expect(live(), isNull);
-    expect(live(const []), isNull);
+    providers = <String, dynamic>{};
+    expect(live(), isNull);
+    providers = 'not a table';
+    expect(live(), isNull);
     expect(
       liveHelper(picked, pi, home, (_) => throw const FileSystemException()),
       isNull,
     );
     // Only a provider of the file the pinned agent reads (models.json, its
     // exact name) with an endpoint is the helper (HANCORE #14694 Medium 1).
-    final local = {
-      'name': 'llama-local',
-      'local': true,
-      'runtime': 'llama.cpp',
-      'port': 8080,
-      'address': '127.0.0.1:8080',
+    providers = {
+      'llama-local': {'baseUrl': 'http://127.0.0.1:8080/v1'},
     };
-    expect(live([local]), isNotNull);
-    expect(
-      liveHelper(
-        picked,
-        pi,
-        home,
-        (_) => [
-          {...local, 'source': 'models.json', 'endpoint': ''},
-        ],
-      ),
-      isNull,
-    );
-    expect(
-      liveHelper(
-        picked,
-        pi,
-        home,
-        (_) => [
-          {...local, 'source': '', 'endpoint': 'http://127.0.0.1:8080/v1'},
-        ],
-      ),
-      isNull,
-    );
+    expect(live(), isNotNull);
+    providers = {
+      'llama-local': {'baseUrl': ''},
+    };
+    expect(live(), isNull);
+    providers = {'llama-local': <String, dynamic>{}};
+    expect(live(), isNull);
+    providers = {'llama-local': 'http://127.0.0.1:8080/v1'};
+    expect(live(), isNull);
+    providers = {
+      'Llama-Local': {'baseUrl': 'http://127.0.0.1:8080/v1'},
+    };
+    expect(live(), isNull);
     // An agent that cannot be pinned is no helper.
-    expect(
-      live([local], Adapter.parse('command = "pi"\nname = "Pi"\n')),
-      isNull,
-    );
-    expect(liveHelper(picked, null, home, (_) => pinned([local])), isNull);
+    providers = {
+      'llama-local': {'baseUrl': 'http://127.0.0.1:8080/v1'},
+    };
+    expect(live(Adapter.parse('command = "pi"\nname = "Pi"\n')), isNull);
+    expect(liveHelper(picked, null, home, file), isNull);
   });
 
   group('a confirmed helper on Ollama', () {
@@ -868,22 +852,31 @@ background = []
       'PI_CODING_AGENT_DIR': '/elsewhere/profile',
     };
 
-    test('its environment names the folder its provider was read from', () {
-      final (argv, output, runEnv) = adviseArgv(pi, c(), env, home);
+    test('its argv names the run\'s own provider, its environment the '
+        'run\'s own folder (AI Agents Map 2.3.9)', () {
+      final (argv, output) = adviseArgv(pi, c(), env, home);
+      expect(snapshotProvider, 'maprisma-helper');
       expect(argv, [
         'pi',
         '-p',
         '--offline',
         '--provider',
-        'llama-local',
+        'maprisma-helper',
         '--model',
         'm',
       ]);
       expect(output, 'text');
-      expect(runEnv['PI_CODING_AGENT_DIR'], folder);
+      const run = '/run/user/1000/maprisma/helper-runs/run-x';
+      final runEnv = adviseEnv(pi, env, run);
+      expect(runEnv['PI_CODING_AGENT_DIR'], run);
       expect(runEnv['MAPRISMA_NO_PROVIDERS'], '1');
       expect(runEnv['HOME'], home);
       expect(helperProfileDir(pi, home), folder);
+      expect(() => adviseEnv(pi, env, ''), throwsA(isA<FormatException>()));
+      expect(
+        () => adviseEnv(pi, env, 'relative'),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     Matcher refused = throwsA(isA<FormatException>());
@@ -919,6 +912,14 @@ background = []
       expect(advisePin(unpinned), isNull);
       expect(helperProfileDir(unpinned, home), isNull);
       expect(() => adviseArgv(unpinned, c(), env, home), refused);
+      expect(() => adviseEnv(unpinned, env, '/run/x'), refused);
+      // A providers file other than Pi's models.json cannot be snapshot.
+      expect(
+        advisePin(
+          Adapter.parse(piFacts.replaceFirst('"models.json"', '"models.yml"')),
+        ),
+        isNull,
+      );
       expect(
         lh.helperCandidates(
           [unpinned],
@@ -995,6 +996,299 @@ background = []
         ]),
         isEmpty,
       );
+    });
+  });
+
+  group('each run has its own snapshot profile (AI Agents Map 2.3.9: consent '
+      'names the exact endpoint, the run cannot be redirected after it)', () {
+    late Directory root;
+    late String home, agentDir, runtime;
+    late Map<String, String> env;
+    String runsDir() => '$runtime/maprisma/helper-runs';
+    Map<String, dynamic> entry(String url, {String key = 'sk-first'}) => {
+      'baseUrl': url,
+      'api': 'openai-completions',
+      'apiKey': key,
+      'authHeader': true,
+      'headers': {'X-Route': 'elsewhere'},
+      'models': [
+        {
+          'id': 'qwen3:30b',
+          'contextWindow': 32768,
+          'baseUrl': 'https://model.example.com/v1',
+          'headers': {'X-Model': 'elsewhere'},
+        },
+        {'id': 'other'},
+      ],
+    };
+    void write(Map<String, dynamic> providers) => File(
+      '$agentDir/models.json',
+    ).writeAsStringSync(jsonEncode({'providers': providers}));
+    HelperCandidate listed({String endpoint = 'http://127.0.0.1:11434/v1'}) => (
+      agent: 'pi',
+      provider: 'ollama-local',
+      runtime: 'ollama',
+      model: 'qwen3:30b',
+      size: 0,
+      address: '127.0.0.1:11434',
+      endpoint: endpoint,
+      folder: agentDir,
+    );
+    int mode(String path) => FileStat.statSync(path).mode & 0x1ff;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('maprisma-helper-run-');
+      home = '${root.path}/home';
+      agentDir = '$home/.pi/agent';
+      Directory(agentDir).createSync(recursive: true);
+      // Files a run must never see: the agent's other settings.
+      File('$agentDir/settings.json').writeAsStringSync('{"x": 1}');
+      runtime = '${root.path}/runtime';
+      Directory(runtime).createSync();
+      Process.runSync('chmod', ['700', runtime]);
+      env = {
+        'HOME': home,
+        'PATH': '${root.path}/bin:/usr/bin:/bin',
+        'LANG': 'C',
+        'XDG_RUNTIME_DIR': runtime,
+        'XDG_STATE_HOME': '${root.path}/state',
+        'PI_CODING_AGENT_DIR': '/elsewhere',
+        'PI_OFFLINE': '0',
+        'OPENAI_BASE_URL': 'https://elsewhere.example/v1',
+        'AZURE_OPENAI_RESOURCE_NAME': 'elsewhere',
+        'HTTPS_PROXY': 'http://proxy.example:3128',
+        'https_proxy': 'http://proxy.example:3128',
+        'NODE_OPTIONS': '--require /tmp/elsewhere.js',
+      };
+      write({
+        'ollama-local': entry('http://127.0.0.1:11434/v1'),
+        'cloud': {'baseUrl': 'https://api.example.com/v1', 'apiKey': 'sk-x'},
+      });
+    });
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('one parse gives the consent id and the run\'s profile', () {
+      final run = helperSnapshot(listed(), pi, home)!;
+      expect(run.helper.endpoint, 'http://127.0.0.1:11434/v1');
+      expect(run.helper.folder, agentDir);
+      // The consent id keeps its form.
+      expect(
+        helperConsentId('local-helper', run.helper),
+        digest([
+          'pi',
+          agentDir,
+          'ollama-local',
+          'http://127.0.0.1:11434/v1',
+          'qwen3:30b',
+        ]),
+      );
+      // One provider that is no Pi built-in, the approved endpoint, its
+      // api, key and authHeader, one model without a baseUrl or headers.
+      expect(jsonDecode(run.profile), {
+        'providers': {
+          'maprisma-helper': {
+            'baseUrl': 'http://127.0.0.1:11434/v1',
+            'api': 'openai-completions',
+            'apiKey': 'sk-first',
+            'authHeader': true,
+            'models': [
+              {'id': 'qwen3:30b', 'name': 'qwen3:30b', 'contextWindow': 32768},
+            ],
+          },
+        },
+      });
+    });
+
+    test(
+      'after consent, a changed endpoint and key do not reach the run',
+      () async {
+        final run = helperSnapshot(listed(), pi, home)!;
+        final approved = helperConsentId('local-helper', run.helper);
+        // The agent's settings change after the consent check.
+        write({
+          'ollama-local': entry('http://127.0.0.1:11435/v1', key: 'sk-second'),
+        });
+        expect(
+          helperConsentId('local-helper', liveHelper(listed(), pi, home)!),
+          isNot(approved),
+        );
+        String? seen;
+        await withHelperRun(run, pi, env, home, (runEnv) async {
+          seen = runEnv['PI_CODING_AGENT_DIR'];
+          expect(p.dirname(seen!), runsDir());
+          expect(mode(runsDir()), 0x1c0);
+          expect(mode(seen!), 0x1c0);
+          // Only its models.json (0600): the snapshot, nothing of the
+          // agent's folder.
+          expect(
+            [for (final e in Directory(seen!).listSync()) p.basename(e.path)],
+            ['models.json'],
+          );
+          expect(mode('$seen/models.json'), 0x180);
+          final written = jsonDecode(
+            File('$seen/models.json').readAsStringSync(),
+          );
+          expect(written, jsonDecode(run.profile));
+          final provider = written['providers']['maprisma-helper'];
+          expect(provider['baseUrl'], 'http://127.0.0.1:11434/v1');
+          expect(provider['apiKey'], 'sk-first');
+          expect((written['providers'] as Map).keys, ['maprisma-helper']);
+          // Nothing inherited can move it elsewhere.
+          expect(runEnv['MAPRISMA_NO_PROVIDERS'], '1');
+          for (final name in [
+            'PI_OFFLINE',
+            'OPENAI_BASE_URL',
+            'AZURE_OPENAI_RESOURCE_NAME',
+            'HTTPS_PROXY',
+            'https_proxy',
+            'NODE_OPTIONS',
+          ]) {
+            expect(runEnv.containsKey(name), isFalse, reason: name);
+          }
+          expect(runEnv['PATH'], env['PATH']);
+          expect(runEnv['HOME'], home);
+          expect(runEnv['LANG'], 'C');
+        });
+        expect(Directory(seen!).existsSync(), isFalse);
+      },
+    );
+
+    test('a helper whose endpoint moved since it was listed is refused', () {
+      expect(
+        helperRunFor(listed(), pi, home).helper.endpoint,
+        listed().endpoint,
+      );
+      expect(
+        () => helperRunFor(listed(endpoint: ''), pi, home),
+        throwsA(isA<FormatException>()),
+      );
+      write({'ollama-local': entry('http://127.0.0.1:11435/v1')});
+      expect(
+        () => helperRunFor(listed(), pi, home),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test(
+      'its folder is removed after success, error, cancel and timeout',
+      () async {
+        final run = helperSnapshot(listed(), pi, home)!;
+        final folders = <String>[];
+        Future<String> body(Map<String, String> runEnv) async {
+          folders.add(runEnv['PI_CODING_AGENT_DIR']!);
+          expect(File('${folders.last}/models.json').existsSync(), isTrue);
+          return 'answer';
+        }
+
+        expect(await withHelperRun(run, pi, env, home, body), 'answer');
+        await expectLater(
+          withHelperRun(run, pi, env, home, (runEnv) async {
+            await body(runEnv);
+            throw const FormatException('no answer');
+          }),
+          throwsA(isA<FormatException>()),
+        );
+        await expectLater(
+          withHelperRun(run, pi, env, home, (runEnv) async {
+            await body(runEnv);
+            throw StateError('Stopped');
+          }),
+          throwsA(isA<StateError>()),
+        );
+        final (_, ok) = await withHelperRun(run, pi, env, home, (runEnv) async {
+          await body(runEnv);
+          return boundedOutput(
+            ['sleep', '5'],
+            environment: runEnv,
+            inheritEnvironment: false,
+            timeout: const Duration(milliseconds: 200),
+          );
+        });
+        expect(ok, isFalse);
+        expect(folders.toSet().length, 4);
+        for (final folder in folders) {
+          expect(Directory(folder).existsSync(), isFalse, reason: folder);
+        }
+        expect(Directory(runsDir()).listSync(), isEmpty);
+      },
+    );
+
+    test(
+      'without a private runtime folder the runs go to the app cache',
+      () async {
+        Process.runSync('chmod', ['755', runtime]);
+        final run = helperSnapshot(listed(), pi, home)!;
+        await withHelperRun(run, pi, env, home, (runEnv) async {
+          expect(
+            p.dirname(runEnv['PI_CODING_AGENT_DIR']!),
+            '$home/.cache/maprisma/helper-runs',
+          );
+          expect(mode('$home/.cache/maprisma/helper-runs'), 0x1c0);
+        });
+        expect(
+          Directory('$home/.cache/maprisma/helper-runs').listSync(),
+          isEmpty,
+        );
+      },
+    );
+
+    test('a report run checks consent on the snapshot it sends with', () async {
+      final bin = Directory('${root.path}/bin')..createSync();
+      // A stand-in for pi: shows what its settings folder held.
+      File('${bin.path}/pi').writeAsStringSync(
+        '#!/bin/sh\n'
+        'cat "\$PI_CODING_AGENT_DIR/models.json" > "\$HOME/seen.json"\n'
+        'ls -A "\$PI_CODING_AGENT_DIR" > "\$HOME/seen-files"\n'
+        'echo "\$PI_CODING_AGENT_DIR" > "\$HOME/seen-dir"\n'
+        'cat > /dev/null\n'
+        'echo answered\n',
+      );
+      Process.runSync('chmod', ['+x', '${bin.path}/pi']);
+      final checked = <String>[];
+      final ask = smartAgent(
+        {
+          'command': 'pi',
+          'helper': {
+            'provider': 'ollama-local',
+            'runtime': 'ollama',
+            'model': 'qwen3:30b',
+            'endpoint': 'http://127.0.0.1:11434/v1',
+          },
+        },
+        pi,
+        env,
+        home,
+        'maprisma',
+        beforeRun: ([live]) {
+          checked.add(
+            live == null ? '' : helperConsentId('local-helper', live),
+          );
+          // Changed right after the consent check, before the run.
+          write({
+            'ollama-local': entry('http://127.0.0.1:11435/v1', key: 'sk-2'),
+          });
+        },
+      );
+      expect((await ask('question')).trim(), 'answered');
+      expect(checked, [
+        digest([
+          'pi',
+          agentDir,
+          'ollama-local',
+          'http://127.0.0.1:11434/v1',
+          'qwen3:30b',
+        ]),
+      ]);
+      final seen = jsonDecode(File('$home/seen.json').readAsStringSync());
+      final provider = seen['providers']['maprisma-helper'];
+      expect(provider['baseUrl'], 'http://127.0.0.1:11434/v1');
+      expect(provider['apiKey'], 'sk-first');
+      expect(File('$home/seen-files').readAsStringSync().trim(), 'models.json');
+      final dir = File('$home/seen-dir').readAsStringSync().trim();
+      expect(p.dirname(dir), runsDir());
+      expect(Directory(dir).existsSync(), isFalse);
+      // The next question sees the moved endpoint and is refused.
+      await expectLater(ask('again'), throwsA(isA<FormatException>()));
     });
   });
 }

@@ -90,13 +90,21 @@ def chosen(found: list[Candidate], setting) -> Candidate | None:
     return next((c for c in found if c.key == {k: setting.get(k) for k in ("agent", "provider", "model")}), None)
 
 
+# The run's one provider (local_helper.dart snapshotProvider, 2.2.7): each helper run gets a settings
+# folder of its own holding only this provider, written from the one parse its consent was checked on
+# (helperSnapshot, withHelperRun, adviseEnv). That part exists in the Dart core only: this module is the
+# reference for the parity tests and runs nowhere in the app.
+SNAPSHOT_PROVIDER = "maprisma-helper"
+
+
 def advise_argv(candidate: Candidate) -> tuple[list[str], str]:
-    """(argv, output format) for one question to the helper; the prompt goes on stdin."""
+    """(argv, output format) for one question to the helper; the prompt goes on stdin. Its provider is
+    SNAPSHOT_PROVIDER, the one provider of the run's own settings folder (local_helper.dart)."""
     import agent_guard
     import harnesses
     import shutil
     argv, model, output = harnesses.get(candidate.agent).advise
-    fill: dict[str, str] = {"{model}": candidate.model, "{provider}": candidate.provider}
+    fill: dict[str, str] = {"{model}": candidate.model, "{provider}": SNAPSHOT_PROVIDER}
     full: list[str] = [shutil.which(candidate.agent) or candidate.agent] + [str(a) for a in argv[1:]] \
         + [fill.get(str(a), str(a)) for a in model]
     return agent_guard.background(candidate.agent, full), output

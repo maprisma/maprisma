@@ -25,6 +25,14 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.7" date="2026-12-05">
+      <description>
+        <p>Every question to the local helper now runs with a settings folder of its own, made for
+          that one run and removed after it, that holds only the approved provider, its endpoint, the
+          chosen model and its key, read in the same pass as the approval: a change to the agent's
+          settings after the check never changes where the question goes.</p>
+      </description>
+    </release>
     <release version="2.2.6" date="2026-12-05">
       <description>
         <p>Asking Copilot now also denies it file reads and its built-in GitHub MCP servers.</p>

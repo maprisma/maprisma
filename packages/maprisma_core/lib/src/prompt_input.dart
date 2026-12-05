@@ -190,11 +190,13 @@ List<String> researchArgv(
 /// Where private prompt files wait: `$XDG_RUNTIME_DIR/maprisma/prompts`
 /// (tmpfs, this account's only, gone at logout) when that folder is a real
 /// folder (no link) of this account with mode 0700, as the XDG spec has it;
-/// else [fallback] (the app's private state folder).
+/// else [fallback] (the app's private state folder). [folder]: another
+/// folder there (the local helper's runs: `helper-runs`).
 String promptFilesDir(
   Map<String, String> env,
   String fallback, {
   Posix? posix,
+  String folder = 'prompts',
 }) {
   final runtime = env['XDG_RUNTIME_DIR'] ?? '';
   if (runtime.isEmpty || !p.isAbsolute(runtime)) return fallback;
@@ -207,7 +209,7 @@ String promptFilesDir(
       st.mode & 0x1ff != 0x1c0) {
     return fallback;
   }
-  return p.join(normRuntime, 'maprisma', 'prompts');
+  return p.join(normRuntime, 'maprisma', folder);
 }
 
 /// [dir] pinned as a private prompt folder: created 0700 when missing (its

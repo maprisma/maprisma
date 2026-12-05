@@ -85,9 +85,10 @@ CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
 # One question answered by a model it is given (a local LLM's), offline and without tools: the prompt
 # on stdin; "model": the options that pick it ("{model}" once, "{provider}" at most once).
 # profile_env / profile_option / providers_file: the variable and the option that move its settings
-# folder ([details].dir), and the file there its providers come from: the local helper's run is pinned
-# to that folder and only a provider of that file is used (local_helper.dart advisePin); without them
-# it is never the local helper (2.2.5).
+# folder ([details].dir), and the file there its providers come from: only a provider of that file is
+# used (local_helper.dart advisePin; only Pi's models.json form), and the local helper's run gets a
+# folder of its own written from it (local_helper.dart withHelperRun, 2.2.7); without them it is
+# never the local helper (2.2.5).
 ADVISE = {"argv": STRS, "model": STRS, "output": STR, "profile_env": STR, "profile_option": STR, "providers_file": STR}
 OUTPUTS = ("text", "claude-json", "codex-jsonl")
 # Its session files, for how fast its latest reply came (the map's "t/s"): the folder, how many

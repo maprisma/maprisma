@@ -615,23 +615,12 @@ Future<Map<String, dynamic>> askTuning(
   }
   // The local helper (ai_helper.advise): its model answers offline, the
   // prompt on stdin; the prompt itself says which JSON to answer with.
-  final advised = helper is Map && adapter.facts.containsKey('advise')
-      ? adviseArgv(
-          adapter,
-          (
-            agent: command,
-            provider: '${helper['provider']}',
-            runtime: '${helper['runtime']}',
-            model: '${helper['model']}',
-            size: 0,
-            address: '${helper['address'] ?? ''}',
-            endpoint: '',
-            folder: '',
-          ),
-          env,
-          home,
-        )
+  final listed = adapter.facts.containsKey('advise')
+      ? listedHelper(data, adapter, home)
       : null;
+  final advised = listed == null
+      ? null
+      : adviseArgv(adapter, listed, env, home);
   if (helper != null && advised == null) {
     throw const FormatException('Local helper unavailable');
   }
@@ -660,13 +649,21 @@ Future<Map<String, dynamic>> askTuning(
   ({int input, int cached, int output, double? cost})? usage;
   var ok = false, result = '';
   try {
-    final (out, done, cancelled) = await runLookUp(
-      argv,
-      stdin,
-      // The local helper: pinned to its agent's settings folder (adviseArgv).
-      advised?.$3 ?? {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
-      work,
-    );
+    // The local helper: one snapshot of its agent's providers file (refused
+    // when its endpoint moved since it was listed), in a folder of its own.
+    final run = listed == null ? null : helperRunFor(listed, adapter, home);
+    final (out, done, cancelled) = run == null
+        ? await runLookUp(argv, stdin, {
+            ...env,
+            'MAPRISMA_NO_PROVIDERS': '1',
+          }, work)
+        : await withHelperRun(
+            run,
+            adapter,
+            env,
+            home,
+            (runEnv) => runLookUp(argv, stdin, runEnv, work),
+          );
     if (cancelled) throw StateError('Stopped');
     final text = utf8.decode(out, allowMalformed: true);
     final (answer, used) = parseOutput(output, text);

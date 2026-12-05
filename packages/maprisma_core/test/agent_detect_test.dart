@@ -256,18 +256,24 @@ void main() {
     ));
     expect(merged.table('advise')['argv'], ownAdvise['argv']);
     // An add-on's own pin stays its own.
-    final theirs = {
+    Map<String, dynamic> theirs(String file) => {
       ...own.facts,
       'advise': {
         ...ownAdvise,
         'profile_env': 'THEIR_DIR',
         'profile_option': '--their-dir',
-        'providers_file': 'theirs.json',
+        'providers_file': file,
       },
     };
     expect(
-      advisePin(Adapter(withNewerFacts(theirs, own.facts)))?.env,
+      advisePin(Adapter(withNewerFacts(theirs('models.json'), own.facts)))?.env,
       'THEIR_DIR',
+    );
+    // Only Pi's models.json form can be written as a run's snapshot
+    // (local_helper.withHelperRun, 2.2.7).
+    expect(
+      advisePin(Adapter(withNewerFacts(theirs('theirs.json'), own.facts))),
+      isNull,
     );
   });
 
