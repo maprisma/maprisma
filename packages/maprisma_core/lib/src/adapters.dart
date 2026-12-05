@@ -407,6 +407,23 @@ final class Adapter {
           ].contains(t('advise')['output'] ?? 'text')) {
         throw const AdapterError('Invalid advise');
       }
+      // The local helper's pin (local_helper.advisePin): the variable and
+      // the option that move its settings folder and the file of its
+      // providers go together, and need the [details] reader with its dir.
+      final pin = [
+        for (final k in ['profile_env', 'profile_option', 'providers_file'])
+          '${t('advise')[k] ?? ''}',
+      ];
+      final details = t('details');
+      if (pin.any((v) => v.isNotEmpty) &&
+          !(RegExp(r'^[A-Z_][A-Z0-9_]{0,63}$').hasMatch(pin[0]) &&
+              RegExp(r'^--[a-z0-9-]{1,40}$').hasMatch(pin[1]) &&
+              RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(pin[2]) &&
+              !const ['.', '..'].contains(pin[2]) &&
+              '${details['reader'] ?? ''}'.isNotEmpty &&
+              '${details['dir'] ?? ''}'.isNotEmpty)) {
+        throw const AdapterError('Invalid advise');
+      }
     }
     if (data.containsKey('closed')) {
       check('closed', 'CLOSED');

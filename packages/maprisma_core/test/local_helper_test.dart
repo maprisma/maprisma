@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/local_helper.dart';
+import 'package:maprisma_core/src/local_helper.dart'
+    as lh
+    show helperCandidates;
 import 'package:maprisma_core/src/provider_scans.dart'
     show addressPort, parseEndpoint;
 import 'package:test/test.dart';
@@ -11,8 +15,50 @@ import 'package:test/test.dart';
 // Ollama's models come last (a preference only), and the activity log goes to
 // a helper only with the user's consent for that very helper.
 void main() {
-  final pi = Adapter.parse('command = "pi"\nname = "Pi"\n');
+  // An agent whose helper run can be pinned to its settings folder.
+  const piFacts = '''
+command = "pi"
+name = "Pi"
+[details]
+reader = "pi"
+dir = "~/.pi/agent"
+[advise]
+argv = ["pi", "-p", "--offline"]
+model = ["--provider", "{provider}", "--model", "{model}"]
+profile_env = "PI_CODING_AGENT_DIR"
+profile_option = "--agent-dir"
+providers_file = "models.json"
+[closed]
+background = []
+''';
+  final pi = Adapter.parse(piFacts);
+  const home = '/home/u';
+  const folder = '/home/u/.pi/agent';
   const gb = 1024 * 1024 * 1024;
+  // Providers as the pi reader gives them: read from models.json, with the
+  // endpoint exactly as that file has it.
+  List<Map> pinned(List<Map> providers) => [
+    for (final p in providers)
+      {
+        'source': 'models.json',
+        'endpoint':
+            p['address'] ??
+            'http://127.0.0.1${p['port'] == null ? '' : ':${p['port']}'}/v1',
+        ...p,
+      },
+  ];
+  List<HelperCandidate> helperCandidates(
+    List<Adapter> agents,
+    List<Map> Function(Adapter) providersOf,
+    List<Map> runtimes,
+    int Function(Map runtime, String model) sizeOf,
+  ) => lh.helperCandidates(
+    agents,
+    (a) => pinned(providersOf(a)),
+    runtimes,
+    sizeOf,
+    home,
+  );
   Map rt(String key, String name, String address, List<String> models) => {
     'key': key,
     'name': name,
@@ -272,7 +318,11 @@ void main() {
     );
   });
 
-  test('the consent id names agent, provider, server, address and model', () {
+  String digest(List<String> parts) =>
+      'local-helper-v2:${sha256.convert(utf8.encode(jsonEncode(parts)))}';
+
+  test('the consent id is a digest of agent, pinned folder, provider, exact '
+      'endpoint and model (HANCORE #14694 Medium 2)', () {
     final c = found([
       {
         'name': 'llama-local',
@@ -281,15 +331,59 @@ void main() {
         'port': 8080,
       },
     ]).single;
+    expect(c.endpoint, 'http://127.0.0.1:8080/v1');
+    expect(c.folder, folder);
     expect(
       helperConsentId('local-helper', c),
-      'local-helper:pi:llama-local:llamacpp:127.0.0.1:8080:gemma-4-26B',
+      digest([
+        'pi',
+        folder,
+        'llama-local',
+        'http://127.0.0.1:8080/v1',
+        'gemma-4-26B',
+      ]),
     );
     expect(helperConsentId('codex'), 'codex');
     expect(
       helperLabel(c, 'Pi', 'llama.cpp', '127.0.0.1:8080'),
       'Pi · llama.cpp at 127.0.0.1:8080 · gemma-4-26B',
     );
+    // Endpoints the shortened display form merges are distinct destinations.
+    HelperCandidate at(String endpoint, {String dir = folder}) => (
+      agent: 'pi',
+      provider: 'llama-local',
+      runtime: 'llamacpp',
+      model: 'gemma-4-26B',
+      size: 0,
+      address: '127.0.0.1:8080',
+      endpoint: endpoint,
+      folder: dir,
+    );
+    final ids = {
+      for (final e in [
+        'http://127.0.0.1:8080/v1',
+        'http://127.0.0.1:8080/v1/',
+        'http://127.0.0.1:8080',
+        'http://127.0.0.1:8080/v1?route=a',
+        'http://127.0.0.1:8080/v1?route=b',
+        'http://user:a@127.0.0.1:8080/v1',
+        'http://localhost:8080/v1',
+      ])
+        helperConsentId('local-helper', at(e)),
+    };
+    expect(ids, hasLength(7));
+    expect(
+      helperConsentId('local-helper', at('http://127.0.0.1:8080/v1')),
+      isNot(
+        helperConsentId(
+          'local-helper',
+          at('http://127.0.0.1:8080/v1', dir: '/home/u/other'),
+        ),
+      ),
+    );
+    // No exact endpoint or pinned folder: no id, never approved.
+    expect(helperConsentId('local-helper', at('')), '');
+    expect(helperConsentId('local-helper', at('http://h:1', dir: '')), '');
   });
 
   test(
@@ -311,7 +405,7 @@ void main() {
       );
       expect(
         helperConsentId('local-helper', c),
-        'local-helper:pi:llama-local:llamacpp:127.0.0.1:9999:gemma-4-26B',
+        digest(['pi', folder, 'llama-local', '127.0.0.1:9999', 'gemma-4-26B']),
       );
     },
   );
@@ -403,18 +497,17 @@ void main() {
       helperLabel(c, 'Pi', 'llama.cpp', c.address),
       'Pi · llama.cpp at https://127.0.0.1:8080/proxy · gemma-4-26B',
     );
-    // The consent id normalizes whatever address a candidate carries.
-    final raw = (
-      agent: 'pi',
-      provider: 'llama-local',
-      runtime: 'llamacpp',
-      model: 'gemma-4-26B',
-      size: 0,
-      address: 'http://user:pw@127.0.0.1:8080/v1/?x=1',
-    );
+    // The consent id keys on the exact endpoint, never the shortened one.
+    expect(c.endpoint, 'https://127.0.0.1:8080/proxy');
     expect(
-      helperConsentId('local-helper', raw),
-      'local-helper:pi:llama-local:llamacpp:127.0.0.1:8080:gemma-4-26B',
+      helperConsentId('local-helper', c),
+      digest([
+        'pi',
+        folder,
+        'llama-local',
+        'https://127.0.0.1:8080/proxy',
+        'gemma-4-26B',
+      ]),
     );
   });
 
@@ -437,8 +530,16 @@ void main() {
         'address': '127.0.0.1:9090',
       },
     ];
-    final moved = liveHelper(picked, (_) => providers)!;
+    HelperCandidate? live([List<Map>? list, Adapter? adapter]) => liveHelper(
+      picked,
+      adapter ?? pi,
+      home,
+      (_) => pinned(list ?? providers),
+    );
+    final moved = live()!;
     expect(moved.address, '127.0.0.1:9090');
+    expect(moved.endpoint, '127.0.0.1:9090');
+    expect(moved.folder, folder);
     expect(
       helperConsentId('local-helper', moved),
       isNot(helperConsentId('local-helper', picked)),
@@ -453,19 +554,64 @@ void main() {
         'address': 'https://llm.example.com:443',
       },
     ];
-    expect(liveHelper(picked, (_) => providers), isNull);
-    expect(liveHelper(picked, (_) => const []), isNull);
+    expect(live(), isNull);
+    expect(live(const []), isNull);
     expect(
-      liveHelper(picked, (_) => throw const FileSystemException()),
+      liveHelper(picked, pi, home, (_) => throw const FileSystemException()),
       isNull,
     );
+    // Only a provider of the file the pinned agent reads (models.json, its
+    // exact name) with an endpoint is the helper (HANCORE #14694 Medium 1).
+    final local = {
+      'name': 'llama-local',
+      'local': true,
+      'runtime': 'llama.cpp',
+      'port': 8080,
+      'address': '127.0.0.1:8080',
+    };
+    expect(live([local]), isNotNull);
+    expect(
+      liveHelper(
+        picked,
+        pi,
+        home,
+        (_) => [
+          {...local, 'source': 'models.json', 'endpoint': ''},
+        ],
+      ),
+      isNull,
+    );
+    expect(
+      liveHelper(
+        picked,
+        pi,
+        home,
+        (_) => [
+          {...local, 'source': '', 'endpoint': 'http://127.0.0.1:8080/v1'},
+        ],
+      ),
+      isNull,
+    );
+    // An agent that cannot be pinned is no helper.
+    expect(
+      live([local], Adapter.parse('command = "pi"\nname = "Pi"\n')),
+      isNull,
+    );
+    expect(liveHelper(picked, null, home, (_) => pinned([local])), isNull);
   });
 
   group('a confirmed helper on Ollama', () {
     late Directory home;
     late CoreService service;
     late Directory config;
-    const id = 'local-helper:pi:ollama-local:ollama:127.0.0.1:11434:qwen3:30b';
+    late String id;
+    String idAt(String endpoint) => digest([
+      'pi',
+      '${home.path}/.pi/agent',
+      'ollama-local',
+      endpoint,
+      'qwen3:30b',
+    ]);
     void allowLog() => File('${config.path}/settings.json').writeAsStringSync(
       jsonEncode({
         'ask_ai': {
@@ -517,6 +663,7 @@ void main() {
       config = Directory('${home.path}/.config/maprisma-ai')
         ..createSync(recursive: true);
       service = CoreService(environment: environment, migrate: false);
+      id = idAt('http://127.0.0.1:11434/v1');
     });
     tearDown(() {
       service.dispose();
@@ -553,12 +700,14 @@ void main() {
       expect(generate, fails('online_blocked'));
       allowLog();
       expect(generate, fails('helper_not_approved'));
-      // An approval of another model, server or port does not count.
+      // An approval of another endpoint does not count, and neither does
+      // one in the earlier, shortened form (before 2.2.5) of this helper.
       service.dispatch('settings.update', {
         'values': {
           'ai_report_helpers': [
-            'local-helper:pi:ollama-local:llamacpp:127.0.0.1:11434:qwen3:30b',
-            'local-helper:pi:ollama-local:ollama:127.0.0.1:11435:qwen3:30b',
+            'local-helper:pi:ollama-local:ollama:127.0.0.1:11434:qwen3:30b',
+            idAt('http://127.0.0.1:11434/v1/'),
+            idAt('http://127.0.0.1:11435/v1'),
           ],
         },
       });
@@ -589,10 +738,7 @@ void main() {
         }),
       );
       final moved = service.dispatch('helper.snapshot', {});
-      expect(
-        moved['chosen_id'],
-        'local-helper:pi:ollama-local:ollama:127.0.0.1:11435:qwen3:30b',
-      );
+      expect(moved['chosen_id'], idAt('http://127.0.0.1:11435/v1'));
       expect(moved['chosen_label'], contains('127.0.0.1:11435'));
       expect(generate, fails('helper_not_approved'));
     });
@@ -621,10 +767,23 @@ void main() {
       baseUrl('https://127.0.0.1:11434/v1');
       expect(
         helperConsentId('local-helper', service.liveLocalHelper(chosen)!),
-        'local-helper:pi:ollama-local:ollama:https://127.0.0.1:11434:qwen3:30b',
+        idAt('https://127.0.0.1:11434/v1'),
       );
       baseUrl('http://127.0.0.1:11434/proxy');
       expect(service.liveLocalHelper(chosen)!.address, '127.0.0.1:11434/proxy');
+      // So is one the shortened form merges (a trailing slash, a query).
+      for (final url in [
+        'http://127.0.0.1:11434/v1/',
+        'http://127.0.0.1:11434/v1?route=x',
+      ]) {
+        baseUrl(url);
+        final key = helperConsentId(
+          'local-helper',
+          service.liveLocalHelper(chosen)!,
+        );
+        expect(key, idAt(url));
+        expect(key, isNot(id));
+      }
       // Moved off this machine or removed: no helper, nothing is sent.
       baseUrl('https://llm.example.com/v1');
       expect(service.liveLocalHelper(chosen), isNull);
@@ -641,59 +800,201 @@ void main() {
     expect(parseEndpoint('[::1]:11434')?.port, 11434);
   });
 
-  test('consent ids are unambiguous; ordinary ones stay as they were '
-      '(review 2.2.4 Low 4)', () {
-    HelperCandidate c(String address, String model) => (
+  test('consent ids are unambiguous (review 2.2.4 Low 4)', () {
+    HelperCandidate c(String endpoint, String model) => (
       agent: 'pi',
       provider: 'ollama',
       runtime: 'ollama',
       model: model,
       size: 0,
-      address: address,
+      address: '',
+      endpoint: endpoint,
+      folder: folder,
     );
-    // Unchanged: host:port, IPv6, https, an Ollama name:tag model.
+    // A ':' in the path can never pass for one in the model.
     expect(
-      helperConsentId('local-helper', c('127.0.0.1:11434', 'qwen3:30b')),
-      'local-helper:pi:ollama:ollama:127.0.0.1:11434:qwen3:30b',
+      helperConsentId('local-helper', c('http://127.0.0.1:11434/a', 'b:c')),
+      isNot(
+        helperConsentId('local-helper', c('http://127.0.0.1:11434/a:b', 'c')),
+      ),
     );
-    expect(
-      helperConsentId('local-helper', c('[::1]:11434', 'm')),
-      'local-helper:pi:ollama:ollama:[::1]:11434:m',
-    );
-    expect(
-      helperConsentId('local-helper', c('https://h:8443/api', 'm')),
-      'local-helper:pi:ollama:ollama:https://h:8443/api:m',
-    );
-    // A ':' in the path can no longer pass for one in the model.
-    expect(
-      helperConsentId('local-helper', c('127.0.0.1:11434/a', 'b:c')),
-      isNot(helperConsentId('local-helper', c('127.0.0.1:11434/a:b', 'c'))),
-    );
-    // Paths sharing their first 120 characters stay apart, ids stay short.
+    // Long paths stay apart, ids stay short.
     final long = '/${'x' * 130}';
-    final one = helperConsentId('local-helper', c('h:1$long/a', 'm'));
-    final two = helperConsentId('local-helper', c('h:1$long/b', 'm'));
+    final one = helperConsentId('local-helper', c('https://h:1$long/a', 'm'));
+    final two = helperConsentId('local-helper', c('https://h:1$long/b', 'm'));
     expect(one, isNot(two));
     expect(one.length, lessThanOrEqualTo(300));
-
-    // Also when normalized through formatEndpoint / candidateAddress (no premature
-    // 120-char truncation and no '#' inside formatEndpoint, which parseEndpoint strips).
+    // The display label still bounds long paths to 120 characters.
     final addrA = candidateAddress({
       'address': 'https://127.0.0.1:8443$long/a',
     });
-    final addrB = candidateAddress({
-      'address': 'https://127.0.0.1:8443$long/b',
-    });
-    expect(addrA, isNot(addrB));
     expect(addrA, isNot(contains('#')));
     expect(parseEndpoint(addrA)?.path, '$long/a');
-    expect(
-      helperConsentId('local-helper', c(addrA, 'm')),
-      isNot(helperConsentId('local-helper', c(addrB, 'm'))),
+    final displayLabel = helperLabel(
+      (
+        agent: 'pi',
+        provider: 'ollama',
+        runtime: 'ollama',
+        model: 'm',
+        size: 0,
+        address: addrA,
+        endpoint: '',
+        folder: '',
+      ),
+      'Pi',
+      'llama.cpp',
+      addrA,
     );
-    // Display label still bounds long paths to 120 chars.
-    final displayLabel = helperLabel(c(addrA, 'm'), 'Pi', 'llama.cpp', addrA);
     expect(displayLabel, isNot(contains('$long/a')));
     expect(displayLabel, contains('https://127.0.0.1:8443/${'x' * 119}'));
+  });
+
+  group('the helper run is pinned to the settings it was approved with '
+      '(HANCORE #14694 Medium 1)', () {
+    HelperCandidate c({String provider = 'llama-local', String model = 'm'}) =>
+        (
+          agent: 'pi',
+          provider: provider,
+          runtime: 'llamacpp',
+          model: model,
+          size: 0,
+          address: '',
+          endpoint: '',
+          folder: '',
+        );
+    final env = {
+      'HOME': home,
+      'PATH': '/nonexistent',
+      'PI_CODING_AGENT_DIR': '/elsewhere/profile',
+    };
+
+    test('its environment names the folder its provider was read from', () {
+      final (argv, output, runEnv) = adviseArgv(pi, c(), env, home);
+      expect(argv, [
+        'pi',
+        '-p',
+        '--offline',
+        '--provider',
+        'llama-local',
+        '--model',
+        'm',
+      ]);
+      expect(output, 'text');
+      expect(runEnv['PI_CODING_AGENT_DIR'], folder);
+      expect(runEnv['MAPRISMA_NO_PROVIDERS'], '1');
+      expect(runEnv['HOME'], home);
+      expect(helperProfileDir(pi, home), folder);
+    });
+
+    Matcher refused = throwsA(isA<FormatException>());
+
+    test('names that would read as options are refused', () {
+      for (final bad in [
+        c(provider: '--agent-dir=/x'),
+        c(provider: '-x'),
+        c(provider: ''),
+        c(model: '--agent-dir'),
+        c(model: ''),
+      ]) {
+        expect(() => adviseArgv(pi, bad, env, home), refused);
+      }
+    });
+
+    test('an argv that chooses the settings folder itself is refused', () {
+      for (final option in ['"--agent-dir", "/x"', '"--agent-dir=/x"']) {
+        final moving = Adapter.parse(
+          piFacts.replaceFirst('"--offline"]', '"--offline", $option]'),
+        );
+        expect(() => adviseArgv(moving, c(), env, home), refused);
+      }
+    });
+
+    test('an agent that cannot be pinned is never offered or started', () {
+      final unpinned = Adapter.parse(
+        piFacts
+            .replaceFirst('profile_env = "PI_CODING_AGENT_DIR"\n', '')
+            .replaceFirst('profile_option = "--agent-dir"\n', '')
+            .replaceFirst('providers_file = "models.json"\n', ''),
+      );
+      expect(advisePin(unpinned), isNull);
+      expect(helperProfileDir(unpinned, home), isNull);
+      expect(() => adviseArgv(unpinned, c(), env, home), refused);
+      expect(
+        lh.helperCandidates(
+          [unpinned],
+          (_) => pinned([
+            {
+              'name': 'llama-local',
+              'local': true,
+              'runtime': 'llama.cpp',
+              'port': 8080,
+            },
+          ]),
+          runtimes,
+          (_, model) => 9 * gb,
+          home,
+        ),
+        isEmpty,
+      );
+      final bin = Directory.systemTemp.createTempSync('maprisma-advisers-');
+      addTearDown(() => bin.deleteSync(recursive: true));
+      File('${bin.path}/pi')
+        ..writeAsStringSync('#!/bin/sh\n')
+        ..setLastModifiedSync(DateTime.now());
+      Process.runSync('chmod', ['+x', '${bin.path}/pi']);
+      expect(advisers([pi], {'pi'}, bin.path), [pi]);
+      expect(advisers([unpinned], {'pi'}, bin.path), isEmpty);
+      // A half pin is no adapter at all.
+      expect(
+        () => Adapter.parse(
+          piFacts.replaceFirst('profile_option = "--agent-dir"\n', ''),
+        ),
+        throwsA(isA<AdapterError>()),
+      );
+    });
+
+    test('only providers of models.json, by exact name, with an endpoint', () {
+      List<HelperCandidate> of(List<Map> providers) => lh.helperCandidates(
+        [pi],
+        (_) => providers,
+        runtimes,
+        (_, model) => 9 * gb,
+        home,
+      );
+      final local = {
+        'name': 'llama-local',
+        'local': true,
+        'runtime': 'llama.cpp',
+        'port': 8080,
+      };
+      expect(
+        of([
+          {
+            ...local,
+            'source': 'models.json',
+            'endpoint': 'http://127.0.0.1:8080/v1',
+          },
+        ]),
+        hasLength(1),
+      );
+      // models.yml (another file), a shortened name (no source), no endpoint.
+      expect(of([local]), isEmpty);
+      expect(
+        of([
+          {
+            ...local,
+            'source': 'models.yml',
+            'endpoint': 'http://127.0.0.1:8080/v1',
+          },
+        ]),
+        isEmpty,
+      );
+      expect(
+        of([
+          {...local, 'source': 'models.json', 'endpoint': ''},
+        ]),
+        isEmpty,
+      );
+    });
   });
 }

@@ -625,6 +625,8 @@ Future<Map<String, dynamic>> askTuning(
             model: '${helper['model']}',
             size: 0,
             address: '${helper['address'] ?? ''}',
+            endpoint: '',
+            folder: '',
           ),
           env,
           home,
@@ -658,10 +660,13 @@ Future<Map<String, dynamic>> askTuning(
   ({int input, int cached, int output, double? cost})? usage;
   var ok = false, result = '';
   try {
-    final (out, done, cancelled) = await runLookUp(argv, stdin, {
-      ...env,
-      'MAPRISMA_NO_PROVIDERS': '1',
-    }, work);
+    final (out, done, cancelled) = await runLookUp(
+      argv,
+      stdin,
+      // The local helper: pinned to its agent's settings folder (adviseArgv).
+      advised?.$3 ?? {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
+      work,
+    );
     if (cancelled) throw StateError('Stopped');
     final text = utf8.decode(out, allowMalformed: true);
     final (answer, used) = parseOutput(output, text);

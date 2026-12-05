@@ -71,7 +71,8 @@ extension ReportsFeatureRoutes on CoreService {
         ];
         final approved = reportHelpersApproved();
         for (final h in helpers) {
-          h['approved'] = approved.contains(h['id']);
+          // A local helper without an exact endpoint has no id: never approved.
+          h['approved'] = '${h['id']}'.isNotEmpty && approved.contains(h['id']);
         }
         final chosen = settings.load()['smart_helper'];
         return {
@@ -101,9 +102,8 @@ extension ReportsFeatureRoutes on CoreService {
         if (command == 'local-helper' && helper == null) {
           throw ServiceError('no_helper');
         }
-        if (!reportHelpersApproved().contains(
-          helperConsentId(command as String, helper),
-        )) {
+        final key = helperConsentId(command as String, helper);
+        if (key.isEmpty || !reportHelpersApproved().contains(key)) {
           throw ServiceError('helper_not_approved');
         }
         final log = reads.activityLog;

@@ -38,6 +38,28 @@ void main() {
     expect(provider['local'], true);
   });
 
+  test('a provider keeps its exact endpoint and, for its exact name, its '
+      'file (HANCORE #14694)', () {
+    final exact = readers().provider(
+      'llama-local',
+      'http://user:pw@127.0.0.1:8080/v1/?route=a',
+      source: 'models.json',
+    );
+    expect(exact['address'], '127.0.0.1:8080');
+    expect(exact['endpoint'], 'http://user:pw@127.0.0.1:8080/v1/?route=a');
+    expect(exact['source'], 'models.json');
+    // A name shortened for the map is not the name the agent is run with.
+    final long = readers().provider(
+      'local-${'provider'.padRight(50, 'x')}',
+      'http://127.0.0.1:9090/v1',
+      source: 'models.json',
+    );
+    expect(long['source'], '');
+    expect(readers().provider('p', 'not a url')['endpoint'], '');
+    expect(readers().provider('p', null)['endpoint'], '');
+    expect(readers().provider('p', 'http://127.0.0.1:1/v1')['source'], '');
+  });
+
   test('a provider records the endpoint it is configured with', () {
     // agent_details.provider_for_url with parse_endpoint / format_endpoint
     Map at(Object? url) => readers().provider('p', url);

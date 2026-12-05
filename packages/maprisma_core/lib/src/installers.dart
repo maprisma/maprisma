@@ -21,6 +21,13 @@ import 'core_tasks.dart' show HandleMap;
 /// `.maprisma`, `~/.local/bin/<command>`, a settings file and a user
 /// service. Nothing of a release runs while it is installed (Jan's AppImage
 /// unpacks itself closed in by bubblewrap).
+///
+/// The service and settings files start with Installer.ownerLine: the
+/// installer writes only where no file is or one with that first line is
+/// (Installer.owns), never over the user's or another program's file: an
+/// install refuses before anything is downloaded (checkOwnFiles) and again
+/// before each write (writeOwn), and its service is enabled or started only
+/// after its own unit was written (2.2.5).
 
 const marker = '.maprisma';
 
@@ -555,6 +562,55 @@ abstract class Installer {
   String unitText(String? models) => '';
   Future<void> configure(String? models) async {}
 
+  // Its service and settings files: only ours are written. -----------------
+
+  String? get unitFile => hasService && service.isNotEmpty
+      ? '${host.unitDir}/$service.service'
+      : null;
+
+  /// The service and settings files this installer writes.
+  List<String> get ownFiles => [?envFile, ?unitFile];
+
+  String get ownerLine =>
+      '# Written by Maprisma for $key: it replaces or removes only files that '
+      'start with this line.';
+
+  /// null: no file there; true: a file of ours (this account's own regular
+  /// file, not a link, whose first line is ownerLine); false: anything else
+  /// (the user's or another program's file, a link, a folder, unreadable).
+  bool? owns(String path) {
+    if (FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      return null;
+    }
+    final head = host.posix.readChecked(
+      path,
+      (fd, size) => host.posix.readAt(fd, 0, size < 65536 ? size : 65536),
+    );
+    if (head == null) return false;
+    return utf8.decode(head, allowMalformed: true).split('\n').first ==
+        ownerLine;
+  }
+
+  /// Before an install writes them: no foreign file in their place.
+  void checkOwnFiles() {
+    for (final path in ownFiles) {
+      if (owns(path) == false) throw _foreign(path);
+    }
+  }
+
+  StateError _foreign(String path) => StateError(
+    '$path was not written by Maprisma, which does not replace it; nothing '
+    'was changed. Move it away (or remove it) and try again.',
+  );
+
+  /// Write one of ownFiles, starting with ownerLine; never over a foreign
+  /// file (checked again right before the write).
+  void writeOwn(String path, String text, [int mode = 0x1a4]) {
+    if (owns(path) == false) throw _foreign(path);
+    host.write(path, '$ownerLine\n$text', mode);
+  }
+
   /// installed_folder: our program folder, from the ~/.local/bin link.
   String? installedFolder() {
     final link = '${host.binDir}/$command';
@@ -755,6 +811,7 @@ abstract class Installer {
         '${missing.first}: no SHA-256 checksum to check it against; nothing was installed',
       );
     }
+    checkOwnFiles(); // before anything is downloaded
     claim(folder, models);
     checkRoom(folder, models, release.version);
     if (models != null && usesModels) {
@@ -809,10 +866,12 @@ abstract class Installer {
     makeRoom(folder, downloads, models);
     switchTo(folder, release.version);
     final env = envFile;
-    if (env != null) host.write(env, envText(models, gpu), 0x180);
+    if (env != null) writeOwn(env, envText(models, gpu), 0x180);
     await configure(models);
-    if (hasService) {
-      host.write('${host.unitDir}/$service.service', unitText(models));
+    final unit = unitFile;
+    if (unit != null) {
+      // Only after its own unit is written is that service enabled/started.
+      writeOwn(unit, unitText(models));
       await host.systemctl(['daemon-reload']);
       await host.systemctl([
         startAtLogin ? 'enable' : 'disable',

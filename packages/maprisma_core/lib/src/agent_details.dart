@@ -250,6 +250,7 @@ final class DetailReaders {
     dynamic url, {
     int models = 0,
     bool active = true,
+    String source = '',
   }) {
     // agent_details.provider_for_url: the endpoint as the agent contacts it
     // (scheme, host, port, path; no credentials, query or fragment).
@@ -275,11 +276,12 @@ final class DetailReaders {
         ? formatEndpoint(endpoint)
         : '';
     final runtime = local ? names[name] ?? ports[port] ?? '' : '';
+    final shown = boundedText(name, 40);
     return {
       // CLI identity is distinct from the short display label. Pi custom
       // provider IDs can be longer than the map's 40-character name field.
       'id': boundedText(name, 100),
-      'name': boundedText(name, 40),
+      'name': shown,
       'local': local,
       'runtime': runtime,
       // The configured port and endpoint (host:port, plus https:// and a
@@ -288,6 +290,14 @@ final class DetailReaders {
       // labels and consent ids.
       'port': port,
       'address': address,
+      // The endpoint exactly as the agent's file has it (what it sends to;
+      // the local helper's consent keys on it, never on the shortened
+      // address), and the agent's file it came from when its name is that
+      // file's exact name (local_helper: only such a provider is a helper).
+      'endpoint': url is String && endpoint != null && endpoint.host.isNotEmpty
+          ? url
+          : '',
+      'source': shown == name ? source : '',
       'models': models,
       'active': active,
     };
@@ -470,6 +480,7 @@ final class DetailReaders {
                 e.value['baseUrl'],
                 models: modelCount(e.value['models']),
                 active: chosen.isEmpty || e.key == chosen,
+                source: 'models.json', // the only file pi reads them from
               ),
             );
           }
