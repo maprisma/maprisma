@@ -30,7 +30,7 @@ const legacyReason = "made for Asterism, this app's old name";
 /// were left out: they would put the prompt into argv (signed before 2.2.4).
 const promptArgvReason =
     'puts prompts into process arguments: its ask, look-up and project runs are off until the add-ons are updated';
-const maprismaVersion = '2.2.4';
+const maprismaVersion = '2.2.5';
 const apiVersion = 1;
 const addonKinds = {'feature', 'agent', 'provider', 'extension'};
 const addonCapabilities = {'agent', 'provider', 'installer', 'updater'};
@@ -527,6 +527,20 @@ Map<String, dynamic> withNewerFacts(
     if (_emptyFact(mine[key]) && !_emptyFact(theirs[key])) {
       merged[group] = {...mine, key: theirs[key]};
     }
+  }
+  // advise.profile_env, .profile_option and .providers_file (2.2.5), newer
+  // than its argv and model: the local helper's pin (local_helper.advisePin)
+  // comes, all three together, from the app's own adapter for an add-on
+  // signed before them; without it the agent is never the local helper.
+  const pinKeys = ['profile_env', 'profile_option', 'providers_file'];
+  final advise = table(merged, 'advise'), ownAdvise = table(own, 'advise');
+  if (advise.isNotEmpty &&
+      pinKeys.every((k) => _emptyFact(advise[k])) &&
+      pinKeys.every((k) => !_emptyFact(ownAdvise[k]))) {
+    merged['advise'] = <String, dynamic>{
+      ...advise,
+      for (final k in pinKeys) k: ownAdvise[k],
+    };
   }
   // research: the app's own when the add-on has none, answers only in text
   // where the app's answers in its format, or puts the prompt into argv.

@@ -25,6 +25,17 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.5" date="2026-12-05">
+      <description>
+        <p>The local helper's run is pinned to the agent's own settings folder its provider was read
+          from (for Pi, ~/.pi/agent), and only a provider of the file the agent reads itself, by its
+          exact name, can be the helper. Its consent names the endpoint exactly as the agent's settings
+          file has it (no longer a shortened form), so earlier approvals are asked for again. The
+          settings and service files Maprisma writes for a local LLM start with an owner line; it
+          writes only where there is no such file or one with that line, so a file of yours or another
+          program's is never replaced.</p>
+      </description>
+    </release>
     <release version="2.2.4" date="2026-12-04">
       <description>
         <p>Prompts never go into process arguments, which every local account can read: agents get

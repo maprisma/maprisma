@@ -377,6 +377,8 @@ Future<void> main() async {
               model: c[3] as String,
               size: c[4] as int,
               address: c.length > 5 ? c[5] as String : '',
+              endpoint: '',
+              folder: '',
             ),
         ];
         List? out(lh.HelperCandidate? c) => c == null
@@ -387,7 +389,7 @@ Future<void> main() async {
             .firstWhere((a) => a.command == 'pi')
             .adapter;
         final one = list([params['advise']]).single;
-        final (argv, output) = lh.adviseArgv(
+        final (argv, output, _) = lh.adviseArgv(
           adapter,
           one,
           identity.environment,

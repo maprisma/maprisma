@@ -2151,6 +2151,8 @@ SmartAgent smartAgent(
             model: '${helper['model']}',
             size: 0,
             address: '${helper['address'] ?? ''}',
+            endpoint: '',
+            folder: '',
           ),
           env,
           home,
@@ -2198,7 +2200,8 @@ SmartAgent smartAgent(
       final (out, done, cancelled) = await runLookUp(
         argv,
         utf8.encode(prompt),
-        {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
+        // The local helper: pinned to its agent's settings folder (adviseArgv).
+        advised?.$3 ?? {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
         work,
       );
       if (cancelled) throw StateError('Stopped');

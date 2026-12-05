@@ -1459,10 +1459,10 @@ Future<int> runWorker(List<String> args) async {
           final live = selected == null
               ? null
               : service.liveLocalHelper(selected);
-          if (local && live == null ||
-              !service.reportHelpersApproved().contains(
-                helperConsentId('$command', live),
-              )) {
+          final key = local && live == null
+              ? ''
+              : helperConsentId('$command', live);
+          if (key.isEmpty || !service.reportHelpersApproved().contains(key)) {
             throw ServiceError('helper_not_approved');
           }
         }

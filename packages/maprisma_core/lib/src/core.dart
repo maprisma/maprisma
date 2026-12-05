@@ -718,6 +718,7 @@ final class CoreService {
       [for (final rt in inventory.runtimes) rt.toJson()],
       (rt, model) =>
           tuning.modelSize('${rt['key']}', '${rt['models_dir']}', model),
+      identity.home,
     );
     final vram = ContextReader(reads.files, config).vramTotal();
     return (
@@ -731,12 +732,15 @@ final class CoreService {
   }
 
   /// local_helper.resolve_candidate: [c] with its provider's endpoint as
-  /// the agent's config on disk names it now, or null when that provider is
-  /// gone or no longer local; checked before every consent check and send.
-  HelperCandidate? liveLocalHelper(HelperCandidate c) => liveHelper(c, (agent) {
-    final adapter = reads.catalog.adapter(agent);
-    return adapter == null ? const [] : reads.details.read(adapter).providers;
-  });
+  /// the agent's config in its pinned settings folder names it now, or null
+  /// when that provider is gone, no longer local or not one the pinned run
+  /// uses exactly; checked before every consent check and send.
+  HelperCandidate? liveLocalHelper(HelperCandidate c) => liveHelper(
+    c,
+    reads.catalog.adapter(c.agent),
+    identity.home,
+    (adapter) => reads.details.read(adapter).providers,
+  );
 
   String helperName(HelperCandidate c) {
     final rt = reads.inventory
@@ -4943,7 +4947,8 @@ final class CoreService {
       }
       final adapter = reads.catalog.adapter(helper.agent);
       if (adapter == null) return report;
-      final (argv, format) = adviseArgv(
+      // Pinned to the settings folder the approved provider was read from.
+      final (argv, format, environment) = adviseArgv(
         adapter,
         helper,
         identity.environment,
@@ -4960,8 +4965,9 @@ final class CoreService {
       ];
       final (output, ok) = await boundedOutput(
         argv,
-        // As every helper run: the provider watch starts no local LLM for it.
-        environment: {...identity.environment, 'MAPRISMA_NO_PROVIDERS': '1'},
+        // As every helper run: the provider watch starts no local LLM for
+        // it, and the agent reads the settings folder it was approved with.
+        environment: environment,
         inheritEnvironment: false,
         maxBytes: 2048,
         timeout: const Duration(seconds: 8),

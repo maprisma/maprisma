@@ -1,6 +1,7 @@
-import 'dart:convert' show utf8;
+import 'dart:convert' show jsonEncode, utf8;
 
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:path/path.dart' as p;
 
 import 'adapters.dart';
 import 'desktop.dart' show whichIn;
@@ -19,7 +20,10 @@ import 'system_help.dart' show guardBackground;
 /// loopback port is no proof of inference here (a proxy, or Ollama's cloud
 /// models, can pass it on). Every send names the helper and its server's
 /// address, with the warning that it may pass the question on; private data
-/// needs the user's consent for that one helper (helperConsentId). The order
+/// needs the user's consent for that one helper (helperConsentId). Its run is
+/// pinned to the agent's own settings folder its provider was read from
+/// (advisePin, helperProfileDir, adviseArgv), so the provider, endpoint and
+/// model the run uses are the ones resolved and approved. The order
 /// is a preference only: llama.cpp and LM Studio first; Ollama, vLLM, Jan,
 /// KoboldCpp and Strata after them.
 
@@ -52,6 +56,10 @@ bool _runtimeOnPort(Map rt, Object? port) {
 
 const minBytes = 2 * 1024 * 1024 * 1024;
 
+/// address: the provider's endpoint shortened for display (labels);
+/// endpoint: that endpoint exactly as the agent's file has it (what the run
+/// sends to; consent keys on it); folder: the agent's settings folder the
+/// provider was read from and the run is pinned to.
 typedef HelperCandidate = ({
   String agent,
   String provider,
@@ -59,7 +67,63 @@ typedef HelperCandidate = ({
   String model,
   int size,
   String address,
+  String endpoint,
+  String folder,
 });
+
+/// The local helper's run is pinned to the agent's own settings folder (its
+/// "profile"): the variable that would move that folder is set, for the run,
+/// to the folder its [details] reader read the provider from, and only a
+/// provider of the file the agent itself reads it from (exact name, exact
+/// endpoint) can be the helper. advisePin: (variable, option that move the
+/// folder, file of its providers) from the adapter's [advise] table
+/// (profile_env, profile_option, providers_file; for an add-on signed before
+/// them, from the app's own adapter: addons.withNewerFacts), or null: such an
+/// agent is never offered (advisers) and never started (adviseArgv).
+({String env, String option, String file})? advisePin(Adapter adapter) {
+  final advise = adapter.table('advise'), details = adapter.table('details');
+  final env = advise['profile_env'],
+      option = advise['profile_option'],
+      file = advise['providers_file'];
+  if (env is! String ||
+      option is! String ||
+      file is! String ||
+      !RegExp(r'^[A-Z_][A-Z0-9_]{0,63}$').hasMatch(env) ||
+      !RegExp(r'^--[a-z0-9-]{1,40}$').hasMatch(option) ||
+      !RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(file) ||
+      file == '.' ||
+      file == '..' ||
+      '${details['reader'] ?? ''}'.isEmpty) {
+    return null;
+  }
+  return (env: env, option: option, file: file);
+}
+
+/// The settings folder the agent's providers are read from ([details].dir,
+/// `~` expanded as ScanFiles.expand does) and its helper run is pinned to,
+/// or null when the agent cannot be pinned.
+String? helperProfileDir(Adapter adapter, String home) {
+  if (advisePin(adapter) == null || home.isEmpty) return null;
+  final dir = adapter.table('details')['dir'];
+  if (dir is! String || dir.isEmpty) return null;
+  final path = dir == '~'
+      ? home
+      : dir.startsWith('~/')
+      ? p.join(home, dir.substring(2))
+      : dir;
+  return p.isAbsolute(path) ? path : null;
+}
+
+/// A provider the pinned run uses exactly: local, from the file the agent
+/// reads its providers from (exact name), with an endpoint.
+bool _pinnedProvider(
+  ({String env, String option, String file}) pin,
+  Map provider,
+) =>
+    provider['local'] == true &&
+    provider['source'] == pin.file &&
+    provider['endpoint'] is String &&
+    (provider['endpoint'] as String).isNotEmpty;
 
 /// The usual port of a local LLM server, by its key (llm_engine ports[0]).
 int? helperDefaultPort(String runtime) =>
@@ -111,24 +175,31 @@ String candidateAddress(
 }
 
 /// resolve_candidate: the helper with its provider's endpoint as the agent's
-/// config on disk names it now ([providersOf] reads it again), or null when
-/// that provider is gone or no longer local. Every consent check and every
-/// send of the activity log goes through it, so a provider moved to another
-/// endpoint asks for consent again, even with a helper picked before.
+/// config in its pinned settings folder names it now ([providersOf] reads it
+/// again), or null when [adapter] cannot be pinned, or that provider is gone,
+/// no longer local or not one the pinned run would use exactly. Every
+/// consent check and every send of the activity log goes through it, so a
+/// provider moved to another endpoint asks for consent again, even with a
+/// helper picked before.
 HelperCandidate? liveHelper(
   HelperCandidate c,
-  List<Map> Function(String agent) providersOf,
+  Adapter? adapter,
+  String home,
+  List<Map> Function(Adapter adapter) providersOf,
 ) {
+  final pin = adapter == null ? null : advisePin(adapter);
+  final folder = adapter == null ? null : helperProfileDir(adapter, home);
+  if (adapter == null || pin == null || folder == null) return null;
   final List<Map> providers;
   try {
-    providers = providersOf(c.agent);
+    providers = providersOf(adapter);
   } on Object {
     return null;
   }
   final provider = providers
       .where((p) => '${p['name']}' == c.provider)
       .firstOrNull;
-  if (provider == null || provider['local'] != true) return null;
+  if (provider == null || !_pinnedProvider(pin, provider)) return null;
   return (
     agent: c.agent,
     provider: c.provider,
@@ -136,6 +207,8 @@ HelperCandidate? liveHelper(
     model: c.model,
     size: c.size,
     address: candidateAddress(provider, null, c.address, c.runtime),
+    endpoint: provider['endpoint'] as String,
+    folder: folder,
   );
 }
 
@@ -145,8 +218,9 @@ Map<String, String> helperKey(HelperCandidate c) => {
   'model': c.model,
 };
 
-/// advisers: installed agents that can be the helper (an advise fact and
-/// what closes them in, the program on PATH).
+/// advisers: installed agents that can be the helper (an advise fact, what
+/// closes them in, a settings folder its run can be pinned to, the program on
+/// PATH).
 List<Adapter> advisers(
   List<Adapter> adapters,
   Set<String> installed,
@@ -155,13 +229,17 @@ List<Adapter> advisers(
   for (final a in adapters)
     if (a.facts.containsKey('advise') &&
         a.facts.containsKey('closed') &&
+        advisePin(a) != null &&
         installed.contains(a.command) &&
         whichIn(a.command, path) != null)
       a,
 ];
 
 /// candidates: every (agent, local LLM it is connected to, chat model of
-/// that LLM). providersOf: the agent's providers (name, local, runtime);
+/// that LLM), for agents whose run can be pinned (helperProfileDir under
+/// [home]) and providers of the file that folder's agent reads them from
+/// (_pinnedProvider). providersOf: the agent's providers (name, local,
+/// runtime, endpoint, source);
 /// runtimes: (key, name, installed, models); sizeOf: a model's file size.
 /// Those on servers in [lastRuntimes] (Ollama, vLLM, Jan, KoboldCpp, Strata)
 /// come after llama.cpp and LM Studio. A provider is matched to the installed
@@ -175,6 +253,7 @@ List<HelperCandidate> helperCandidates(
   List<Map> Function(Adapter) providersOf,
   List<Map> runtimes,
   int Function(Map runtime, String model) sizeOf,
+  String home,
 ) {
   final found = <HelperCandidate>[];
   final lastPorts = <Object?, String>{
@@ -185,6 +264,8 @@ List<HelperCandidate> helperCandidates(
       },
   };
   for (final agent in agents) {
+    final pin = advisePin(agent), folder = helperProfileDir(agent, home);
+    if (pin == null || folder == null) continue;
     List<Map> providers;
     try {
       providers = providersOf(agent);
@@ -192,7 +273,7 @@ List<HelperCandidate> helperCandidates(
       continue;
     }
     for (final provider in providers) {
-      if (provider['local'] != true) continue;
+      if (!_pinnedProvider(pin, provider)) continue;
       final usual = runtimes
           .where(
             (r) =>
@@ -244,6 +325,8 @@ List<HelperCandidate> helperCandidates(
           model: name,
           size: size,
           address: address,
+          endpoint: provider['endpoint'] as String,
+          folder: folder,
         ));
       }
     }
@@ -256,41 +339,28 @@ List<HelperCandidate> helperCandidates(
 /// question goes.
 bool helperLast(HelperCandidate c) => lastRuntimes.containsKey(c.runtime);
 
+/// Earlier forms (`local-helper:…`, keyed on a shortened, normalized
+/// endpoint) never match: those approvals are asked again.
+const localConsentPrefix = 'local-helper-v2:';
+
 /// consentId: the helper as the user approves it for private data (the
-/// activity log): an agent by its command, the local helper by agent,
-/// provider, server, normalized endpoint (host:port, https://, path) and
-/// model, so changing the model, server, port, scheme or path asks again.
-///
-/// Unambiguous: agent, provider and server have `%` and `:` percent-encoded,
-/// the address is `[https://]host:port` and a path with them encoded too (a
-/// path over 120 characters: its first 100 and a hash of all of it), so only
-/// the model, last, keeps its own colons (`qwen3:30b`). Ordinary ids (no `%`
-/// or `:` in those fields, a path of at most 120 characters) are the same as
-/// before 2.2.4, so their approvals still count.
+/// activity log): an agent by its command; the local helper by a digest of
+/// its agent, the settings folder its run is pinned to, provider, exact
+/// configured endpoint (as the agent's file has it: never shortened or
+/// normalized) and model, so that any other destination asks again. A local
+/// helper without an exact endpoint or pinned folder has no id ("") and is
+/// never approved.
 String helperConsentId(String command, [HelperCandidate? c]) {
   if (c == null) return command;
-  String escape(String text) =>
-      text.replaceAll('%', '%25').replaceAll(':', '%3A');
-  final raw = c.address.trim();
-  final endpoint = parseEndpoint(raw, helperDefaultPort(c.runtime));
-  final String address;
-  if (endpoint == null || endpoint.host.isEmpty) {
-    address = escape(raw);
-  } else {
-    final host = endpoint.host.contains(':')
-        ? '[${endpoint.host}]'
-        : endpoint.host;
-    var path = endpoint.path == '/v1' ? '' : escape(endpoint.path);
-    if (path.length > 120) {
-      final digest = sha256.convert(utf8.encode(endpoint.path)).toString();
-      path = '${path.substring(0, 100)}#${digest.substring(0, 16)}';
-    }
-    address =
-        '${endpoint.scheme == 'https' ? 'https://' : ''}'
-        '$host:${endpoint.port ?? ''}$path';
-  }
-  return 'local-helper:${escape(c.agent)}:${escape(c.provider)}:'
-      '${escape(c.runtime)}:$address:${c.model}';
+  if (c.endpoint.isEmpty || c.folder.isEmpty) return '';
+  final exact = jsonEncode([
+    c.agent,
+    c.folder,
+    c.provider,
+    c.endpoint,
+    c.model,
+  ]);
+  return '$localConsentPrefix${sha256.convert(utf8.encode(exact))}';
 }
 
 /// suggest: the largest chat model that fits the card (with room for its
@@ -325,14 +395,26 @@ HelperCandidate? chosenHelper(List<HelperCandidate> found, dynamic setting) {
       .firstOrNull;
 }
 
-/// advise_argv: (argv, output format) for one question to the helper; the
-/// prompt goes on stdin.
-(List<String>, String) adviseArgv(
+/// advise_argv: (argv, output format, environment) for one question to the
+/// helper; the prompt goes on stdin. The environment is [env] with the agent
+/// pinned to its settings folder (advisePin's variable set to
+/// helperProfileDir) and the provider watch kept from starting LLMs for it.
+/// Refused (FormatException, nothing started): an agent that cannot be
+/// pinned, a provider or model that is empty or starts with "-", and an argv
+/// that would choose the agent's settings folder itself.
+(List<String>, String, Map<String, String>) adviseArgv(
   Adapter adapter,
   HelperCandidate c,
   Map<String, String> env,
   String home,
 ) {
+  final pin = advisePin(adapter), folder = helperProfileDir(adapter, home);
+  if (pin == null || folder == null) {
+    throw const FormatException('This helper is not ready');
+  }
+  if ([c.model, c.provider].any((v) => v.isEmpty || v.startsWith('-'))) {
+    throw const FormatException('This helper is not ready');
+  }
   final advise = adapter.table('advise');
   final argv = [for (final a in advise['argv'] as List) '$a'];
   final model = [for (final a in advise['model'] as List) '$a'];
@@ -342,9 +424,16 @@ HelperCandidate? chosenHelper(List<HelperCandidate> found, dynamic setting) {
     ...argv.skip(1),
     for (final a in model) fill[a] ?? a,
   ];
+  final closed = guardBackground(adapter, c.agent, full, env, home);
+  if (closed
+      .skip(1)
+      .any((a) => a == pin.option || a.startsWith('${pin.option}='))) {
+    throw const FormatException('This helper is not ready');
+  }
   return (
-    guardBackground(adapter, c.agent, full, env, home),
+    closed,
     '${advise['output'] ?? 'text'}',
+    {...env, 'MAPRISMA_NO_PROVIDERS': '1', pin.env: folder},
   );
 }
 
