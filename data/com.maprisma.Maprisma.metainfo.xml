@@ -25,6 +25,13 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.11" date="2026-12-08">
+      <description>
+        <p>Fixes local model scanning for llama.cpp and Jan: tuning-only sections in models.ini
+          without a model path and presets pointing to deleted files are no longer shown as
+          installed local models after removing model files.</p>
+      </description>
+    </release>
     <release version="2.2.10" date="2026-12-07">
       <description>
         <p>Adds built-in update and desktop compatibility checks via maprisma-kit v0.4.0, with a

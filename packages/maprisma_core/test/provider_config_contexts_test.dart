@@ -83,6 +83,9 @@ void main() {
         );
       }
     } else {
+      for (final name in ['alpha', 'beta']) {
+        write('.cache/llama.cpp/$name.gguf', '');
+      }
       write(
         '.config/llama.cpp/models.ini',
         'version = 1\n[*]\nctx-size = 8192\nparallel = 1\n[alpha]\n[beta]\n${betaOverrides.contains('ctx-size') ? 'ctx-size = 12288\n' : ''}${betaOverrides.contains('parallel') ? 'parallel = 1\n' : ''}',

@@ -440,12 +440,70 @@ final class ProviderScans {
         p.normalize(files.expand(path.trim())),
   }.take(500).toList();
 
-  List<String> presets(String path) =>
-      RegExp(r'^\[([^\]\n]{1,120})\]', multiLine: true)
-          .allMatches(files.text(path) ?? '')
-          .map((m) => m[1]!)
-          .where((s) => s != '*')
-          .toList();
+  String _stripIniComment(String raw) {
+    String? quote;
+    var trimmed = raw;
+    for (var i = 0; i < trimmed.length; i++) {
+      final char = trimmed[i];
+      if (char == '"' || char == "'") {
+        quote = quote == char ? null : quote ?? char;
+      } else if ((char == '#' || char == ';') &&
+          quote == null &&
+          (i == 0 || trimmed[i - 1].trim().isEmpty)) {
+        trimmed = trimmed.substring(0, i);
+        break;
+      }
+    }
+    trimmed = trimmed.trim();
+    while (trimmed.isNotEmpty &&
+        (trimmed.startsWith('"') || trimmed.startsWith("'"))) {
+      trimmed = trimmed.substring(1);
+    }
+    while (trimmed.isNotEmpty &&
+        (trimmed.endsWith('"') || trimmed.endsWith("'"))) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+
+  /// Model sections of a llama.cpp router preset file (`models.ini`, Jan's
+  /// `router.preset.ini`) whose `model = <path>` points to an existing regular
+  /// file. Sections without `model =` are per-model tuning for files in
+  /// `--models-dir` (listed by [ggufNames] when present), not standalone models.
+  List<String> presets(String path, {String? base}) {
+    final text = files.text(path) ?? '';
+    final found = <String>[];
+    String? current;
+    final headerRe = RegExp(r'^\s*\[([^\]\n]{1,120})\]\s*(?:[;#].*)?$');
+    final modelRe = RegExp(r'^\s*model\s*=\s*(.*?)\s*$');
+    for (final line in text.split('\n')) {
+      final cleaned = line.endsWith('\r')
+          ? line.substring(0, line.length - 1)
+          : line;
+      final header = headerRe.firstMatch(cleaned);
+      if (header != null) {
+        current = header[1];
+        continue;
+      }
+      if (current == null || current.isEmpty || current == '*') continue;
+      final pair = modelRe.firstMatch(cleaned);
+      if (pair == null) continue;
+      final raw = _stripIniComment(pair[1]!.trim());
+      if (raw.isEmpty) continue;
+      var target = files.expand(raw);
+      if (!p.isAbsolute(target)) {
+        if (base == null || base.isEmpty) continue;
+        target = p.join(base, target);
+      }
+      if (FileSystemEntity.typeSync(target) == FileSystemEntityType.file &&
+          !found.contains(current)) {
+        found.add(current);
+        if (found.length >= 500) break;
+      }
+    }
+    return found;
+  }
+
   List<String> ollamaModels(String root) {
     final found = <String>[];
     for (final store in ['manifests', 'manifests-v2']) {
@@ -528,13 +586,14 @@ final class ProviderScans {
             rt.address =
                 '${env['LLAMA_HOST'] ?? env['LLAMA_ARG_HOST'] ?? '127.0.0.1'}:${env['LLAMA_PORT'] ?? env['LLAMA_ARG_PORT']}';
           }
-          if (folder.isNotEmpty) {
-            rt.modelsDir = tilde(files, files.expand(folder));
-            models.addAll(ggufNames(files.expand(folder)));
+          final modelsRoot = folder.isNotEmpty ? files.expand(folder) : null;
+          if (modelsRoot != null) {
+            rt.modelsDir = tilde(files, modelsRoot);
+            models.addAll(ggufNames(modelsRoot));
           }
           rt.models = dedupe([
             ...models,
-            ...presets('~/.config/llama.cpp/models.ini'),
+            ...presets('~/.config/llama.cpp/models.ini', base: modelsRoot),
             ...ggufNames('~/.cache/llama.cpp'),
           ]);
           rt.modelFiles = absoluteFiles([
@@ -712,7 +771,10 @@ final class ProviderScans {
           if (Directory(modelDir).existsSync()) {
             rt.modelsDir = tilde(files, modelDir);
           }
-          final names = presets('$folder/llamacpp/router.preset.ini'),
+          final names = presets(
+                '$folder/llamacpp/router.preset.ini',
+                base: folder,
+              ),
               entries = files.list(modelDir)..sort();
           for (final entry in entries.take(500)) {
             if (p.basename(entry).startsWith('.')) continue;
