@@ -13,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:maprisma_core/maprisma_core.dart'
     show InstanceLockState, takeInstanceLock, writeLaunchRecord;
+import 'package:maprisma_ui/update.dart';
 
 import 'backend.dart';
 import 'map_benchmark.dart';
@@ -109,7 +110,13 @@ void main(List<String> args) async {
   final sizes = WindowSizeStore(windowSizePath(Platform.environment));
   final size = sizes.load();
   if (size != null) await windowManager.setSize(size);
-  runApp(MaprismaApp(windowSizes: sizes, followWindowStyle: true));
+  runApp(
+    MaprismaApp(
+      windowSizes: sizes,
+      followWindowStyle: true,
+      startUpdater: true,
+    ),
+  );
 }
 
 /// Shown instead of Maprisma while its install is being replaced or removed (task 073). The core is
@@ -167,6 +174,8 @@ class MaprismaApp extends StatefulWidget {
     this.windowShots,
     this.windowSizes,
     this.followWindowStyle = false,
+    this.updater,
+    this.startUpdater = false,
   });
 
   /// App windows (~/.config/maprisma/windows.json, chosen in Maprisma
@@ -181,6 +190,13 @@ class MaprismaApp extends StatefulWidget {
 
   /// Tests keep their pictures away from the user's folder.
   final WindowShots? windowShots;
+
+  /// Injectable self-update controller (tests pass a fake [Updater]).
+  final Updater? updater;
+
+  /// Starts scheduled update checks on mount (false by default so widget tests
+  /// never leak timers or perform network requests).
+  final bool startUpdater;
 
   @override
   State<MaprismaApp> createState() => _MaprismaAppState();
@@ -339,6 +355,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   Map<String, dynamic>? _graph;
   Map<String, dynamic>? _agentInfo;
   bool _showSettings = false;
+  String? _settingsSection;
+  late final Updater _updater;
+  late final bool _ownsUpdater;
   int? _focusCategory;
   bool _welcome = false;
   bool _skipWelcomeSearch = false;
@@ -1200,6 +1219,21 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   @override
   void initState() {
     super.initState();
+    _ownsUpdater = widget.updater == null;
+    _updater =
+        widget.updater ??
+        Updater(
+          UpdateApp(
+            id: 'maprisma',
+            repo: 'maprisma/maprisma',
+            assetPrefix: 'Maprisma',
+            version: '2.2.10',
+          ),
+          language: _locale?.languageCode ?? 'en',
+        );
+    if (widget.startUpdater) {
+      unawaited(_updater.start());
+    }
     windowManager.addListener(this);
     HardwareKeyboard.instance.addHandler(_shotKey);
     smartWindowsShown.addListener(_smartWindowsChanged);
@@ -3551,10 +3585,29 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _card = null;
       _browser = null;
       _guideReturn = false; // chosen from the menu
+      _settingsSection = null;
       _showSettings = !_showSettings;
       if (_showSettings && _shortName == null) _loadShortName();
       if (_showSettings) unawaited(_loadHelpers());
       if (_showSettings) _loadChanges();
+      _showConnections = false;
+      _showProviders = false;
+      _showGuide = false;
+      _visibleTerminal = null;
+    });
+  }
+
+  Future<void> _openSettingsSection(String section) async {
+    if (!await _leavePages()) return;
+    setState(() {
+      _card = null;
+      _browser = null;
+      _guideReturn = false;
+      _settingsSection = section;
+      _showSettings = true;
+      if (_shortName == null) _loadShortName();
+      unawaited(_loadHelpers());
+      _loadChanges();
       _showConnections = false;
       _showProviders = false;
       _showGuide = false;
@@ -6666,6 +6719,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     for (final terminal in _terminals) {
       terminal.dispose();
     }
+    if (_ownsUpdater) _updater.dispose();
     _backend?.dispose();
     super.dispose();
   }
@@ -6746,6 +6800,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           enabled: !_keysBlocked,
           levels: warnPercents(_snapshot?['settings'] as Map? ?? const {}),
         ),
+      UpdateHeaderButton(
+        updater: _updater,
+        compact: narrow,
+        language: _locale?.languageCode,
+        onOpenSettings: _keysBlocked || _snapshot == null
+            ? null
+            : () => unawaited(_openSettingsSection('updates')),
+      ),
       if (narrow)
         PopupMenuButton<String>(
           key: const ValueKey('header-more'),
@@ -7305,8 +7367,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                           ? ''
                                           : '$_shortName-providers.service',
                                       client: _client,
-                                      onBack: () =>
-                                          setState(() => _showSettings = false),
+                                      section: _settingsSection,
+                                      updater: _updater,
+                                      language: _locale?.languageCode,
+                                      onBack: () => setState(() {
+                                        _showSettings = false;
+                                        _settingsSection = null;
+                                      }),
                                     )
                                   : _showMap && _graph != null
                                   ? AnimatedSwitcher(

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'folder_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:maprisma_ui/update.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'dictation_card.dart';
@@ -42,11 +43,15 @@ class SettingsView extends StatelessWidget {
     this.client,
     this.dictation,
     this.section,
+    this.updater,
+    this.language,
   });
 
   /// The section to open at ('general', 'map', …); 'all' shows every group
   /// at once. Null: the one chosen last.
   final String? section;
+  final Updater? updater;
+  final String? language;
 
   final Map<String, dynamic> settings;
 
@@ -1433,6 +1438,8 @@ class SettingsView extends StatelessWidget {
         const SizedBox(height: AppSpace.md),
         ..._shortcutRows(context),
         ..._changeRows(context),
+        if (updater case final u?)
+          UpdateSettingsSection(updater: u, language: language),
       ];
       log = _log!;
     } finally {
@@ -1522,6 +1529,11 @@ class SettingsView extends StatelessWidget {
         cards.add(_SettingsCard('dictation', null, item, [tr('Dictation')]));
         body = [];
         title = null;
+      } else if (item is UpdateSettingsSection) {
+        close();
+        cards.add(_SettingsCard('updates', null, item, [tr('Updates')]));
+        body = [];
+        title = null;
       } else {
         body.add(item);
       }
@@ -1551,6 +1563,7 @@ const _settingsSections = [
   ('dictation', 'Dictation', Icons.mic_none),
   ('shortcuts', 'Keyboard shortcuts', Icons.keyboard_outlined),
   ('changes', 'Recent changes', Icons.history),
+  ('updates', 'Updates', Icons.system_update_alt),
 ];
 
 /// Settings as a list of sections on the left and the chosen one's groups on
@@ -1593,6 +1606,14 @@ class _SettingsPagesState extends State<_SettingsPages> {
         _selectorOpen = false;
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(_SettingsPages old) {
+    super.didUpdateWidget(old);
+    if (widget.section != old.section && widget.section != null) {
+      _section = _remembered = widget.section!;
+    }
   }
 
   @override

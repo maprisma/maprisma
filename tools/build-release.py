@@ -49,9 +49,11 @@ def release_identity(stage: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--addons', type=Path, default=ROOT.parent / 'maprisma-addons')
+    parser.add_argument('--adapters', type=Path, default=None,
+                        help='explicit signed adapters-<ver>.zip (defaults to <addons>/dist/adapters-<version>.zip)')
     args = parser.parse_args()
     ver = version()
-    adapters = args.addons / 'dist' / f'adapters-{ver}.zip'
+    adapters = args.adapters or (args.addons / 'dist' / f'adapters-{ver}.zip')
     if not adapters.is_file():
         sys.exit(f'{adapters} is missing: sign the {ver} add-ons first '
                  f'(cd {args.addons} && MAPRISMA={ROOT} tools/release-adapters.sh)')
