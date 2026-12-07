@@ -610,5 +610,33 @@ void main() {
       );
       expect(reused(scan('vllm'))[0]['models'], isNot(contains('mistral')));
     });
+
+    test(
+      'models.ini tuning sections and deleted preset files are not listed as local models',
+      () {
+        write('gguf/Qwen-7B-Q4_K_M.gguf', '');
+        write('extra/other.gguf', '');
+        write(
+          '.config/systemd/user/llama-server.service',
+          '[Service]\nEnvironment=LLAMA_ARG_MODELS_DIR=${home.path}/gguf\n'
+              'ExecStart=%h/.local/bin/llama-server\n',
+        );
+        write(
+          '.config/llama.cpp/models.ini',
+          '[*]\ngpu-layers = all\n'
+              '[qwen-7b-q4_k_m]\nctx-size = 32768\n'
+              '[other]\nmodel = ${home.path}/extra/other.gguf\n'
+              '[stale-tuning]\nctx-size = 16384\n'
+              '[deleted-file]\nmodel = ${home.path}/extra/gone.gguf\n',
+        );
+        RuntimeRecord llama() => core.reads.inventory.providers
+            .scan()
+            .singleWhere((r) => r.key == 'llamacpp');
+        expect(llama().models, ['Qwen-7B-Q4_K_M', 'other']);
+        File('${home.path}/gguf/Qwen-7B-Q4_K_M.gguf').deleteSync();
+        File('${home.path}/extra/other.gguf').deleteSync();
+        expect(llama().models, isEmpty);
+      },
+    );
   });
 }
