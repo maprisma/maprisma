@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart';
+import 'installers.dart' show checkTrusted;
 import 'model_hub.dart';
 import 'posix_ffi.dart';
 import 'provider_ops.dart';
@@ -512,6 +513,40 @@ final class ModelFiles {
     }
   }
 
+  /// models_ctl._ensure_trusted_dir: create [path] only inside trusted
+  /// folders and check again afterwards (no link at the end, no `..`, this
+  /// account's and not writable by others).
+  void ensureTrustedDir(String path) {
+    checkTrusted(path, posix);
+    Directory(path).createSync(recursive: true);
+    checkTrusted(path, posix);
+  }
+
+  /// models_ctl._link_into: linkDir/name -> target; an own dangling link
+  /// there is replaced atomically, anything else is left as it is.
+  void linkInto(String linkDir, String name, String target) {
+    final link = p.join(linkDir, name);
+    final info = posix.lstatOwn(link);
+    if (info == null) {
+      Link(link).createSync(target);
+      return;
+    }
+    final isLink = info.mode & 0xf000 == 0xa000;
+    if (!isLink || info.uid != posix.uid) return;
+    if (FileSystemEntity.typeSync(link) != FileSystemEntityType.notFound) {
+      return; // a live link: left alone
+    }
+    final tmp = p.join(linkDir, '.$name.$pid.tmp');
+    try {
+      if (posix.lstatOwn(tmp) != null) File(tmp).deleteSync();
+      Link(tmp).createSync(target);
+      Link(tmp).renameSync(link);
+    } on FileSystemException {
+      if (posix.lstatOwn(tmp) != null) Link(tmp).deleteSync();
+      rethrow;
+    }
+  }
+
   /// models_ctl.download_gguf: every part, pinned to the repo's commit and
   /// SHA-256, into the target folder (the same file already there is kept,
   /// any other file of that name stops it), then the links.
@@ -548,7 +583,8 @@ final class ModelFiles {
       folder = target.$1;
       linkDir = target.$2;
     }
-    Directory(folder).createSync(recursive: true);
+    ensureTrustedDir(folder);
+    if (linkDir != null) ensureTrustedDir(linkDir);
     // The exact revision of the repo and each part's SHA-256: what is kept,
     // resumed or downloaded is bound to those bytes, never to a name alone.
     final (revision, parts) = await pinnedParts(repo, entry);
@@ -588,12 +624,8 @@ final class ModelFiles {
       done += size;
     }
     if (linkDir != null) {
-      Directory(linkDir).createSync(recursive: true);
       for (final path in paths) {
-        final link = p.join(linkDir, p.basename(path));
-        if (!File(link).existsSync() && !Directory(link).existsSync()) {
-          Link(link).createSync(p.join(folder, p.basename(path)));
-        }
+        linkInto(linkDir, p.basename(path), p.join(folder, p.basename(path)));
       }
     }
     return first;

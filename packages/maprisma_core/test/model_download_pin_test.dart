@@ -170,4 +170,33 @@ void main() {
     expect(File(target).readAsBytesSync(), good);
     expect(dir.listSync().map((e) => e.path.split('/').last), ['m.gguf']);
   });
+
+  test('download folders must be trusted; a link leaf is refused', () {
+    final f = ModelFiles(Posix());
+    f.ensureTrustedDir('${dir.path}/new/sub');
+    expect(Directory('${dir.path}/new/sub').existsSync(), isTrue);
+    final shared = Directory('${dir.path}/shared')..createSync();
+    Process.runSync('chmod', ['0777', shared.path]);
+    expect(() => f.ensureTrustedDir(shared.path), throwsStateError);
+    Link('${dir.path}/leaf').createSync('${dir.path}/new');
+    expect(() => f.ensureTrustedDir('${dir.path}/leaf'), throwsStateError);
+    expect(() => f.ensureTrustedDir('${dir.path}/a/../b'), throwsStateError);
+  });
+
+  test('linkInto replaces only an own dangling link', () {
+    final f = ModelFiles(Posix());
+    final links = Directory('${dir.path}/router')..createSync();
+    File('${dir.path}/m.gguf').writeAsStringSync('x');
+    Link('${links.path}/m.gguf').createSync('${dir.path}/deleted.gguf');
+    f.linkInto(links.path, 'm.gguf', '${dir.path}/m.gguf');
+    expect(Link('${links.path}/m.gguf').targetSync(), '${dir.path}/m.gguf');
+    File('${dir.path}/other.gguf').writeAsStringSync('y');
+    Link('${links.path}/o.gguf').createSync('${dir.path}/other.gguf');
+    f.linkInto(links.path, 'o.gguf', '${dir.path}/m.gguf');
+    expect(Link('${links.path}/o.gguf').targetSync(), '${dir.path}/other.gguf');
+    File('${links.path}/plain.gguf').writeAsStringSync('z');
+    f.linkInto(links.path, 'plain.gguf', '${dir.path}/m.gguf');
+    expect(File('${links.path}/plain.gguf').readAsStringSync(), 'z');
+    expect(links.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
+  });
 }

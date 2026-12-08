@@ -612,6 +612,29 @@ void main() {
     });
 
     test(
+      'models.ini: ~name paths are not looked at, a section counts once',
+      () {
+        write('extra/a.gguf', '');
+        write(
+          '.config/systemd/user/llama-server.service',
+          '[Service]\nExecStart=%h/.local/bin/llama-server\n',
+        );
+        write(
+          '.config/llama.cpp/models.ini',
+          '[other-account]\nmodel = ~root/m.gguf\n'
+              '[home]\nmodel = ~/extra/a.gguf\n'
+              '[twice]\nmodel = ${home.path}/extra/missing.gguf\n'
+              'model = ${home.path}/extra/a.gguf\n',
+        );
+        final llama = core.reads.inventory.providers.scan().singleWhere(
+          (r) => r.key == 'llamacpp',
+        );
+        expect(llama.models, containsAll(['home', 'twice']));
+        expect(llama.models, isNot(contains('other-account')));
+      },
+    );
+
+    test(
       'models.ini tuning sections and deleted preset files are not listed as local models',
       () {
         write('gguf/Qwen-7B-Q4_K_M.gguf', '');
