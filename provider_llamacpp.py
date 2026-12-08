@@ -274,10 +274,14 @@ class Engine(llm_engine.LlamaRouter):
         return path if path.is_file() else None
 
     def start(self, rt):
+        import sys
         import install_ctl
         unit = self._unit(rt)
         if unit is not None:
-            install_ctl.migrate_llama_unit(unit_path=unit)
+            try:
+                install_ctl.migrate_llama_unit(unit_path=unit)
+            except Exception as exc:
+                print(f"Maprisma: llama unit migration failed: {exc}", file=sys.stderr)
         return super().start(rt)
 
     def _start_lines(self, rt):

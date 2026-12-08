@@ -1098,7 +1098,7 @@ final class LlamaCppInstaller extends Installer {
     ].join('\n');
   }
 
-  static const startLimitInterval = 'StartLimitIntervalSec=60';
+  static const startLimitInterval = 'StartLimitIntervalSec=120';
   static const startLimitBurst = 'StartLimitBurst=5';
   // No -p: never create parent directories on an unmounted shared disk.
   static const execStartPre =
@@ -1141,9 +1141,10 @@ WantedBy=default.target
 }
 
 final ownedUnitRe = RegExp(
-  r'^Description=.*installed by (?:Maprisma|Asterism|AI Agents Map)\)',
-  multiLine: true,
+  r'^Description=.*\(installed by (?:Maprisma|Asterism|AI Agents Map)\)',
 );
+const legacyAiAgentsMapDesc =
+    'Description=AI Agents Map connected local AI: llama.cpp';
 final _sectionRe = RegExp(r'^\s*\[([^\]]+)\]\s*$');
 final _startLimitIntervalRe = RegExp(r'^\s*StartLimitInterval(?:Sec)?\s*=');
 final _startLimitBurstRe = RegExp(r'^\s*StartLimitBurst\s*=');
@@ -1152,7 +1153,15 @@ final _execStartPreModelsRe = RegExp(
 );
 final _execStartRe = RegExp(r'^\s*ExecStart\s*=');
 
-bool isOwnedUnit(String text) => ownedUnitRe.hasMatch(text);
+bool isOwnedUnit(String text) {
+  for (final raw in text.split('\n')) {
+    final line = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
+    if (line == legacyAiAgentsMapDesc || ownedUnitRe.hasMatch(line)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 List<(int, int)> _sectionSpans(List<String> lines, String name) {
   final spans = <(int, int)>[];
@@ -1176,31 +1185,61 @@ int _sectionInsertIndex(List<String> lines, int start, int end) {
   return last + 1;
 }
 
+void _insertLines(
+  List<String> lines,
+  int at,
+  List<String> newLines,
+  String cr,
+) {
+  if (newLines.isEmpty) return;
+  if (at == lines.length) {
+    if (cr.isNotEmpty && lines.isNotEmpty && !lines.last.endsWith('\r')) {
+      lines[lines.length - 1] = '${lines.last}$cr';
+    }
+    lines.addAll([
+      for (var i = 0; i < newLines.length - 1; i++) '${newLines[i]}$cr',
+      newLines.last,
+    ]);
+  } else {
+    lines.insertAll(at, [for (final line in newLines) '$line$cr']);
+  }
+}
+
 /// Idempotently insert missing StartLimit* ([Unit]) and models-dir
 /// ExecStartPre ([Service]) lines into an owned llama-server.service unit.
 /// Never rewrites any existing line; foreign units are returned unchanged.
 String patchLlamaUnitText(String text) {
   if (!isOwnedUnit(text)) return text;
+  final cr = text.contains('\r\n') ? '\r' : '';
   final lines = text.split('\n');
-  final unitSpans = _sectionSpans(lines, 'Unit');
-  if (unitSpans.isNotEmpty) {
-    final unitBody = [
-      for (final (start, end) in unitSpans)
-        for (var i = start + 1; i < end; i++) lines[i],
-    ];
-    final missingUnit = <String>[
-      if (!unitBody.any(_startLimitIntervalRe.hasMatch))
-        LlamaCppInstaller.startLimitInterval,
-      if (!unitBody.any(_startLimitBurstRe.hasMatch))
-        LlamaCppInstaller.startLimitBurst,
-    ];
-    if (missingUnit.isNotEmpty) {
+  final missingUnit = <String>[
+    if (!lines.any(_startLimitIntervalRe.hasMatch))
+      LlamaCppInstaller.startLimitInterval,
+    if (!lines.any(_startLimitBurstRe.hasMatch))
+      LlamaCppInstaller.startLimitBurst,
+  ];
+  if (missingUnit.isNotEmpty) {
+    final unitSpans = _sectionSpans(lines, 'Unit');
+    if (unitSpans.isNotEmpty) {
       final at = _sectionInsertIndex(
         lines,
         unitSpans.first.$1,
         unitSpans.first.$2,
       );
-      lines.insertAll(at, missingUnit);
+      _insertLines(lines, at, missingUnit, cr);
+    } else {
+      var at = 0;
+      while (at < lines.length) {
+        final trimmed = lines[at].trimLeft();
+        if (trimmed.isEmpty ||
+            trimmed.startsWith('#') ||
+            trimmed.startsWith(';')) {
+          at++;
+        } else {
+          break;
+        }
+      }
+      _insertLines(lines, at, ['[Unit]', ...missingUnit], cr);
     }
   }
   final serviceSpans = _sectionSpans(lines, 'Service');
@@ -1225,7 +1264,7 @@ String patchLlamaUnitText(String text) {
         serviceSpans.first.$1,
         serviceSpans.first.$2,
       );
-      lines.insert(insertAt, LlamaCppInstaller.execStartPre);
+      _insertLines(lines, insertAt, [LlamaCppInstaller.execStartPre], cr);
     }
   }
   return lines.join('\n');

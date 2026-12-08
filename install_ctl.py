@@ -1073,7 +1073,7 @@ class LlamaCpp(Installer):
             lines.append(f"CUDA_VISIBLE_DEVICES={gpu.index}")
         return "\n".join(lines) + "\n"
 
-    START_LIMIT_INTERVAL = "StartLimitIntervalSec=60"
+    START_LIMIT_INTERVAL = "StartLimitIntervalSec=120"
     START_LIMIT_BURST = "StartLimitBurst=5"
     # No -p: never create parent directories on an unmounted shared disk.
     EXEC_START_PRE = (
@@ -1113,9 +1113,9 @@ WantedBy=default.target
 
 
 OWNED_UNIT_RE = re.compile(
-    r"^Description=.*installed by (?:Maprisma|Asterism|AI Agents Map)\)",
-    re.MULTILINE,
+    r"^Description=.*\(installed by (?:Maprisma|Asterism|AI Agents Map)\)",
 )
+LEGACY_AI_AGENTS_MAP_DESC = "Description=AI Agents Map connected local AI: llama.cpp"
 _SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 _START_LIMIT_INTERVAL_RE = re.compile(r"^\s*StartLimitInterval(?:Sec)?\s*=")
 _START_LIMIT_BURST_RE = re.compile(r"^\s*StartLimitBurst\s*=")
@@ -1124,7 +1124,11 @@ _EXEC_START_RE = re.compile(r"^\s*ExecStart\s*=")
 
 
 def is_owned_unit(text: str) -> bool:
-    return bool(OWNED_UNIT_RE.search(text))
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if line == LEGACY_AI_AGENTS_MAP_DESC or OWNED_UNIT_RE.match(line):
+            return True
+    return False
 
 
 def _section_spans(lines: list[str], name: str) -> list[tuple[int, int]]:
@@ -1149,24 +1153,42 @@ def _section_insert_index(lines: list[str], start: int, end: int) -> int:
     return last + 1
 
 
+def _insert_lines(lines: list[str], at: int, new_lines: list[str], cr: str) -> None:
+    if not new_lines:
+        return
+    if at == len(lines):
+        if cr and lines and not lines[-1].endswith("\r"):
+            lines[-1] += cr
+        lines.extend([*(f"{line}{cr}" for line in new_lines[:-1]), new_lines[-1]])
+    else:
+        lines[at:at] = [f"{line}{cr}" for line in new_lines]
+
+
 def patch_llama_unit_text(text: str) -> str:
     """Idempotently insert missing StartLimit* ([Unit]) and models-dir
     ExecStartPre ([Service]) lines into an owned llama-server.service unit.
     Never rewrites any existing line; foreign units are returned unchanged."""
     if not is_owned_unit(text):
         return text
+    cr = "\r" if "\r\n" in text else ""
     lines = text.split("\n")
-    unit_spans = _section_spans(lines, "Unit")
-    if unit_spans:
-        unit_body = [line for start, end in unit_spans for line in lines[start + 1 : end]]
-        missing_unit: list[str] = []
-        if not any(_START_LIMIT_INTERVAL_RE.match(line) for line in unit_body):
-            missing_unit.append(LlamaCpp.START_LIMIT_INTERVAL)
-        if not any(_START_LIMIT_BURST_RE.match(line) for line in unit_body):
-            missing_unit.append(LlamaCpp.START_LIMIT_BURST)
-        if missing_unit:
+    missing_unit: list[str] = []
+    if not any(_START_LIMIT_INTERVAL_RE.match(line) for line in lines):
+        missing_unit.append(LlamaCpp.START_LIMIT_INTERVAL)
+    if not any(_START_LIMIT_BURST_RE.match(line) for line in lines):
+        missing_unit.append(LlamaCpp.START_LIMIT_BURST)
+    if missing_unit:
+        unit_spans = _section_spans(lines, "Unit")
+        if unit_spans:
             at = _section_insert_index(lines, unit_spans[0][0], unit_spans[0][1])
-            lines[at:at] = missing_unit
+            _insert_lines(lines, at, missing_unit, cr)
+        else:
+            at = 0
+            while at < len(lines) and (
+                not lines[at].strip() or lines[at].lstrip().startswith(("#", ";"))
+            ):
+                at += 1
+            _insert_lines(lines, at, ["[Unit]", *missing_unit], cr)
     service_spans = _section_spans(lines, "Service")
     if service_spans:
         service_body = [line for start, end in service_spans for line in lines[start + 1 : end]]
@@ -1181,7 +1203,7 @@ def patch_llama_unit_text(text: str) -> str:
                     break
             if insert_at is None:
                 insert_at = _section_insert_index(lines, service_spans[0][0], service_spans[0][1])
-            lines.insert(insert_at, LlamaCpp.EXEC_START_PRE)
+            _insert_lines(lines, insert_at, [LlamaCpp.EXEC_START_PRE], cr)
     return "\n".join(lines)
 
 

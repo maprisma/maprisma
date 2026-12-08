@@ -523,7 +523,7 @@ class LlamaUnitMigrationTest(unittest.TestCase):
     def test_owned_by_maprisma_or_asterism_and_partial_lines(self):
         for owner in ("Maprisma", "Asterism"):
             self.unit.write_text(
-                f"[Unit]\nDescription=llama.cpp (installed by {owner})\nStartLimitIntervalSec=120\n\n"
+                f"[Unit]\nDescription=llama.cpp (installed by {owner})\nStartLimitIntervalSec=300\n\n"
                 "[Service]\nExecStart=/usr/local/bin/llama-server\n",
                 encoding="utf-8",
             )
@@ -533,7 +533,7 @@ class LlamaUnitMigrationTest(unittest.TestCase):
             text = self.unit.read_text(encoding="utf-8")
             # Existing custom StartLimitIntervalSec is kept, not duplicated.
             self.assertEqual(text.count("StartLimitInterval"), 1)
-            self.assertIn("StartLimitIntervalSec=120", text)
+            self.assertIn("StartLimitIntervalSec=300", text)
             self.assertIn(ic.LlamaCpp.START_LIMIT_BURST, text)
             self.assertIn(ic.LlamaCpp.EXEC_START_PRE, text)
 
@@ -586,3 +586,144 @@ class LlamaUnitMigrationTest(unittest.TestCase):
         text = self.unit.read_text(encoding="utf-8")
         self.assertIn(ic.LlamaCpp.EXEC_START_PRE, text)
         self.assertIn("--gpu-layers all", text)
+
+    def test_start_limit_keys_anywhere_and_spacing(self):
+        # Old StartLimitInterval in [Service] and spaced StartLimitBurst in [Install] count as present.
+        src = (
+            "[Unit]\nDescription=llama.cpp (installed by Maprisma)\nAfter=network.target\n\n"
+            "[Service]\n  StartLimitInterval = 90\nExecStart=/usr/local/bin/llama-server\n\n"
+            "[Install]\n  StartLimitBurst = 3\nWantedBy=default.target\n"
+        )
+        out = ic.patch_llama_unit_text(src)
+        self.assertEqual(out.count("StartLimitInterval"), 1)
+        self.assertEqual(out.count("StartLimitBurst"), 1)
+        self.assertNotIn("StartLimitIntervalSec=120", out)
+        self.assertNotIn("StartLimitBurst=5", out)
+        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, out)
+        self.assertEqual(ic.patch_llama_unit_text(out), out)
+
+        # Commented-out StartLimit lines do not count as present.
+        commented = (
+            "[Unit]\nDescription=llama.cpp (installed by Maprisma)\n"
+            "# StartLimitIntervalSec=90\n; StartLimitBurst=3\n\n"
+            "[Service]\nExecStart=/usr/local/bin/llama-server\n"
+        )
+        patched = ic.patch_llama_unit_text(commented)
+        self.assertIn("StartLimitIntervalSec=120", patched)
+        self.assertIn("StartLimitBurst=5", patched)
+
+    def test_missing_unit_section_inserts_unit_after_leading_comments(self):
+        src = (
+            "# Owner header comment\n"
+            "; Second comment\n\n"
+            "[Service]\n"
+            "Description=llama.cpp model router (installed by Maprisma)\n"
+            "ExecStart=/usr/local/bin/llama-server\n"
+        )
+        out = ic.patch_llama_unit_text(src)
+        expected = (
+            "# Owner header comment\n"
+            "; Second comment\n\n"
+            "[Unit]\n"
+            "StartLimitIntervalSec=120\n"
+            "StartLimitBurst=5\n"
+            "[Service]\n"
+            "Description=llama.cpp model router (installed by Maprisma)\n"
+            f"{ic.LlamaCpp.EXEC_START_PRE}\n"
+            "ExecStart=/usr/local/bin/llama-server\n"
+        )
+        self.assertEqual(out, expected)
+        self.assertEqual(ic.patch_llama_unit_text(out), out)
+
+        # When both limits already exist in [Service], do not insert an empty [Unit].
+        already = (
+            "# Header\n"
+            "[Service]\n"
+            "Description=AI Agents Map connected local AI: llama.cpp\n"
+            "StartLimitInterval=60\n"
+            "StartLimitBurst=5\n"
+            "ExecStart=%h/.local/bin/llama-server\n"
+        )
+        out2 = ic.patch_llama_unit_text(already)
+        self.assertNotIn("[Unit]", out2)
+        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, out2)
+
+    def test_ownership_rules_exact(self):
+        owned_cases = [
+            "[Unit]\nDescription=llama.cpp model router (installed by Maprisma)\n",
+            "[Unit]\nDescription=llama.cpp (installed by Asterism)\n",
+            "[Unit]\nDescription=llama.cpp (installed by AI Agents Map)\n",
+            "[Unit]\nDescription=AI Agents Map connected local AI: llama.cpp\n",
+            "[Unit]\r\nDescription=AI Agents Map connected local AI: llama.cpp\r\n",
+        ]
+        for text in owned_cases:
+            self.assertTrue(ic.is_owned_unit(text), text)
+
+        foreign_cases = [
+            "[Unit]\nDescription=llama.cpp installed by Maprisma)\n",
+            "[Unit]\nDescription=llama.cpp (installed by Maprisma\n",
+            "[Unit]\nDescription=AI Agents Map connected local AI: llama.cpp extra\n",
+            "[Unit]\n  Description=llama.cpp (installed by Maprisma)\n",
+            "# Description=llama.cpp (installed by Maprisma)\n[Unit]\nDescription=custom\n",
+            "# Written by Maprisma\n[Unit]\nDescription=custom\n",
+            "[Unit]\nDescription=llama.cpp (installed by Someone Else)\n",
+        ]
+        for text in foreign_cases:
+            self.assertFalse(ic.is_owned_unit(text), text)
+            self.assertEqual(ic.patch_llama_unit_text(text), text)
+
+    def test_preserves_crlf_line_endings(self):
+        src = (
+            "# Header comment\r\n\r\n"
+            "[Unit]\r\n"
+            "Description=AI Agents Map connected local AI: llama.cpp\r\n"
+            "After=network.target\r\n\r\n"
+            "[Service]\r\n"
+            "ExecStart=%h/.local/bin/llama-server\r\n"
+        )
+        out = ic.patch_llama_unit_text(src)
+        self.assertIn("StartLimitIntervalSec=120\r\n", out)
+        self.assertIn("StartLimitBurst=5\r\n", out)
+        self.assertIn(f"{ic.LlamaCpp.EXEC_START_PRE}\r\n", out)
+        # Every LF must be preceded by CR.
+        self.assertNotIn("\n", out.replace("\r\n", ""))
+        self.assertEqual(ic.patch_llama_unit_text(out), out)
+
+        # CRLF without trailing newline and inserting at EOF.
+        no_eol = (
+            "[Unit]\r\n"
+            "Description=llama.cpp (installed by Maprisma)\r\n"
+            "[Service]\r\n"
+            "Type=exec"
+        )
+        out_no_eol = ic.patch_llama_unit_text(no_eol)
+        self.assertNotIn("\n", out_no_eol.replace("\r\n", ""))
+        self.assertTrue(out_no_eol.endswith(f"Type=exec\r\n{ic.LlamaCpp.EXEC_START_PRE}"))
+        self.assertEqual(ic.patch_llama_unit_text(out_no_eol), out_no_eol)
+
+    def test_provider_start_continues_when_migration_fails(self):
+        import io
+        import provider_llamacpp
+        import inventory
+
+        self.unit.write_text(
+            "[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n"
+            "[Service]\nExecStart=/usr/local/bin/llama-server\n",
+            encoding="utf-8",
+        )
+        rt = inventory.Runtime("llamacpp", "llama.cpp", installed=True, service="llama-server")
+        calls = []
+        err = io.StringIO()
+
+        def fake_run(argv):
+            calls.append(argv)
+            return True, ""
+
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}), \
+                mock.patch.object(ic, "migrate_llama_unit", side_effect=OSError("read-only fs")), \
+                mock.patch.object(provider_llamacpp.llm_engine, "_run", side_effect=fake_run), \
+                mock.patch("sys.stderr", err):
+            ok, _msg = provider_llamacpp.Engine().start(rt)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [["systemctl", "--user", "start", "llama-server.service"]])
+        self.assertIn("read-only fs", err.getvalue())

@@ -140,7 +140,7 @@ def files_of(home: Path) -> dict:
     found = {}
     for path in sorted(home.rglob('*')):
         rel = str(path.relative_to(home))
-        if rel.startswith(('.cache', '.config/maprisma', 'web', 'tools', '.local/bin/curl', '.local/bin/systemctl')) \
+        if rel.startswith(('.cache', '.config/maprisma', 'web', 'tools', 'proc', '.local/bin/curl', '.local/bin/systemctl')) \
                 or rel.endswith('.lock') or '__pycache__' in rel:
             continue
         if path.is_symlink():
@@ -257,10 +257,12 @@ class DartInstallersParityTest(unittest.TestCase):
                         (tools / name).symlink_to(found)
                 (home / 'web').mkdir()
                 fake_web(home / 'web')
+                (home / 'proc').mkdir()
                 env = {'HOME': str(home), 'PATH': f'{bin_dir}:{tools}', 'LANG': 'C.UTF-8',
                        'XDG_CONFIG_HOME': str(home / '.config'), 'XDG_CACHE_HOME': str(home / '.cache'),
                        'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic',
-                       'MAPRISMA_FLUTTER_DEVEL': '1', 'FAKE_WEB': str(home / 'web')}
+                       'MAPRISMA_FLUTTER_DEVEL': '1', 'FAKE_WEB': str(home / 'web'),
+                       'MAPRISMA_SCAN_PROC': str(home / 'proc')}
                 runner = (Side([sys.executable, '-c', PYTHON_SERVICE, str(ROOT)], ROOT, env) if side == 'python' else
                           Side([DART, '--disable-dart-dev', '--packages=.dart_tool/package_config.json',
                                 'bin/maprisma-core.dart'], ROOT / 'packages/maprisma_core', env))
@@ -333,7 +335,7 @@ class DartInstallersParityTest(unittest.TestCase):
         self.assertEqual(answers[18], {'error': 'refused'})                      # a preview is used once
         self.assertIn('.local/share/maprisma/llamacpp/b9000-cpu/llama-server', files)
         llama_unit = files['.config/systemd/user/llama-server.service'][0]
-        self.assertIn('StartLimitIntervalSec=60', llama_unit)
+        self.assertIn('StartLimitIntervalSec=120', llama_unit)
         self.assertIn('StartLimitBurst=5', llama_unit)
         self.assertIn('ExecStartPre=/bin/sh -c ', llama_unit)
         self.assertIn('--user enable llama-server.service', log)
@@ -359,10 +361,32 @@ class DartInstallersParityTest(unittest.TestCase):
                  '[Service]\nType=exec\nEnvironmentFile=%h/.config/llama.cpp/server.env\n'
                  'ExecStart=%h/.local/bin/llama-server --gpu-layers all --flash-attn on\n'),
                 ('old_asterism',
-                 '[Unit]\nDescription=llama.cpp (installed by Asterism)\nStartLimitIntervalSec=120\n\n'
+                 '[Unit]\nDescription=llama.cpp (installed by Asterism)\nStartLimitIntervalSec=300\n\n'
                  '[Service]\nExecStart=/bin/llama-server\n'),
+                ('legacy_ai_agents_map_exact',
+                 '[Unit]\nDescription=AI Agents Map connected local AI: llama.cpp\nAfter=network.target\n\n'
+                 '[Service]\nExecStart=%h/.local/bin/llama-server\n'),
+                ('limits_in_other_sections',
+                 '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n'
+                 '[Service]\n  StartLimitInterval = 90\nExecStart=/bin/llama-server\n\n'
+                 '[Install]\n  StartLimitBurst = 3\nWantedBy=default.target\n'),
+                ('missing_unit_with_header',
+                 '# Owner comment\n\n[Service]\nDescription=llama.cpp (installed by Maprisma)\n'
+                 'ExecStart=/bin/llama-server\n'),
+                ('crlf_owned',
+                 '# Header\r\n\r\n[Unit]\r\nDescription=AI Agents Map connected local AI: llama.cpp\r\n'
+                 'After=network.target\r\n\r\n[Service]\r\nExecStart=%h/.local/bin/llama-server\r\n'),
+                ('crlf_no_trailing_eol',
+                 '[Unit]\r\nDescription=llama.cpp (installed by Maprisma)\r\n[Service]\r\nType=exec'),
                 ('foreign',
                  '[Unit]\nDescription=My custom llama\n\n[Service]\nExecStart=/bin/llama-server\n'),
+                ('foreign_missing_open_paren',
+                 '[Unit]\nDescription=llama.cpp installed by Maprisma)\n\n[Service]\nExecStart=/bin/llama-server\n'),
+                ('foreign_comment_only',
+                 '# Written by Maprisma\n[Unit]\nDescription=My custom llama\n\n[Service]\nExecStart=/bin/llama-server\n'),
+                ('foreign_legacy_extra',
+                 '[Unit]\nDescription=AI Agents Map connected local AI: llama.cpp extra\n\n'
+                 '[Service]\nExecStart=/bin/llama-server\n'),
             ]
             old_home, old_bin = ic.HOME, ic.BIN_DIR
             try:
