@@ -155,9 +155,21 @@ Future<(bool, String)> runCommand(
 
 /// flutter_providers.validate and execute for the runtime and model actions.
 final class ProviderOps {
-  ProviderOps(this.files, this.providers);
+  ProviderOps(
+    this.files,
+    this.providers, {
+    Future<(bool, String)> Function(List<String> argv)? runner,
+    Future<bool> Function(InstallHost host, {String? unitPath})? migrateLlama,
+    void Function(String line)? log,
+  }) : _runner = runner ?? runCommand,
+       _migrateLlama = migrateLlama ?? migrateLlamaUnit,
+       _log = log ?? stderr.writeln;
   final ScanFiles files;
   final ProviderScans providers;
+  final Future<(bool, String)> Function(List<String> argv) _runner;
+  final Future<bool> Function(InstallHost host, {String? unitPath})
+  _migrateLlama;
+  final void Function(String line) _log;
   static const shapes = {
     'runtime.start': {'key'},
     'runtime.stop': {'key'},
@@ -282,7 +294,7 @@ final class ProviderOps {
   }
 
   Future<(bool, String)> _systemctl(String verb, RuntimeRecord rt) =>
-      runCommand(['systemctl', '--user', verb, '${rt.service}.service']);
+      _runner(['systemctl', '--user', verb, '${rt.service}.service']);
 
   Future<(bool, String)> _lmsRun(List<String> args) async {
     final binary = lmsBinary();
@@ -297,11 +309,15 @@ final class ProviderOps {
       return _lmsRun(['server', 'start']);
     }
     if (rt.key == 'llamacpp' && rt.service.isNotEmpty) {
-      await migrateLlamaUnit(
-        InstallHost(files.identity.home, files.posix),
-        unitPath:
-            '${files.identity.home}/.config/systemd/user/${rt.service}.service',
-      );
+      try {
+        await _migrateLlama(
+          InstallHost(files.identity.home, files.posix),
+          unitPath:
+              '${files.identity.home}/.config/systemd/user/${rt.service}.service',
+        );
+      } on Object catch (error) {
+        _log('Maprisma: llama unit migration failed: $error');
+      }
     }
     return rt.service.isNotEmpty
         ? _systemctl('start', rt)
