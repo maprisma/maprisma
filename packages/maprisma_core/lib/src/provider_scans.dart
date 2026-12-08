@@ -474,6 +474,9 @@ final class ProviderScans {
     final text = files.text(path) ?? '';
     final found = <String>[];
     String? current;
+    // At most this many files are looked at (a huge preset file stays cheap).
+    const maxProbes = 500 * 4;
+    var probes = 0;
     final headerRe = RegExp(r'^\s*\[([^\]\n]{1,120})\]\s*(?:[;#].*)?$');
     final modelRe = RegExp(r'^\s*model\s*=\s*(.*?)\s*$');
     for (final line in text.split('\n')) {
@@ -485,18 +488,27 @@ final class ProviderScans {
         current = header[1];
         continue;
       }
-      if (current == null || current.isEmpty || current == '*') continue;
+      if (current == null ||
+          current.isEmpty ||
+          current == '*' ||
+          found.contains(current)) {
+        continue;
+      }
       final pair = modelRe.firstMatch(cleaned);
       if (pair == null) continue;
       final raw = _stripIniComment(pair[1]!.trim());
       if (raw.isEmpty) continue;
+      // Only ~ and ~/… are this account's home; ~name (another account's) is
+      // not looked at.
+      if (raw.startsWith('~') && raw != '~' && !raw.startsWith('~/')) continue;
       var target = files.expand(raw);
       if (!p.isAbsolute(target)) {
         if (base == null || base.isEmpty) continue;
         target = p.join(base, target);
       }
-      if (FileSystemEntity.typeSync(target) == FileSystemEntityType.file &&
-          !found.contains(current)) {
+      if (probes >= maxProbes) break;
+      probes++;
+      if (FileSystemEntity.typeSync(target) == FileSystemEntityType.file) {
         found.add(current);
         if (found.length >= 500) break;
       }
