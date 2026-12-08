@@ -25,6 +25,14 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.14" date="2026-12-08">
+      <description>
+        <p>llama.cpp no longer restarts over and over when its models folder is missing: the service
+          makes the folder (never on an unmounted disk) and gives up after five failed starts in two
+          minutes. Existing llama.cpp services installed by Maprisma, Asterism or AI Agents Map are
+          updated the same way when Maprisma starts.</p>
+      </description>
+    </release>
     <release version="2.2.13" date="2026-12-08">
       <description>
         <p>Safer model downloads: every file is pinned to the model's exact revision and checked
