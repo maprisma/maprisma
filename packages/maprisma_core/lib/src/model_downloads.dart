@@ -242,94 +242,99 @@ final class ModelFiles {
         posix.truncate(fd, 0);
         have = 0;
       }
-      final process = await Process.start('curl', [
-        '-fsSL',
-        '--proto',
-        '=https',
-        '--proto-redir',
-        '=https',
-        '--max-redirs',
-        '5',
-        '--max-filesize',
-        '$limit',
-        // Deadlines in curl itself: reaching the server, a transfer that
-        // stalls or only trickles (under 1 KiB/s for a minute), and the whole
-        // file (resumable: Install again continues it).
-        '--connect-timeout',
-        '$connectTimeout',
-        '--speed-limit',
-        '1024',
-        '--speed-time',
-        '$stallSeconds',
-        '--max-time',
-        '$transferSeconds',
-        if (have > 0) ...['-C', '$have'],
-        '--',
-        url,
-      ]);
-      unawaited(process.stdin.close());
-      final errors = <int>[];
-      final errorsDone = process.stderr.forEach(
-        (c) => errors.length < 400 ? errors.addAll(c) : null,
-      );
-      Object? failure;
-      void report() {
-        if (total != 0 || size != 0) {
-          progress(
-            (doneBefore + have) / math.max(1, total != 0 ? total : size),
-            '',
-          );
-        } else {
-          progress(
-            have / (have + 200 * 1024 * 1024),
-            '${have ~/ (1024 * 1024)} MB',
-          );
-        }
-      }
-
-      final ticker = Timer.periodic(
-        const Duration(milliseconds: 400),
-        (_) => report(),
-      );
-      // curl's own --max-time, plus a margin: the program is killed (and
-      // reaped below) if it is still there.
-      final deadline = Timer(Duration(seconds: transferSeconds + 60), () {
-        failure ??= DownloadError(
-          'the download took too long; Install again continues it',
+      // A checked download's staging file that already holds every announced
+      // byte (stopped before it was placed) is not asked for again (a range
+      // past the end fails); its checksum decides below.
+      if (!(size != 0 && sha256.isNotEmpty && have == size)) {
+        final process = await Process.start('curl', [
+          '-fsSL',
+          '--proto',
+          '=https',
+          '--proto-redir',
+          '=https',
+          '--max-redirs',
+          '5',
+          '--max-filesize',
+          '$limit',
+          // Deadlines in curl itself: reaching the server, a transfer that
+          // stalls or only trickles (under 1 KiB/s for a minute), and the whole
+          // file (resumable: Install again continues it).
+          '--connect-timeout',
+          '$connectTimeout',
+          '--speed-limit',
+          '1024',
+          '--speed-time',
+          '$stallSeconds',
+          '--max-time',
+          '$transferSeconds',
+          if (have > 0) ...['-C', '$have'],
+          '--',
+          url,
+        ]);
+        unawaited(process.stdin.close());
+        final errors = <int>[];
+        final errorsDone = process.stderr.forEach(
+          (c) => errors.length < 400 ? errors.addAll(c) : null,
         );
-        process.kill(ProcessSignal.sigkill);
-      });
-      try {
-        await for (final chunk in process.stdout) {
-          if (have + chunk.length > limit) {
-            failure = StateError('the download is larger than announced');
-            process.kill(ProcessSignal.sigkill);
-            break;
+        Object? failure;
+        void report() {
+          if (total != 0 || size != 0) {
+            progress(
+              (doneBefore + have) / math.max(1, total != 0 ? total : size),
+              '',
+            );
+          } else {
+            progress(
+              have / (have + 200 * 1024 * 1024),
+              '${have ~/ (1024 * 1024)} MB',
+            );
           }
-          posix.write(fd, chunk);
-          have += chunk.length;
         }
-      } finally {
-        ticker.cancel();
-        deadline.cancel();
-      }
-      // Its output is closed: it ends now, else it is killed and reaped.
-      final code = await process.exitCode.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {
-          process.kill(ProcessSignal.sigkill);
-          return process.exitCode;
-        },
-      );
-      await errorsDone.catchError((_) {});
-      final failed = failure;
-      if (failed != null) throw failed;
-      if (code != 0) {
-        final text = utf8.decode(
-          errors.take(400).toList(),
-          allowMalformed: true,
+
+        final ticker = Timer.periodic(
+          const Duration(milliseconds: 400),
+          (_) => report(),
         );
-        throw DownloadError('download failed: ${text.trim()}');
+        // curl's own --max-time, plus a margin: the program is killed (and
+        // reaped below) if it is still there.
+        final deadline = Timer(Duration(seconds: transferSeconds + 60), () {
+          failure ??= DownloadError(
+            'the download took too long; Install again continues it',
+          );
+          process.kill(ProcessSignal.sigkill);
+        });
+        try {
+          await for (final chunk in process.stdout) {
+            if (have + chunk.length > limit) {
+              failure = StateError('the download is larger than announced');
+              process.kill(ProcessSignal.sigkill);
+              break;
+            }
+            posix.write(fd, chunk);
+            have += chunk.length;
+          }
+        } finally {
+          ticker.cancel();
+          deadline.cancel();
+        }
+        // Its output is closed: it ends now, else it is killed and reaped.
+        final code = await process.exitCode.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            process.kill(ProcessSignal.sigkill);
+            return process.exitCode;
+          },
+        );
+        await errorsDone.catchError((_) {});
+        final failed = failure;
+        if (failed != null) throw failed;
+        if (code != 0) {
+          final text = utf8.decode(
+            errors.take(400).toList(),
+            allowMalformed: true,
+          );
+          throw DownloadError('download failed: ${text.trim()}');
+        }
       }
       final st = posix.statFull(fd);
       if (size != 0 && st.size != size) {
@@ -363,9 +368,10 @@ final class ModelFiles {
   }
 
   /// install_ctl._place_new: the finished staging file gets target's name
-  /// only if no file has that name (a hard link fails on an existing name),
-  /// then the staging name goes. A file system without hard links gets a
-  /// check and a rename instead.
+  /// only if no file has that name, atomically: a hard link (fails on an
+  /// existing name) and the staging name removed, or, without hard links
+  /// (e.g. exFAT), renameat2 with RENAME_NOREPLACE. Where neither works it
+  /// stops and any file at target stays as it is.
   void placeNew(String partial, String target, List<int> identity) {
     void dropPartial() {
       final now = posix.lstatOwn(partial);
@@ -374,17 +380,26 @@ final class ModelFiles {
       }
     }
 
-    if (posix.hardLink(partial, target)) {
-      File(partial).deleteSync();
-      return;
-    }
-    if (_lexists(target)) {
+    TargetExists exists() {
       dropPartial();
-      throw TargetExists(
+      return TargetExists(
         '${p.dirname(target)} already has a file named ${p.basename(target)}; it was left as it is',
       );
     }
-    File(partial).renameSync(target); // no hard links here (e.g. exFAT)
+
+    final linked = posix.linkNoFollow(partial, target);
+    if (linked == 0) {
+      dropPartial();
+      return;
+    }
+    if (linked == 17) throw exists();
+    final renamed = posix.renameNoReplace(partial, target);
+    if (renamed == 0) return;
+    if (renamed == 17) throw exists();
+    throw StateError(
+      '${p.dirname(target)} cannot take ${p.basename(target)} without risking a file of that name '
+      '(error $renamed); nothing was replaced',
+    );
   }
 
   /// install_ctl._sha256_of_fd: SHA-512 for 128 hex digits, else SHA-256.
