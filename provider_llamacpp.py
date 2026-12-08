@@ -273,6 +273,13 @@ class Engine(llm_engine.LlamaRouter):
         path = Path.home() / ".config/systemd/user" / f"{rt.service}.service"
         return path if path.is_file() else None
 
+    def start(self, rt):
+        import install_ctl
+        unit = self._unit(rt)
+        if unit is not None:
+            install_ctl.migrate_llama_unit(unit_path=unit)
+        return super().start(rt)
+
     def _start_lines(self, rt):
         """(where, text) of what starts it: its service file, and the program it starts when that
         is a script (the user's wrapper)."""

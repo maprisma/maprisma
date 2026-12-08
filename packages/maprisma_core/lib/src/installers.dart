@@ -1098,17 +1098,28 @@ final class LlamaCppInstaller extends Installer {
     ].join('\n');
   }
 
+  static const startLimitInterval = 'StartLimitIntervalSec=60';
+  static const startLimitBurst = 'StartLimitBurst=5';
+  // No -p: never create parent directories on an unmounted shared disk.
+  static const execStartPre =
+      'ExecStartPre=/bin/sh -c '
+      '\'test -z "\$\$LLAMA_ARG_MODELS_DIR" || test -d "\$\$LLAMA_ARG_MODELS_DIR" '
+      '|| mkdir -- "\$\$LLAMA_ARG_MODELS_DIR"\'';
+
   @override
   String unitText(String? models) =>
       '''[Unit]
 Description=llama.cpp model router (installed by Maprisma)
 After=network.target
+$startLimitInterval
+$startLimitBurst
 
 [Service]
 Type=exec
 EnvironmentFile=$envFile
 # Every GGUF in the model folder; how many are loaded at once is LLAMA_ARG_MODELS_MAX in the
 # env file (the app raises it when agents use different models); per-model settings in models.ini.
+$execStartPre
 ExecStart=${unitPath('${host.binDir}/$command')} --models-preset ${unitPath(preset)}
 Restart=on-failure
 RestartSec=3
@@ -1127,6 +1138,171 @@ WantedBy=default.target
       );
     }
   }
+}
+
+final ownedUnitRe = RegExp(
+  r'^Description=.*installed by (?:Maprisma|Asterism|AI Agents Map)\)',
+  multiLine: true,
+);
+final _sectionRe = RegExp(r'^\s*\[([^\]]+)\]\s*$');
+final _startLimitIntervalRe = RegExp(r'^\s*StartLimitInterval(?:Sec)?\s*=');
+final _startLimitBurstRe = RegExp(r'^\s*StartLimitBurst\s*=');
+final _execStartPreModelsRe = RegExp(
+  r'^\s*ExecStartPre\s*=.*LLAMA_ARG_MODELS_DIR',
+);
+final _execStartRe = RegExp(r'^\s*ExecStart\s*=');
+
+bool isOwnedUnit(String text) => ownedUnitRe.hasMatch(text);
+
+List<(int, int)> _sectionSpans(List<String> lines, String name) {
+  final spans = <(int, int)>[];
+  int? start;
+  for (var i = 0; i < lines.length; i++) {
+    final m = _sectionRe.firstMatch(lines[i]);
+    if (m != null) {
+      if (start != null) spans.add((start, i));
+      start = m.group(1)!.trim() == name ? i : null;
+    }
+  }
+  if (start != null) spans.add((start, lines.length));
+  return spans;
+}
+
+int _sectionInsertIndex(List<String> lines, int start, int end) {
+  var last = start;
+  for (var i = start + 1; i < end; i++) {
+    if (lines[i].trim().isNotEmpty) last = i;
+  }
+  return last + 1;
+}
+
+/// Idempotently insert missing StartLimit* ([Unit]) and models-dir
+/// ExecStartPre ([Service]) lines into an owned llama-server.service unit.
+/// Never rewrites any existing line; foreign units are returned unchanged.
+String patchLlamaUnitText(String text) {
+  if (!isOwnedUnit(text)) return text;
+  final lines = text.split('\n');
+  final unitSpans = _sectionSpans(lines, 'Unit');
+  if (unitSpans.isNotEmpty) {
+    final unitBody = [
+      for (final (start, end) in unitSpans)
+        for (var i = start + 1; i < end; i++) lines[i],
+    ];
+    final missingUnit = <String>[
+      if (!unitBody.any(_startLimitIntervalRe.hasMatch))
+        LlamaCppInstaller.startLimitInterval,
+      if (!unitBody.any(_startLimitBurstRe.hasMatch))
+        LlamaCppInstaller.startLimitBurst,
+    ];
+    if (missingUnit.isNotEmpty) {
+      final at = _sectionInsertIndex(
+        lines,
+        unitSpans.first.$1,
+        unitSpans.first.$2,
+      );
+      lines.insertAll(at, missingUnit);
+    }
+  }
+  final serviceSpans = _sectionSpans(lines, 'Service');
+  if (serviceSpans.isNotEmpty) {
+    final serviceBody = [
+      for (final (start, end) in serviceSpans)
+        for (var i = start + 1; i < end; i++) lines[i],
+    ];
+    if (!serviceBody.any(_execStartPreModelsRe.hasMatch)) {
+      int? insertAt;
+      for (final (start, end) in serviceSpans) {
+        for (var i = start + 1; i < end; i++) {
+          if (_execStartRe.hasMatch(lines[i])) {
+            insertAt = i;
+            break;
+          }
+        }
+        if (insertAt != null) break;
+      }
+      insertAt ??= _sectionInsertIndex(
+        lines,
+        serviceSpans.first.$1,
+        serviceSpans.first.$2,
+      );
+      lines.insert(insertAt, LlamaCppInstaller.execStartPre);
+    }
+  }
+  return lines.join('\n');
+}
+
+(String, int)? _readAndPatchLlamaUnit(String path, Posix posix) {
+  try {
+    checkTrusted(p.dirname(path), posix);
+  } on Object {
+    return null;
+  }
+  final int fd;
+  try {
+    fd = posix.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
+  } on FileSystemException {
+    return null;
+  }
+  final String old;
+  final int mode;
+  try {
+    final st = posix.statFull(fd);
+    if (st.mode & 0xf000 != 0x8000 || st.uid != posix.uid || st.nlink != 1) {
+      return null;
+    }
+    if (st.size > 256 * 1024 || st.mode & 0x12 != 0) return null;
+    final raw = posix.readDescriptor(fd, 256 * 1024);
+    if (raw.length > 256 * 1024) return null;
+    old = utf8.decode(raw);
+    mode = (st.mode & 0x1ff) == 0 ? 0x1a4 : (st.mode & 0x1ff);
+  } on Object {
+    return null;
+  } finally {
+    posix.close(fd);
+  }
+  final next = patchLlamaUnitText(old);
+  if (next == old) return null;
+  return (next, mode);
+}
+
+/// Idempotently add missing models-dir ExecStartPre and StartLimit lines
+/// to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
+/// then run daemon-reload. Foreign units, symlinks and missing files stay untouched.
+Future<bool> migrateLlamaUnit(
+  InstallHost host, {
+  String? unitPath,
+  Future<void> Function()? daemonReload,
+}) async {
+  final path = unitPath ?? '${host.unitDir}/llama-server.service';
+  final patched = _readAndPatchLlamaUnit(path, host.posix);
+  if (patched == null) return false;
+  host.posix.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  if (daemonReload != null) {
+    await daemonReload();
+  } else {
+    await host.systemctl(['daemon-reload']);
+  }
+  return true;
+}
+
+/// Synchronous twin of [migrateLlamaUnit] for startup migration in CoreService.
+bool migrateLlamaUnitSync(
+  String home, {
+  Posix? posix,
+  String? unitPath,
+  void Function()? daemonReload,
+}) {
+  final px = posix ?? _posix;
+  final path = unitPath ?? '$home/.config/systemd/user/llama-server.service';
+  final patched = _readAndPatchLlamaUnit(path, px);
+  if (patched == null) return false;
+  px.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  if (daemonReload != null) {
+    daemonReload();
+  } else {
+    Process.runSync('systemctl', ['--user', 'daemon-reload']);
+  }
+  return true;
 }
 
 final class KoboldCppInstaller extends Installer {

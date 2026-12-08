@@ -537,10 +537,7 @@ def extract(archive: Path, folder: Path):
 
 # --- files and services ------------------------------------------------------------------------------
 
-def _write(path: Path, text: str, mode: int = 0o644):
-    if path.suffix in (".service", ".desktop") and ("%" in text.replace(" %U", "")
-                                                   or any(ord(c) < 32 and c != "\n" for c in text)):
-        raise ValueError(f"{path.name}: a path holds characters a service file cannot have")
+def _replace_text(path: Path, text: str, mode: int = 0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", dir=str(path.parent))
     try:
@@ -551,6 +548,13 @@ def _write(path: Path, text: str, mode: int = 0o644):
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _write(path: Path, text: str, mode: int = 0o644):
+    if path.suffix in (".service", ".desktop") and ("%" in text.replace(" %U", "")
+                                                   or any(ord(c) < 32 and c != "\n" for c in text)):
+        raise ValueError(f"{path.name}: a path holds characters a service file cannot have")
+    _replace_text(path, text, mode)
 
 
 def _systemctl(*args) -> tuple[bool, str]:
@@ -1069,17 +1073,29 @@ class LlamaCpp(Installer):
             lines.append(f"CUDA_VISIBLE_DEVICES={gpu.index}")
         return "\n".join(lines) + "\n"
 
+    START_LIMIT_INTERVAL = "StartLimitIntervalSec=60"
+    START_LIMIT_BURST = "StartLimitBurst=5"
+    # No -p: never create parent directories on an unmounted shared disk.
+    EXEC_START_PRE = (
+        "ExecStartPre=/bin/sh -c "
+        "'test -z \"$$LLAMA_ARG_MODELS_DIR\" || test -d \"$$LLAMA_ARG_MODELS_DIR\" "
+        "|| mkdir -- \"$$LLAMA_ARG_MODELS_DIR\"'"
+    )
+
     def unit_text(self, models: Path | None = None) -> str:
         preset = HOME / ".config/llama.cpp/models.ini"
         return f"""[Unit]
 Description=llama.cpp model router (installed by Maprisma)
 After=network.target
+{self.START_LIMIT_INTERVAL}
+{self.START_LIMIT_BURST}
 
 [Service]
 Type=exec
 EnvironmentFile={self.env_file}
 # Every GGUF in the model folder; how many are loaded at once is LLAMA_ARG_MODELS_MAX in the
 # env file (the app raises it when agents use different models); per-model settings in models.ini.
+{self.EXEC_START_PRE}
 ExecStart={unit_path(BIN_DIR / self.command)} --models-preset {unit_path(preset)}
 Restart=on-failure
 RestartSec=3
@@ -1094,6 +1110,121 @@ WantedBy=default.target
         if not preset.exists():
             _write(preset, "version = 1\n\n; Settings for every model; a [model name] section overrides them.\n"
                            "[*]\nctx-size = 8192\ngpu-layers = all\nflash-attn = on\n", 0o644)
+
+
+OWNED_UNIT_RE = re.compile(
+    r"^Description=.*installed by (?:Maprisma|Asterism|AI Agents Map)\)",
+    re.MULTILINE,
+)
+_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_START_LIMIT_INTERVAL_RE = re.compile(r"^\s*StartLimitInterval(?:Sec)?\s*=")
+_START_LIMIT_BURST_RE = re.compile(r"^\s*StartLimitBurst\s*=")
+_EXEC_START_PRE_MODELS_RE = re.compile(r"^\s*ExecStartPre\s*=.*LLAMA_ARG_MODELS_DIR")
+_EXEC_START_RE = re.compile(r"^\s*ExecStart\s*=")
+
+
+def is_owned_unit(text: str) -> bool:
+    return bool(OWNED_UNIT_RE.search(text))
+
+
+def _section_spans(lines: list[str], name: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start: int | None = None
+    for idx, line in enumerate(lines):
+        match = _SECTION_RE.match(line)
+        if match:
+            if start is not None:
+                spans.append((start, idx))
+            start = idx if match.group(1).strip() == name else None
+    if start is not None:
+        spans.append((start, len(lines)))
+    return spans
+
+
+def _section_insert_index(lines: list[str], start: int, end: int) -> int:
+    last = start
+    for idx in range(start + 1, end):
+        if lines[idx].strip():
+            last = idx
+    return last + 1
+
+
+def patch_llama_unit_text(text: str) -> str:
+    """Idempotently insert missing StartLimit* ([Unit]) and models-dir
+    ExecStartPre ([Service]) lines into an owned llama-server.service unit.
+    Never rewrites any existing line; foreign units are returned unchanged."""
+    if not is_owned_unit(text):
+        return text
+    lines = text.split("\n")
+    unit_spans = _section_spans(lines, "Unit")
+    if unit_spans:
+        unit_body = [line for start, end in unit_spans for line in lines[start + 1 : end]]
+        missing_unit: list[str] = []
+        if not any(_START_LIMIT_INTERVAL_RE.match(line) for line in unit_body):
+            missing_unit.append(LlamaCpp.START_LIMIT_INTERVAL)
+        if not any(_START_LIMIT_BURST_RE.match(line) for line in unit_body):
+            missing_unit.append(LlamaCpp.START_LIMIT_BURST)
+        if missing_unit:
+            at = _section_insert_index(lines, unit_spans[0][0], unit_spans[0][1])
+            lines[at:at] = missing_unit
+    service_spans = _section_spans(lines, "Service")
+    if service_spans:
+        service_body = [line for start, end in service_spans for line in lines[start + 1 : end]]
+        if not any(_EXEC_START_PRE_MODELS_RE.match(line) for line in service_body):
+            insert_at: int | None = None
+            for start, end in service_spans:
+                for idx in range(start + 1, end):
+                    if _EXEC_START_RE.match(lines[idx]):
+                        insert_at = idx
+                        break
+                if insert_at is not None:
+                    break
+            if insert_at is None:
+                insert_at = _section_insert_index(lines, service_spans[0][0], service_spans[0][1])
+            lines.insert(insert_at, LlamaCpp.EXEC_START_PRE)
+    return "\n".join(lines)
+
+
+def migrate_llama_unit(unit_path: Path | None = None, reload_fn=None) -> bool:
+    """Idempotently add missing models-dir ExecStartPre and StartLimit lines
+    to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
+    then run daemon-reload. Foreign units, symlinks and missing files stay untouched."""
+    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
+    try:
+        check_trusted(path.parent)
+    except (OSError, RuntimeError):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+            return False
+        if st.st_size > 256 * 1024 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) != 0:
+            return False
+        raw = os.read(fd, 256 * 1024 + 1)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    if len(raw) > 256 * 1024:
+        return False
+    try:
+        old = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    next_text = patch_llama_unit_text(old)
+    if next_text == old:
+        return False
+    mode = (st.st_mode & 0o777) or 0o644
+    _replace_text(path, next_text, mode)
+    if reload_fn is not None:
+        reload_fn()
+    else:
+        _systemctl("daemon-reload")
+    return True
 
 
 class LmStudio(Installer):

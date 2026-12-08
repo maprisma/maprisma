@@ -41,7 +41,7 @@ import 'agent_activity_report.dart';
 import 'live_session_activity.dart';
 import 'agent_start.dart';
 import 'core_tasks.dart';
-import 'installers.dart' show InstallerPlans, maxPlan;
+import 'installers.dart' show InstallerPlans, maxPlan, migrateLlamaUnitSync;
 import 'first_agent.dart' show loadRoutes;
 import 'model_removals.dart';
 import 'existing_ai.dart' as existing_ai;
@@ -270,6 +270,17 @@ final class CoreService {
     if (migrate) migrationError = moveFromAsterism(identity);
     settings = SettingsStore(identity);
     if (migrate) settings.migrate();
+    if (migrate) {
+      try {
+        migrateLlamaUnitSync(
+          identity.home,
+          posix: Posix(),
+          daemonReload: daemonReload,
+        );
+      } on Object {
+        // Best-effort unit migration at startup.
+      }
+    }
     desktop = detectDesktop(identity, Posix());
     i18n = ServiceI18n(identity, settings);
     // The add-ons first (initialize): their agents and providers replace the

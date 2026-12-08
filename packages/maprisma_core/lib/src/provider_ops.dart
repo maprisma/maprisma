@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart';
-import 'installers.dart' show InstallHost, KoboldCppInstaller;
+import 'installers.dart' show InstallHost, KoboldCppInstaller, migrateLlamaUnit;
 import 'strata.dart';
 import 'model_downloads.dart';
 import 'model_hub.dart';
@@ -295,6 +295,13 @@ final class ProviderOps {
     if (rt.key == 'strata') return _strata(true);
     if (rt.key == 'lmstudio' && rt.service.isEmpty) {
       return _lmsRun(['server', 'start']);
+    }
+    if (rt.key == 'llamacpp' && rt.service.isNotEmpty) {
+      await migrateLlamaUnit(
+        InstallHost(files.identity.home, files.posix),
+        unitPath:
+            '${files.identity.home}/.config/systemd/user/${rt.service}.service',
+      );
     }
     return rt.service.isNotEmpty
         ? _systemctl('start', rt)
