@@ -332,6 +332,10 @@ class DartInstallersParityTest(unittest.TestCase):
         self.assertEqual([a[1][0] for a in answers[14:18]], ['done'] * 4)      # mise, llama.cpp, KoboldCpp, Ollama
         self.assertEqual(answers[18], {'error': 'refused'})                      # a preview is used once
         self.assertIn('.local/share/maprisma/llamacpp/b9000-cpu/llama-server', files)
+        llama_unit = files['.config/systemd/user/llama-server.service'][0]
+        self.assertIn('StartLimitIntervalSec=60', llama_unit)
+        self.assertIn('StartLimitBurst=5', llama_unit)
+        self.assertIn('ExecStartPre=/bin/sh -c ', llama_unit)
         self.assertIn('--user enable llama-server.service', log)
         self.assertIn('--user restart llama-server.service', log)
         self.assertEqual(answers[-2][1][0], 'done', answers[-3:])               # Strata
@@ -339,6 +343,65 @@ class DartInstallersParityTest(unittest.TestCase):
         self.assertEqual(files['.local/share/strata/terminal/0.1.57/feed.txt'][0],
                          'https://github.com/Niko1221/Strata/releases/download/v0.2.11|-')
         self.assertIn('"runtime": "strata"', files['.local/share/strata/terminal/.maprisma'][0])
+
+    def test_same_llama_unit_text_and_patch(self):
+        import install_ctl as ic
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            cases = [
+                ('old_maprisma',
+                 '[Unit]\nDescription=llama.cpp model router (installed by Maprisma)\nAfter=network.target\n\n'
+                 '[Service]\nType=exec\nEnvironmentFile=/h/.config/llama.cpp/server.env\n'
+                 'ExecStart="/h/.local/bin/llama-server" --models-preset "/h/.config/llama.cpp/models.ini"\n'
+                 'Restart=on-failure\nRestartSec=3\nKillMode=control-group\n\n[Install]\nWantedBy=default.target\n'),
+                ('old_ai_agents_map',
+                 '[Unit]\nDescription=llama.cpp model router (installed by AI Agents Map)\nAfter=network.target\n\n'
+                 '[Service]\nType=exec\nEnvironmentFile=%h/.config/llama.cpp/server.env\n'
+                 'ExecStart=%h/.local/bin/llama-server --gpu-layers all --flash-attn on\n'),
+                ('old_asterism',
+                 '[Unit]\nDescription=llama.cpp (installed by Asterism)\nStartLimitIntervalSec=120\n\n'
+                 '[Service]\nExecStart=/bin/llama-server\n'),
+                ('foreign',
+                 '[Unit]\nDescription=My custom llama\n\n[Service]\nExecStart=/bin/llama-server\n'),
+            ]
+            old_home, old_bin = ic.HOME, ic.BIN_DIR
+            try:
+                ic.HOME, ic.BIN_DIR = home, home / '.local/bin'
+                inst = ic.LlamaCpp()
+                inst.env_file = home / '.config/llama.cpp/server.env'
+                py_unit = inst.unit_text(home / 'Models')
+            finally:
+                ic.HOME, ic.BIN_DIR = old_home, old_bin
+            py_patches = {name: [ic.patch_llama_unit_text(text),
+                                 ic.patch_llama_unit_text(ic.patch_llama_unit_text(text))]
+                          for name, text in cases}
+            (home / 'cases.json').write_text(json.dumps(cases))
+            script = home / 'check_llama_unit.dart'
+            script.write_text(
+                'import "dart:convert";\n'
+                'import "dart:io";\n'
+                'import "package:maprisma_core/src/installers.dart";\n'
+                'import "package:maprisma_core/src/posix_ffi.dart";\n'
+                'void main() {\n'
+                f'  final inst = LlamaCppInstaller(InstallHost({json.dumps(str(home))}, Posix()));\n'
+                f'  final unit = inst.unitText({json.dumps(str(home / "Models"))});\n'
+                f'  final cases = jsonDecode(File({json.dumps(str(home / "cases.json"))}).readAsStringSync()) as List;\n'
+                '  final patches = <String, dynamic>{};\n'
+                '  for (final c in cases) {\n'
+                '    final first = patchLlamaUnitText(c[1] as String);\n'
+                '    patches[c[0] as String] = [first, patchLlamaUnitText(first)];\n'
+                '  }\n'
+                '  stdout.write(jsonEncode({"unit": unit, "patches": patches}));\n'
+                '}\n',
+            )
+            out = subprocess.run(
+                [DART, '--disable-dart-dev', '--packages=.dart_tool/package_config.json', str(script)],
+                capture_output=True, text=True, cwd=ROOT / 'packages/maprisma_core', timeout=60, check=True,
+            )
+            dart = json.loads(out.stdout)
+            self.assertEqual(py_unit, dart['unit'])
+            self.assertEqual(py_patches, dart['patches'])
+            self.assertEqual(ic.patch_llama_unit_text(py_unit), py_unit)
 
 
 if __name__ == '__main__':

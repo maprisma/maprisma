@@ -294,6 +294,9 @@ class LlamaInstallTest(InstallTest):
         self.assertEqual(ic.read_env(inst.env_file)["LLAMA_ARG_MODELS_DIR"], str(self.home / "Models"))
         unit = (self.home / ".config/systemd/user/llama-server.service").read_text()
         self.assertIn("--models-preset", unit)
+        self.assertIn(ic.LlamaCpp.START_LIMIT_INTERVAL, unit)
+        self.assertIn(ic.LlamaCpp.START_LIMIT_BURST, unit)
+        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, unit)
 
     def test_default_builds(self):
         llama = ic.LlamaCpp()
@@ -459,3 +462,127 @@ class IntegrityTest(unittest.TestCase):
                 inst.install(self.home / inst.key, self.home / "m", False, False, ic.Gpu(), release,
                              lambda *a: None, lambda: False)
             download.assert_not_called()
+
+
+class LlamaUnitMigrationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.units = self.home / ".config/systemd/user"
+        self.units.mkdir(parents=True)
+        self.unit = self.units / "llama-server.service"
+
+    def test_adds_missing_lines_once_and_preserves_other_lines_and_dropin(self):
+        old = (
+            "[Unit]\n"
+            "Description=llama.cpp model router (installed by AI Agents Map)\n"
+            "After=network.target\n"
+            "\n"
+            "[Service]\n"
+            "Type=exec\n"
+            "EnvironmentFile=%h/.config/llama.cpp/server.env\n"
+            "ExecStart=%h/.local/bin/llama-server --models-preset %h/.config/llama.cpp/models.ini --gpu-layers all --flash-attn on\n"
+            "Restart=on-failure\n"
+            "RestartSec=3\n"
+            "KillMode=control-group\n"
+            "\n"
+            "[Install]\n"
+            "WantedBy=default.target\n"
+        )
+        self.unit.write_text(old, encoding="utf-8")
+        dropin_dir = self.units / "llama-server.service.d"
+        dropin_dir.mkdir()
+        dropin = dropin_dir / "shared-ai.conf"
+        dropin_text = "[Service]\nEnvironment=LLAMA_ARG_MODELS_DIR=/mnt/Data/Ai/models\n"
+        dropin.write_text(dropin_text, encoding="utf-8")
+
+        reloads = []
+        changed = ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append("daemon-reload"))
+        self.assertTrue(changed)
+        self.assertEqual(reloads, ["daemon-reload"])
+        after = self.unit.read_text(encoding="utf-8")
+        self.assertIn(ic.LlamaCpp.START_LIMIT_INTERVAL, after)
+        self.assertIn(ic.LlamaCpp.START_LIMIT_BURST, after)
+        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, after)
+        # AI Agents Map's own ExecStart flags and %h specifiers remain untouched.
+        self.assertIn(
+            "ExecStart=%h/.local/bin/llama-server --models-preset %h/.config/llama.cpp/models.ini --gpu-layers all --flash-attn on",
+            after,
+        )
+        self.assertLess(after.index(ic.LlamaCpp.EXEC_START_PRE), after.index("ExecStart="))
+        # Hand-written drop-in stays untouched.
+        self.assertEqual(dropin.read_text(encoding="utf-8"), dropin_text)
+
+        # Second run is a no-op (no write, no daemon-reload).
+        changed_again = ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append("daemon-reload"))
+        self.assertFalse(changed_again)
+        self.assertEqual(reloads, ["daemon-reload"])
+        self.assertEqual(self.unit.read_text(encoding="utf-8"), after)
+
+    def test_owned_by_maprisma_or_asterism_and_partial_lines(self):
+        for owner in ("Maprisma", "Asterism"):
+            self.unit.write_text(
+                f"[Unit]\nDescription=llama.cpp (installed by {owner})\nStartLimitIntervalSec=120\n\n"
+                "[Service]\nExecStart=/usr/local/bin/llama-server\n",
+                encoding="utf-8",
+            )
+            reloads = []
+            self.assertTrue(ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append(1)))
+            self.assertEqual(reloads, [1])
+            text = self.unit.read_text(encoding="utf-8")
+            # Existing custom StartLimitIntervalSec is kept, not duplicated.
+            self.assertEqual(text.count("StartLimitInterval"), 1)
+            self.assertIn("StartLimitIntervalSec=120", text)
+            self.assertIn(ic.LlamaCpp.START_LIMIT_BURST, text)
+            self.assertIn(ic.LlamaCpp.EXEC_START_PRE, text)
+
+    def test_foreign_unit_and_symlink_untouched(self):
+        foreign = (
+            "[Unit]\nDescription=My custom llama-server\n\n"
+            "[Service]\nExecStart=/usr/local/bin/llama-server --port 8080\n"
+        )
+        self.unit.write_text(foreign, encoding="utf-8")
+        reloads = []
+        self.assertFalse(ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append(1)))
+        self.assertEqual(reloads, [])
+        self.assertEqual(self.unit.read_text(encoding="utf-8"), foreign)
+
+        # Symlink to an owned file is also never followed.
+        target = self.home / "real.service"
+        target_text = "[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n[Service]\nExecStart=/bin/true\n"
+        target.write_text(target_text, encoding="utf-8")
+        self.unit.unlink()
+        self.unit.symlink_to(target)
+        self.assertFalse(ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append(1)))
+        self.assertEqual(reloads, [])
+        self.assertEqual(target.read_text(encoding="utf-8"), target_text)
+
+    def test_provider_start_migrates_owned_unit_before_starting(self):
+        import provider_llamacpp
+        import inventory
+
+        self.unit.write_text(
+            "[Unit]\nDescription=llama.cpp (installed by AI Agents Map)\nAfter=network.target\n\n"
+            "[Service]\nExecStart=%h/.local/bin/llama-server --gpu-layers all\n",
+            encoding="utf-8",
+        )
+        rt = inventory.Runtime("llamacpp", "llama.cpp", installed=True, service="llama-server")
+        calls = []
+
+        def fake_run(argv):
+            calls.append(argv)
+            return True, ""
+
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}), \
+                mock.patch.object(ic, "_systemctl", side_effect=lambda *a: (calls.append(["systemctl", "--user", *a]) or True, "")), \
+                mock.patch.object(provider_llamacpp.llm_engine, "_run", side_effect=fake_run):
+            ok, _msg = provider_llamacpp.Engine().start(rt)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [
+            ["systemctl", "--user", "daemon-reload"],
+            ["systemctl", "--user", "start", "llama-server.service"],
+        ])
+        text = self.unit.read_text(encoding="utf-8")
+        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, text)
+        self.assertIn("--gpu-layers all", text)

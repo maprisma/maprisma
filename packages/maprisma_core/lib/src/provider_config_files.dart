@@ -4,7 +4,7 @@ import 'adapters.dart';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
 import 'context.dart';
-import 'installers.dart' show checkTrusted;
+import 'installers.dart' show checkTrusted, isOwnedUnit, patchLlamaUnitText;
 import 'inventory.dart' show chatModels;
 import 'llama_tune.dart';
 import 'local_llm.dart';
@@ -106,10 +106,7 @@ final class ProviderConfigFiles {
     }
   }
 
-  bool ownedUnit(String text) => RegExp(
-    r'^Description=.*installed by (?:Maprisma|Asterism|AI Agents Map)\)',
-    multiLine: true,
-  ).hasMatch(text);
+  bool ownedUnit(String text) => isOwnedUnit(text);
   Map<String, dynamic> readValues(
     List<Map> schema,
     Map<String, String> paths,
@@ -696,19 +693,21 @@ final class ProviderConfigFiles {
         path['unit'] != null &&
         files.exists(path['unit']!)) {
       if (ownedUnit(unit)) {
-        final nextUnit = unit
-            .split('\n')
-            .map(
-              (l) => l.startsWith('ExecStart=')
-                  ? l.replaceAll(
-                      RegExp(
-                        r'''\s+--(?:gpu-layers|flash-attn)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)''',
-                      ),
-                      '',
-                    )
-                  : l,
-            )
-            .join('\n');
+        final nextUnit = patchLlamaUnitText(
+          unit
+              .split('\n')
+              .map(
+                (l) => l.startsWith('ExecStart=')
+                    ? l.replaceAll(
+                        RegExp(
+                          r'''\s+--(?:gpu-layers|flash-attn)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)''',
+                        ),
+                        '',
+                      )
+                    : l,
+              )
+              .join('\n'),
+        );
         if (nextUnit != unit) {
           changes.add(Change(path['unit']!, unit, nextUnit));
         }
