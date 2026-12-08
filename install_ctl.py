@@ -1188,11 +1188,11 @@ def patch_llama_unit_text(text: str) -> str:
                 not lines[at].strip() or lines[at].lstrip().startswith(("#", ";"))
             ):
                 at += 1
-            _insert_lines(lines, at, ["[Unit]", *missing_unit], cr)
+            _insert_lines(lines, at, ["[Unit]", *missing_unit, ""], cr)
     service_spans = _section_spans(lines, "Service")
     if service_spans:
-        service_body = [line for start, end in service_spans for line in lines[start + 1 : end]]
-        if not any(_EXEC_START_PRE_MODELS_RE.match(line) for line in service_body):
+        # Like AI Agents Map: the guard counts as present anywhere in the file.
+        if not any(_EXEC_START_PRE_MODELS_RE.match(line) for line in lines):
             insert_at: int | None = None
             for start, end in service_spans:
                 for idx in range(start + 1, end):

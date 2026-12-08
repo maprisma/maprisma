@@ -627,6 +627,7 @@ class LlamaUnitMigrationTest(unittest.TestCase):
             "[Unit]\n"
             "StartLimitIntervalSec=120\n"
             "StartLimitBurst=5\n"
+            "\n"
             "[Service]\n"
             "Description=llama.cpp model router (installed by Maprisma)\n"
             f"{ic.LlamaCpp.EXEC_START_PRE}\n"

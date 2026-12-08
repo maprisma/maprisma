@@ -1239,16 +1239,13 @@ String patchLlamaUnitText(String text) {
           break;
         }
       }
-      _insertLines(lines, at, ['[Unit]', ...missingUnit], cr);
+      _insertLines(lines, at, ['[Unit]', ...missingUnit, ''], cr);
     }
   }
   final serviceSpans = _sectionSpans(lines, 'Service');
   if (serviceSpans.isNotEmpty) {
-    final serviceBody = [
-      for (final (start, end) in serviceSpans)
-        for (var i = start + 1; i < end; i++) lines[i],
-    ];
-    if (!serviceBody.any(_execStartPreModelsRe.hasMatch)) {
+    // Like AI Agents Map: the guard counts as present anywhere in the file.
+    if (!lines.any(_execStartPreModelsRe.hasMatch)) {
       int? insertAt;
       for (final (start, end) in serviceSpans) {
         for (var i = start + 1; i < end; i++) {

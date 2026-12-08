@@ -266,6 +266,7 @@ ExecStart=/usr/local/bin/llama-server --port 8080
         '[Unit]\n'
         'StartLimitIntervalSec=120\n'
         'StartLimitBurst=5\n'
+        '\n'
         '[Service]\n'
         'Description=llama.cpp model router (installed by Maprisma)\n'
         '${LlamaCppInstaller.execStartPre}\n'
