@@ -123,17 +123,34 @@ class Posix {
         int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
       >('linkat');
 
-  /// linkat without following links: 0 when linked, else the errno (EEXIST
-  /// 17 when the name is taken).
-  int linkNoFollow(String existing, String link) {
-    final from = existing.toNativeUtf8(), to = link.toNativeUtf8();
-    try {
-      return _linkat(-100, from, -100, to, 0) == 0 ? 0 : _errno().value;
-    } finally {
-      calloc.free(from);
-      calloc.free(to);
-    }
+  // Leaf calls (no safepoint between the call and reading errno, so errno is
+  // still the call's own when it is read).
+  static final _errnoLeaf = _lib
+      .lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>(
+        '__errno_location',
+        isLeaf: true,
+      );
+  static final _linkatLeaf = _lib
+      .lookupFunction<
+        Int Function(Int, Pointer<Utf8>, Int, Pointer<Utf8>, Int),
+        int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
+      >('linkat', isLeaf: true);
+
+  /// A failed call's errno, never 0 (EIO 5 if errno was not set).
+  static int _failure() {
+    final value = _errnoLeaf().value;
+    return value == 0 ? 5 : value;
   }
+
+  /// linkat without following links: 0 when linked, else the errno (EEXIST
+  /// 17 when the name is taken); never 0 for a failed call.
+  int linkNoFollow(String existing, String link) => _path(
+    existing,
+    (from) => _path(
+      link,
+      (to) => _linkatLeaf(-100, from, -100, to, 0) == 0 ? 0 : _failure(),
+    ),
+  );
 
   static int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)?
   _renameat2Lookup() {
@@ -141,7 +158,7 @@ class Posix {
       return _lib.lookupFunction<
         Int Function(Int, Pointer<Utf8>, Int, Pointer<Utf8>, Uint32),
         int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
-      >('renameat2');
+      >('renameat2', isLeaf: true);
     } on ArgumentError {
       return null;
     }
@@ -150,17 +167,15 @@ class Posix {
   static final _renameat2 = _renameat2Lookup();
 
   /// renameat2(from, to, RENAME_NOREPLACE): 0 when renamed, else the errno
-  /// (EEXIST 17 when `to` exists; ENOSYS 38 without renameat2).
+  /// (EEXIST 17 when `to` exists; ENOSYS 38 without renameat2); never 0 for
+  /// a failed call.
   int renameNoReplace(String from, String to) {
     final call = _renameat2;
     if (call == null) return 38;
-    final a = from.toNativeUtf8(), b = to.toNativeUtf8();
-    try {
-      return call(-100, a, -100, b, 1) == 0 ? 0 : _errno().value;
-    } finally {
-      calloc.free(a);
-      calloc.free(b);
-    }
+    return _path(
+      from,
+      (a) => _path(to, (b) => call(-100, a, -100, b, 1) == 0 ? 0 : _failure()),
+    );
   }
 
   /// os.link: a hard link (a link given as the existing name is followed,

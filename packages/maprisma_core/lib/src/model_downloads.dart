@@ -377,7 +377,11 @@ final class ModelFiles {
     void dropPartial() {
       final now = posix.lstatOwn(partial);
       if (now != null && now.identity.join(':') == identity.join(':')) {
-        File(partial).deleteSync();
+        try {
+          File(partial).deleteSync();
+        } on PathNotFoundException {
+          // gone already
+        }
       }
     }
 
@@ -463,8 +467,21 @@ final class ModelFiles {
             : const {};
       }
     }
+    final paths = [for (final x in entry['paths'] as List) x as String];
+    final names = {for (final path in paths) p.basename(path)};
+    if (paths.isEmpty ||
+        names.length != paths.length ||
+        paths.any(
+          (path) =>
+              !ModelHub.fileRe.hasMatch(path) ||
+              p.split(path).contains('..') ||
+              p.basename(path).startsWith('.') ||
+              utf8.encode(p.basename(path)).length > 255,
+        )) {
+      throw const FormatException('not a model file of this repository');
+    }
     final parts = <(String, int, String)>[];
-    for (final path in [for (final x in entry['paths'] as List) x as String]) {
+    for (final path in paths) {
       final lfs = found[path];
       final name = p.basename(path);
       if (lfs == null) {
@@ -515,15 +532,49 @@ final class ModelFiles {
 
   /// models_ctl._ensure_trusted_dir: create [path] only inside trusted
   /// folders and check again afterwards (no link at the end, no `..`, this
-  /// account's and not writable by others).
+  /// account's and not writable by others). Missing folders are made one at a
+  /// time with mode 0755 inside the last existing one, held open: a name put
+  /// there meanwhile (a link, someone else's folder) stops it.
   void ensureTrustedDir(String path) {
     checkTrusted(path, posix);
-    Directory(path).createSync(recursive: true);
+    final target = p.normalize(path);
+    var existing = target;
+    final missing = <String>[];
+    while (posix.lstatOwn(existing) == null) {
+      final parent = p.dirname(existing);
+      if (parent == existing) break;
+      missing.insert(0, p.basename(existing));
+      existing = parent;
+    }
+    if (missing.isNotEmpty) {
+      var fd = posix.openAt(-100, existing, Posix.directory);
+      try {
+        for (final name in missing) {
+          posix.mkdirAt(fd, name, 0x1ed); // 0755 (with the umask)
+          final child = posix.openAt(
+            fd,
+            name,
+            Posix.directory | Posix.noFollow,
+          );
+          posix.close(fd);
+          fd = child;
+          final st = posix.statFull(fd);
+          if (st.uid != posix.uid || st.mode & 0x12 != 0) {
+            throw StateError(
+              '${p.join(existing, name)} is not a folder only you can change; nothing was downloaded',
+            );
+          }
+        }
+      } finally {
+        posix.close(fd);
+      }
+    }
     checkTrusted(path, posix);
   }
 
   /// models_ctl._link_into: linkDir/name -> target; an own dangling link
-  /// there is replaced atomically, anything else is left as it is.
+  /// there (its target missing) is replaced atomically, anything else is
+  /// left as it is.
   void linkInto(String linkDir, String name, String target) {
     final link = p.join(linkDir, name);
     final info = posix.lstatOwn(link);
@@ -533,16 +584,26 @@ final class ModelFiles {
     }
     final isLink = info.mode & 0xf000 == 0xa000;
     if (!isLink || info.uid != posix.uid) return;
-    if (FileSystemEntity.typeSync(link) != FileSystemEntityType.notFound) {
-      return; // a live link: left alone
-    }
-    final tmp = p.join(linkDir, '.$name.$pid.tmp');
     try {
-      if (posix.lstatOwn(tmp) != null) File(tmp).deleteSync();
+      Link(link).resolveSymbolicLinksSync();
+      return; // a live link: left alone
+    } on FileSystemException catch (error) {
+      final code = error.osError?.errorCode;
+      if (code != 2 && code != 20) return; // not plainly missing: left alone
+    }
+    final tmp = p.join(
+      linkDir,
+      '.link-$pid-${math.Random.secure().nextInt(1 << 32)}.tmp',
+    );
+    try {
       Link(tmp).createSync(target);
       Link(tmp).renameSync(link);
     } on FileSystemException {
-      if (posix.lstatOwn(tmp) != null) Link(tmp).deleteSync();
+      try {
+        if (posix.lstatOwn(tmp) != null) Link(tmp).deleteSync();
+      } on FileSystemException {
+        // the original error matters
+      }
       rethrow;
     }
   }
@@ -590,6 +651,14 @@ final class ModelFiles {
     final (revision, parts) = await pinnedParts(repo, entry);
     final paths = [for (final part in parts) part.$1];
     final total = parts.fold<int>(0, (sum, part) => sum + part.$2);
+    // The size the download was offered and chosen with: a repo changed since
+    // (or a site answering differently) stops it.
+    final offered = entry['size'];
+    if (offered is int && offered > 0 && total != offered) {
+      throw StateError(
+        '$repo changed since its files were listed; look at its files again',
+      );
+    }
     // Before anything is downloaded: a file of that name in the folder must
     // be this very file (kept); any other file stops it, nothing is replaced.
     final have = <String>{};

@@ -199,4 +199,60 @@ void main() {
     expect(File('${links.path}/plain.gguf').readAsStringSync(), 'z');
     expect(links.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
   });
+
+  test('a trailing /. is checked as the folder itself', () {
+    final f = ModelFiles(Posix());
+    expect(() => f.ensureTrustedDir('/tmp/.'), throwsStateError);
+    Link('${dir.path}/to-tmp').createSync('/tmp');
+    expect(() => f.ensureTrustedDir('${dir.path}/to-tmp/.'), throwsStateError);
+  });
+
+  test('missing folders are made one at a time, not writable by others', () {
+    final f = ModelFiles(Posix());
+    f.ensureTrustedDir('${dir.path}/x/y/z');
+    for (final part in ['x', 'x/y', 'x/y/z']) {
+      final info = Posix().lstatOwn('${dir.path}/$part')!;
+      expect(info.mode & 0xf000, 0x4000);
+      expect(info.mode & 0x12, 0);
+    }
+    // An own link on the way (~/Models -> another disk) is fine.
+    Directory('${dir.path}/elsewhere').createSync();
+    Link('${dir.path}/models').createSync('${dir.path}/elsewhere');
+    f.ensureTrustedDir('${dir.path}/models/sub');
+    expect(Directory('${dir.path}/elsewhere/sub').existsSync(), isTrue);
+  });
+
+  test(
+    'a repo whose files changed since they were offered is not downloaded',
+    () async {
+      final changed = {...entry, 'size': good.length + 1};
+      await expectLater(
+        files().downloadGguf(
+          'lmstudio',
+          '',
+          'owner/repo',
+          changed,
+          (_, _) {},
+          into: dir.path,
+        ),
+        throwsStateError,
+      );
+      expect(dir.listSync(), isEmpty);
+    },
+  );
+
+  test('part paths are checked: no dot names, no duplicates, no ..', () async {
+    for (final paths in [
+      <String>[],
+      ['sub/.gguf'],
+      ['a/m.gguf', 'b/m.gguf'],
+      ['../m.gguf'],
+    ]) {
+      await expectLater(
+        files().pinnedParts('owner/repo', {'paths': paths, 'size': 1}),
+        throwsFormatException,
+        reason: '$paths',
+      );
+    }
+  });
 }

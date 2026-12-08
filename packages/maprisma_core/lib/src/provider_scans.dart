@@ -497,7 +497,7 @@ final class ProviderScans {
       final pair = modelRe.firstMatch(cleaned);
       if (pair == null) continue;
       final raw = _stripIniComment(pair[1]!.trim());
-      if (raw.isEmpty) continue;
+      if (raw.isEmpty || raw.contains('\x00')) continue;
       // Only ~ and ~/… are this account's home; ~name (another account's) is
       // not looked at.
       if (raw.startsWith('~') && raw != '~' && !raw.startsWith('~/')) continue;
