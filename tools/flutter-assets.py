@@ -602,6 +602,7 @@ KEYS = (
     'Today', 'Prompts', 'Tokens', 'Sessions',
     'Add-ons', 'Details', 'No add-ons installed', 'Not available in this version',
     "Made for Asterism, this app's old name, and never loaded. Remove it: Maprisma brings its own copy.",
+    'Made for an older Maprisma: its test question, look-ups and project runs stay off until you update this add-on.',
     'This add-on could not be verified or loaded.', 'Reads', 'Sends',
     'Providers and models', 'Running', 'Stopped', 'Import model', 'Download model', 'Search models',
     'Search Hugging Face', 'Model files', 'Load', 'Unload', 'Download', 'Continue',
