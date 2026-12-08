@@ -227,10 +227,17 @@ class AgentMap extends StatelessWidget {
         if (shownCols.contains(n['column'] as int)) n,
     ];
     final shownNodeIds = {for (final n in nodes) n['id']};
+    final nodesById = {for (final n in nodes) n['id']: n};
     final edges = [
       for (final e in allEdges)
         if (shownNodeIds.contains(e['source']) &&
-            shownNodeIds.contains(e['target']))
+            shownNodeIds.contains(e['target']) &&
+            e['kind'] != 'offer' &&
+            e['kind'] != 'default' &&
+            (e['kind'] != 'serves' ||
+                nodesById[e['target']]?['active'] == true ||
+                nodesById[e['target']]?['status'] == 'running' ||
+                nodesById[e['target']]?['status'] == 'missing'))
           e,
     ];
     final counts = <int, int>{};

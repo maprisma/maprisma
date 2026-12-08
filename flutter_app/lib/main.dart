@@ -6301,6 +6301,34 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
   }
 
+  Map<String, List<Map<String, dynamic>>> _missingModelsByRuntime() {
+    final nodes = {
+      for (final n in (_mapGraph['nodes'] as List? ?? const []))
+        if (n is Map) '${n['id']}': n,
+    };
+    final edges = (_mapGraph['edges'] as List? ?? const []).whereType<Map>();
+    final out = <String, List<Map<String, dynamic>>>{};
+    for (final node in nodes.values) {
+      if (node['kind'] != 'model' || node['status'] != 'missing') continue;
+      final id = '${node['id']}';
+      if (!id.startsWith('model:runtime:')) continue;
+      final parts = id.split(':');
+      if (parts.length < 4) continue;
+      final key = parts[2];
+      final agents = [
+        for (final e in edges)
+          if (e['kind'] == 'default' && e['target'] == id)
+            '${nodes[e['source']]?['label'] ?? e['source']}',
+      ];
+      out.putIfAbsent(key, () => []).add({
+        'id': id,
+        'label': '${node['label'] ?? parts.sublist(3).join(':')}',
+        'agents': agents,
+      });
+    }
+    return out;
+  }
+
   Future<void> _openGroups({int category = 1, bool fromGuide = false}) async {
     if (_busy) return;
     _guideReturn = fromGuide;
@@ -7303,6 +7331,18 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                           ),
                                         ),
                                         onRemove: _removeModel,
+                                        missingModels:
+                                            _missingModelsByRuntime(),
+                                        onDisconnectMissing:
+                                            (runtimeId, modelId) => _mapEdit({
+                                              'source': runtimeId,
+                                              'target': null,
+                                              'edge': {
+                                                'source': runtimeId,
+                                                'target': modelId,
+                                                'kind': 'serves',
+                                              },
+                                            }),
                                         onPerformance: _performance,
                                         onCall: (method, params) =>
                                             _backend!.call(method, params),

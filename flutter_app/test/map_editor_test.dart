@@ -909,12 +909,13 @@ void main() {
     await mount(tester, edits: [], onAdd: (k, t) => added.add((k, t)));
     expect(find.byKey(const ValueKey('card-add-0:mcp:')), findsOneWidget);
     expect(find.text('Add MCP server'), findsOneWidget);
-    expect(find.text('Add model'), findsOneWidget);
+    expect(find.text('Add model'), findsNWidgets(2));
     expect(find.byKey(const ValueKey('card-add-1:agent:')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('card-add-3:model:')));
+    await tester.tap(find.byKey(const ValueKey('card-add-3:model:local')));
     await tester.tap(find.byKey(const ValueKey('card-add-0:mcp:')));
     await tester.pump();
-    expect(added, [('model', 'r'), ('mcp', '')]);
+    expect(added, [('model', 'r'), ('model', 's'), ('mcp', '')]);
     // Without a handler there is nothing to tap.
     await tester.pumpWidget(const SizedBox());
     await mount(tester, edits: []);

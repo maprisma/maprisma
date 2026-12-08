@@ -898,7 +898,12 @@ class _MapEditorState extends State<MapEditor>
     final colors = Theme.of(context).colorScheme;
     final radius = corners(context);
     final running = node['status'] == 'running';
-    final face = running ? colors.secondaryContainer : colors.surfaceContainer;
+    final missing = node['status'] == 'missing';
+    final face = running
+        ? colors.secondaryContainer
+        : missing
+        ? colors.surfaceContainerLowest
+        : colors.surfaceContainer;
     final pins = (_saved['pins'] as List? ?? []);
     final command = id.startsWith('agent:') ? id.substring(6) : '';
     final activity = (widget.graph['activity'] as Map?)?[command] as Map?;
@@ -976,6 +981,8 @@ class _MapEditorState extends State<MapEditor>
                 ? colors.primary
                 : running
                 ? colors.secondary
+                : missing
+                ? colors.error
                 : null,
             elevated:
                 (_hover == id && _draggingBox == null) ||
@@ -1005,12 +1012,16 @@ class _MapEditorState extends State<MapEditor>
                       side: BorderSide(
                         color: valid || lit.contains(id) || widget.focused == id
                             ? colors.primary
+                            : missing
+                            ? colors.error
                             : colors.outlineVariant,
                         width:
                             valid ||
                                 _selected.contains(id) ||
                                 widget.focused == id
                             ? 3
+                            : missing
+                            ? 1.5
                             : 1,
                       ),
                     ),
@@ -1172,6 +1183,20 @@ class _MapEditorState extends State<MapEditor>
                                                 _chooseMove(id, layout);
                                               case 'forget':
                                                 widget.onEdit({'forget': id});
+                                              case 'disconnect_missing':
+                                                final edge = _movable(
+                                                  id,
+                                                  layout,
+                                                ).firstOrNull;
+                                                if (edge != null) {
+                                                  widget.onEdit({
+                                                    'source':
+                                                        edge['source']
+                                                            as String,
+                                                    'target': null,
+                                                    'edge': edge,
+                                                  });
+                                                }
                                               case final update
                                                   when update.startsWith(
                                                     'update_',
@@ -1222,10 +1247,22 @@ class _MapEditorState extends State<MapEditor>
                                                   ),
                                                 ),
                                               ),
-                                            PopupMenuItem(
-                                              value: 'connect',
-                                              child: Text(widget.tr('Connect')),
-                                            ),
+                                            if (!missing)
+                                              PopupMenuItem(
+                                                value: 'connect',
+                                                child: Text(
+                                                  widget.tr('Connect'),
+                                                ),
+                                              ),
+                                            if (missing &&
+                                                _movable(id, layout).isNotEmpty)
+                                              PopupMenuItem(
+                                                key: ValueKey('disconnect-$id'),
+                                                value: 'disconnect_missing',
+                                                child: Text(
+                                                  widget.tr('Disconnect'),
+                                                ),
+                                              ),
                                             PopupMenuItem(
                                               value: 'open',
                                               child: Text(widget.tr('Details')),
@@ -1291,7 +1328,10 @@ class _MapEditorState extends State<MapEditor>
                                       node['detail'] as String? ?? '',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: missing ? colors.error : null,
+                                      ),
                                     ),
                                     if (hasSubagents ||
                                         hasTraffic ||
@@ -1852,25 +1892,28 @@ class _MapEditorState extends State<MapEditor>
                                                         TextOverflow.ellipsis,
                                                   ),
                                                 ),
-                                                IconButton(
-                                                  key: ValueKey(
-                                                    'card-used-only-${card.id}',
+                                                if (card.all.isNotEmpty)
+                                                  IconButton(
+                                                    key: ValueKey(
+                                                      'card-used-only-${card.id}',
+                                                    ),
+                                                    tooltip: widget.tr(
+                                                      usedOnly.contains(card.id)
+                                                          ? 'Show all'
+                                                          : 'Show only what is connected or pinned',
+                                                    ),
+                                                    onPressed: () =>
+                                                        _toggleUsedOnly(
+                                                          card.id,
+                                                        ),
+                                                    icon: Icon(
+                                                      usedOnly.contains(card.id)
+                                                          ? Icons.filter_alt
+                                                          : Icons
+                                                                .filter_alt_off_outlined,
+                                                      size: 18,
+                                                    ),
                                                   ),
-                                                  tooltip: widget.tr(
-                                                    usedOnly.contains(card.id)
-                                                        ? 'Show all'
-                                                        : 'Show only what is connected or pinned',
-                                                  ),
-                                                  onPressed: () =>
-                                                      _toggleUsedOnly(card.id),
-                                                  icon: Icon(
-                                                    usedOnly.contains(card.id)
-                                                        ? Icons.filter_alt
-                                                        : Icons
-                                                              .filter_alt_off_outlined,
-                                                    size: 18,
-                                                  ),
-                                                ),
                                                 // The header is dragged to move
                                                 // the card; the grip only shows
                                                 // it (no menu).
@@ -1902,21 +1945,27 @@ class _MapEditorState extends State<MapEditor>
                                       ),
                                     if (widget.onAdd != null)
                                       for (final card in layout.cards.values)
-                                        if (card.add case final add?)
+                                        for (
+                                          var i = 0;
+                                          i < card.adds.length;
+                                          i++
+                                        )
                                           Positioned.fromRect(
-                                            rect: add,
+                                            rect: card.adds[i].$1,
                                             child: MapAddCard(
                                               key: ValueKey(
-                                                'card-add-${card.id}',
+                                                card.adds.length == 1
+                                                    ? 'card-add-${card.id}'
+                                                    : 'card-add-${card.id}-${card.adds[i].$3}',
                                               ),
                                               label: widget.tr(
-                                                switch (card.addKind) {
+                                                switch (card.adds[i].$2) {
                                                   'mcp' => 'Add MCP server',
                                                   'skills' => 'Add skills',
                                                   _ => 'Add model',
                                                 },
                                               ),
-                                              hint: switch (card.addKind) {
+                                              hint: switch (card.adds[i].$2) {
                                                 'mcp' => widget.tr(
                                                   'Recommended, registry, this PC',
                                                 ),
@@ -1928,12 +1977,12 @@ class _MapEditorState extends State<MapEditor>
                                                       .tr('Download for {0}')
                                                       .replaceAll(
                                                         '{0}',
-                                                        '${layout.nodes['runtime:${card.addTarget}']?['label'] ?? card.addTarget}',
+                                                        '${layout.nodes['runtime:${card.adds[i].$3}']?['label'] ?? card.adds[i].$3}',
                                                       ),
                                               },
                                               onTap: () => widget.onAdd!(
-                                                card.addKind,
-                                                card.addTarget,
+                                                card.adds[i].$2,
+                                                card.adds[i].$3,
                                               ),
                                             ),
                                           ),
@@ -2005,7 +2054,9 @@ class _MapEditorState extends State<MapEditor>
                                             !lit.contains(id) &&
                                             (dimming ||
                                                 layout.nodes[id]?['dim'] ==
-                                                    true),
+                                                    true ||
+                                                layout.nodes[id]?['status'] ==
+                                                    'missing'),
                                       ),
                                     // While a box is dragged by its grip: a
                                     // faint line at every place in its card,
@@ -2454,6 +2505,8 @@ class _MapPaint extends CustomPainter {
       if (dimming && !related && !fadedLines) return;
       final error =
           edge['failed'] == 'error' ||
+          (edge['kind'] == 'serves' &&
+              layout.nodes[edge['target']]?['status'] == 'missing') ||
           (edge['hints'] as List? ?? const []).any(
             (hint) => hint is Map && hint['level'] == 'error',
           );

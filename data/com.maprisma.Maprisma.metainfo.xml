@@ -25,6 +25,14 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.12" date="2026-12-08">
+      <description>
+        <p>Improves local and online model management: hides connection lines for unused available
+          online models, highlights deleted models still referenced by agents with one-click
+          Disconnect, keeps Add model buttons visible in a Local models card when local providers
+          have zero models, and adds a Choose folder button inside the model download dialog.</p>
+      </description>
+    </release>
     <release version="2.2.11" date="2026-12-08">
       <description>
         <p>Fixes local model scanning for llama.cpp and Jan: tuning-only sections in models.ini

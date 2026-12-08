@@ -29,7 +29,12 @@ class MapGroup {
         i,
         columns[i],
         (graph['nodes'] as List? ?? [])
-            .where((n) => n['column'] == i && n['dim'] != true)
+            .where(
+              (n) =>
+                  n['column'] == i &&
+                  n['dim'] != true &&
+                  n['status'] != 'missing',
+            )
             .length,
         found[i] ?? 0,
         available[i] ?? found[i] ?? 0,

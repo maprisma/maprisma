@@ -563,6 +563,8 @@ void main() {
         ('0:skills:', 'skills', ''),
         // The folder a local LLM serves: its download is for that one.
         ('3:model:', 'model', 'r'),
+        // Installed local LLM with 0 models still gets a Local models add card.
+        ('3:model:local', 'model', 's'),
       ]),
     );
     // An online provider's models are not downloaded: no add card.
@@ -574,6 +576,26 @@ void main() {
     });
     expect(folded.cards['3:model:']!.add, isNull);
     expect(folded.cards['3:model:']!.rect.height, 38);
+
+    // When ALL local models are removed and only online models remain, every
+    // installed local LLM gets an Add model row in 3:model:local.
+    final noLocalModels = {
+      'nodes': [
+        {'id': 'runtime:ollama', 'kind': 'runtime', 'column': 2, 'label': 'Ollama', 'detail': ''},
+        {'id': 'runtime:llamacpp', 'kind': 'runtime', 'column': 2, 'label': 'llama.cpp', 'detail': ''},
+        {'id': 'cloud:x', 'kind': 'cloud', 'column': 2, 'label': 'X', 'detail': ''},
+        {'id': 'model:cloud:x:y', 'kind': 'model', 'column': 3, 'label': 'y', 'detail': '', 'group': 'online'},
+      ],
+      'edges': [
+        {'source': 'cloud:x', 'target': 'model:cloud:x:y', 'kind': 'serves'},
+      ],
+    };
+    final emptyLayout = MapLayout(noLocalModels, const {});
+    final localCard = emptyLayout.cards['3:model:local']!;
+    expect(localCard.adds.map((a) => (a.$2, a.$3)), [
+      ('model', 'ollama'),
+      ('model', 'llamacpp'),
+    ]);
   });
   test('an online provider takes only its own agent (review 063 F1)', () {
     final graph = fixtureGraph();

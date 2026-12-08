@@ -1,3 +1,4 @@
+import 'folder_picker.dart';
 import 'health_card.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -34,7 +35,11 @@ class ProvidersView extends StatelessWidget {
     this.onInstall,
     this.onPerformance,
     this.onCall,
+    this.missingModels = const {},
+    this.onDisconnectMissing,
   });
+  final Map<String, List<Map<String, dynamic>>> missingModels;
+  final Future<void> Function(String, String)? onDisconnectMissing;
   final Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)?
   onCall;
   final ValueChanged<Map<String, dynamic>>? onPerformance;
@@ -229,80 +234,130 @@ class ProvidersView extends StatelessWidget {
                         call: onCall!,
                         tr: tr,
                       ),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: Text(
-                        '${tr('Models')} (${(rt['models'] as List).length})',
-                      ),
-                      children: [
-                        for (final model in rt['models'] as List)
-                          ListTile(
-                            title: Text(model as String),
-                            trailing:
-                                rt['can_load'] != true &&
-                                    ((rt['removable'] as String? ?? '')
-                                            .isEmpty ||
-                                        onRemove == null)
-                                ? null
-                                : Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (rt['can_load'] == true)
-                                        IconButton(
-                                          tooltip: tr('Load'),
-                                          icon: const Icon(Icons.play_arrow),
-                                          onPressed: busy
-                                              ? null
-                                              : () =>
-                                                    onOperation('model.load', {
-                                                      'key': rt['key'],
-                                                      'model': model,
-                                                    }, tr('Load')),
-                                        ),
-                                      if (rt['can_load'] == true)
-                                        IconButton(
-                                          tooltip: tr('Unload'),
-                                          icon: const Icon(
-                                            Icons.eject_outlined,
-                                          ),
-                                          onPressed: busy
-                                              ? null
-                                              : () async {
-                                                  if (await _confirm(
-                                                    context,
-                                                    '${tr('Unload')} $model?',
-                                                    rt as Map<String, dynamic>,
-                                                  )) {
-                                                    await onOperation(
-                                                      'model.unload',
+                    Builder(
+                      builder: (context) {
+                        final missing =
+                            missingModels[rt['key'] as String? ?? ''] ??
+                            const [];
+                        final installedCount = (rt['models'] as List).length;
+                        final label = missing.isEmpty
+                            ? '${tr('Models')} ($installedCount)'
+                            : '${tr('Models')} ($installedCount · ${missing.length} ${tr('missing')})';
+                        return ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          initiallyExpanded:
+                              installedCount == 0 && missing.isNotEmpty,
+                          title: Text(label),
+                          children: [
+                            for (final item in missing)
+                              ListTile(
+                                leading: Icon(
+                                  Icons.warning_amber_rounded,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                                title: Text(item['label'] as String? ?? ''),
+                                subtitle: Text(
+                                  [
+                                    tr('This model is no longer on this PC.'),
+                                    if ((item['agents'] as List? ?? const [])
+                                        .isNotEmpty)
+                                      (item['agents'] as List).join(', '),
+                                  ].join(' · '),
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                                trailing: onDisconnectMissing == null
+                                    ? null
+                                    : TextButton(
+                                        onPressed: busy
+                                            ? null
+                                            : () => onDisconnectMissing!(
+                                                'runtime:${rt['key']}',
+                                                item['id'] as String,
+                                              ),
+                                        child: Text(tr('Disconnect')),
+                                      ),
+                              ),
+                            for (final model in rt['models'] as List)
+                              ListTile(
+                                title: Text(model as String),
+                                trailing:
+                                    rt['can_load'] != true &&
+                                        ((rt['removable'] as String? ?? '')
+                                                .isEmpty ||
+                                            onRemove == null)
+                                    ? null
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (rt['can_load'] == true)
+                                            IconButton(
+                                              tooltip: tr('Load'),
+                                              icon: const Icon(
+                                                Icons.play_arrow,
+                                              ),
+                                              onPressed: busy
+                                                  ? null
+                                                  : () => onOperation(
+                                                      'model.load',
                                                       {
                                                         'key': rt['key'],
                                                         'model': model,
                                                       },
-                                                      tr('Unload'),
-                                                    );
-                                                  }
-                                                },
-                                        ),
-                                      if ((rt['removable'] as String? ?? '')
-                                              .isNotEmpty &&
-                                          onRemove != null)
-                                        IconButton(
-                                          tooltip: tr('Remove model'),
-                                          icon: const Icon(
-                                            Icons.delete_outline,
-                                          ),
-                                          onPressed: busy
-                                              ? null
-                                              : () => onRemove!(
-                                                  rt['key'] as String,
-                                                  model,
-                                                ),
-                                        ),
-                                    ],
-                                  ),
-                          ),
-                      ],
+                                                      tr('Load'),
+                                                    ),
+                                            ),
+                                          if (rt['can_load'] == true)
+                                            IconButton(
+                                              tooltip: tr('Unload'),
+                                              icon: const Icon(
+                                                Icons.eject_outlined,
+                                              ),
+                                              onPressed: busy
+                                                  ? null
+                                                  : () async {
+                                                      if (await _confirm(
+                                                        context,
+                                                        '${tr('Unload')} $model?',
+                                                        rt
+                                                            as Map<
+                                                              String,
+                                                              dynamic
+                                                            >,
+                                                      )) {
+                                                        await onOperation(
+                                                          'model.unload',
+                                                          {
+                                                            'key': rt['key'],
+                                                            'model': model,
+                                                          },
+                                                          tr('Unload'),
+                                                        );
+                                                      }
+                                                    },
+                                            ),
+                                          if ((rt['removable'] as String? ?? '')
+                                                  .isNotEmpty &&
+                                              onRemove != null)
+                                            IconButton(
+                                              tooltip: tr('Remove model'),
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                              ),
+                                              onPressed: busy
+                                                  ? null
+                                                  : () => onRemove!(
+                                                      rt['key'] as String,
+                                                      model,
+                                                    ),
+                                            ),
+                                        ],
+                                      ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -345,12 +400,27 @@ class _ModelBrowserState extends State<ModelBrowser> {
   List _repos = [];
   List _files = [];
   String? _repo;
+  String? _into;
   bool _busy = false;
   @override
   void dispose() {
     _query.dispose();
     _pullName.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickFolder() async {
+    if (_busy) return;
+    final current = _into ?? '${widget.runtime['models_dir'] ?? ''}';
+    final picked = await PopupGuard.around(
+      () => chooseFolder(
+        title: widget.tr('Choose model folder'),
+        initialDirectory: current.isNotEmpty ? current : null,
+      ),
+    );
+    if (picked != null && picked.isNotEmpty && mounted) {
+      setState(() => _into = picked);
+    }
   }
 
   Future<void> _pull() async {
@@ -421,7 +491,44 @@ class _ModelBrowserState extends State<ModelBrowser> {
                 ),
               ],
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          if (widget.runtime['download'] == 'file' ||
+              '${widget.runtime['models_dir'] ?? ''}'.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_outlined, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      () {
+                        final folder =
+                            _into ?? '${widget.runtime['models_dir'] ?? ''}';
+                        return folder.isNotEmpty
+                            ? '${widget.tr('Model folder')}: $folder'
+                            : '${widget.tr('Model folder')}: ${widget.tr('not set')}';
+                      }(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (widget.runtime['download'] == 'file') ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey('model-browser-folder'),
+                      onPressed: _busy ? null : _pickFolder,
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 16,
+                      ),
+                      label: Text(widget.tr('Choose folder…')),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           Row(
             children: [
               Expanded(
@@ -488,6 +595,9 @@ class _ModelBrowserState extends State<ModelBrowser> {
                                           'repo': _repo,
                                           'file': file['name'],
                                           'size': file['size'],
+                                          if (_into != null &&
+                                              _into!.isNotEmpty)
+                                            'into': _into,
                                         }, widget.tr('Download model'));
                                     if (!mounted) return;
                                     setState(() => _busy = false);
