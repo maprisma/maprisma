@@ -25,6 +25,14 @@
   <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.13" date="2026-12-08">
+      <description>
+        <p>Safer model downloads: every file is pinned to the model's exact revision and checked
+          against its published SHA-256, an unfinished download is only continued by the same file,
+          and a file of the same name already in the model folder is never replaced (the download
+          stops and leaves it as it is). Download folders must be your own.</p>
+      </description>
+    </release>
     <release version="2.2.12" date="2026-12-08">
       <description>
         <p>Improves local and online model management: hides connection lines for unused available
