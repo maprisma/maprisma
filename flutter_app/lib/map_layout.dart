@@ -153,8 +153,12 @@ class MapCardLayout {
     this.add,
     this.addKind = '',
     this.addTarget = '',
+    List<(Rect, String, String)>? adds,
     this.missing = const [],
-  }) : all = all ?? nodes;
+  }) : all = all ?? nodes,
+       adds =
+           adds ??
+           [if (add != null) (add, addKind, addTarget)];
   final String id, label;
 
   /// The add card last in the card (Add MCP server, Add skills, Add model),
@@ -164,6 +168,10 @@ class MapCardLayout {
   /// What it adds ('mcp', 'skills', 'model') and, for a model, the local
   /// LLM that serves this folder (its runtime key).
   final String addKind, addTarget;
+
+  /// All add cards inside this card (one for MCP/skills, or one per local LLM
+  /// in a shared or empty local models card).
+  final List<(Rect, String, String)> adds;
 
   /// Programs to install (agent or local LLM add-on on, program not on this
   /// PC), each a dashed card with its place: at the end of the online agents
@@ -366,9 +374,11 @@ class MapLayout {
       final folded = (saved['collapsed'] as List? ?? []).contains(id);
       final origin = Offset(columnX(column), heights[column] ?? startTop);
       final first = nodes[grouped[id]!.first]!;
-      // Last in an MCP, skills or local model folder card: an add card.
-      final (addKind, addTarget) = _addOf(first['kind'] as String?, full);
-      final withAdd = addKind.isNotEmpty && !folded && ids.isNotEmpty;
+      // Last in an MCP, skills or local model folder card: add card(s).
+      final cardAdds = _addsOf(first['kind'] as String?, full);
+      final visibleAdds = !folded && ids.isNotEmpty
+          ? cardAdds
+          : const <(String, String)>[];
       final toInstall =
           installCards.containsKey(id) && !folded && ids.isNotEmpty
           ? installCards[id]!
@@ -378,7 +388,7 @@ class MapLayout {
           ? 38.0
           : 32 +
                 ids.length * mapRowStep +
-                (withAdd ? mapAddStep : 0) +
+                visibleAdds.length * mapAddStep +
                 toInstall.length * mapAddStep;
       final rect = origin & Size(columnWidthOf(column), height);
       const labels = {
@@ -389,6 +399,23 @@ class MapLayout {
         'mcp': 'MCP servers',
         'skills': 'Skills',
       };
+      final addEntries = [
+        for (var i = 0; i < visibleAdds.length; i++)
+          (
+            Rect.fromLTWH(
+              origin.dx + 12,
+              origin.dy +
+                  32 +
+                  ids.length * mapRowStep +
+                  toInstall.length * mapAddStep +
+                  i * mapAddStep,
+              columnWidthOf(column) - 24.0,
+              mapAddHeight,
+            ),
+            visibleAdds[i].$1,
+            visibleAdds[i].$2,
+          ),
+      ];
       cards[id] = MapCardLayout(
         id,
         column,
@@ -403,16 +430,10 @@ class MapLayout {
         ids,
         folded,
         all: full,
-        add: withAdd
-            ? Rect.fromLTWH(
-                origin.dx + 12,
-                origin.dy + 32 + ids.length * mapRowStep,
-                columnWidthOf(column) - 24.0,
-                mapAddHeight,
-              )
-            : null,
-        addKind: withAdd ? addKind : '',
-        addTarget: withAdd ? addTarget : '',
+        add: addEntries.isEmpty ? null : addEntries.first.$1,
+        addKind: addEntries.isEmpty ? '' : addEntries.first.$2,
+        addTarget: addEntries.isEmpty ? '' : addEntries.first.$3,
+        adds: addEntries,
         missing: [
           for (var i = 0; i < toInstall.length; i++)
             (
@@ -436,6 +457,65 @@ class MapLayout {
             mapBoxHeight,
           );
         }
+      }
+    }
+    // Installed local LLMs with 0 models on the map still get a Local models
+    // card in column 3 with one "+ Add model" row each.
+    if (shownColumns.contains(3)) {
+      final servedRuntimes = <String>{
+        for (final e in _edgesOf)
+          if (e['kind'] == 'serves' &&
+              '${e['source']}'.startsWith('runtime:') &&
+              nodes.containsKey(e['target']) &&
+              nodes[e['target']]!['column'] == 3)
+            '${e['source']}'.substring('runtime:'.length),
+      };
+      final emptyRuntimes = <String>[
+        for (final n in nodes.values)
+          if (n['kind'] == 'runtime' &&
+              n['status'] != 'missing' &&
+              n['status'] != 'not_installed')
+            if ('${n['id']}'.startsWith('runtime:') &&
+                !servedRuntimes.contains(
+                  '${n['id']}'.substring('runtime:'.length),
+                ))
+              '${n['id']}'.substring('runtime:'.length),
+      ];
+      if (emptyRuntimes.isNotEmpty) {
+        const id = '3:model:local';
+        final folded = (saved['collapsed'] as List? ?? []).contains(id);
+        final origin = Offset(columnX(3), heights[3] ?? startTop);
+        final height = folded ? 38.0 : 32 + emptyRuntimes.length * mapAddStep;
+        final rect = origin & Size(columnWidthOf(3), height);
+        final addEntries = folded
+            ? const <(Rect, String, String)>[]
+            : [
+                for (var i = 0; i < emptyRuntimes.length; i++)
+                  (
+                    Rect.fromLTWH(
+                      origin.dx + 12,
+                      origin.dy + 32 + i * mapAddStep,
+                      columnWidthOf(3) - 24.0,
+                      mapAddHeight,
+                    ),
+                    'model',
+                    emptyRuntimes[i],
+                  ),
+              ];
+        cards[id] = MapCardLayout(
+          id,
+          3,
+          'Local models',
+          rect,
+          const [],
+          folded,
+          all: const [],
+          add: addEntries.isEmpty ? null : addEntries.first.$1,
+          addKind: addEntries.isEmpty ? '' : addEntries.first.$2,
+          addTarget: addEntries.isEmpty ? '' : addEntries.first.$3,
+          adds: addEntries,
+        );
+        heights[3] = math.max(heights[3] ?? startTop, rect.bottom + 18);
       }
     }
     allEdges.addAll(
@@ -476,22 +556,23 @@ class MapLayout {
   }
   late final Object _geometry;
 
-  /// What a card's add card adds: MCP servers and skills always; models only
-  /// in a folder a local LLM serves (an online provider's models are not
-  /// downloaded). ('', '') for none.
-  (String, String) _addOf(String? kind, List<String> ids) {
-    if (kind == 'mcp' || kind == 'skills') return (kind!, '');
-    if (kind != 'model') return ('', '');
+  /// What a card's add card(s) add: MCP servers and skills always; models
+  /// for each local LLM serving this folder (online models are not downloaded).
+  List<(String, String)> _addsOf(String? kind, List<String> ids) {
+    if (kind == 'mcp' || kind == 'skills') return [(kind!, '')];
+    if (kind != 'model') return const [];
     final members = ids.toSet();
+    final found = <String>[];
     for (final e in _edgesOf) {
       final source = '${e['source']}';
       if (e['kind'] == 'serves' &&
           source.startsWith('runtime:') &&
           members.contains(e['target'])) {
-        return ('model', source.substring('runtime:'.length));
+        final key = source.substring('runtime:'.length);
+        if (!found.contains(key)) found.add(key);
       }
     }
-    return ('', '');
+    return [for (final key in found) ('model', key)];
   }
 
   /// Refresh metadata without losing boxes, curves or their cached paths.
@@ -634,11 +715,14 @@ class MapLayout {
         );
   }
 
-  /// Models some agent uses through their provider, and each provider's own
-  /// choice (Settings › provider_models) when that provider serves it.
+  /// Models some agent uses through their provider, live-running models, and
+  /// each provider's own choice (Settings › provider_models) when served.
   late final Set<String> modelsInUse = {
     for (final e in allEdges)
       if (viaProvider(e)) '${e['target']}',
+    for (final e in allEdges)
+      if (e['kind'] == 'serves' && nodes[e['target']]?['status'] == 'running')
+        '${e['target']}',
     ...chosenModels,
   };
 

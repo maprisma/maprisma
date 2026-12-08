@@ -419,8 +419,19 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
             ))
               Card(
                 child: ListTile(
+                  leading: node['status'] == 'missing'
+                      ? Icon(
+                          Icons.warning_amber_rounded,
+                          color: Theme.of(context).colorScheme.error,
+                        )
+                      : null,
                   title: Text(node['label'] as String),
-                  subtitle: Text(node['detail'] as String? ?? ''),
+                  subtitle: Text(
+                    node['detail'] as String? ?? '',
+                    style: node['status'] == 'missing'
+                        ? TextStyle(color: Theme.of(context).colorScheme.error)
+                        : null,
+                  ),
                   onTap: () => widget.onNode(node),
                   trailing: IconButton(
                     tooltip: tr('Actions'),

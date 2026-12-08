@@ -170,19 +170,36 @@ final class ProviderOps {
     'models.pull': {'key', 'name'},
   };
 
+  static const optionalShapes = {
+    'models.download': {'into'},
+  };
+
   /// flutter_providers.validate.
   static void validate(String operation, Map params) {
     final shape = shapes[operation];
     if (shape == null) {
       throw const FormatException('Unknown provider operation');
     }
-    if (params.length != shape.length ||
-        !params.keys.every(shape.contains) ||
+    final optional = optionalShapes[operation] ?? const <String>{};
+    final allowed = {...shape, ...optional};
+    if (!shape.every(params.containsKey) ||
+        !params.keys.every(allowed.contains) ||
         params.entries.any(
           (e) =>
               e.key != 'size' && (e.value is! String || e.value.length > 4096),
         )) {
       throw const FormatException('Invalid provider operation');
+    }
+    if (params.containsKey('into')) {
+      final into = (params['into'] as String).trim();
+      if (into.isEmpty ||
+          into.contains('\x00') ||
+          into.contains('\n') ||
+          into.contains('\r') ||
+          !(into.startsWith('/') || into.startsWith('~/')) ||
+          p.split(into).contains('..')) {
+        throw const FormatException('Invalid model folder');
+      }
     }
     if (operation == 'models.download' &&
         (params['size'] is! int || (params['size'] as int) < 0)) {
@@ -537,13 +554,21 @@ final class ProviderOps {
           );
         }
         await pull(ModelFiles.ollamaNameFor(params['repo'] as String, entry));
-      } else if (download == 'file' && rt.modelsDir.isNotEmpty) {
+      } else if (download == 'file') {
+        final rawInto = params['into'];
+        final into = rawInto is String && rawInto.trim().isNotEmpty
+            ? files.expand(rawInto.trim())
+            : null;
+        if (rt.modelsDir.isEmpty && into == null) {
+          throw const FormatException('Provider has no model destination');
+        }
         await models.downloadGguf(
           rt.key,
-          files.expand(rt.modelsDir),
+          rt.modelsDir.isNotEmpty ? files.expand(rt.modelsDir) : '',
           params['repo'] as String,
           entry,
           progress,
+          into: into,
         );
         await refresh();
       } else {

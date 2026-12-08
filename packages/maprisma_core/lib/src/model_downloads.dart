@@ -395,9 +395,33 @@ final class ModelFiles {
     String modelsDir,
     String repo,
     Map<String, dynamic> entry,
-    Progress progress,
-  ) async {
-    final (folder, linkDir) = ggufTarget(key, modelsDir, repo);
+    Progress progress, {
+    String? into,
+  }) async {
+    final String folder;
+    final String? linkDir;
+    if (into != null && into.isNotEmpty) {
+      folder = into;
+      if (modelsDir.isNotEmpty) {
+        final realInto = Directory(into).existsSync()
+            ? Directory(into).resolveSymbolicLinksSync()
+            : p.normalize(into);
+        final realModels = Directory(modelsDir).existsSync()
+            ? Directory(modelsDir).resolveSymbolicLinksSync()
+            : p.normalize(modelsDir);
+        final layout = '${(providerFacts['engines'] as Map)[key]?['layout'] ?? ''}';
+        linkDir = layout == 'flat' && realInto != realModels ? modelsDir : null;
+      } else {
+        linkDir = null;
+      }
+    } else {
+      if (modelsDir.isEmpty) {
+        throw const FormatException('Provider has no model destination');
+      }
+      final target = ggufTarget(key, modelsDir, repo);
+      folder = target.$1;
+      linkDir = target.$2;
+    }
     Directory(folder).createSync(recursive: true);
     var done = 0;
     String? first;
@@ -419,6 +443,7 @@ final class ModelFiles {
       done += sizes[i];
     }
     if (linkDir != null) {
+      Directory(linkDir).createSync(recursive: true);
       for (final path in paths) {
         final link = p.join(linkDir, p.basename(path));
         if (!File(link).existsSync() && !Directory(link).existsSync()) {

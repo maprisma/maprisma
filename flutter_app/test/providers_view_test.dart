@@ -103,4 +103,90 @@ void main() {
       });
     },
   );
+
+  testWidgets('ProvidersView shows missing referenced models with Disconnect', (
+    tester,
+  ) async {
+    (String, String)? disconnected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProvidersView(
+            data: {
+              'local': [
+                {
+                  'key': 'ollama',
+                  'name': 'Ollama',
+                  'installed': true,
+                  'running': false,
+                  'server_off': false,
+                  'address': '127.0.0.1:11434',
+                  'models_dir': '~/.ollama/models',
+                  'models': const <String>[],
+                  'can_control': false,
+                  'can_load': false,
+                  'download': '',
+                  'can_import': false,
+                  'removable': 'api',
+                },
+              ],
+              'online': const [],
+            },
+            busy: false,
+            tr: (key) => key,
+            onOperation: (op, params, title) async => {},
+            onBack: () {},
+            missingModels: const {
+              'ollama': [
+                {
+                  'id': 'model:runtime:ollama:qwen:latest',
+                  'label': 'qwen:latest',
+                  'agents': ['Hermes'],
+                },
+              ],
+            },
+            onDisconnectMissing: (runtimeId, modelId) async {
+              disconnected = (runtimeId, modelId);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Models (0 · 1 missing)'), findsOneWidget);
+    expect(find.text('qwen:latest'), findsOneWidget);
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+    expect(disconnected, (
+      'runtime:ollama',
+      'model:runtime:ollama:qwen:latest',
+    ));
+  });
+
+  testWidgets('ModelBrowser shows target folder and Choose folder button for GGUF', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ModelBrowser(
+            onClose: () {},
+            runtime: const {
+              'key': 'llamacpp',
+              'name': 'llama.cpp',
+              'download': 'file',
+              'models_dir': '/mnt/Data/Ai/Models/llama.cpp-router',
+            },
+            tr: (key) => key,
+            onOperation: (op, params, title) async => {},
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text('Model folder: /mnt/Data/Ai/Models/llama.cpp-router'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('model-browser-folder')), findsOneWidget);
+  });
 }

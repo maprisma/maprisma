@@ -159,17 +159,34 @@ List<String> currentFolderShortcuts() {
 /// such method (an older runner, other platforms). A drop-in for
 /// file_selector's getDirectoryPath; [title] is the dialog's (translated)
 /// title (none without it).
+String? _existingInitial(String? initialDirectory) {
+  if (initialDirectory == null || initialDirectory.isEmpty) return null;
+  var path = initialDirectory;
+  if (path == '~' || path.startsWith('~/')) {
+    final home = Platform.environment['HOME'] ?? '';
+    if (home.isNotEmpty) path = '$home${path.substring(1)}';
+  }
+  var dir = Directory(path);
+  while (!dir.existsSync()) {
+    final parent = dir.parent;
+    if (parent.path == dir.path) return null;
+    dir = parent;
+  }
+  return dir.path;
+}
+
 Future<String?> chooseFolder({
   String? title,
   String? initialDirectory,
   String? confirmButtonText,
 }) async {
+  final start = _existingInitial(initialDirectory);
   if (Platform.isLinux) {
     try {
       return await windowChannel.invokeMethod<String>('chooseFolder', {
         'title': ?title,
         'shortcuts': currentFolderShortcuts(),
-        'initial': ?initialDirectory,
+        'initial': ?start,
         'accept': ?confirmButtonText,
       });
     } on MissingPluginException {
@@ -177,7 +194,7 @@ Future<String?> chooseFolder({
     }
   }
   return file_selector.getDirectoryPath(
-    initialDirectory: initialDirectory,
+    initialDirectory: start,
     confirmButtonText: confirmButtonText,
   );
 }
