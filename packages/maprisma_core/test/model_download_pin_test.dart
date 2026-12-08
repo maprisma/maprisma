@@ -142,4 +142,32 @@ void main() {
     expect(File(target).readAsStringSync(), 'new');
     expect(File(partial).existsSync(), isFalse);
   });
+
+  test('without hard links: renameat2 never replaces, else it stops', () {
+    final posix = Posix();
+    final partial = '${dir.path}/y.gguf.part', target = '${dir.path}/y.gguf';
+    File(partial).writeAsStringSync('new');
+    File(target).writeAsStringSync('old');
+    expect(posix.renameNoReplace(partial, target), 17);
+    expect(File(target).readAsStringSync(), 'old');
+    File(target).deleteSync();
+    expect(posix.renameNoReplace(partial, target), 0);
+    expect(File(target).readAsStringSync(), 'new');
+    expect(File(partial).existsSync(), isFalse);
+  });
+
+  test('a complete staging file is checked, not asked for again', () async {
+    final target = '${dir.path}/m.gguf';
+    File(ModelFiles.stagingPath(target, sha)).writeAsBytesSync(good);
+    await files().download(
+      'https://invalid.invalid/never-fetched',
+      target,
+      good.length,
+      (_, _) {},
+      sha256: sha,
+      replace: false,
+    );
+    expect(File(target).readAsBytesSync(), good);
+    expect(dir.listSync().map((e) => e.path.split('/').last), ['m.gguf']);
+  });
 }

@@ -123,6 +123,46 @@ class Posix {
         int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
       >('linkat');
 
+  /// linkat without following links: 0 when linked, else the errno (EEXIST
+  /// 17 when the name is taken).
+  int linkNoFollow(String existing, String link) {
+    final from = existing.toNativeUtf8(), to = link.toNativeUtf8();
+    try {
+      return _linkat(-100, from, -100, to, 0) == 0 ? 0 : _errno().value;
+    } finally {
+      calloc.free(from);
+      calloc.free(to);
+    }
+  }
+
+  static int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)?
+  _renameat2Lookup() {
+    try {
+      return _lib.lookupFunction<
+        Int Function(Int, Pointer<Utf8>, Int, Pointer<Utf8>, Uint32),
+        int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
+      >('renameat2');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static final _renameat2 = _renameat2Lookup();
+
+  /// renameat2(from, to, RENAME_NOREPLACE): 0 when renamed, else the errno
+  /// (EEXIST 17 when `to` exists; ENOSYS 38 without renameat2).
+  int renameNoReplace(String from, String to) {
+    final call = _renameat2;
+    if (call == null) return 38;
+    final a = from.toNativeUtf8(), b = to.toNativeUtf8();
+    try {
+      return call(-100, a, -100, b, 1) == 0 ? 0 : _errno().value;
+    } finally {
+      calloc.free(a);
+      calloc.free(b);
+    }
+  }
+
   /// os.link: a hard link (a link given as the existing name is followed,
   /// AT_SYMLINK_FOLLOW, as os.link does); false on failure.
   bool hardLink(String existing, String link) {
