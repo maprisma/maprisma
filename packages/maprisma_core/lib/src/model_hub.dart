@@ -213,11 +213,16 @@ String pyQuote(String text) {
 
 /// models_ctl: Hugging Face search and a repository's GGUF files.
 final class ModelHub {
-  ModelHub({this.base = hf, Future<List> Function(String url)? jsonList})
-    : _jsonList = jsonList;
+  ModelHub({
+    this.base = hf,
+    Future<List> Function(String url)? jsonList,
+    Future<Map> Function(String url)? jsonObject,
+  }) : _jsonList = jsonList,
+       _jsonObject = jsonObject;
   static const hf = 'https://huggingface.co';
   final String base;
   final Future<List> Function(String url)? _jsonList;
+  final Future<Map> Function(String url)? _jsonObject;
 
   static final repoRe = RegExp(
     r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$',
@@ -322,6 +327,27 @@ final class ModelHub {
       throw StateError('$host did not answer');
     }
     if (data is! List) throw StateError('unexpected answer from $host');
+    return data;
+  }
+
+  /// A JSON object from the host (5 MB, 20 s), else an error.
+  Future<Map> jsonObject(String url) async {
+    if (_jsonObject != null) return _jsonObject(url);
+    final host = Uri.parse(url).host;
+    final dynamic data;
+    try {
+      data = jsonDecode(
+        utf8.decode(
+          await netFetch(url, maxBytes: 5000000, timeout: 20),
+          allowMalformed: true,
+        ),
+      );
+    } on FetchError {
+      throw StateError('$host did not answer');
+    } on FormatException {
+      throw StateError('$host did not answer');
+    }
+    if (data is! Map) throw StateError('unexpected answer from $host');
     return data;
   }
 

@@ -1,0 +1,145 @@
+// HANCORE review of AI Agents Map 2.4.5 (#17434), carried over: model
+// downloads bound to the repo's commit and each file's SHA-256; a same-named
+// file of another model is never kept, resumed or replaced.
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:maprisma_core/maprisma_core.dart';
+import 'package:maprisma_core/src/model_downloads.dart';
+import 'package:maprisma_core/src/model_hub.dart';
+import 'package:test/test.dart';
+
+const rev = '0123456789abcdef0123456789abcdef01234567';
+
+void main() {
+  late Directory dir;
+  final good = utf8.encode('GGUF-the-right-model');
+  final sha = crypto.sha256.convert(good).toString();
+  final entry = <String, dynamic>{
+    'name': 'm',
+    'paths': ['sub/m.gguf'],
+    'size': good.length,
+  };
+  var urls = <String>[];
+
+  ModelFiles files({dynamic revision = rev, Map? lfs}) => ModelFiles(
+    Posix(),
+    hub: ModelHub(
+      base: 'https://hf.example',
+      jsonObject: (url) async {
+        urls.add(url);
+        return {'sha': revision};
+      },
+      jsonList: (url) async {
+        urls.add(url);
+        return [
+          {
+            'type': 'file',
+            'path': 'sub/m.gguf',
+            'lfs': lfs ?? {'oid': sha, 'size': good.length},
+          },
+        ];
+      },
+    ),
+  );
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('maprisma-pin-');
+    urls = [];
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  Future<String?> run(ModelFiles f) => f.downloadGguf(
+    'lmstudio',
+    '',
+    'owner/repo',
+    entry,
+    (_, _) {},
+    into: dir.path,
+  );
+
+  test('pinned to the commit; the tree is read at that commit', () async {
+    final (revision, parts) = await files().pinnedParts('owner/repo', entry);
+    expect(revision, rev);
+    expect(parts, [('sub/m.gguf', good.length, sha)]);
+    expect(urls, [
+      'https://hf.example/api/models/owner/repo',
+      'https://hf.example/api/models/owner/repo/tree/$rev?recursive=1',
+    ]);
+  });
+
+  test('no revision or no checksum: nothing is downloaded', () async {
+    await expectLater(
+      files(revision: 'main').pinnedParts('owner/repo', entry),
+      throwsStateError,
+    );
+    await expectLater(
+      files(lfs: {'size': good.length}).pinnedParts('owner/repo', entry),
+      throwsStateError,
+    );
+  });
+
+  test('the same file already there is kept without downloading', () async {
+    File('${dir.path}/m.gguf').writeAsBytesSync(good);
+    expect(await run(files()), '${dir.path}/m.gguf');
+    expect(File('${dir.path}/m.gguf').readAsBytesSync(), good);
+  });
+
+  test(
+    'a same-named file of the same size but other bytes is refused and left',
+    () async {
+      final other = utf8.encode('GGUF-another-model!!');
+      expect(other.length, good.length);
+      File('${dir.path}/m.gguf').writeAsBytesSync(other);
+      await expectLater(run(files()), throwsA(isA<TargetExists>()));
+      expect(File('${dir.path}/m.gguf').readAsBytesSync(), other);
+    },
+  );
+
+  test('a same-named file of another size is never replaced', () async {
+    File(
+      '${dir.path}/m.gguf',
+    ).writeAsStringSync('a much larger different model file');
+    await expectLater(run(files()), throwsA(isA<TargetExists>()));
+    expect(
+      File('${dir.path}/m.gguf').readAsStringSync(),
+      'a much larger different model file',
+    );
+  });
+
+  test('a link at the name is refused, not followed', () async {
+    File('${dir.path}/real.gguf').writeAsBytesSync(good);
+    Link('${dir.path}/m.gguf').createSync('${dir.path}/real.gguf');
+    await expectLater(run(files()), throwsA(isA<TargetExists>()));
+    expect(File('${dir.path}/real.gguf').readAsBytesSync(), good);
+  });
+
+  test('the staging name carries the checksum', () {
+    expect(ModelFiles.stagingPath('/x/m.gguf'), '/x/m.gguf.part');
+    expect(
+      ModelFiles.stagingPath('/x/m.gguf', sha),
+      '/x/m.gguf.${sha.substring(0, 16)}.part',
+    );
+    final long = 'a' * 250;
+    expect(
+      ModelFiles.stagingPath('/x/$long', sha),
+      '/x/.download-${sha.substring(0, 40)}.part',
+    );
+  });
+
+  test('placeNew never replaces a file that appeared', () {
+    final f = ModelFiles(Posix());
+    final partial = '${dir.path}/x.gguf.part', target = '${dir.path}/x.gguf';
+    File(partial).writeAsStringSync('new');
+    File(target).writeAsStringSync('old');
+    final id = Posix().lstatOwn(partial)!.identity;
+    expect(() => f.placeNew(partial, target, id), throwsA(isA<TargetExists>()));
+    expect(File(target).readAsStringSync(), 'old');
+    expect(File(partial).existsSync(), isFalse);
+    File(partial).writeAsStringSync('new');
+    File(target).deleteSync();
+    f.placeNew(partial, target, Posix().lstatOwn(partial)!.identity);
+    expect(File(target).readAsStringSync(), 'new');
+    expect(File(partial).existsSync(), isFalse);
+  });
+}

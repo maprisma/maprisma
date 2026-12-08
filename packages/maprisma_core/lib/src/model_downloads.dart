@@ -20,6 +20,14 @@ final class DownloadError implements Exception {
   String toString() => message;
 }
 
+/// install_ctl.TargetExists: a file of that name is already where a download
+/// was to go; it was left as it is.
+final class TargetExists extends StateError {
+  TargetExists(super.message);
+  @override
+  String toString() => message;
+}
+
 typedef Progress = void Function(double fraction, String text);
 
 /// llm_engine.layout: "flat", "publisher", "blobs" or "".
@@ -196,9 +204,24 @@ final class ModelFiles {
   static const stallSeconds = 60;
   static const transferSeconds = 6 * 3600;
 
-  /// install_ctl.download: curl into `<target>.part` (an open descriptor:
-  /// curl never opens a path), resumed at our own file's size, capped by the
-  /// announced size, renamed into place while the name still points at it.
+  /// install_ctl.staging_path: with a checksum the staging name carries it
+  /// (`<target>.<first 16 hex digits>.part`), so an unfinished download is
+  /// only resumed by a download of the same bytes, never by another file (or
+  /// another revision) of the same name.
+  static String stagingPath(String target, [String sha256 = '']) {
+    if (sha256.isEmpty) return '$target.part';
+    final tag = sha256.substring(0, math.min(16, sha256.length)).toLowerCase();
+    final name = '${p.basename(target)}.$tag.part';
+    if (utf8.encode(name).length <= 255) return p.join(p.dirname(target), name);
+    final long = sha256.substring(0, math.min(40, sha256.length)).toLowerCase();
+    return p.join(p.dirname(target), '.download-$long.part');
+  }
+
+  /// install_ctl.download: curl into the staging file (stagingPath; an open
+  /// descriptor: curl never opens a path), resumed at our own file's size,
+  /// capped by the announced size, renamed into place while the name still
+  /// points at it. [replace] false never replaces a file already at target
+  /// (TargetExists instead; the finished download is removed).
   Future<void> download(
     String url,
     String target,
@@ -207,9 +230,10 @@ final class ModelFiles {
     int doneBefore = 0,
     int total = 0,
     String sha256 = '',
+    bool replace = true,
   }) async {
     Directory(p.dirname(target)).createSync(recursive: true);
-    final partial = '$target.part';
+    final partial = stagingPath(target, sha256);
     final limit = size != 0 ? size : maxDownload;
     final fd = openStaging(partial);
     try {
@@ -328,10 +352,39 @@ final class ModelFiles {
           '${p.basename(partial)} was replaced while downloading; nothing was kept',
         );
       }
-      File(partial).renameSync(target);
+      if (replace) {
+        File(partial).renameSync(target);
+      } else {
+        placeNew(partial, target, st.identity);
+      }
     } finally {
       posix.close(fd);
     }
+  }
+
+  /// install_ctl._place_new: the finished staging file gets target's name
+  /// only if no file has that name (a hard link fails on an existing name),
+  /// then the staging name goes. A file system without hard links gets a
+  /// check and a rename instead.
+  void placeNew(String partial, String target, List<int> identity) {
+    void dropPartial() {
+      final now = posix.lstatOwn(partial);
+      if (now != null && now.identity.join(':') == identity.join(':')) {
+        File(partial).deleteSync();
+      }
+    }
+
+    if (posix.hardLink(partial, target)) {
+      File(partial).deleteSync();
+      return;
+    }
+    if (_lexists(target)) {
+      dropPartial();
+      throw TargetExists(
+        '${p.dirname(target)} already has a file named ${p.basename(target)}; it was left as it is',
+      );
+    }
+    File(partial).renameSync(target); // no hard links here (e.g. exFAT)
   }
 
   /// install_ctl._sha256_of_fd: SHA-512 for 128 hex digits, else SHA-256.
@@ -363,33 +416,90 @@ final class ModelFiles {
     }
   }
 
-  /// models_ctl._part_sizes: the parts of a split file asked for again.
-  Future<List<int>> partSizes(String repo, Map<String, dynamic> entry) async {
-    final paths = [for (final x in entry['paths'] as List) x as String];
-    if (paths.length == 1) return [entry['size'] as int];
-    final data = await hub.jsonList(
-      '${hub.base}/api/models/$repo/tree/main?recursive=1',
-    );
-    final sizes = <dynamic, int>{};
-    for (final item in data) {
-      if (item is! Map) continue;
-      final lfs = pyTruthy(item['lfs']) ? item['lfs'] as Map : const {};
-      final value = pyTruthy(lfs['size'])
-          ? lfs['size']
-          : pyTruthy(item['size'])
-          ? item['size']
-          : 0;
-      sizes[item['path']] = value is int
-          ? value
-          : value is double
-          ? value.truncate()
-          : int.parse('$value'.trim());
+  static final _revisionRe = RegExp(r'^[0-9a-f]{40}$');
+  static final _sha256Re = RegExp(r'^[0-9a-f]{64}$');
+
+  /// models_ctl.pinned_parts: the repo's current commit and, at that commit,
+  /// each part's (path, size, SHA-256) from Hugging Face's LFS data. No
+  /// checksum or no revision: nothing is downloaded.
+  Future<(String, List<(String, int, String)>)> pinnedParts(
+    String repo,
+    Map<String, dynamic> entry,
+  ) async {
+    if (!ModelHub.repoRe.hasMatch(repo)) {
+      throw const FormatException('not a Hugging Face model name');
     }
-    return [for (final path in paths) sizes[path] ?? 0];
+    final host = Uri.parse(hub.base).host;
+    final info = await hub.jsonObject('${hub.base}/api/models/$repo');
+    final revision = info['sha'];
+    if (revision is! String || !_revisionRe.hasMatch(revision)) {
+      throw StateError(
+        '$host did not say which revision of $repo to download; nothing was downloaded',
+      );
+    }
+    final found = <String, Map>{};
+    for (final item in await hub.jsonList(
+      '${hub.base}/api/models/$repo/tree/$revision?recursive=1',
+    )) {
+      if (item is Map && item['path'] is String && item['type'] == 'file') {
+        found[item['path'] as String] = item['lfs'] is Map
+            ? item['lfs'] as Map
+            : const {};
+      }
+    }
+    final parts = <(String, int, String)>[];
+    for (final path in [for (final x in entry['paths'] as List) x as String]) {
+      final lfs = found[path];
+      final name = p.basename(path);
+      if (lfs == null) {
+        throw StateError('$name is no longer in $repo; nothing was downloaded');
+      }
+      final digest = lfs['oid'], size = lfs['size'];
+      if (digest is! String ||
+          !_sha256Re.hasMatch(digest) ||
+          size is! int ||
+          size <= 0 ||
+          size >= 1 << 50) {
+        throw StateError(
+          '$name: no SHA-256 checksum to check it against; nothing was downloaded',
+        );
+      }
+      parts.add((path, size, digest));
+    }
+    return (revision, parts);
   }
 
-  /// models_ctl.download_gguf: every part into the target folder (a part of
-  /// the right size that is our own file is kept), then the links.
+  /// models_ctl._same_bytes: this account's own regular file with one name,
+  /// [size] bytes and this SHA-256 (read through one no-follow descriptor).
+  bool sameBytes(String path, int size, String digest) {
+    if (!ownRegularFile(path)) return false;
+    final int fd;
+    try {
+      fd = posix.openAt(
+        -100,
+        path,
+        Posix.noFollow | Posix.cloexec | Posix.nonBlock,
+      );
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      final st = posix.statFull(fd);
+      if (!_isRegular(st.mode) ||
+          st.uid != posix.uid ||
+          st.nlink != 1 ||
+          st.size != size) {
+        return false;
+      }
+      return digestOfFd(fd, digest) == digest;
+    } finally {
+      posix.close(fd);
+    }
+  }
+
+  /// models_ctl.download_gguf: every part, pinned to the repo's commit and
+  /// SHA-256, into the target folder (the same file already there is kept,
+  /// any other file of that name stops it), then the links.
   Future<String?> downloadGguf(
     String key,
     String modelsDir,
@@ -409,7 +519,8 @@ final class ModelFiles {
         final realModels = Directory(modelsDir).existsSync()
             ? Directory(modelsDir).resolveSymbolicLinksSync()
             : p.normalize(modelsDir);
-        final layout = '${(providerFacts['engines'] as Map)[key]?['layout'] ?? ''}';
+        final layout =
+            '${(providerFacts['engines'] as Map)[key]?['layout'] ?? ''}';
         linkDir = layout == 'flat' && realInto != realModels ? modelsDir : null;
       } else {
         linkDir = null;
@@ -423,24 +534,43 @@ final class ModelFiles {
       linkDir = target.$2;
     }
     Directory(folder).createSync(recursive: true);
-    var done = 0;
-    String? first;
-    final paths = [for (final x in entry['paths'] as List) x as String];
-    final sizes = await partSizes(repo, entry);
-    for (var i = 0; i < math.min(paths.length, sizes.length); i++) {
-      final target = p.join(folder, p.basename(paths[i]));
-      first ??= target;
-      if (!(ownRegularFile(target) && File(target).lengthSync() == sizes[i])) {
-        await download(
-          '${hub.base}/$repo/resolve/main/${pyQuote(paths[i])}',
-          target,
-          sizes[i],
-          progress,
-          doneBefore: done,
-          total: entry['size'] as int,
+    // The exact revision of the repo and each part's SHA-256: what is kept,
+    // resumed or downloaded is bound to those bytes, never to a name alone.
+    final (revision, parts) = await pinnedParts(repo, entry);
+    final paths = [for (final part in parts) part.$1];
+    final total = parts.fold<int>(0, (sum, part) => sum + part.$2);
+    // Before anything is downloaded: a file of that name in the folder must
+    // be this very file (kept); any other file stops it, nothing is replaced.
+    final have = <String>{};
+    for (final (path, size, digest) in parts) {
+      final target = p.join(folder, p.basename(path));
+      if (!_lexists(target)) continue;
+      if (!sameBytes(target, size, digest)) {
+        throw TargetExists(
+          '$folder already has another file named ${p.basename(target)}; it was left as it is. '
+          'Move or rename it, or choose another folder',
         );
       }
-      done += sizes[i];
+      have.add(target);
+    }
+    var done = 0;
+    String? first;
+    for (final (path, size, digest) in parts) {
+      final target = p.join(folder, p.basename(path));
+      first ??= target;
+      if (!have.contains(target)) {
+        await download(
+          '${hub.base}/$repo/resolve/$revision/${pyQuote(path)}',
+          target,
+          size,
+          progress,
+          doneBefore: done,
+          total: total,
+          sha256: digest,
+          replace: false,
+        );
+      }
+      done += size;
     }
     if (linkDir != null) {
       Directory(linkDir).createSync(recursive: true);
