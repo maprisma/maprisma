@@ -363,6 +363,8 @@ void checkTrusted(String path, [Posix? posix]) {
   if (p.split(path).contains('..')) {
     throw StateError("$path: no '..' in the program folder's path");
   }
+  // '/tmp/.' or 'folder/' name the folder before them: checked as that one.
+  path = p.normalize(path);
   final me = px.uid;
   const typeMask = 0xf000, dirType = 0x4000, linkType = 0xa000;
   void owned(String where, int uid) {
