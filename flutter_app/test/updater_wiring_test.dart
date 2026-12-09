@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/settings_view.dart';
+import 'package:maprisma_core_kit/testing.dart';
 import 'package:maprisma_ui/update.dart';
 
 void main() {
@@ -50,13 +51,7 @@ void main() {
         ),
         paths: paths,
         environment: const {'XDG_CURRENT_DESKTOP': 'COSMIC'},
-        runCommand:
-            (
-              _, {
-              timeout = const Duration(seconds: 2),
-              maxBytes = 256 * 1024,
-              okCodes = const {0},
-            }) async => null,
+        processRunner: FakeProcessRunner(),
       );
       addTearDown(updater.dispose);
 

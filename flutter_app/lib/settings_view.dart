@@ -902,7 +902,7 @@ class SettingsView extends StatelessWidget {
                     ],
                     Expanded(
                       child: Text(
-                        _t(skinLabel(id)),
+                        skinLabel(id, _t),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),

@@ -1,9 +1,9 @@
 name: maprisma
 description: Maprisma desktop frontend.
 publish_to: none
-version: 2.2.14+1
+version: 2.2.15+1
 environment:
-  sdk: '>=3.8.0 <4.0.0'
+  sdk: ^3.9.0
 dependencies:
   maprisma_core:
     path: ../packages/maprisma_core
@@ -11,7 +11,8 @@ dependencies:
     git:
       url: https://github.com/maprisma/maprisma-kit.git
       path: packages/maprisma_ui
-      ref: 1ba01ed20b111e85f18df3008d8efe2acc151e88 # v0.4.1
+      tag_pattern: v{{version}}
+    version: ^0.7.0
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -22,6 +23,13 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # Test fakes only (package:maprisma_core_kit/testing.dart); the app itself uses maprisma_ui.
+  maprisma_core_kit:
+    git:
+      url: https://github.com/maprisma/maprisma-kit.git
+      path: packages/maprisma_core_kit
+      tag_pattern: v{{version}}
+    version: ^0.7.0
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
