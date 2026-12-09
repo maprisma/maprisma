@@ -4,78 +4,80 @@ import 'package:maprisma/app_theme.dart';
 import 'package:maprisma/skin.dart';
 import 'package:maprisma_ui/window_style.dart';
 
+/// ThemeData properties as text (`#hash` ids cut): the slider's KnobShape is
+/// a new object on every call.
+Map<String, String> themeText(ThemeData t) => {
+  for (final p
+      in t.copyWith(extensions: const []).toDiagnosticsNode().getProperties())
+    p.name!: '${p.value}'.replaceAll(RegExp(r'#[0-9a-f]{5}'), ''),
+};
+
 void main() {
-  test('appSkins order and normalization', () {
-    expect(appSkins, [
-      'native',
-      'synthwave',
-      'cozy',
-      'terminal',
-      'disco',
-      'zen',
-    ]);
-    for (final id in appSkins) {
-      expect(normalizeSkin(id), id);
-    }
-    expect(normalizeSkin(null), 'native');
-    expect(normalizeSkin(''), 'native');
+  // Adapter tests: palette, ids and the rebuild recipe are the kit's
+  // (maprisma_ui 0.7.0, tested there against this app's old skin.dart); here
+  // only Maprisma's own choices are pinned: its tweaks and its extensions.
+  test('normalizeSkin is the kit\'s lenient one', () {
+    // Changed by design with kit 0.7.0: case and spaces are ignored now
+    // (before: 'Synthwave' -> 'native').
+    expect(normalizeSkin('Synthwave'), 'synthwave');
+    expect(normalizeSkin(' zen '), 'zen');
     expect(normalizeSkin('unknown'), 'native');
-    expect(normalizeSkin('Synthwave'), 'native');
   });
 
-  test(
-    'skinStyle returns exact palettes for non-native skins and null for native',
-    () {
-      expect(skinStyle('native'), isNull);
-      expect(skinStyle(null), isNull);
-      expect(skinStyle('bogus'), isNull);
-
-      final synth = skinStyle('synthwave')!;
-      expect(synth.accent, const Color(0xffff2e93));
-      expect(synth.borderTint, const Color(0xff00e5ff));
-      expect(synth.bgTint, const Color(0xff3a1259));
-      expect(synth.windowBg, const Color(0xff130924));
-      expect(synth.foreground, const Color(0xfff4eaff));
-      expect(synth.borderWidth, 1.5);
-      expect(synth.toDesktopColors(), {
-        'accent': '#ff2e93',
-        'background': '#130924',
-        'foreground': '#f4eaff',
-      });
-
-      final cozy = skinStyle('cozy')!;
-      expect(cozy.accent, const Color(0xfff09a36));
-      expect(cozy.borderTint, const Color(0xffe0822a));
-      expect(cozy.bgTint, const Color(0xff593012));
-      expect(cozy.windowBg, const Color(0xff21150e));
-      expect(cozy.foreground, const Color(0xfff5e8d6));
-      expect(cozy.borderWidth, 1.25);
-
-      final terminal = skinStyle('terminal')!;
-      expect(terminal.accent, const Color(0xff2ce868));
-      expect(terminal.borderTint, const Color(0xff22c55e));
-      expect(terminal.bgTint, const Color(0xff0d381a));
-      expect(terminal.windowBg, const Color(0xff09130b));
-      expect(terminal.foreground, const Color(0xffd2fce0));
-      expect(terminal.borderWidth, 1.25);
-
-      final disco = skinStyle('disco')!;
-      expect(disco.accent, const Color(0xffd946ef));
-      expect(disco.borderTint, const Color(0xfffacc15));
-      expect(disco.bgTint, const Color(0xff4c1666));
-      expect(disco.windowBg, const Color(0xff1c0c2b));
-      expect(disco.foreground, const Color(0xfff8ecff));
-      expect(disco.borderWidth, 1.5);
-
-      final zen = skinStyle('zen')!;
-      expect(zen.accent, const Color(0xff52b798));
-      expect(zen.borderTint, const Color(0xff64c2a4));
-      expect(zen.bgTint, const Color(0xff1e3832));
-      expect(zen.windowBg, const Color(0xff141d1c));
-      expect(zen.foreground, const Color(0xffe2f0ec));
-      expect(zen.borderWidth, 1.0);
-    },
-  );
+  test('applySkinToTheme is the kit applySkin with the rebuild recipe', () {
+    final bases = {
+      'light': appTheme(
+        Brightness.light,
+        mode: 'light',
+        radius: 6,
+        fonts: const {'ui': 'Inter', 'mono': 'JetBrains Mono'},
+      ),
+      'dark square': appTheme(Brightness.dark, radius: 0),
+      // No Corners and no AppFonts: radius 12, empty AppFonts.
+      'bare': ThemeData(useMaterial3: true),
+    };
+    for (final entry in bases.entries) {
+      final base = entry.value;
+      for (final radius in const <double?>[null, 0, 10]) {
+        final r = radius ?? base.extension<Corners>()?.radius ?? 12;
+        for (final id in appSkins.skip(1)) {
+          final kit = applySkin(
+            base,
+            id,
+            radius: r,
+            tweaks: SkinTweaks(
+              recipe: SkinRecipe.rebuild,
+              extraExtensions: [
+                Corners(r),
+                base.extension<AppFonts>() ?? const AppFonts(),
+              ],
+              sliderThumbShape: KnobShape(square: r <= 0),
+            ),
+          );
+          final app = applySkinToTheme(base, id, radius: radius);
+          final reason = '${entry.key} $id r=$radius';
+          expect(themeText(app), themeText(kit), reason: reason);
+          expect(
+            app.extensions.keys.toSet(),
+            kit.extensions.keys.toSet(),
+            reason: reason,
+          );
+          expect(app.extension<AppSkin>(), kit.extension<AppSkin>());
+          expect(app.extension<Corners>()!.radius, r, reason: reason);
+          expect(
+            app.extension<AppFonts>()!.mono,
+            base.extension<AppFonts>()?.mono,
+            reason: reason,
+          );
+          expect(
+            (app.sliderTheme.thumbShape! as KnobShape).square,
+            r <= 0,
+            reason: reason,
+          );
+        }
+      }
+    }
+  });
 
   test(
     'applySkinToTheme leaves native untouched and styles non-native skins',

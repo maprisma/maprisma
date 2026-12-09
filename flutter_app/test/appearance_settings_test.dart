@@ -1,5 +1,6 @@
 import 'package:maprisma/app_theme.dart';
 import 'package:maprisma/settings_view.dart';
+import 'package:maprisma/skin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -171,7 +172,7 @@ void main() {
                 'language': 'auto',
               },
               busy: false,
-              tr: (s) => s,
+              tr: (s) => s == 'Cozy' ? 'Cozy (tr)' : s,
               onUpdate: (v) async {
                 updates.add(v);
               },
@@ -188,11 +189,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Native'), findsWidgets);
       expect(find.text('Synthwave'), findsOneWidget);
-      expect(find.text('Cozy'), findsOneWidget);
+      expect(find.text('Cozy (tr)'), findsOneWidget); // labels go through tr
       expect(find.text('Terminal'), findsOneWidget);
       expect(find.text('Disco'), findsOneWidget);
       expect(find.text('Zen'), findsOneWidget);
       expect(find.byKey(const ValueKey('skin-swatch-synthwave')), findsWidgets);
+      final dot = tester.widget<Container>(
+        find.byKey(const ValueKey('skin-swatch-synthwave')).first,
+      );
+      expect(
+        (dot.decoration! as BoxDecoration).color,
+        skinStyle('synthwave')!.accent,
+      );
       expect(find.byKey(const ValueKey('skin-swatch-native')), findsNothing);
       await tester.tap(find.text('Synthwave'));
       await tester.pumpAndSettle();
