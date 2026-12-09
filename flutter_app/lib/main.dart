@@ -13,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:maprisma_core/maprisma_core.dart'
     show InstanceLockState, takeInstanceLock, writeLaunchRecord;
+import 'package:maprisma_ui/errors.dart' show installMaprismaErrorHandlers;
 import 'package:maprisma_ui/update.dart';
 
 import 'backend.dart';
@@ -95,6 +96,7 @@ void main(List<String> args) async {
     return;
   }
   WidgetsFlutterBinding.ensureInitialized();
+  installMaprismaErrorHandlers(appId: 'maprisma');
   await windowManager.ensureInitialized();
   // Task 073: the release installer replaces this bundle only while no Maprisma of it runs.
   final bundle = File(Platform.resolvedExecutable).parent.path;

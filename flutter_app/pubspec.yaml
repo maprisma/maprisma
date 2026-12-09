@@ -12,7 +12,7 @@ dependencies:
       url: https://github.com/maprisma/maprisma-kit.git
       path: packages/maprisma_ui
       tag_pattern: v{{version}}
-    version: ^0.5.0
+    version: ^0.5.1
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -23,6 +23,13 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # Test fakes only (package:maprisma_core_kit/testing.dart); the app itself uses maprisma_ui.
+  maprisma_core_kit:
+    git:
+      url: https://github.com/maprisma/maprisma-kit.git
+      path: packages/maprisma_core_kit
+      tag_pattern: v{{version}}
+    version: ^0.5.1
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
