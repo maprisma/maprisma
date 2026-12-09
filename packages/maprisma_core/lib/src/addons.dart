@@ -30,7 +30,7 @@ const legacyReason = "made for Asterism, this app's old name";
 /// were left out: they would put the prompt into argv (signed before 2.2.4).
 const promptArgvReason =
     'puts prompts into process arguments: its ask, look-up and project runs are off until the add-ons are updated';
-const maprismaVersion = '2.2.14';
+const maprismaVersion = '2.2.15';
 const apiVersion = 1;
 const addonKinds = {'feature', 'agent', 'provider', 'extension'};
 const addonCapabilities = {'agent', 'provider', 'installer', 'updater'};
