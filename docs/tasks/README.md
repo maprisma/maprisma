@@ -1,12 +1,12 @@
 # Tasks
 
 One file per task: `<nr>-<name>.md`, numbered in order (`001-protocol-client.md`). The review of a task is
-`docs/reviews/<nr>-<name>.md`. The rules are in `AGENTS.md` (Working together).
+`docs/reviews/<nr>-<name>.md`. The rules are in `AGENTS.md` (Workflow and reviews).
 
 ```markdown
 # <nr> <title>
 
-Author: Claude | Antigravity · Reviewer: the other · Branch: task/<nr>-<name>
+Author: Antigravity · Reviewer: Antigravity (read-only) · Branch: task/<nr>-<name>
 
 ## Goal
 What the user gets, in one or two sentences.
