@@ -1218,6 +1218,25 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
+  static String _readInstalledAppVersion({String fallback = '2.2.16'}) {
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final file = File('$exeDir/data/flutter_assets/version.json');
+      if (file.existsSync()) {
+        final decoded = jsonDecode(file.readAsStringSync());
+        if (decoded is Map) {
+          final raw = decoded['version'];
+          if (raw is String && raw.trim().isNotEmpty) {
+            return raw.trim().split('+').first;
+          }
+        }
+      }
+    } on Object {
+      // Fall back to compile-time fallback (e.g. under flutter_tester).
+    }
+    return fallback;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1229,7 +1248,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             id: 'maprisma',
             repo: 'maprisma/maprisma',
             assetPrefix: 'Maprisma',
-            version: '2.2.10',
+            version: _readInstalledAppVersion(),
           ),
           language: _locale?.languageCode ?? 'en',
         );
