@@ -59,6 +59,8 @@ Map<String, dynamic> get visibleProviderFacts {
         for (final agent in p['agents'] as List) agent as String: p['name'],
     },
     'names': {
+      'radius': 'Radius',
+      'google-ai-ultra': 'Google',
       for (final p in online)
         for (final id in p['ids'] as List) id as String: p['name'],
     },

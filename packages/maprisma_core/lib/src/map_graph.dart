@@ -213,11 +213,12 @@ final class MapGraph {
         );
       }
     } else if (models['hook'] == true) {
+      final home = '${adapter.facts['home'] ?? '~/.pi/agent'}';
       final config = adapter.command == 'hermes'
           ? yamlMap(files.text('~/.hermes/config.yaml') ?? '')
           : adapter.command == 'opencode'
           ? files.json('~/.config/opencode/opencode.json')
-          : files.json('${adapter.facts['home'] ?? '~/.pi/agent'}/models.json');
+          : files.json('$home/models.json');
       final providers = mapOf(config['providers'] ?? config['provider']);
       for (final provider in providers.entries.take(50)) {
         final names = mapOf(provider.value)['models'];
@@ -230,6 +231,18 @@ final class MapGraph {
           for (final entry in names.take(200)) {
             final id = entry is Map ? entry['id'] : entry;
             if (id is String) out.add('${provider.key}/$id');
+          }
+        }
+      }
+      if (adapter.command == 'pi') {
+        final store = files.json('$home/models-store.json');
+        for (final provider in store.entries.take(50)) {
+          final names = mapOf(provider.value)['models'];
+          if (names is List) {
+            for (final entry in names.take(200)) {
+              final id = entry is Map ? entry['id'] : entry;
+              if (id is String) out.add('${provider.key}/$id');
+            }
           }
         }
       }
@@ -331,6 +344,8 @@ final class MapGraph {
     }
 
     final fail = failures();
+    final offeredByCloud = <String, List<String>>{};
+    final offeredServiceName = <String, String>{};
     for (final agent in agents.where((a) => a.installed)) {
       final a = agent.toJson(),
           aid = 'agent:${agent.command}',
@@ -486,6 +501,7 @@ final class MapGraph {
         labels[mid] = model;
         link(aid, mid, 'default');
       }
+      final agentOfferedClouds = <String>{};
       for (final choice in choices(
         agent.adapter,
         model.isNotEmpty && modelProvider.isNotEmpty
@@ -506,12 +522,17 @@ final class MapGraph {
           continue;
         }
         final service = providerName(provider),
-            cid = 'cloud:${providerName(provider).toLowerCase()}';
-        node(cid, 2, service, kind: 'cloud');
+            cid = 'cloud:${service.toLowerCase()}';
+        offeredServiceName[cid] = service;
+        agentOfferedClouds.add(cid);
+        final list = offeredByCloud.putIfAbsent(cid, () => <String>[]);
+        if (!list.any((existing) => existing.toLowerCase() == name.toLowerCase())) {
+          list.add(name);
+        }
+      }
+      for (final cid in agentOfferedClouds) {
+        node(cid, 2, offeredServiceName[cid]!, kind: 'cloud');
         link(aid, cid, 'offer');
-        final mid = 'model:$cid:${name.toLowerCase()}';
-        node(mid, 3, name, kind: 'model');
-        link(cid, mid, 'serves');
       }
       for (final chosen in instances) {
         var (name, provider) = chosen.isEmpty
@@ -590,6 +611,39 @@ final class MapGraph {
             () => skillWay?.call(agent.command, path) ?? '',
           ),
         );
+      }
+    }
+    // Emit aggregated offered online models per cloud provider, preserving
+    // already-rendered default/running models and counting actual hidden ones.
+    for (final entry in offeredByCloud.entries) {
+      final cid = entry.key;
+      final alreadyShown = {
+        for (final n in nodes)
+          if (n['kind'] == 'model' &&
+              (n['id'] as String).startsWith('model:$cid:'))
+            (n['id'] as String).substring('model:$cid:'.length),
+      };
+      final remaining = [
+        for (final name in entry.value)
+          if (!alreadyShown.contains(name.toLowerCase())) name,
+      ];
+      final slots = (modelsShown - alreadyShown.length).clamp(0, modelsShown);
+      for (final name in remaining.take(slots)) {
+        final mid = 'model:$cid:${name.toLowerCase()}';
+        node(mid, 3, name, kind: 'model');
+        link(cid, mid, 'serves');
+      }
+      final hidden = remaining.length - slots;
+      if (hidden > 0) {
+        final moreId = 'more:$cid';
+        node(
+          moreId,
+          3,
+          i18n.text('+{0} more').replaceAll('{0}', '$hidden'),
+          kind: 'more',
+          dim: true,
+        );
+        link(cid, moreId, 'serves');
       }
     }
     // A known server without agents stays, to draw a line to it again.

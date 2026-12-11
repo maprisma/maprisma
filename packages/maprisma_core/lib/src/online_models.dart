@@ -103,6 +103,20 @@ final class OnlineModels {
             }
           }
         }
+        try {
+          final store = _json(config.read(_path('.pi/agent/models-store.json')));
+          for (final e in store.entries) {
+            final rows = e.value is Map ? (e.value as Map)['models'] : null;
+            for (final row in rows is List ? rows : const []) {
+              final id = row is Map ? row['id'] : row;
+              if (id is String) {
+                found.add('${e.key}/$id');
+              }
+            }
+          }
+        } catch (_) {
+          // Optional models-store.json unreadable or malformed: keep models.json choices.
+        }
       case 'opencode':
         final data = _json(
           config.read(_path('.config/opencode/opencode.json')),
@@ -180,7 +194,7 @@ final class OnlineModels {
     if (!supported(adapter)) return [];
     List raw;
     try {
-      raw = _raw(adapter, current).take(maxChoices * 4).toList();
+      raw = _raw(adapter, current).take(800).toList();
     } on ServiceError {
       rethrow;
     } catch (_) {
