@@ -1218,7 +1218,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  static String _readInstalledAppVersion({String fallback = '2.2.17'}) {
+  static String _readInstalledAppVersion({String fallback = '2.2.18'}) {
     try {
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final file = File('$exeDir/data/flutter_assets/version.json');
