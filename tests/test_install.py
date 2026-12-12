@@ -558,15 +558,15 @@ class LlamaUnitMigrationTest(unittest.TestCase):
         self.assertEqual(reloads, [])
         self.assertEqual(target.read_text(encoding="utf-8"), target_text)
 
-    def test_provider_start_migrates_owned_unit_before_starting(self):
+    def test_provider_start_does_not_migrate_ai_agents_map_unit(self):
         import provider_llamacpp
         import inventory
 
-        self.unit.write_text(
+        old = (
             "[Unit]\nDescription=llama.cpp (installed by AI Agents Map)\nAfter=network.target\n\n"
-            "[Service]\nExecStart=%h/.local/bin/llama-server --gpu-layers all\n",
-            encoding="utf-8",
+            "[Service]\nExecStart=%h/.local/bin/llama-server --gpu-layers all\n"
         )
+        self.unit.write_text(old, encoding="utf-8")
         rt = inventory.Runtime("llamacpp", "llama.cpp", installed=True, service="llama-server")
         calls = []
 
@@ -579,13 +579,8 @@ class LlamaUnitMigrationTest(unittest.TestCase):
                 mock.patch.object(provider_llamacpp.llm_engine, "_run", side_effect=fake_run):
             ok, _msg = provider_llamacpp.Engine().start(rt)
         self.assertTrue(ok)
-        self.assertEqual(calls, [
-            ["systemctl", "--user", "daemon-reload"],
-            ["systemctl", "--user", "start", "llama-server.service"],
-        ])
-        text = self.unit.read_text(encoding="utf-8")
-        self.assertIn(ic.LlamaCpp.EXEC_START_PRE, text)
-        self.assertIn("--gpu-layers all", text)
+        self.assertEqual(calls, [["systemctl", "--user", "start", "llama-server.service"]])
+        self.assertEqual(self.unit.read_text(encoding="utf-8"), old)
 
     def test_start_limit_keys_anywhere_and_spacing(self):
         # Old StartLimitInterval in [Service] and spaced StartLimitBurst in [Install] count as present.
@@ -702,29 +697,41 @@ class LlamaUnitMigrationTest(unittest.TestCase):
         self.assertTrue(out_no_eol.endswith(f"Type=exec\r\n{ic.LlamaCpp.EXEC_START_PRE}"))
         self.assertEqual(ic.patch_llama_unit_text(out_no_eol), out_no_eol)
 
-    def test_provider_start_continues_when_migration_fails(self):
-        import io
+    def test_provider_start_does_not_migrate_unit_silently(self):
         import provider_llamacpp
         import inventory
 
-        self.unit.write_text(
+        old = (
             "[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n"
-            "[Service]\nExecStart=/usr/local/bin/llama-server\n",
-            encoding="utf-8",
+            "[Service]\nExecStart=/usr/local/bin/llama-server\n"
         )
+        self.unit.write_text(old, encoding="utf-8")
         rt = inventory.Runtime("llamacpp", "llama.cpp", installed=True, service="llama-server")
         calls = []
-        err = io.StringIO()
 
         def fake_run(argv):
             calls.append(argv)
             return True, ""
 
         with mock.patch.dict(os.environ, {"HOME": str(self.home)}), \
-                mock.patch.object(ic, "migrate_llama_unit", side_effect=OSError("read-only fs")), \
-                mock.patch.object(provider_llamacpp.llm_engine, "_run", side_effect=fake_run), \
-                mock.patch("sys.stderr", err):
+                mock.patch.object(provider_llamacpp.llm_engine, "_run", side_effect=fake_run):
             ok, _msg = provider_llamacpp.Engine().start(rt)
         self.assertTrue(ok)
         self.assertEqual(calls, [["systemctl", "--user", "start", "llama-server.service"]])
-        self.assertIn("read-only fs", err.getvalue())
+        self.assertEqual(self.unit.read_text(encoding="utf-8"), old)
+
+    def test_migrate_rejects_intervening_edit(self):
+        old = (
+            "[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n"
+            "[Service]\nExecStart=/usr/local/bin/llama-server\n"
+        )
+        self.unit.write_text(old, encoding="utf-8")
+        plan = ic.llama_unit_migration_plan(self.unit)
+        self.assertIsNotNone(plan)
+        edited = old + "# local edit\n"
+        self.unit.write_text(edited, encoding="utf-8")
+        reloads = []
+        with self.assertRaises(RuntimeError):
+            ic.migrate_llama_unit(self.unit, reload_fn=lambda: reloads.append(1), expected_old=plan[1])
+        self.assertEqual(self.unit.read_text(encoding="utf-8"), edited)
+        self.assertEqual(reloads, [])

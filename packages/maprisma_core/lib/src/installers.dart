@@ -1267,20 +1267,34 @@ String patchLlamaUnitText(String text) {
   return lines.join('\n');
 }
 
-(String, int)? _readAndPatchLlamaUnit(String path, Posix posix) {
-  try {
-    checkTrusted(p.dirname(path), posix);
-  } on Object {
-    return null;
+typedef _LlamaUnitSnapshot = ({
+  String old,
+  String next,
+  int mode,
+  List<int> raw,
+  int size,
+  List<int> identity,
+});
+
+bool _bytesEqual(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
   }
+  return true;
+}
+
+({List<int> raw, int mode, int size, List<int> identity})? _readLlamaUnitInDir(
+  int dirFd,
+  String name,
+  Posix posix,
+) {
   final int fd;
   try {
-    fd = posix.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
+    fd = posix.openAt(dirFd, name, Posix.noFollow | Posix.nonBlock);
   } on FileSystemException {
     return null;
   }
-  final String old;
-  final int mode;
   try {
     final st = posix.statFull(fd);
     if (st.mode & 0xf000 != 0x8000 || st.uid != posix.uid || st.nlink != 1) {
@@ -1289,30 +1303,109 @@ String patchLlamaUnitText(String text) {
     if (st.size > 256 * 1024 || st.mode & 0x12 != 0) return null;
     final raw = posix.readDescriptor(fd, 256 * 1024);
     if (raw.length > 256 * 1024) return null;
-    old = utf8.decode(raw);
-    mode = (st.mode & 0x1ff) == 0 ? 0x1a4 : (st.mode & 0x1ff);
+    final mode = (st.mode & 0x1ff) == 0 ? 0x1a4 : (st.mode & 0x1ff);
+    return (raw: raw, mode: mode, size: st.size, identity: st.identity);
   } on Object {
     return null;
   } finally {
     posix.close(fd);
   }
-  final next = patchLlamaUnitText(old);
-  if (next == old) return null;
-  return (next, mode);
 }
 
-/// Idempotently add missing models-dir ExecStartPre and StartLimit lines
-/// to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
-/// then run daemon-reload. Foreign units, symlinks and missing files stay untouched.
+_LlamaUnitSnapshot? _readAndPatchLlamaUnit(
+  String path,
+  Posix posix, {
+  String? expectedOld,
+}) {
+  try {
+    checkTrusted(p.dirname(path), posix);
+  } on Object {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  final read = _readLlamaUnitInDir(-100, path, posix);
+  if (read == null) {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  final String old;
+  try {
+    old = utf8.decode(read.raw);
+  } on Object {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  if (expectedOld != null && old != expectedOld) {
+    throw StateError('Service file changed in the meantime; review again');
+  }
+  final next = patchLlamaUnitText(old);
+  if (next == old) return null;
+  return (
+    old: old,
+    next: next,
+    mode: read.mode,
+    raw: read.raw,
+    size: read.size,
+    identity: read.identity,
+  );
+}
+
+void _replaceLlamaUnitChecked(
+  String path,
+  _LlamaUnitSnapshot snap,
+  Posix posix,
+) {
+  posix.replaceFile(
+    path,
+    utf8.encode(snap.next),
+    snap.mode,
+    beforeRename: (dirFd, baseName) {
+      final current = _readLlamaUnitInDir(dirFd, baseName, posix);
+      if (current == null ||
+          current.size != snap.size ||
+          !_bytesEqual(current.identity, snap.identity) ||
+          !_bytesEqual(current.raw, snap.raw)) {
+        throw StateError('Service file changed during migration; review again');
+      }
+    },
+  );
+}
+
+/// Read-only check: returns the proposed diff when an owned llama-server unit is
+/// missing guard lines, or null when nothing needs updating. Never writes or reloads systemd.
+({String path, String oldText, String newText, int mode})?
+planLlamaUnitMigration(String home, {Posix? posix, String? unitPath}) {
+  final px = posix ?? _posix;
+  final path = unitPath ?? '$home/.config/systemd/user/llama-server.service';
+  final snap = _readAndPatchLlamaUnit(path, px);
+  if (snap == null) return null;
+  return (path: path, oldText: snap.old, newText: snap.next, mode: snap.mode);
+}
+
+/// Explicitly add missing models-dir ExecStartPre and StartLimit lines to an
+/// existing Maprisma / Asterism / AI Agents Map llama-server.service, then run
+/// daemon-reload. Refuses to overwrite if the file changed since [expectedOld]
+/// or during migration. Foreign units, symlinks and missing files stay untouched.
 Future<bool> migrateLlamaUnit(
   InstallHost host, {
   String? unitPath,
+  String? expectedOld,
   Future<void> Function()? daemonReload,
 }) async {
   final path = unitPath ?? '${host.unitDir}/llama-server.service';
-  final patched = _readAndPatchLlamaUnit(path, host.posix);
-  if (patched == null) return false;
-  host.posix.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  final snap = _readAndPatchLlamaUnit(
+    path,
+    host.posix,
+    expectedOld: expectedOld,
+  );
+  if (snap == null) return false;
+  _replaceLlamaUnitChecked(path, snap, host.posix);
   if (daemonReload != null) {
     await daemonReload();
   } else {
@@ -1321,18 +1414,19 @@ Future<bool> migrateLlamaUnit(
   return true;
 }
 
-/// Synchronous twin of [migrateLlamaUnit] for startup migration in CoreService.
+/// Synchronous twin of [migrateLlamaUnit] for explicit migration calls.
 bool migrateLlamaUnitSync(
   String home, {
   Posix? posix,
   String? unitPath,
+  String? expectedOld,
   void Function()? daemonReload,
 }) {
   final px = posix ?? _posix;
   final path = unitPath ?? '$home/.config/systemd/user/llama-server.service';
-  final patched = _readAndPatchLlamaUnit(path, px);
-  if (patched == null) return false;
-  px.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  final snap = _readAndPatchLlamaUnit(path, px, expectedOld: expectedOld);
+  if (snap == null) return false;
+  _replaceLlamaUnitChecked(path, snap, px);
   if (daemonReload != null) {
     daemonReload();
   } else {

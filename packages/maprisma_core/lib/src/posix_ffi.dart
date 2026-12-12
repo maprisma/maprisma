@@ -811,10 +811,16 @@ class Posix {
   /// Python connect._write for an agent's settings: a fresh exclusive
   /// temporary file in the same folder (opened like the reference, through the
   /// kernel's lookup), its mode set before writing, fsync, then renamed over.
-  void replaceFile(String path, List<int> bytes, int mode) {
+  void replaceFile(
+    String path,
+    List<int> bytes,
+    int mode, {
+    void Function(int dirFd, String baseName)? beforeRename,
+  }) {
     final dir = openAt(-100, p.dirname(path), directory);
+    final baseName = p.basename(path);
     final temporary =
-        '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
+        '.$baseName-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
     int? fd;
     var created = false, renamed = false;
     try {
@@ -825,9 +831,12 @@ class Posix {
       sync(fd);
       close(fd);
       fd = null;
+      if (beforeRename != null) {
+        beforeRename(dir, baseName);
+      }
       _path(
         temporary,
-        (from) => _path(p.basename(path), (to) {
+        (from) => _path(baseName, (to) {
           if (_rename(dir, from, dir, to) != 0) _fail();
         }),
       );

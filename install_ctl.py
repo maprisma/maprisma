@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -1207,41 +1208,98 @@ def patch_llama_unit_text(text: str) -> str:
     return "\n".join(lines)
 
 
-def migrate_llama_unit(unit_path: Path | None = None, reload_fn=None) -> bool:
-    """Idempotently add missing models-dir ExecStartPre and StartLimit lines
-    to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
-    then run daemon-reload. Foreign units, symlinks and missing files stay untouched."""
-    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
+def _read_llama_unit_in_dir(dir_fd: int, name: str) -> tuple[bytes, str, os.stat_result] | None:
     try:
-        check_trusted(path.parent)
-    except (OSError, RuntimeError):
-        return False
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
     except OSError:
-        return False
+        return None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
-            return False
+            return None
         if st.st_size > 256 * 1024 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) != 0:
-            return False
-        raw = os.read(fd, 256 * 1024 + 1)
-    except OSError:
-        return False
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return None
+        return raw, raw.decode("utf-8"), st
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
     finally:
         os.close(fd)
-    if len(raw) > 256 * 1024:
-        return False
+
+
+def llama_unit_migration_plan(unit_path: Path | None = None) -> tuple[Path, str, str] | None:
+    """Read-only check: return (path, old, next) when an owned llama-server unit is missing guard
+    lines, else None. Never writes or reloads systemd."""
+    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
     try:
-        old = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
+        check_trusted(path.parent)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, RuntimeError):
+        return None
+    try:
+        found = _read_llama_unit_in_dir(parent, path.name)
+    finally:
+        os.close(parent)
+    if found is None:
+        return None
+    _raw, old, _st = found
     next_text = patch_llama_unit_text(old)
     if next_text == old:
+        return None
+    return path, old, next_text
+
+
+def migrate_llama_unit(unit_path: Path | None = None, reload_fn=None, *, expected_old: str | None = None) -> bool:
+    """Explicitly add missing models-dir ExecStartPre and StartLimit lines
+    to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
+    then run daemon-reload. Refuses to overwrite if the file changed since
+    `expected_old` or during migration. Foreign units, symlinks and missing files stay untouched."""
+    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
+    try:
+        check_trusted(path.parent)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, RuntimeError):
+        if expected_old is not None:
+            raise RuntimeError("Service file changed in the meantime; review again")
         return False
-    mode = (st.st_mode & 0o777) or 0o644
-    _replace_text(path, next_text, mode)
+    try:
+        found = _read_llama_unit_in_dir(parent, path.name)
+        if found is None:
+            if expected_old is not None:
+                raise RuntimeError("Service file changed in the meantime; review again")
+            return False
+        raw1, old, st1 = found
+        if expected_old is not None and old != expected_old:
+            raise RuntimeError("Service file changed in the meantime; review again")
+        next_text = patch_llama_unit_text(old)
+        if next_text == old:
+            return False
+        mode = (st1.st_mode & 0o777) or 0o644
+        tmp = f".{path.name}-{secrets.token_hex(16)}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                os.fchmod(handle.fileno(), mode)
+                handle.write(next_text.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            current = _read_llama_unit_in_dir(parent, path.name)
+            if (current is None or current[0] != raw1
+                    or (current[2].st_dev, current[2].st_ino, current[2].st_size, current[2].st_mtime_ns)
+                    != (st1.st_dev, st1.st_ino, st1.st_size, st1.st_mtime_ns)):
+                raise RuntimeError("Service file changed during migration; review again")
+            os.replace(tmp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(parent)
     if reload_fn is not None:
         reload_fn()
     else:
