@@ -52,6 +52,31 @@ final class ScanFiles {
     if (credential(path) || !p.isAbsolute(path) || path.contains('\x00')) {
       return null;
     }
+    if (!Platform.isLinux) {
+      final type = FileSystemEntity.typeSync(path, followLinks: follow);
+      if (type != FileSystemEntityType.file) return null;
+      try {
+        final f = File(path);
+        final len = f.lengthSync();
+        if (portion == 'whole') {
+          if (len > limit) return null;
+          return f.readAsBytesSync();
+        }
+        final raf = f.openSync();
+        try {
+          if (portion == 'head') {
+            return raf.readSync(limit.clamp(0, len));
+          }
+          final start = len > limit ? len - limit : 0;
+          raf.setPositionSync(start);
+          return raf.readSync(len - start);
+        } finally {
+          raf.closeSync();
+        }
+      } on FileSystemException {
+        return null;
+      }
+    }
     int? fd;
     try {
       // Reads match the reference: the kernel resolves the folders, the final
@@ -104,7 +129,7 @@ final class ScanFiles {
   }) {
     // Large indexes (e.g. LM Studio's model cache) are parsed again only when
     // the file changed (device, inode, size, mtime, ctime). Read-only callers.
-    if (limit > 1024 * 1024) {
+    if (limit > 1024 * 1024 && Platform.isLinux) {
       final signature = posix.lstatFull(expand(path))?.signature;
       final cached = _bigJson[path];
       if (signature != null &&
@@ -151,12 +176,25 @@ final class ScanFiles {
     String path, {
     int limit = 4000,
     bool allowRootOwned = false,
-  }) => listDirectory(
-    posix,
-    expand(path),
-    limit: limit,
-    allowRootOwned: allowRootOwned,
-  );
+  }) {
+    if (!Platform.isLinux) {
+      try {
+        return Directory(expand(path))
+            .listSync(followLinks: false)
+            .take(limit)
+            .map((e) => p.basename(e.path))
+            .toList();
+      } on FileSystemException {
+        return const [];
+      }
+    }
+    return listDirectory(
+      posix,
+      expand(path),
+      limit: limit,
+      allowRootOwned: allowRootOwned,
+    );
+  }
 }
 
 /// ScanFiles.list for any caller with a Posix: at most [limit] entries of a

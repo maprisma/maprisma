@@ -10,9 +10,7 @@ import 'package:path/path.dart' as p;
 /// Linux-only descriptor operations. No shell, credentials or UI-supplied argv.
 /// statx's fixed Linux ABI avoids architecture-dependent struct stat offsets.
 class Posix {
-  Posix() {
-    if (!Platform.isLinux) throw UnsupportedError('Linux core required');
-  }
+  Posix();
   static final _lib = DynamicLibrary.open('libc.so.6');
   static final _openat = _lib
       .lookupFunction<
@@ -580,6 +578,17 @@ class Posix {
   }
 
   Uint8List readRegular(String path, int limit, {bool follow = false}) {
+    if (!Platform.isLinux) {
+      final type = FileSystemEntity.typeSync(path, followLinks: follow);
+      if (type != FileSystemEntityType.file) {
+        throw FileSystemException('Not a regular file', path);
+      }
+      final f = File(path);
+      if (f.lengthSync() > limit) {
+        throw FileSystemException('File exceeds bound', path);
+      }
+      return f.readAsBytesSync();
+    }
     final fd = openAt(-100, path, nonBlock | (follow ? 0 : noFollow));
     try {
       return readDescriptor(fd, limit);
@@ -851,6 +860,29 @@ class Posix {
   }
 
   void atomicWrite(String path, List<int> bytes) {
+    if (!Platform.isLinux) {
+      final dir = Directory(p.dirname(path));
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final tmp = File(
+        p.join(
+          dir.path,
+          '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}',
+        ),
+      );
+      try {
+        tmp.writeAsBytesSync(bytes, flush: true);
+        tmp.renameSync(path);
+      } finally {
+        if (tmp.existsSync()) {
+          try {
+            tmp.deleteSync();
+          } on FileSystemException {
+            // already renamed
+          }
+        }
+      }
+      return;
+    }
     final dir = privateDirectory(p.dirname(path));
     final temporary =
         '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
@@ -881,6 +913,7 @@ class Posix {
   /// pidfd pins the process identity. Start time and UID are checked after open;
   /// an exited/reused PID cannot make this descriptor target its replacement.
   bool signalOwned(int pid, String expectedStart, int signal) {
+    if (!Platform.isLinux) return false;
     if (pid <= 0 || ![0, 15].contains(signal)) return false;
     late final int Function(int, int) open;
     late final int Function(int, int, Pointer<Void>, int) send;
@@ -937,7 +970,7 @@ class Posix {
       >('poll');
 
   /// os.pidfd_open: the pidfd pins this process; -1 when it is gone.
-  int pidfdOpen(int pid) => pid > 0 ? _pidfdOpen(pid, 0) : -1;
+  int pidfdOpen(int pid) => Platform.isLinux && pid > 0 ? _pidfdOpen(pid, 0) : -1;
 
   /// signal.pidfd_send_signal (errors ignored, as the reference does).
   void pidfdSignal(int fd, int signal) => _pidfdSend(fd, signal, nullptr, 0);
