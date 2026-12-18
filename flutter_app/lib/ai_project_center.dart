@@ -1093,7 +1093,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       maxBudgetUsd = double.tryParse(rawBudget.replaceAll(',', '.'));
       if (maxBudgetUsd == null ||
           !maxBudgetUsd.isFinite ||
-          maxBudgetUsd <= 0 ||
+          maxBudgetUsd < 0.01 ||
           maxBudgetUsd > 1000) {
         setState(
           () =>

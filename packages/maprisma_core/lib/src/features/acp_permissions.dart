@@ -71,6 +71,13 @@ String _resolveWithExistingAncestor(String target) {
   return p.normalize(target);
 }
 
+String _normalizeComparisonPath(String path) {
+  if (Platform.isWindows && path.length >= 2 && path[1] == ':') {
+    return '${path[0].toUpperCase()}${path.substring(1)}';
+  }
+  return path;
+}
+
 /// Resolves [requested] inside [root] using canonical symlink resolution and
 /// rejects escapes, credential basenames, and `.git` internal writes.
 String resolveConfinedPath(
@@ -87,6 +94,7 @@ String resolveConfinedPath(
   final canonicalRoot = p.normalize(
     Directory(root).resolveSymbolicLinksSync(),
   );
+  final rootCmp = _normalizeComparisonPath(canonicalRoot);
   final candidate = p.isAbsolute(requested)
       ? p.normalize(requested)
       : p.normalize(p.join(canonicalRoot, requested));
@@ -96,17 +104,18 @@ String resolveConfinedPath(
   } on FileSystemException {
     throw ServiceError('acp_path_forbidden');
   }
-  if (resolved != canonicalRoot && !p.isWithin(canonicalRoot, resolved)) {
+  final resolvedCmp = _normalizeComparisonPath(resolved);
+  if (resolvedCmp != rootCmp && !p.isWithin(rootCmp, resolvedCmp)) {
     throw ServiceError('acp_path_forbidden');
   }
-  if (_credentialBasenames.contains(p.basename(resolved))) {
+  if (_credentialBasenames.contains(p.basename(resolved).toLowerCase())) {
     throw ServiceError('acp_path_forbidden');
   }
-  final rel = resolved == canonicalRoot
+  final rel = resolvedCmp == rootCmp
       ? ''
       : p.relative(resolved, from: canonicalRoot);
   final parts = rel.isEmpty ? const <String>[] : p.split(rel);
-  if (write && parts.contains('.git')) {
+  if (write && parts.any((seg) => seg.toLowerCase() == '.git')) {
     throw ServiceError('acp_path_forbidden');
   }
   return resolved;
@@ -184,7 +193,8 @@ final class AcpPermissionBroker {
   ).hasMatch(cmd);
 
   static bool _isPrivilegeOrRootEscape(String cmd) => RegExp(
-    r'(^|[;&|]\s*)(?:sudo|pkexec|doas|su)\b|rm\s+-rf\s+/(\s|$)',
+    r'(^|[;&|]\s*)(?:sudo|pkexec|doas|su|runas|gsudo)\b|rm\s+-rf\s+/(\s|$)',
+    caseSensitive: false,
   ).hasMatch(cmd);
 
   static bool _isKnownSafeCommand(String cmd) {

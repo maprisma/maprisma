@@ -49,7 +49,7 @@ final class _MockAcpProcess implements InteractiveProjectProcess {
   Future<bool> get started => _started.future;
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({Duration wait = const Duration(seconds: 4)}) async {
     stopped = true;
     if (!_exit.isCompleted) _exit.complete(0);
     if (!_out.isClosed) await _out.close();
@@ -77,9 +77,9 @@ void main() {
           proc.emitJson({'jsonrpc': '2.0', 'id': id, 'result': {'sessionId': 's-1'}});
         } else if (method == 'session/prompt') {
           // Test fs/read_text_file inside root, fs/read_text_file escape, and fs/write_text_file.
-          proc.emitJson({'jsonrpc': '2.0', 'id': 10, 'method': 'fs/read_text_file', 'params': {'path': 'hello.txt'}});
-          proc.emitJson({'jsonrpc': '2.0', 'id': 11, 'method': 'fs/read_text_file', 'params': {'path': '../etc/passwd'}});
-          proc.emitJson({'jsonrpc': '2.0', 'id': 12, 'method': 'fs/write_text_file', 'params': {'path': 'sub/out.txt', 'content': 'written'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 10, 'method': 'fs/read_text_file', 'params': {'sessionId': 's-1', 'path': 'hello.txt'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 11, 'method': 'fs/read_text_file', 'params': {'sessionId': 's-1', 'path': '../etc/passwd'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 12, 'method': 'fs/write_text_file', 'params': {'sessionId': 's-1', 'path': 'sub/out.txt', 'content': 'written'}});
           proc.emitJson({
             'jsonrpc': '2.0',
             'method': 'session/update',
@@ -233,10 +233,10 @@ void main() {
         } else if (method == 'session/new') {
           proc.emitJson({'jsonrpc': '2.0', 'id': id, 'result': {'sessionId': 's-link'}});
         } else if (method == 'session/prompt') {
-          proc.emitJson({'jsonrpc': '2.0', 'id': 20, 'method': 'fs/read_text_file', 'params': {'path': 'hard.txt'}});
-          proc.emitJson({'jsonrpc': '2.0', 'id': 21, 'method': 'fs/write_text_file', 'params': {'path': 'hard.txt', 'content': 'pwn'}});
-          proc.emitJson({'jsonrpc': '2.0', 'id': 22, 'method': 'fs/read_text_file', 'params': {'path': 'sym.txt'}});
-          proc.emitJson({'jsonrpc': '2.0', 'id': 23, 'method': 'fs/read_text_file', 'params': {'path': 'huge.txt'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 20, 'method': 'fs/read_text_file', 'params': {'sessionId': 's-link', 'path': 'hard.txt'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 21, 'method': 'fs/write_text_file', 'params': {'sessionId': 's-link', 'path': 'hard.txt', 'content': 'pwn'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 22, 'method': 'fs/read_text_file', 'params': {'sessionId': 's-link', 'path': 'sym.txt'}});
+          proc.emitJson({'jsonrpc': '2.0', 'id': 23, 'method': 'fs/read_text_file', 'params': {'sessionId': 's-link', 'path': 'huge.txt'}});
           proc.emitJson({'jsonrpc': '2.0', 'id': id, 'result': {'stopReason': 'end_turn'}});
         }
       },
@@ -403,5 +403,185 @@ void main() {
       throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'acp_unsupported_protocol')),
     );
     expect(mismatchProc.stopped, isTrue);
+  });
+
+  test('AcpClientSession gates pre-session writes, wrong sessionId, and concurrent permissions', () async {
+    final temp = Directory.systemTemp.createTempSync('acp-gate-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    File(p.join(temp.path, 'note.txt')).writeAsStringSync('hello');
+
+    final errorsSeen = <Map<String, dynamic>>[];
+    late _MockAcpProcess proc;
+    proc = _MockAcpProcess(
+      onFrame: (msg, p_) {
+        if (msg.containsKey('error') && msg['id'] != null) {
+          errorsSeen.add(msg);
+          return;
+        }
+        switch (msg['method']) {
+          case 'initialize':
+            // Pre-session write before session/new must fail with -32600.
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': 201,
+              'method': 'fs/write_text_file',
+              'params': {'path': 'bad.txt', 'content': 'nope'},
+            });
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'protocolVersion': 1},
+            });
+          case 'session/new':
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'sessionId': 'sess-real'},
+            });
+          case 'session/prompt':
+            // Omitted sessionId -> -32602.
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': 205,
+              'method': 'fs/read_text_file',
+              'params': {'path': 'note.txt'},
+            });
+            // Wrong sessionId -> -32602.
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': 202,
+              'method': 'fs/read_text_file',
+              'params': {'sessionId': 'sess-other', 'path': 'note.txt'},
+            });
+            // Two overlapping permission requests -> second fails -32000.
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': 203,
+              'method': 'session/request_permission',
+              'params': {
+                'sessionId': 'sess-real',
+                'toolCall': {
+                  'kind': 'execute',
+                  'name': 'bash',
+                  'rawInput': {'command': 'echo 1'},
+                },
+                'options': [
+                  {'optionId': 'allow-1', 'name': 'Allow', 'kind': 'allow_once'},
+                  {'optionId': 'deny-1', 'name': 'Deny', 'kind': 'reject_once'},
+                ],
+              },
+            });
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': 204,
+              'method': 'session/request_permission',
+              'params': {
+                'sessionId': 'sess-real',
+                'toolCall': {
+                  'kind': 'execute',
+                  'name': 'bash',
+                  'rawInput': {'command': 'echo 2'},
+                },
+                'options': [
+                  {'optionId': 'allow-1', 'name': 'Allow', 'kind': 'allow_once'},
+                ],
+              },
+            });
+        }
+      },
+    );
+
+    final firstPrompted = Completer<void>();
+    final releaseFirst = Completer<AcpDecision>();
+    var calls = 0;
+    final session = AcpClientSession(
+      process: proc,
+      effectiveCwd: temp.path,
+      broker: AcpPermissionBroker(
+        access: 'project-edit',
+        role: 'lead',
+        phase: 'running',
+        allowPush: false,
+        effectiveCwd: temp.path,
+        headless: false,
+        onAskUser: (req) async {
+          calls++;
+          if (!firstPrompted.isCompleted) firstPrompted.complete();
+          return releaseFirst.future;
+        },
+      ),
+    );
+
+    final runFuture = session.run('Test gates');
+    await firstPrompted.future;
+    for (var i = 0; i < 40 && errorsSeen.length < 4; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(calls, 1);
+    final byId = {for (final e in errorsSeen) e['id']: e['error']['code']};
+    expect(byId[201], -32600);
+    expect(byId[205], -32602);
+    expect(byId[202], -32602);
+    expect(byId[204], -32000);
+
+    releaseFirst.complete(AcpDecision.deny);
+    for (var i = 0; i < 40; i++) {
+      if (proc.sent.any((m) => m['id'] == 203)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final promptId = proc.sent.firstWhere((m) => m['method'] == 'session/prompt')['id'];
+    // Send prompt result and immediately in the same chunk send a trailing request -> -32600.
+    proc.emitLine(
+      '${jsonEncode({'jsonrpc': '2.0', 'id': promptId, 'result': {'stopReason': 'end_turn'}})}\n'
+      '${jsonEncode({'jsonrpc': '2.0', 'id': 206, 'method': 'fs/read_text_file', 'params': {'sessionId': 'sess-real', 'path': 'note.txt'}})}',
+    );
+    expect(await runFuture, 0);
+    final afterById = {for (final e in errorsSeen) e['id']: e['error']['code']};
+    expect(afterById[206], -32600);
+
+    // Fatal id: null frame closes _onChunk synchronously; trailing fs/read_text_file in same chunk is ignored.
+    late _MockAcpProcess fatalProc;
+    fatalProc = _MockAcpProcess(
+      onFrame: (msg, p_) {
+        switch (msg['method']) {
+          case 'initialize':
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'protocolVersion': 1},
+            });
+          case 'session/new':
+            p_.emitJson({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'sessionId': 'sess-fatal'},
+            });
+          case 'session/prompt':
+            p_.emitLine(
+              '${jsonEncode({'jsonrpc': '2.0', 'id': null, 'method': 'fs/read_text_file', 'params': {'sessionId': 'sess-fatal', 'path': 'note.txt'}})}\n'
+              '${jsonEncode({'jsonrpc': '2.0', 'id': 301, 'method': 'fs/read_text_file', 'params': {'sessionId': 'sess-fatal', 'path': 'note.txt'}})}',
+            );
+        }
+      },
+    );
+    final fatalSession = AcpClientSession(
+      process: fatalProc,
+      effectiveCwd: temp.path,
+      broker: AcpPermissionBroker(
+        access: 'read-only',
+        role: 'reviewer',
+        phase: 'running',
+        allowPush: false,
+        effectiveCwd: temp.path,
+        headless: true,
+      ),
+    );
+    await expectLater(
+      fatalSession.run('Fatal chunk'),
+      throwsA(
+        isA<ServiceError>().having((e) => e.code, 'code', 'acp_protocol_error'),
+      ),
+    );
+    expect(fatalProc.sent.any((m) => m['id'] == 301), isFalse);
   });
 }

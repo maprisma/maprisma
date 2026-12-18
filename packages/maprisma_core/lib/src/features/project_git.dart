@@ -32,6 +32,17 @@ class ProjectGit {
     'TEMP',
     'TMP',
     'TZ',
+    'USERPROFILE',
+    'SYSTEMROOT',
+    'WINDIR',
+    'COMSPEC',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'PATHEXT',
+    'PROGRAMFILES',
+    'PROGRAMFILES(X86)',
   };
 
   static const _pushEnvKeys = {
@@ -50,20 +61,35 @@ class ProjectGit {
     'no_proxy',
   };
 
+  static final _unsafeConfigRe = RegExp(
+    r'^(filter\..*\.(smudge|clean|process)|diff\..*\.(command|textconv)|merge\..*\.driver|core\.(gitProxy|sshCommand|askPass))$',
+    caseSensitive: false,
+  );
+
   static Map<String, String> _env(
     Map<String, String> source, {
     bool push = false,
   }) {
     final allowed = push ? _pushEnvKeys : _baseEnvKeys;
+    final allowedUpper = {for (final k in allowed) k.toUpperCase()};
+    final win = Platform.isWindows;
     return {
       for (final entry in source.entries)
-        if (allowed.contains(entry.key) ||
-            entry.key.startsWith('LC_') ||
-            (push && entry.key.startsWith('XDG_')))
+        if ((win
+                ? allowedUpper.contains(entry.key.toUpperCase())
+                : allowed.contains(entry.key)) ||
+            entry.key.toUpperCase().startsWith('LC_') ||
+            (push && entry.key.toUpperCase().startsWith('XDG_')))
           entry.key: entry.value,
       'GIT_TERMINAL_PROMPT': '0',
     };
   }
+
+  /// Exposed for cross-platform environment tests.
+  static Map<String, String> sanitizeEnvForTest(
+    Map<String, String> source, {
+    bool push = false,
+  }) => _env(source, push: push);
 
   static String _cleanReason(String raw) {
     final clean = raw
@@ -92,9 +118,11 @@ class ProjectGit {
     '-c',
     'core.quotepath=false',
     '-c',
-    'core.hooksPath=/dev/null',
+    Platform.isWindows ? 'core.hooksPath=NUL' : 'core.hooksPath=/dev/null',
     '-c',
     'submodule.recurse=false',
+    '-c',
+    'diff.external=',
     ...args,
   ];
 
@@ -236,6 +264,108 @@ class ProjectGit {
     return res.exitCode == 0;
   }
 
+  static bool _repoUsesLfsAttributes(String repoPath, Map<String, String> env) {
+    final dotGit = p.join(repoPath, '.git');
+    final dotGitIsDir =
+        FileSystemEntity.typeSync(dotGit, followLinks: false) ==
+        FileSystemEntityType.directory;
+    final candidates = <String>{
+      p.join(repoPath, '.gitattributes'),
+      if (dotGitIsDir) p.join(dotGit, 'info', 'attributes'),
+    };
+    try {
+      final listRes = Process.runSync(
+        'git',
+        _gitArgs([
+          'ls-files',
+          '-z',
+          '--cached',
+          '--others',
+          '--exclude-standard',
+          '--',
+          '.gitattributes',
+          '**/.gitattributes',
+        ]),
+        workingDirectory: repoPath,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (listRes.exitCode != 0) return true;
+      for (final rel in '${listRes.stdout}'.split('\u0000')) {
+        if (rel.isEmpty) continue;
+        final joined = p.normalize(p.join(repoPath, rel));
+        if (p.isWithin(p.normalize(repoPath), joined)) {
+          candidates.add(joined);
+        }
+      }
+    } on ProcessException {
+      return true;
+    }
+    for (final candidate in candidates) {
+      try {
+        final f = File(candidate);
+        if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
+                FileSystemEntityType.file &&
+            f.lengthSync() <= 512 * 1024 &&
+            f.readAsStringSync().contains('filter=lfs')) {
+          return true;
+        }
+      } on FileSystemException {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _hasUnsafeFilterConfig(
+    String nullScopedConfigStdout, {
+    required String repoPath,
+    required Map<String, String> env,
+  }) {
+    final parts = nullScopedConfigStdout.split('\u0000');
+    var sawGlobalLfs = false;
+    for (var i = 0; i + 1 < parts.length; i += 2) {
+      final scope = parts[i];
+      final entry = parts[i + 1];
+      if (entry.isEmpty) continue;
+      final nl = entry.indexOf('\n');
+      final key = (nl >= 0 ? entry.substring(0, nl) : entry).toLowerCase();
+      final val = nl >= 0 ? entry.substring(nl + 1) : '';
+      if (val.trim().isEmpty) continue;
+      if (!_unsafeConfigRe.hasMatch(key)) continue;
+      if ((scope == 'global' || scope == 'system') &&
+          key.startsWith('filter.lfs.')) {
+        sawGlobalLfs = true;
+        continue;
+      }
+      return true;
+    }
+    if (sawGlobalLfs && _repoUsesLfsAttributes(repoPath, env)) return true;
+    return false;
+  }
+
+  Future<void> _checkSafeFilters(
+    String repoPath,
+    Map<String, String> env,
+  ) async {
+    final res = await _run(repoPath, [
+      'config',
+      '--list',
+      '--null',
+      '--show-scope',
+    ], env);
+    if (res.exitCode != 0 || res.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(res.stderr));
+    }
+    if (_hasUnsafeFilterConfig(res.stdout, repoPath: repoPath, env: env)) {
+      throw ServiceError(
+        'project_git_unsafe_filters',
+        'Repository Git filters or external diff/transport commands cannot run automatically.',
+      );
+    }
+  }
+
   Future<String> _ensureRepoRoot(
     String repoPath,
     Map<String, String> env,
@@ -248,6 +378,7 @@ class ProjectGit {
     if (topReal == null || repoReal == null || topReal != repoReal) {
       throw ServiceError('project_git_unavailable');
     }
+    await _checkSafeFilters(topReal, env);
     return topReal;
   }
 
@@ -319,6 +450,15 @@ class ProjectGit {
           ? _canonicalDir('${topRes.stdout}'.trim())
           : null;
       final projectReal = _canonicalDir(repoPath);
+      final filterRes = runSync(['config', '--list', '--null', '--show-scope']);
+      if (filterRes.exitCode != 0 ||
+          _hasUnsafeFilterConfig(
+            '${filterRes.stdout}',
+            repoPath: repoPath,
+            env: env,
+          )) {
+        return const {'is_git_repo': false};
+      }
       final sym = runSync(['symbolic-ref', '--short', 'HEAD']);
       final branchRaw = sym.exitCode == 0 && '${sym.stdout}'.trim().isNotEmpty
           ? '${sym.stdout}'.trim()
@@ -371,8 +511,11 @@ class ProjectGit {
         'commits_since_base': <Map<String, String>>[],
         'diff': '',
         'truncated': false,
+        'status_truncated': false,
+        'status_failed': false,
       };
     }
+    await _checkSafeFilters(repoPath, env);
     final branch = await _branch(repoPath, env);
     final head = await _head(repoPath, env);
     final statusRes = await _run(repoPath, [
@@ -453,7 +596,9 @@ class ProjectGit {
       'has_remote': hasRemote,
       'ahead': ahead,
       'diff': diffRes.stdout,
-      'truncated': diffRes.truncated,
+      'truncated': diffRes.truncated || statusRes.truncated,
+      'status_truncated': statusRes.truncated,
+      'status_failed': statusRes.exitCode != 0,
     };
   }
 
@@ -565,9 +710,16 @@ class ProjectGit {
         expectedBranch != _boundBranch(await _branch(repoPath, env))) {
       throw ServiceError('project_git_branch_changed');
     }
+    final currentHead = await _head(repoPath, env);
+    if (currentHead == null || currentHead != baseCommit) {
+      throw ServiceError(
+        'project_git_discard_head_moved',
+        'HEAD changed after the run started; review commits and reset manually if intended.',
+      );
+    }
     final resetRes = await _run(
       repoPath,
-      ['reset', '--hard', baseCommit],
+      ['reset', '--hard', 'HEAD'],
       env,
       timeout: const Duration(seconds: 30),
     );
@@ -637,6 +789,83 @@ class ProjectGit {
     };
   }
 
+  Future<bool> _isRegisteredWorktree(
+    String repoPath,
+    String worktreePath,
+    Map<String, String> env, {
+    String? expectedBranch,
+  }) async {
+    final wtCanon = _canonicalDir(worktreePath);
+    if (wtCanon == null) return false;
+    final wtCmp = Platform.isWindows ? wtCanon.toLowerCase() : wtCanon;
+    final listRes = await _run(repoPath, [
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ], env);
+    if (listRes.exitCode != 0 || listRes.truncated) return false;
+    String? curPath;
+    String? curBranch;
+    var foundMatch = false;
+    void flush() {
+      if (curPath == null) return;
+      final regCanon = _canonicalDir(curPath!);
+      final regCmp = regCanon != null
+          ? (Platform.isWindows ? regCanon.toLowerCase() : regCanon)
+          : null;
+      if (regCmp == wtCmp) {
+        if (expectedBranch == null || curBranch == 'refs/heads/$expectedBranch') {
+          foundMatch = true;
+        }
+      }
+      curPath = null;
+      curBranch = null;
+    }
+    for (final token in listRes.stdout.split('\u0000')) {
+      if (token.isEmpty) {
+        flush();
+      } else if (token.startsWith('worktree ')) {
+        curPath = token.substring('worktree '.length);
+      } else if (token.startsWith('branch ')) {
+        curBranch = token.substring('branch '.length);
+      }
+    }
+    flush();
+    return foundMatch;
+  }
+
+  Future<void> _verifyWorktreeRegistration(
+    String repoPath,
+    String worktreePath,
+    String branchName,
+    Map<String, String> env,
+  ) async {
+    final mainCommonRes = await _run(repoPath, ['rev-parse', '--git-common-dir'], env);
+    final wtCommonRes = await _run(worktreePath, ['rev-parse', '--git-common-dir'], env);
+    if (mainCommonRes.exitCode != 0 || wtCommonRes.exitCode != 0) {
+      throw ServiceError('project_git_unavailable');
+    }
+    final mainCommon = _canonicalDir(
+      p.isAbsolute(mainCommonRes.stdout.trim())
+          ? mainCommonRes.stdout.trim()
+          : p.join(repoPath, mainCommonRes.stdout.trim()),
+    );
+    final wtCommon = _canonicalDir(
+      p.isAbsolute(wtCommonRes.stdout.trim())
+          ? wtCommonRes.stdout.trim()
+          : p.join(worktreePath, wtCommonRes.stdout.trim()),
+    );
+    final mainCmp = Platform.isWindows ? mainCommon?.toLowerCase() : mainCommon;
+    final wtCmp = Platform.isWindows ? wtCommon?.toLowerCase() : wtCommon;
+    if (mainCmp == null || wtCmp == null || mainCmp != wtCmp) {
+      throw ServiceError('project_git_unavailable');
+    }
+    if (!await _isRegisteredWorktree(repoPath, worktreePath, env)) {
+      throw ServiceError('project_git_unavailable');
+    }
+  }
+
   /// Removes a project run's temporary worktree directory and branch.
   Future<void> removeWorktree(
     String repoPath,
@@ -645,13 +874,16 @@ class ProjectGit {
     Map<String, String> rawEnv,
   ) async {
     final env = _env(rawEnv);
+    final registered = await _isRegisteredWorktree(repoPath, worktreePath, env);
+    var removedByGit = false;
     try {
-      await _run(
+      final rem = await _run(
         repoPath,
         ['worktree', 'remove', '--force', worktreePath],
         env,
         timeout: const Duration(seconds: 15),
       );
+      removedByGit = rem.exitCode == 0;
     } on ServiceError {
       // Best-effort removal when repo or worktree is already gone.
     }
@@ -665,11 +897,13 @@ class ProjectGit {
     } on ServiceError {
       // Best-effort prune.
     }
-    try {
-      final dir = Directory(worktreePath);
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Best-effort local cleanup.
+    if (removedByGit || registered) {
+      try {
+        final dir = Directory(worktreePath);
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Best-effort local cleanup.
+      }
     }
     if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
       try {
@@ -740,6 +974,8 @@ class ProjectGit {
       throw ServiceError('project_git_unavailable');
     }
     await _ensureRepoRoot(repoPath, env);
+    await _ensureRepoRoot(worktreePath, env);
+    await _verifyWorktreeRegistration(repoPath, worktreePath, branchName, env);
     if (expectedBaseBranch != null &&
         expectedBaseBranch.isNotEmpty &&
         _boundBranch(await _branch(repoPath, env)) != expectedBaseBranch) {
@@ -755,7 +991,12 @@ class ProjectGit {
       '--',
       '.',
     ], env);
-    if (baseStatus.exitCode != 0 || baseStatus.stdout.trim().isNotEmpty) {
+    if (baseStatus.exitCode != 0 ||
+        baseStatus.truncated ||
+        baseStatus.stdout.trim().isNotEmpty) {
+      if (baseStatus.exitCode != 0 || baseStatus.truncated) {
+        throw ServiceError('project_git_failed', 'Base repository status check failed.');
+      }
       throw ServiceError('project_git_dirty_base');
     }
     final wtStatus = await _run(worktreePath, [
@@ -765,7 +1006,13 @@ class ProjectGit {
       '--',
       '.',
     ], env);
-    if (wtStatus.exitCode == 0 && wtStatus.stdout.trim().isNotEmpty) {
+    if (wtStatus.exitCode != 0 || wtStatus.truncated) {
+      throw ServiceError(
+        'project_git_failed',
+        'Worktree status output was truncated or failed; aborting merge.',
+      );
+    }
+    if (wtStatus.stdout.trim().isNotEmpty) {
       final trimmed = commitMessage?.trim() ?? '';
       await commit(
         worktreePath,

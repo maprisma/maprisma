@@ -229,7 +229,10 @@ final class ReadService {
             installed: agent.installed,
             environment: files.identity.environment,
           ),
-          'clients': detectAcpClients(files),
+          'clients': detectAcpClients(
+            files,
+            environment: files.identity.environment,
+          ),
         },
       };
     }
