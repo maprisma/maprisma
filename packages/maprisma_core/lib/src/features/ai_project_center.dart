@@ -2059,9 +2059,14 @@ final class AiProjectCenterPlugin {
         'max_budget_usd',
         'require_acceptance',
         'use_worktree',
+        'detach_worktree',
       }.contains(key),
     )) {
       throw const FormatException('Invalid project fields');
+    }
+    if (params.containsKey('detach_worktree') &&
+        params['detach_worktree'] is! bool) {
+      throw const FormatException('Invalid detach_worktree');
     }
     if (params.containsKey('allow_push') && params['allow_push'] is! bool) {
       throw const FormatException('Invalid allow_push');
@@ -2243,10 +2248,20 @@ final class AiProjectCenterPlugin {
       }
     }
     if (item['path'] != pathBefore) {
-      if (pathBefore is String && pathBefore.isNotEmpty) {
-        _cleanupWorktreeSync(item, pathBefore);
+      if (item['worktree'] is Map) {
+        final missingOld =
+            pathBefore is! String ||
+            FileSystemEntity.typeSync(pathBefore, followLinks: false) ==
+                FileSystemEntityType.notFound;
+        if (params['detach_worktree'] == true || missingOld) {
+          item.remove('worktree');
+        } else {
+          throw ServiceError(
+            'project_git_unavailable',
+            'Merge or discard the active worktree before changing the project folder.',
+          );
+        }
       }
-      item.remove('worktree');
       item.remove('git_snapshot');
       item.remove('spent_usd');
       item.remove('usage_tokens');
@@ -3007,8 +3022,9 @@ final class AiProjectCenterPlugin {
             final wtParent = p.join(directory, 'worktrees');
             final wtParentFd = _io.privateDirectory(wtParent);
             _io.close(wtParentFd);
-            final wtPath = p.join(wtParent, id);
-            final branch = 'maprisma/${id.substring(0, 8)}';
+            final wtNonce = _id().substring(0, 8);
+            final wtPath = p.join(wtParent, '$id-$wtNonce');
+            final branch = 'maprisma/${id.substring(0, 8)}-$wtNonce';
             try {
               wt = await _git.createWorktree(
                 item['path'] as String,
@@ -5356,6 +5372,7 @@ final class AiProjectCenterPlugin {
           '${wt['path'] ?? ''}',
           wt['branch'] as String?,
           _rawEnvironment,
+          strict: true,
         );
       } else {
         await _git.discard(folder, snapshot, _rawEnvironment);
@@ -5455,6 +5472,28 @@ final class AiProjectCenterPlugin {
       throw ServiceError('project_git_unavailable');
     }
     final id = item['id'] as String;
+    if (wt['merged'] == true) {
+      await _withGitLock(
+        item,
+        (folder) => _git.removeWorktree(
+          folder,
+          wt['path'] as String,
+          wt['branch'] as String,
+          _rawEnvironment,
+          strict: true,
+        ),
+      );
+      final latest = _copy(_projects[id] ?? item);
+      latest.remove('worktree');
+      latest.remove('git_snapshot');
+      _event(
+        latest,
+        'git_worktree_cleaned',
+        'Removed remaining isolated worktree checkout.',
+      );
+      _put(latest);
+      return {'project': _view(latest), 'worktree_cleaned': true};
+    }
     final message = params['message'] == null
         ? null
         : _text(params['message'], 2000);
@@ -5470,8 +5509,12 @@ final class AiProjectCenterPlugin {
       ),
     );
     final latest = _copy(_projects[id] ?? item);
-    latest.remove('worktree');
-    latest.remove('git_snapshot');
+    if (result['worktree_cleaned'] != false) {
+      latest.remove('worktree');
+      latest.remove('git_snapshot');
+    } else {
+      latest['worktree'] = {...wt, 'merged': true};
+    }
     if (latest['status'] == 'awaiting_acceptance') {
       latest['status'] = 'completed';
       latest['accepted_at'] = _now();

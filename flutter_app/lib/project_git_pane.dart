@@ -270,10 +270,11 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
     final rawDiff = '${diff?['diff'] ?? ''}';
     final canDiscard =
         !widget.busy &&
-        isRepo &&
-        !baseDirty &&
-        baseCommit != null &&
-        (isWorktree || files.isNotEmpty || commits.isNotEmpty);
+        (isWorktree ||
+            (isRepo &&
+                !baseDirty &&
+                baseCommit != null &&
+                (files.isNotEmpty || commits.isNotEmpty)));
 
     return Card(
       key: const ValueKey('project-git-panel'),
@@ -338,9 +339,17 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
                     label: Text(tr('Load git diff')),
                   ),
                 ),
-            ] else if (!isRepo)
-              Text(tr('Not a git repository.'))
-            else ...[
+            ] else if (!isRepo) ...[
+              Text(tr('Not a git repository.')),
+              if (isWorktree) ...[
+                const SizedBox(height: AppSpace.sm),
+                OutlinedButton(
+                  key: const ValueKey('git-discard-button'),
+                  onPressed: canDiscard ? widget.onDiscard : null,
+                  child: Text(tr('Discard changes')),
+                ),
+              ],
+            ] else ...[
               if (files.isEmpty && commits.isEmpty)
                 Text(tr('No working-tree changes.'))
               else ...[

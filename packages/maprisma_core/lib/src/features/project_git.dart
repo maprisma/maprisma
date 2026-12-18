@@ -20,7 +20,9 @@ class ProjectGit {
 
   static const int maxDiffBytes = 128 * 1024;
   static final _shaRe = RegExp(r'^[0-9a-f]{7,40}$');
-  static final _worktreeBranchRe = RegExp(r'^maprisma/[0-9a-f]{8,16}$');
+  static final _worktreeBranchRe = RegExp(
+    r'^maprisma/[0-9a-f]{8,16}(?:-[0-9a-f]{6,16})?$',
+  );
 
   static const _baseEnvKeys = {
     'PATH',
@@ -61,10 +63,35 @@ class ProjectGit {
     'no_proxy',
   };
 
+  static const _unsafeConfigPattern =
+      r'^(filter\..*\.(smudge|clean|process)|diff\..*\.(command|textconv)|merge\..*\.driver|hook\..*\.command|credential\.(helper|.*\.helper)|remote\..*\.(receivepack|uploadpack|vcs)|gpg\.(program|.*\.program|ssh\.defaultkeycommand)|core\.(gitproxy|sshcommand|askpass))$';
+
   static final _unsafeConfigRe = RegExp(
-    r'^(filter\..*\.(smudge|clean|process)|diff\..*\.(command|textconv)|merge\..*\.driver|core\.(gitProxy|sshCommand|askPass))$',
+    r'^(filter\..*\.(smudge|clean|process)|diff\..*\.(command|textconv)|merge\..*\.driver|hook\..*\.command|remote\..*\.(receivepack|uploadpack|vcs)|core\.(gitProxy|sshCommand|askPass))$',
     caseSensitive: false,
+    dotAll: true,
   );
+
+  static final _unsafeLocalConfigRe = RegExp(
+    r'^(gpg\.program|gpg\..*\.program|gpg\.ssh\.defaultKeyCommand)$',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static final _unsafePushLocalConfigRe = RegExp(
+    r'^credential\.(?:helper|.*\.helper)$',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static Map<String, String> _cLocaleEnv(Map<String, String> env) => {
+    for (final entry in env.entries)
+      if (!entry.key.toUpperCase().startsWith('LC_') &&
+          entry.key.toUpperCase() != 'LANG')
+        entry.key: entry.value,
+    'LC_ALL': 'C',
+    'LANG': 'C',
+  };
 
   static Map<String, String> _env(
     Map<String, String> source, {
@@ -82,6 +109,7 @@ class ProjectGit {
             (push && entry.key.toUpperCase().startsWith('XDG_')))
           entry.key: entry.value,
       'GIT_TERMINAL_PROMPT': '0',
+      'GIT_ALLOW_PROTOCOL': push ? 'ssh:https:http:git' : 'none',
     };
   }
 
@@ -123,6 +151,8 @@ class ProjectGit {
     'submodule.recurse=false',
     '-c',
     'diff.external=',
+    '-c',
+    'protocol.ext.allow=never',
     ...args,
   ];
 
@@ -134,6 +164,25 @@ class ProjectGit {
       return Directory(path).resolveSymbolicLinksSync();
     } on FileSystemException {
       return null;
+    }
+  }
+
+  static String? _canonicalPathOrParent(String path) {
+    final existing = _canonicalDir(path);
+    if (existing != null) return existing;
+    var cur = p.normalize(p.absolute(path));
+    final trailing = <String>[];
+    while (true) {
+      final canon = _canonicalDir(cur);
+      if (canon != null) {
+        return trailing.isEmpty
+            ? canon
+            : p.normalize(p.joinAll([canon, ...trailing.reversed]));
+      }
+      final parent = p.dirname(cur);
+      if (parent == cur) return null;
+      trailing.add(p.basename(cur));
+      cur = parent;
     }
   }
 
@@ -281,15 +330,65 @@ class ProjectGit {
   }
 
   static bool _repoUsesLfsAttributes(String repoPath, Map<String, String> env) {
-    final dotGit = p.join(repoPath, '.git');
-    final dotGitIsDir =
-        FileSystemEntity.typeSync(dotGit, followLinks: false) ==
-        FileSystemEntityType.directory;
-    final candidates = <String>{
-      p.join(repoPath, '.gitattributes'),
-      if (dotGitIsDir) p.join(dotGit, 'info', 'attributes'),
-    };
+    var attrRoot = repoPath;
     try {
+      final topRes = Process.runSync(
+        'git',
+        _gitArgs(['rev-parse', '--show-toplevel']),
+        workingDirectory: repoPath,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (topRes.exitCode == 0 && '${topRes.stdout}'.trim().isNotEmpty) {
+        attrRoot = '${topRes.stdout}'.trim();
+      }
+    } on ProcessException {
+      return true;
+    }
+    final localCandidates = <String>{p.join(attrRoot, '.gitattributes')};
+    final externalCandidates = <String>{};
+    final xdgCfg = env['XDG_CONFIG_HOME'];
+    final homeDir = env['HOME'] ?? (Platform.isWindows ? env['USERPROFILE'] : null);
+    if (xdgCfg != null && xdgCfg.isNotEmpty) {
+      externalCandidates.add(p.join(xdgCfg, 'git', 'attributes'));
+    } else if (homeDir != null && homeDir.isNotEmpty) {
+      externalCandidates.add(p.join(homeDir, '.config', 'git', 'attributes'));
+    }
+    try {
+      final infoRes = Process.runSync(
+        'git',
+        _gitArgs(['rev-parse', '--git-path', 'info/attributes']),
+        workingDirectory: attrRoot,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (infoRes.exitCode != 0) return true;
+      final infoPath = '${infoRes.stdout}'.trim();
+      if (infoPath.isNotEmpty) {
+        externalCandidates.add(
+          p.isAbsolute(infoPath) ? infoPath : p.normalize(p.join(attrRoot, infoPath)),
+        );
+      }
+
+      final attrCfgRes = Process.runSync(
+        'git',
+        _gitArgs(['config', '--get', '--path', 'core.attributesFile']),
+        workingDirectory: attrRoot,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (attrCfgRes.exitCode != 0 && attrCfgRes.exitCode != 1) return true;
+      final extAttr = attrCfgRes.exitCode == 0 ? '${attrCfgRes.stdout}'.trim() : '';
+      if (extAttr.isNotEmpty) {
+        externalCandidates.add(
+          p.isAbsolute(extAttr) ? extAttr : p.normalize(p.join(attrRoot, extAttr)),
+        );
+      }
+
+      // Omit --exclude-standard so ignored nested .gitattributes are still inspected.
       final listRes = Process.runSync(
         'git',
         _gitArgs([
@@ -297,12 +396,11 @@ class ProjectGit {
           '-z',
           '--cached',
           '--others',
-          '--exclude-standard',
           '--',
           '.gitattributes',
           '**/.gitattributes',
         ]),
-        workingDirectory: repoPath,
+        workingDirectory: attrRoot,
         environment: env,
         includeParentEnvironment: false,
         runInShell: false,
@@ -310,22 +408,94 @@ class ProjectGit {
       if (listRes.exitCode != 0) return true;
       for (final rel in '${listRes.stdout}'.split('\u0000')) {
         if (rel.isEmpty) continue;
-        final joined = p.normalize(p.join(repoPath, rel));
-        if (p.isWithin(p.normalize(repoPath), joined)) {
-          candidates.add(joined);
+        final joined = p.normalize(p.join(attrRoot, rel));
+        if (p.isWithin(p.normalize(attrRoot), joined)) {
+          localCandidates.add(joined);
         }
+      }
+
+      final cachedGrepRes = Process.runSync(
+        'git',
+        _gitArgs([
+          'grep',
+          '--cached',
+          '-q',
+          '-a',
+          '-F',
+          'filter=lfs',
+          '--',
+          '.gitattributes',
+          ':(glob)**/.gitattributes',
+        ]),
+        workingDirectory: attrRoot,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (cachedGrepRes.exitCode == 0) return true;
+      if (cachedGrepRes.exitCode != 1) return true;
+
+      final headRes = Process.runSync(
+        'git',
+        _gitArgs(['rev-parse', '--verify', '-q', 'HEAD']),
+        workingDirectory: attrRoot,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (headRes.exitCode == 0) {
+        final grepRes = Process.runSync(
+          'git',
+          _gitArgs([
+            'grep',
+            '-q',
+            '-a',
+            '-F',
+            'filter=lfs',
+            'HEAD',
+            '--',
+            '.gitattributes',
+            ':(glob)**/.gitattributes',
+          ]),
+          workingDirectory: attrRoot,
+          environment: env,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+        if (grepRes.exitCode == 0) return true;
+        if (grepRes.exitCode != 1) return true;
       }
     } on ProcessException {
       return true;
     }
-    for (final candidate in candidates) {
+    for (final candidate in localCandidates) {
       try {
         final f = File(candidate);
         if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
-                FileSystemEntityType.file &&
-            f.lengthSync() <= 512 * 1024 &&
-            f.readAsStringSync().contains('filter=lfs')) {
+            FileSystemEntityType.file) {
+          if (f.lengthSync() > 512 * 1024 ||
+              f.readAsStringSync().contains('filter=lfs')) {
+            return true;
+          }
+        }
+      } on FileSystemException {
+        return true;
+      }
+    }
+    for (final candidate in externalCandidates) {
+      try {
+        final rawType = FileSystemEntity.typeSync(candidate, followLinks: false);
+        if (rawType == FileSystemEntityType.notFound) continue;
+        final stat = FileStat.statSync(candidate);
+        if (rawType == FileSystemEntityType.link &&
+            stat.type != FileSystemEntityType.file) {
           return true;
+        }
+        if (stat.type == FileSystemEntityType.file) {
+          if (stat.size > 512 * 1024 ||
+              File(candidate).readAsStringSync().contains('filter=lfs')) {
+            return true;
+          }
         }
       } on FileSystemException {
         return true;
@@ -338,20 +508,34 @@ class ProjectGit {
     String nullScopedConfigStdout, {
     required String repoPath,
     required Map<String, String> env,
+    bool checkSigning = false,
+    bool checkPush = false,
   }) {
     final parts = nullScopedConfigStdout.split('\u0000');
     var sawGlobalLfs = false;
     for (var i = 0; i + 1 < parts.length; i += 2) {
       final scope = parts[i];
       final entry = parts[i + 1];
-      if (entry.isEmpty) continue;
+      if (entry.isEmpty || scope == 'command') continue;
       final nl = entry.indexOf('\n');
-      final key = (nl >= 0 ? entry.substring(0, nl) : entry).toLowerCase();
+      final rawKey = nl >= 0 ? entry.substring(0, nl) : entry;
+      final key = rawKey.toLowerCase();
       final val = nl >= 0 ? entry.substring(nl + 1) : '';
-      if (val.trim().isEmpty) continue;
-      if (!_unsafeConfigRe.hasMatch(key)) continue;
-      if ((scope == 'global' || scope == 'system') &&
-          key.startsWith('filter.lfs.')) {
+      if (nl >= 0 && val.trim().isEmpty) continue;
+      final isGeneral = _unsafeConfigRe.hasMatch(key);
+      final isLocalSigning =
+          checkSigning &&
+          (scope == 'local' || scope == 'worktree') &&
+          _unsafeLocalConfigRe.hasMatch(key);
+      final isLocalPush =
+          checkPush &&
+          (scope == 'local' || scope == 'worktree') &&
+          _unsafePushLocalConfigRe.hasMatch(key);
+      if (!isGeneral && !isLocalSigning && !isLocalPush) continue;
+      // Preserve exact subsection case ("lfs" only) before allowing host-global LFS check.
+      if (isGeneral &&
+          (scope == 'global' || scope == 'system') &&
+          rawKey.startsWith('filter.lfs.')) {
         sawGlobalLfs = true;
         continue;
       }
@@ -363,29 +547,40 @@ class ProjectGit {
 
   Future<void> _checkSafeFilters(
     String repoPath,
-    Map<String, String> env,
-  ) async {
+    Map<String, String> env, {
+    bool checkSigning = false,
+    bool checkPush = false,
+  }) async {
     final res = await _run(repoPath, [
       'config',
-      '--list',
+      '--get-regexp',
       '--null',
       '--show-scope',
-    ], env);
+      _unsafeConfigPattern,
+    ], _cLocaleEnv(env));
+    if (res.exitCode == 1 && !res.truncated) return;
     if (res.exitCode != 0 || res.truncated) {
       throw ServiceError('project_git_failed', _cleanReason(res.stderr));
     }
-    if (_hasUnsafeFilterConfig(res.stdout, repoPath: repoPath, env: env)) {
+    if (_hasUnsafeFilterConfig(
+      res.stdout,
+      repoPath: repoPath,
+      env: env,
+      checkSigning: checkSigning,
+      checkPush: checkPush,
+    )) {
       throw ServiceError(
         'project_git_unsafe_filters',
-        'Repository Git filters or external diff/transport commands cannot run automatically.',
+        'Repository Git filters or external diff/merge/hook/transport commands cannot run automatically.',
       );
     }
   }
 
   Future<String> _ensureRepoRoot(
     String repoPath,
-    Map<String, String> env,
-  ) async {
+    Map<String, String> env, {
+    bool checkSigning = false,
+  }) async {
     final topRes = await _run(repoPath, ['rev-parse', '--show-toplevel'], env);
     final topReal = topRes.exitCode == 0
         ? _canonicalDir(topRes.stdout.trim())
@@ -394,7 +589,7 @@ class ProjectGit {
     if (topReal == null || repoReal == null || topReal != repoReal) {
       throw ServiceError('project_git_unavailable');
     }
-    await _checkSafeFilters(topReal, env);
+    await _checkSafeFilters(topReal, env, checkSigning: checkSigning);
     return topReal;
   }
 
@@ -466,13 +661,29 @@ class ProjectGit {
           ? _canonicalDir('${topRes.stdout}'.trim())
           : null;
       final projectReal = _canonicalDir(repoPath);
-      final filterRes = runSync(['config', '--list', '--null', '--show-scope']);
-      if (filterRes.exitCode != 0 ||
-          _hasUnsafeFilterConfig(
-            '${filterRes.stdout}',
-            repoPath: repoPath,
-            env: env,
-          )) {
+      final filterRes = Process.runSync(
+        'git',
+        _gitArgs([
+          'config',
+          '--get-regexp',
+          '--null',
+          '--show-scope',
+          _unsafeConfigPattern,
+        ]),
+        workingDirectory: repoPath,
+        environment: _cLocaleEnv(env),
+        includeParentEnvironment: false,
+        runInShell: false,
+        stdoutEncoding: const Utf8Codec(allowMalformed: true),
+      );
+      final filterOut = '${filterRes.stdout ?? ''}';
+      if ((filterRes.exitCode != 0 && filterRes.exitCode != 1) ||
+          (filterRes.exitCode == 0 &&
+              _hasUnsafeFilterConfig(
+                filterOut,
+                repoPath: repoPath,
+                env: env,
+              ))) {
         return const {'is_git_repo': false};
       }
       final sym = runSync(['symbolic-ref', '--short', 'HEAD']);
@@ -569,6 +780,7 @@ class ProjectGit {
     if (baseCommit != null) {
       final logRes = await _run(repoPath, [
         'log',
+        '--no-show-signature',
         '--format=%H%x09%s',
         '-n',
         '20',
@@ -634,7 +846,7 @@ class ProjectGit {
     if (!await _insideWorkTree(repoPath, env)) {
       throw ServiceError('project_git_unavailable');
     }
-    await _ensureRepoRoot(repoPath, env);
+    await _ensureRepoRoot(repoPath, env, checkSigning: true);
     final addRes = await _run(repoPath, ['add', '-A', '--', '.'], env);
     if (addRes.exitCode != 0) {
       throw ServiceError('project_git_failed', _cleanReason(addRes.stderr));
@@ -670,7 +882,50 @@ class ProjectGit {
     };
   }
 
-  /// Pushes commits using host git/SSH credentials (human-approved action).
+  Future<String?> _readSingleConfig(
+    String repoPath,
+    String key,
+    Map<String, String> env, {
+    bool boolType = false,
+  }) async {
+    final res = await _run(repoPath, [
+      'config',
+      '--get',
+      if (boolType) '--bool',
+      '--null',
+      key,
+    ], env);
+    if (res.exitCode == 1 && !res.truncated) return null;
+    if (res.exitCode != 0 || res.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(res.stderr));
+    }
+    final val = res.stdout.replaceAll('\u0000', '').trim();
+    return val.isEmpty ? null : val;
+  }
+
+  Future<List<String>> _readAllConfig(
+    String repoPath,
+    String key,
+    Map<String, String> env,
+  ) async {
+    final res = await _run(repoPath, [
+      'config',
+      '--get-all',
+      '--null',
+      key,
+    ], env);
+    if (res.exitCode == 1 && !res.truncated) return const [];
+    if (res.exitCode != 0 || res.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(res.stderr));
+    }
+    return [
+      for (final part in res.stdout.split('\u0000'))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+  }
+
+  /// Pushes commits using host git/SSH credentials (human-approved action)
+  /// without recursing submodules or publishing stray worktree refs.
   Future<Map<String, dynamic>> push(
     String repoPath,
     Map<String, String> rawEnv,
@@ -679,9 +934,176 @@ class ProjectGit {
     if (!await _insideWorkTree(repoPath, env)) {
       throw ServiceError('project_git_unavailable');
     }
+    await _checkSafeFilters(repoPath, env, checkSigning: true, checkPush: true);
+    final branch = await _fullBranchName(repoPath, env);
+    if (branch == null ||
+        branch.isEmpty ||
+        _worktreeBranchRe.hasMatch(branch)) {
+      throw ServiceError(
+        'project_git_failed',
+        'Switch to a normal branch before pushing.',
+      );
+    }
+    final pushMode =
+        (await _readSingleConfig(repoPath, 'push.default', env) ?? 'simple')
+            .toLowerCase();
+    if (pushMode == 'nothing') {
+      throw ServiceError('project_git_failed', 'push.default is set to nothing.');
+    }
+    if (!const {'simple', 'upstream', 'tracking', 'current'}.contains(pushMode)) {
+      throw ServiceError(
+        'project_git_failed',
+        'push.default=$pushMode is not supported automatically.',
+      );
+    }
+    final pushRemote = await _readSingleConfig(
+      repoPath,
+      'branch.$branch.pushRemote',
+      env,
+    );
+    final pushDefault = await _readSingleConfig(
+      repoPath,
+      'remote.pushDefault',
+      env,
+    );
+    final trackRemote = await _readSingleConfig(
+      repoPath,
+      'branch.$branch.remote',
+      env,
+    );
+    var remote = pushRemote ?? pushDefault ?? trackRemote;
+    if (remote == null || remote.isEmpty) {
+      final remRes = await _run(repoPath, ['remote'], env);
+      if (remRes.exitCode != 0 || remRes.truncated) {
+        throw ServiceError('project_git_failed', _cleanReason(remRes.stderr));
+      }
+      final remotes = [
+        for (final line in const LineSplitter().convert(remRes.stdout))
+          if (line.trim().isNotEmpty) line.trim(),
+      ];
+      if (remotes.contains('origin')) {
+        remote = 'origin';
+      } else if (remotes.length == 1) {
+        remote = remotes.single;
+      }
+    }
+    if (remote == null || remote.isEmpty || remote.startsWith('-')) {
+      throw ServiceError(
+        'project_git_failed',
+        'No configured Git remote for branch.',
+      );
+    }
+    if (await _readSingleConfig(
+          repoPath,
+          'remote.$remote.mirror',
+          env,
+          boolType: true,
+        ) ==
+        'true') {
+      throw ServiceError(
+        'project_git_failed',
+        'Mirror remotes cannot be pushed automatically.',
+      );
+    }
+    final remotePushRes = await _run(repoPath, [
+      'config',
+      '--get-all',
+      '--null',
+      'remote.$remote.push',
+    ], env);
+    if ((remotePushRes.exitCode == 0 &&
+            remotePushRes.stdout
+                .split('\u0000')
+                .any((s) => s.trim().isNotEmpty)) ||
+        (remotePushRes.exitCode != 0 && remotePushRes.exitCode != 1) ||
+        remotePushRes.truncated) {
+      if ((remotePushRes.exitCode != 0 && remotePushRes.exitCode != 1) ||
+          remotePushRes.truncated) {
+        throw ServiceError(
+          'project_git_failed',
+          _cleanReason(remotePushRes.stderr),
+        );
+      }
+      throw ServiceError(
+        'project_git_failed',
+        'Custom remote push refspecs are not supported automatically.',
+      );
+    }
+    var targetRef = 'refs/heads/$branch';
+    final mergeRefs = await _readAllConfig(
+      repoPath,
+      'branch.$branch.merge',
+      env,
+    );
+    if (mergeRefs.length > 1) {
+      throw ServiceError(
+        'project_git_failed',
+        'Multiple upstream merge refs are not supported automatically.',
+      );
+    }
+    final mergeRef = mergeRefs.isEmpty ? null : mergeRefs.single;
+    final autoSetup =
+        await _readSingleConfig(
+          repoPath,
+          'push.autoSetupRemote',
+          env,
+          boolType: true,
+        ) ==
+        'true';
+    if (pushMode == 'upstream' || pushMode == 'tracking') {
+      if (trackRemote != remote) {
+        throw ServiceError(
+          'project_git_failed',
+          'Configured push remote does not match upstream remote under push.default=upstream.',
+        );
+      }
+      if (mergeRef == null ||
+          !mergeRef.startsWith('refs/heads/') ||
+          _worktreeBranchRe.hasMatch(mergeRef.substring('refs/heads/'.length))) {
+        throw ServiceError(
+          'project_git_failed',
+          'Branch has no valid upstream branch under push.default=upstream.',
+        );
+      }
+      targetRef = mergeRef;
+    } else if (pushMode == 'simple') {
+      if (trackRemote == remote && mergeRef != null) {
+        if (!mergeRef.startsWith('refs/heads/') ||
+            _worktreeBranchRe.hasMatch(
+              mergeRef.substring('refs/heads/'.length),
+            )) {
+          throw ServiceError(
+            'project_git_failed',
+            'Branch has no valid upstream branch under push.default.',
+          );
+        }
+        if (mergeRef != 'refs/heads/$branch') {
+          throw ServiceError(
+            'project_git_failed',
+            'Upstream branch name does not match local branch under push.default.',
+          );
+        }
+      } else if (!autoSetup) {
+        throw ServiceError(
+          'project_git_failed',
+          'Branch has no configured upstream for remote under push.default=simple.',
+        );
+      }
+    }
     final res = await _run(
       repoPath,
-      ['push'],
+      [
+        '-c',
+        'protocol.ext.allow=never',
+        '-c',
+        'remote.$remote.mirror=false',
+        'push',
+        '--no-follow-tags',
+        '--recurse-submodules=no',
+        '--',
+        remote,
+        'refs/heads/$branch:$targetRef',
+      ],
       env,
       timeout: const Duration(seconds: 60),
     );
@@ -783,10 +1205,16 @@ class ProjectGit {
       throw ServiceError('project_git_dirty_base');
     }
     final baseBranch = _boundBranch(await _branch(repoPath, env));
-    await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
+    if (FileSystemEntity.typeSync(worktreePath, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw ServiceError(
+        'project_git_failed',
+        'Worktree directory already exists.',
+      );
+    }
     final addRes = await _run(
       repoPath,
-      ['worktree', 'add', '-b', branchName, worktreePath, 'HEAD'],
+      ['worktree', 'add', '--no-checkout', '-b', branchName, worktreePath, 'HEAD'],
       env,
       timeout: const Duration(seconds: 30),
     );
@@ -795,6 +1223,24 @@ class ProjectGit {
         'project_git_failed',
         _cleanReason(addRes.stderr.isNotEmpty ? addRes.stderr : addRes.stdout),
       );
+    }
+    try {
+      await _ensureRepoRoot(worktreePath, env);
+      final rs = await _run(
+        worktreePath,
+        ['--work-tree', worktreePath, 'reset', '--hard', 'HEAD'],
+        env,
+        timeout: const Duration(seconds: 30),
+      );
+      if (rs.exitCode != 0) {
+        throw ServiceError(
+          'project_git_failed',
+          _cleanReason(rs.stderr.isNotEmpty ? rs.stderr : rs.stdout),
+        );
+      }
+    } on ServiceError {
+      await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
+      rethrow;
     }
     return {
       'path': _canonicalDir(worktreePath) ?? worktreePath,
@@ -805,13 +1251,13 @@ class ProjectGit {
     };
   }
 
-  Future<bool> _isRegisteredWorktree(
+  Future<bool?> _lookupWorktreeRegistration(
     String repoPath,
     String worktreePath,
     Map<String, String> env, {
     String? expectedBranch,
   }) async {
-    final wtCanon = _canonicalDir(worktreePath);
+    final wtCanon = _canonicalPathOrParent(worktreePath);
     if (wtCanon == null) return false;
     final wtCmp = Platform.isWindows ? wtCanon.toLowerCase() : wtCanon;
     final listRes = await _run(repoPath, [
@@ -820,13 +1266,13 @@ class ProjectGit {
       '--porcelain',
       '-z',
     ], env);
-    if (listRes.exitCode != 0 || listRes.truncated) return false;
+    if (listRes.exitCode != 0 || listRes.truncated) return null;
     String? curPath;
     String? curBranch;
     var foundMatch = false;
     void flush() {
       if (curPath == null) return;
-      final regCanon = _canonicalDir(curPath!);
+      final regCanon = _canonicalPathOrParent(curPath!);
       final regCmp = regCanon != null
           ? (Platform.isWindows ? regCanon.toLowerCase() : regCanon)
           : null;
@@ -877,8 +1323,158 @@ class ProjectGit {
     if (mainCmp == null || wtCmp == null || mainCmp != wtCmp) {
       throw ServiceError('project_git_unavailable');
     }
-    if (!await _isRegisteredWorktree(repoPath, worktreePath, env)) {
+    if (await _lookupWorktreeRegistration(repoPath, worktreePath, env) != true) {
       throw ServiceError('project_git_unavailable');
+    }
+  }
+
+  static bool _hasSafeFiltersSync(String dirPath, Map<String, String> env) {
+    try {
+      final res = Process.runSync(
+        'git',
+        _gitArgs([
+          'config',
+          '--get-regexp',
+          '--null',
+          '--show-scope',
+          _unsafeConfigPattern,
+        ]),
+        workingDirectory: dirPath,
+        environment: _cLocaleEnv(env),
+        includeParentEnvironment: false,
+        runInShell: false,
+        stdoutEncoding: const Utf8Codec(allowMalformed: true),
+      );
+      if (res.exitCode == 1) return true;
+      if (res.exitCode != 0) return false;
+      return !_hasUnsafeFilterConfig(
+        '${res.stdout ?? ''}',
+        repoPath: dirPath,
+        env: env,
+      );
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  static String? _verifiedWorktreeAdminDir(
+    String repoPath,
+    String worktreePath,
+    Map<String, String> env,
+  ) {
+    try {
+      if (FileSystemEntity.typeSync(worktreePath, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return null;
+      }
+      final wtDotGit = File(p.join(worktreePath, '.git'));
+      if (FileSystemEntity.typeSync(wtDotGit.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      if (wtDotGit.lengthSync() > 4096) return null;
+      final firstLine = const LineSplitter()
+          .convert(wtDotGit.readAsStringSync())
+          .firstOrNull
+          ?.trim();
+      if (firstLine == null || !firstLine.toLowerCase().startsWith('gitdir:')) {
+        return null;
+      }
+      final rawAdmin = firstLine.substring('gitdir:'.length).trim();
+      if (rawAdmin.isEmpty) return null;
+      final resolvedAdmin = p.normalize(
+        p.isAbsolute(rawAdmin) ? rawAdmin : p.join(worktreePath, rawAdmin),
+      );
+      if (FileSystemEntity.typeSync(resolvedAdmin, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return null;
+      }
+      final adminCanon = _canonicalDir(resolvedAdmin);
+      if (adminCanon == null) return null;
+
+      if (!Directory(repoPath).existsSync()) return null;
+      final commonRes = Process.runSync(
+        'git',
+        _gitArgs(['rev-parse', '--git-common-dir']),
+        workingDirectory: repoPath,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (commonRes.exitCode != 0) return null;
+      final rawCommon = '${commonRes.stdout}'.trim();
+      if (rawCommon.isEmpty) return null;
+      final commonDir =
+          _canonicalDir(
+            p.isAbsolute(rawCommon)
+                ? rawCommon
+                : p.normalize(p.join(repoPath, rawCommon)),
+          ) ??
+          p.normalize(
+            p.isAbsolute(rawCommon) ? rawCommon : p.join(repoPath, rawCommon),
+          );
+      final wtAdminBase = p.normalize(p.join(commonDir, 'worktrees'));
+      if (FileSystemEntity.typeSync(wtAdminBase, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return null;
+      }
+      final win = Platform.isWindows;
+      final normAdmin = win ? adminCanon.toLowerCase() : adminCanon;
+      final normBase = win ? wtAdminBase.toLowerCase() : wtAdminBase;
+      if (!p.isWithin(normBase, normAdmin) ||
+          p.dirname(normAdmin) != normBase) {
+        return null;
+      }
+      if (FileSystemEntity.typeSync(
+            p.join(adminCanon, 'locked'),
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.notFound) {
+        return null;
+      }
+
+      final backFile = File(p.join(adminCanon, 'gitdir'));
+      if (FileSystemEntity.typeSync(backFile.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      if (backFile.lengthSync() > 4096) return null;
+      final backRaw = const LineSplitter()
+          .convert(backFile.readAsStringSync())
+          .firstOrNull
+          ?.trim();
+      if (backRaw == null || backRaw.isEmpty) return null;
+      final resolvedBack = p.normalize(
+        p.isAbsolute(backRaw) ? backRaw : p.join(adminCanon, backRaw),
+      );
+      final wtCanonDir = _canonicalDir(worktreePath);
+      if (wtCanonDir == null) return null;
+      final expectedBack = p.normalize(p.join(wtCanonDir, '.git'));
+      final backCanonParent = _canonicalDir(p.dirname(resolvedBack));
+      if (backCanonParent == null) return null;
+      final backNorm = p.normalize(
+        p.join(backCanonParent, p.basename(resolvedBack)),
+      );
+      if ((win ? backNorm.toLowerCase() : backNorm) !=
+          (win ? expectedBack.toLowerCase() : expectedBack)) {
+        return null;
+      }
+      return adminCanon;
+    } on FileSystemException {
+      return null;
+    } on ProcessException {
+      return null;
+    }
+  }
+
+  static void _deleteDirBestEffort(String dirPath) {
+    try {
+      if (FileSystemEntity.typeSync(dirPath, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        Directory(dirPath).deleteSync(recursive: true);
+      }
+    } on FileSystemException {
+      // Best-effort local cleanup.
     }
   }
 
@@ -887,41 +1483,147 @@ class ProjectGit {
     String repoPath,
     String worktreePath,
     String? branchName,
-    Map<String, String> rawEnv,
-  ) async {
+    Map<String, String> rawEnv, {
+    bool strict = false,
+  }) async {
     final env = _env(rawEnv);
-    final registered = await _isRegisteredWorktree(repoPath, worktreePath, env);
-    var removedByGit = false;
+    var inTree = false;
+    var repoSafe = false;
+    var wtSafe = false;
     try {
-      final rem = await _run(
-        repoPath,
-        ['worktree', 'remove', '--force', worktreePath],
-        env,
-        timeout: const Duration(seconds: 15),
-      );
-      removedByGit = rem.exitCode == 0;
+      inTree = await _insideWorkTree(repoPath, env);
+      if (Directory(repoPath).existsSync()) {
+        await _checkSafeFilters(repoPath, env);
+      }
+      repoSafe = true;
     } on ServiceError {
-      // Best-effort removal when repo or worktree is already gone.
+      if (strict) rethrow;
+      repoSafe = false;
     }
-    try {
-      await _run(
-        repoPath,
-        ['worktree', 'prune'],
-        env,
-        timeout: const Duration(seconds: 10),
-      );
-    } on ServiceError {
-      // Best-effort prune.
+    if (strict && !inTree) {
+      throw ServiceError('project_git_unavailable');
     }
-    if (removedByGit || registered) {
+    if (repoSafe &&
+        Directory(worktreePath).existsSync() &&
+        await _insideWorkTree(worktreePath, env)) {
       try {
-        final dir = Directory(worktreePath);
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-      } on FileSystemException {
-        // Best-effort local cleanup.
+        await _checkSafeFilters(worktreePath, env);
+        wtSafe = true;
+      } on ServiceError {
+        if (strict) rethrow;
+        wtSafe = false;
       }
     }
-    if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+
+    if (strict) {
+      final regAny = await _lookupWorktreeRegistration(repoPath, worktreePath, env);
+      if (regAny == null) {
+        throw ServiceError(
+          'project_git_failed',
+          'Failed to inspect registered worktrees.',
+        );
+      }
+      final regBranch = branchName != null
+          ? await _lookupWorktreeRegistration(
+              repoPath,
+              worktreePath,
+              env,
+              expectedBranch: branchName,
+            )
+          : regAny;
+      if (regBranch == null) {
+        throw ServiceError(
+          'project_git_failed',
+          'Failed to inspect registered worktrees.',
+        );
+      }
+      if (regAny && branchName != null && !regBranch) {
+        throw ServiceError('project_git_branch_changed');
+      }
+      final dirExists =
+          FileSystemEntity.typeSync(worktreePath, followLinks: false) !=
+          FileSystemEntityType.notFound;
+      if (!regAny && dirExists) {
+        throw ServiceError(
+          'project_git_unavailable',
+          'Worktree directory is not registered with this repository.',
+        );
+      }
+      if (regAny) {
+        final rem = await _run(
+          repoPath,
+          ['worktree', 'remove', '--force', worktreePath],
+          env,
+          timeout: const Duration(seconds: 15),
+        );
+        if (rem.exitCode != 0) {
+          throw ServiceError(
+            'project_git_failed',
+            _cleanReason(rem.stderr.isNotEmpty ? rem.stderr : rem.stdout),
+          );
+        }
+      }
+      if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+        final hasBranch = await _run(
+          repoPath,
+          ['show-ref', '--verify', '--quiet', 'refs/heads/$branchName'],
+          env,
+        );
+        if (hasBranch.exitCode == 0) {
+          final brDel = await _run(
+            repoPath,
+            ['branch', '-D', branchName],
+            env,
+            timeout: const Duration(seconds: 10),
+          );
+          if (brDel.exitCode != 0) {
+            throw ServiceError(
+              'project_git_failed',
+              _cleanReason(brDel.stderr.isNotEmpty ? brDel.stderr : brDel.stdout),
+            );
+          }
+        } else if (hasBranch.exitCode != 1) {
+          throw ServiceError('project_git_failed', _cleanReason(hasBranch.stderr));
+        }
+      }
+      return;
+    }
+
+    final adminDir = _verifiedWorktreeAdminDir(repoPath, worktreePath, env);
+    if (!repoSafe) {
+      if (adminDir != null) {
+        _deleteDirBestEffort(worktreePath);
+      }
+      return;
+    }
+
+    final reg = await _lookupWorktreeRegistration(repoPath, worktreePath, env);
+    final registered = reg == true;
+    var removedOk = false;
+    if (wtSafe && registered) {
+      try {
+        final rem = await _run(
+          repoPath,
+          ['worktree', 'remove', '--force', worktreePath],
+          env,
+          timeout: const Duration(seconds: 15),
+        );
+        removedOk =
+            rem.exitCode == 0 ||
+            FileSystemEntity.typeSync(worktreePath, followLinks: false) ==
+                FileSystemEntityType.notFound;
+      } on ServiceError {
+        removedOk = false;
+      }
+    } else if (!wtSafe && adminDir != null) {
+      _deleteDirBestEffort(worktreePath);
+      if (FileSystemEntity.typeSync(worktreePath, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        removedOk = true;
+        _deleteDirBestEffort(adminDir);
+      }
+    }
+    if (removedOk && branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
       try {
         await _run(
           repoPath,
@@ -935,6 +1637,59 @@ class ProjectGit {
     }
   }
 
+  static bool _isRegisteredWorktreeSync(
+    String repoPath,
+    String worktreePath,
+    Map<String, String> env, {
+    String? expectedBranch,
+  }) {
+    final wtCanon = _canonicalPathOrParent(worktreePath);
+    if (wtCanon == null) return false;
+    final wtCmp = Platform.isWindows ? wtCanon.toLowerCase() : wtCanon;
+    try {
+      final listRes = Process.runSync(
+        'git',
+        _gitArgs(['worktree', 'list', '--porcelain', '-z']),
+        workingDirectory: repoPath,
+        environment: env,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+      if (listRes.exitCode != 0) return false;
+      String? curPath;
+      String? curBranch;
+      var foundMatch = false;
+      void flush() {
+        if (curPath == null) return;
+        final regCanon = _canonicalPathOrParent(curPath!);
+        final regCmp = regCanon != null
+            ? (Platform.isWindows ? regCanon.toLowerCase() : regCanon)
+            : null;
+        if (regCmp == wtCmp &&
+            (expectedBranch == null ||
+                curBranch == 'refs/heads/$expectedBranch')) {
+          foundMatch = true;
+        }
+        curPath = null;
+        curBranch = null;
+      }
+
+      for (final token in '${listRes.stdout}'.split('\u0000')) {
+        if (token.isEmpty) {
+          flush();
+        } else if (token.startsWith('worktree ')) {
+          curPath = token.substring('worktree '.length);
+        } else if (token.startsWith('branch ')) {
+          curBranch = token.substring('branch '.length);
+        }
+      }
+      flush();
+      return foundMatch;
+    } on ProcessException {
+      return false;
+    }
+  }
+
   /// Synchronously cleans up a temporary worktree on project delete or move.
   void removeWorktreeBestEffortSync(
     String repoPath,
@@ -943,6 +1698,27 @@ class ProjectGit {
     Map<String, String> rawEnv,
   ) {
     final env = _env(rawEnv);
+    final dirExists =
+        FileSystemEntity.typeSync(worktreePath, followLinks: false) !=
+        FileSystemEntityType.notFound;
+    final adminDir = _verifiedWorktreeAdminDir(repoPath, worktreePath, env);
+    final repoSafe =
+        Directory(repoPath).existsSync() && _hasSafeFiltersSync(repoPath, env);
+    if (!repoSafe) {
+      if (adminDir != null) {
+        _deleteDirBestEffort(worktreePath);
+      }
+      return;
+    }
+    final wtSafe = !dirExists || _hasSafeFiltersSync(worktreePath, env);
+    final registeredAbsent =
+        !dirExists &&
+        _isRegisteredWorktreeSync(
+          repoPath,
+          worktreePath,
+          env,
+          expectedBranch: branchName,
+        );
     void runQuiet(List<String> args) {
       try {
         Process.runSync(
@@ -958,15 +1734,30 @@ class ProjectGit {
       }
     }
 
-    runQuiet(['worktree', 'remove', '--force', worktreePath]);
-    runQuiet(['worktree', 'prune']);
-    try {
-      final dir = Directory(worktreePath);
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Best-effort local cleanup.
+    var removedOk = false;
+    if ((wtSafe && adminDir != null) || registeredAbsent) {
+      try {
+        final rem = Process.runSync(
+          'git',
+          _gitArgs(['worktree', 'remove', '--force', worktreePath]),
+          workingDirectory: repoPath,
+          environment: env,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+        removedOk = rem.exitCode == 0;
+      } on ProcessException {
+        removedOk = false;
+      }
+    } else if (!wtSafe && adminDir != null) {
+      _deleteDirBestEffort(worktreePath);
+      if (FileSystemEntity.typeSync(worktreePath, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        removedOk = true;
+        _deleteDirBestEffort(adminDir);
+      }
     }
-    if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+    if (removedOk && branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
       runQuiet(['branch', '-D', branchName]);
     }
   }
@@ -989,8 +1780,8 @@ class ProjectGit {
         !Directory(worktreePath).existsSync()) {
       throw ServiceError('project_git_unavailable');
     }
-    await _ensureRepoRoot(repoPath, env);
-    await _ensureRepoRoot(worktreePath, env);
+    await _ensureRepoRoot(repoPath, env, checkSigning: true);
+    await _ensureRepoRoot(worktreePath, env, checkSigning: true);
     await _verifyWorktreeRegistration(repoPath, worktreePath, branchName, env);
     if (expectedBaseBranch != null &&
         expectedBaseBranch.isNotEmpty &&
@@ -1088,7 +1879,14 @@ class ProjectGit {
     }
     await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
     final newHead = await _head(repoPath, env);
-    return {'commit': ?newHead, 'merged': true};
+    final brLeft = await _run(repoPath, [
+      'show-ref',
+      '--verify',
+      '--quiet',
+      'refs/heads/$branchName',
+    ], env);
+    final cleaned = !Directory(worktreePath).existsSync() && brLeft.exitCode == 1;
+    return {'commit': ?newHead, 'merged': true, 'worktree_cleaned': cleaned};
   }
 
   static const _safeOrtXOpts = {

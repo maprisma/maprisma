@@ -308,4 +308,32 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('ProjectGitPanel shows Discard changes for missing worktree', (
+    tester,
+  ) async {
+    var discards = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProjectGitPanel(
+            project: const {'worktree_active': true},
+            diff: const {'is_git_repo': false},
+            loading: false,
+            busy: false,
+            tr: (s) => s,
+            onRefreshDiff: () {},
+            onCommit: () {},
+            onPush: () {},
+            onDiscard: () => discards += 1,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('git-discard-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('git-discard-button')));
+    await tester.pumpAndSettle();
+    expect(discards, 1);
+  });
 }
