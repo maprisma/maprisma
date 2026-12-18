@@ -6,9 +6,9 @@ import 'package:path/path.dart' as p;
 
 import '../protocol.dart';
 
-typedef _GitResult = ({
+typedef _GitRawResult = ({
   int exitCode,
-  String stdout,
+  List<int> stdout,
   String stderr,
   bool truncated,
 });
@@ -137,7 +137,7 @@ class ProjectGit {
     }
   }
 
-  Future<_GitResult> _run(
+  Future<_GitRawResult> _runRaw(
     String cwd,
     List<String> args,
     Map<String, String> env, {
@@ -221,9 +221,25 @@ class ProjectGit {
     }
     return (
       exitCode: code,
-      stdout: _utf8Head(outBytes, maxBytes),
+      stdout: outBytes,
       stderr: _utf8Head(errBytes, 32 * 1024),
       truncated: truncated,
+    );
+  }
+
+  Future<({int exitCode, String stdout, String stderr, bool truncated})> _run(
+    String cwd,
+    List<String> args,
+    Map<String, String> env, {
+    Duration timeout = const Duration(seconds: 15),
+    int maxBytes = 256 * 1024,
+  }) async {
+    final res = await _runRaw(cwd, args, env, timeout: timeout, maxBytes: maxBytes);
+    return (
+      exitCode: res.exitCode,
+      stdout: _utf8Head(res.stdout, maxBytes),
+      stderr: res.stderr,
+      truncated: res.truncated,
     );
   }
 
@@ -1031,9 +1047,29 @@ class ProjectGit {
     if (ahead <= 0) {
       throw ServiceError('project_git_nothing_to_commit');
     }
+    final (xFlags, mergeFlags, clearCfg) = await _mergeStrategyOptions(
+      repoPath,
+      env,
+    );
+    await _checkUntrackedMergeCollisions(
+      repoPath,
+      branchName,
+      env,
+      xFlags: xFlags,
+      clearCfg: clearCfg,
+    );
     final mergeRes = await _run(
       repoPath,
-      ['merge', '--no-edit', branchName],
+      [
+        ...clearCfg,
+        'merge',
+        '--no-edit',
+        '--no-overwrite-ignore',
+        '--strategy=ort',
+        ...mergeFlags,
+        ...xFlags,
+        branchName,
+      ],
       env,
       timeout: const Duration(seconds: 30),
     );
@@ -1053,5 +1089,215 @@ class ProjectGit {
     await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
     final newHead = await _head(repoPath, env);
     return {'commit': ?newHead, 'merged': true};
+  }
+
+  static const _safeOrtXOpts = {
+    'ours',
+    'theirs',
+    'patience',
+    'ignore-space-change',
+    'ignore-all-space',
+    'ignore-space-at-eol',
+    'ignore-cr-at-eol',
+    'renormalize',
+    'no-renormalize',
+  };
+  static const _safeMergeFlags = {'--ff', '--no-ff', '--ff-only'};
+
+  Future<String?> _fullBranchName(
+    String repoPath,
+    Map<String, String> env,
+  ) async {
+    final res = await _runRaw(repoPath, ['symbolic-ref', '-q', 'HEAD'], env);
+    if (res.exitCode == 1 && !res.truncated) return null;
+    if (res.exitCode != 0 || res.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(res.stderr));
+    }
+    var raw = res.stdout;
+    if (raw.isNotEmpty && raw.last == 10) {
+      raw = raw.sublist(0, raw.length - 1);
+    }
+    final String ref;
+    try {
+      ref = utf8.decode(raw, allowMalformed: false);
+    } on FormatException {
+      throw ServiceError('project_git_failed', 'Unsupported branch name encoding');
+    }
+    const prefix = 'refs/heads/';
+    return ref.startsWith(prefix) ? ref.substring(prefix.length) : null;
+  }
+
+  Future<(List<String>, List<String>, List<String>)> _mergeStrategyOptions(
+    String repoPath,
+    Map<String, String> env,
+  ) async {
+    final base = await _fullBranchName(repoPath, env);
+    if (base == null || base.isEmpty) {
+      return (const <String>[], const <String>[], const <String>[]);
+    }
+    final cfgKey = 'branch.$base.mergeOptions';
+    final res = await _run(repoPath, ['config', '--get', '--null', cfgKey], env);
+    if (res.exitCode == 1) {
+      return (const <String>[], const <String>[], const <String>[]);
+    }
+    if (res.exitCode != 0 || res.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(res.stderr));
+    }
+    final line = res.stdout.replaceAll('\u0000', '').trim();
+    if (line.isEmpty) {
+      return (const <String>[], const <String>[], ['-c', '$cfgKey=']);
+    }
+    final words = line.split(RegExp(r'\s+'));
+    final xTokens = <String>[];
+    final mTokens = <String>[];
+    var i = 0;
+    while (i < words.length) {
+      final tok = words[i];
+      if (_safeMergeFlags.contains(tok)) {
+        mTokens.add(tok);
+        i += 1;
+        continue;
+      }
+      String opt;
+      if (tok == '-X' && i + 1 < words.length) {
+        opt = words[i + 1];
+        i += 2;
+      } else if (tok.startsWith('-X')) {
+        opt = tok.substring(2);
+        i += 1;
+      } else {
+        throw ServiceError(
+          'project_git_failed',
+          'Unsupported branch mergeOptions: $tok',
+        );
+      }
+      if (!_safeOrtXOpts.contains(opt)) {
+        throw ServiceError(
+          'project_git_failed',
+          'Unsupported merge strategy option: $opt',
+        );
+      }
+      xTokens.add('-X$opt');
+    }
+    return (xTokens, mTokens, ['-c', '$cfgKey=']);
+  }
+
+  Future<void> _checkUntrackedMergeCollisions(
+    String repoPath,
+    String branchName,
+    Map<String, String> env, {
+    List<String> xFlags = const [],
+    List<String> clearCfg = const [],
+  }) async {
+    final mtRes = await _runRaw(repoPath, [
+      ...clearCfg,
+      'merge-tree',
+      '--write-tree',
+      '--name-only',
+      '-z',
+      ...xFlags,
+      'HEAD',
+      branchName,
+    ], env);
+    if (mtRes.truncated || (mtRes.exitCode != 0 && mtRes.exitCode != 1)) {
+      throw ServiceError('project_git_failed', _cleanReason(mtRes.stderr));
+    }
+    if (mtRes.exitCode == 1) {
+      throw ServiceError(
+        'project_git_merge_conflict',
+        _cleanReason(mtRes.stderr.isNotEmpty ? mtRes.stderr : 'Merge conflict'),
+      );
+    }
+    final mtRaw = latin1.decode(mtRes.stdout);
+    final nulIdx = mtRaw.indexOf('\u0000');
+    final mergeTree = (nulIdx >= 0 ? mtRaw.substring(0, nulIdx) : mtRaw).trim();
+    if (!_shaRe.hasMatch(mergeTree)) {
+      throw ServiceError('project_git_failed', 'Invalid merge-tree result');
+    }
+
+    final diffRes = await _runRaw(repoPath, [
+      'diff-tree',
+      '-r',
+      '-z',
+      '--no-commit-id',
+      '--diff-filter=ACMRT',
+      '--name-only',
+      'HEAD',
+      mergeTree,
+    ], env);
+    if (diffRes.exitCode != 0 || diffRes.truncated) {
+      throw ServiceError('project_git_failed', _cleanReason(diffRes.stderr));
+    }
+    final incoming = [
+      for (final raw in latin1.decode(diffRes.stdout).split('\u0000'))
+        if (raw.isNotEmpty) raw,
+    ];
+    if (incoming.isEmpty) return;
+
+    final querySpecs = <String>[];
+    final seenSpecs = <String>{};
+    for (final rel in incoming) {
+      final parts = rel.split('/');
+      if (rel.startsWith('/') ||
+          parts.any((s) => s.isEmpty || s == '.' || s == '..')) {
+        throw ServiceError(
+          'project_git_merge_conflict',
+          'Unsafe incoming merge path: $rel',
+        );
+      }
+      if (seenSpecs.add(rel)) querySpecs.add(':(literal)$rel');
+      var cur = repoPath;
+      var ancRel = '';
+      for (var i = 0; i < parts.length - 1; i++) {
+        cur = p.join(cur, parts[i]);
+        ancRel = ancRel.isEmpty ? parts[i] : '$ancRel/${parts[i]}';
+        final type = FileSystemEntity.typeSync(cur, followLinks: false);
+        if (type != FileSystemEntityType.notFound &&
+            type != FileSystemEntityType.directory) {
+          if (seenSpecs.add(ancRel)) querySpecs.add(':(literal)$ancRel');
+        }
+      }
+    }
+
+    const batchSize = 100;
+    for (var start = 0; start < querySpecs.length; start += batchSize) {
+      final end = start + batchSize < querySpecs.length
+          ? start + batchSize
+          : querySpecs.length;
+      final batch = querySpecs.sublist(start, end);
+      for (final baseArgs in const [
+        ['ls-files', '-z', '--others', '--exclude-standard', '--'],
+        [
+          'ls-files',
+          '-z',
+          '--others',
+          '--ignored',
+          '--exclude-standard',
+          '--',
+        ],
+      ]) {
+        final obsRes = await _runRaw(repoPath, [...baseArgs, ...batch], env);
+        if (obsRes.exitCode != 0) {
+          throw ServiceError(
+            'project_git_failed',
+            _cleanReason(obsRes.stderr),
+          );
+        }
+        if (obsRes.truncated) {
+          throw ServiceError(
+            'project_git_merge_conflict',
+            'Merge would overwrite local ignored or untracked files',
+          );
+        }
+        for (final entry in latin1.decode(obsRes.stdout).split('\u0000')) {
+          if (entry.isNotEmpty) {
+            throw ServiceError(
+              'project_git_merge_conflict',
+              'Merge would overwrite local ignored or untracked path: $entry',
+            );
+          }
+        }
+      }
+    }
   }
 }
