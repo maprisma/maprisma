@@ -227,3 +227,16 @@ def online_names() -> dict:
             for pid in own.ids:
                 names.setdefault(pid, shown[own.key])
     return names
+
+
+# Local runtimes preferred first when an agent setup can pick between local servers.
+PREFERRED_LOCAL = frozenset({"llamacpp", "lmstudio"})
+
+
+def usual_port(key: str) -> int | None:
+    """Default local port declared by [key]'s provider engine, if known."""
+    if not key:
+        return None
+    import llm_engine
+    ports = llm_engine.of(key).ports
+    return ports[0] if ports else None

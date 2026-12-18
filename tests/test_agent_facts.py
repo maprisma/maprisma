@@ -96,7 +96,7 @@ class FactsTest(unittest.TestCase):
         old = dataclasses.replace(claude, research=text_only, research_output="text", task=())
         filled = harnesses._with_newer_facts(old)
         self.assertEqual((filled.research, filled.research_output), (claude.research, "claude-json"))
-        self.assertEqual(filled.task, ("claude", "{prompt}"))
+        self.assertEqual(filled.task, claude.task)
 
     def test_an_add_on_look_up_with_the_prompt_in_argv_gives_way(self):
         import dataclasses

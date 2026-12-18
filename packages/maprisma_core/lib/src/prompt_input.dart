@@ -87,7 +87,11 @@ String? agyStreamJsonAnswer(String output) {
 /// event or a stream without newlines) is left out unread, with a short
 /// note: what is kept never grows past [maxLine].
 final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
-  const AgyStreamJsonText({this.maxLine = 1 << 20, this.onProgress});
+  const AgyStreamJsonText({
+    this.maxLine = 1 << 20,
+    this.onProgress,
+    this.onUsage,
+  });
 
   /// The longest line read, in UTF-16 code units (1 MiB of ASCII).
   final int maxLine;
@@ -95,6 +99,9 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
   /// Optional callback invoked for intermediate `step_update` / `status`
   /// stream-json events without altering the emitted text output.
   final void Function(String progress)? onProgress;
+
+  /// Optional callback invoked when a stream-json event carries usage or cost data.
+  final void Function(Map<String, dynamic> usage)? onUsage;
 
   static String _leftOut(int maxLine) =>
       'agy: an output line longer than $maxLine characters was left out\n';
@@ -121,6 +128,7 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
   static Iterable<String> _line(
     String line, {
     void Function(String progress)? onProgress,
+    void Function(Map<String, dynamic> usage)? onUsage,
   }) sync* {
     final text = line.endsWith('\r')
         ? line.substring(0, line.length - 1)
@@ -129,12 +137,30 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
       if (text.trim().isNotEmpty) yield '$text\n';
       return;
     }
-    if (onProgress != null) {
+    if (onProgress != null || onUsage != null) {
       try {
         final decoded = jsonDecode(text.trim());
         if (decoded is Map) {
-          final progress = _progressText(decoded);
-          if (progress != null) onProgress(progress);
+          if (onProgress != null) {
+            final progress = _progressText(decoded);
+            if (progress != null) onProgress(progress);
+          }
+          if (onUsage != null) {
+            final map = Map<String, dynamic>.from(decoded);
+            final result = map['result'];
+            final hasUsage =
+                map['usage'] is Map ||
+                map['token_usage'] is Map ||
+                map['usageMetadata'] is Map ||
+                map['total_cost_usd'] is num ||
+                map['cost_usd'] is num ||
+                (result is Map &&
+                    (result['usage'] is Map ||
+                        result['stats'] is Map ||
+                        result['total_cost_usd'] is num ||
+                        result['cost_usd'] is num));
+            if (hasUsage) onUsage(map);
+          }
         }
       } on FormatException {
         // Ignore malformed intermediate JSON lines here; handled below.
@@ -170,7 +196,9 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
         if (dropping) {
           out.add(_leftOut(maxLine));
         } else {
-          out.addAll(_line(line.toString(), onProgress: onProgress));
+          out.addAll(
+            _line(line.toString(), onProgress: onProgress, onUsage: onUsage),
+          );
         }
         line.clear();
         dropping = false;
@@ -182,7 +210,7 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
       yield _leftOut(maxLine);
     } else if (line.isNotEmpty) {
       yield* Stream.fromIterable(
-        _line(line.toString(), onProgress: onProgress),
+        _line(line.toString(), onProgress: onProgress, onUsage: onUsage),
       );
     }
   }

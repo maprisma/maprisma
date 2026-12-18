@@ -91,6 +91,7 @@ import 'reports_library.dart';
 import 'history_import.dart';
 import 'feature_plugins.dart';
 import 'features/ai_project_center.dart';
+import 'features/project_usage.dart';
 
 part 'provider_config_routes.dart';
 part 'feature_routes.dart';
@@ -334,6 +335,30 @@ final class CoreService {
         translate: i18n.text,
         ipc: true,
         onRefresh: growDiscovery,
+        usageSnapshot: (agent, cwd) {
+          final adapter = reads.catalog.adapters
+              .where((a) => a.command == agent)
+              .firstOrNull;
+          if (adapter == null) return null;
+          try {
+            return snapshotSessionUsage(reads.files, adapter, cwd);
+          } on Object {
+            return null;
+          }
+        },
+        usageDelta: (agent, cwd, before) {
+          if (before is! SessionUsageSnapshot) return null;
+          final adapter = reads.catalog.adapters
+              .where((a) => a.command == agent)
+              .firstOrNull;
+          if (adapter == null) return null;
+          try {
+            final after = snapshotSessionUsage(reads.files, adapter, cwd);
+            return diffSessionUsage(before, after);
+          } on Object {
+            return null;
+          }
+        },
       );
 
   late final reads = ReadService(identity, settings, desktop, i18n)

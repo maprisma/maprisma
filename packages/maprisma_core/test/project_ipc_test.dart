@@ -80,6 +80,7 @@ void main() {
         'git_commit',
         'git_push',
         'git_discard',
+        'git_merge',
       ]) {
         await expectLater(
           ProjectIpcClient.call(dataDir, blocked, {}),

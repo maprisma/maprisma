@@ -983,6 +983,7 @@ void main() {
           'access',
           'acceptance',
           'git',
+          'worktree',
         ]);
         await host.shutdown();
       },

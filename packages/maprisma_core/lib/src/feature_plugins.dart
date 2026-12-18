@@ -44,6 +44,7 @@ const featureCapabilitiesOwn = {
     'access',
     'acceptance',
     'git',
+    'worktree',
   ],
 };
 

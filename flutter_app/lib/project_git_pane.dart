@@ -143,6 +143,7 @@ class ProjectGitPanel extends StatefulWidget {
     this.onCommit,
     this.onPush,
     this.onDiscard,
+    this.onMerge,
   });
 
   final Map<String, dynamic> project;
@@ -154,6 +155,7 @@ class ProjectGitPanel extends StatefulWidget {
   final VoidCallback? onCommit;
   final VoidCallback? onPush;
   final VoidCallback? onDiscard;
+  final VoidCallback? onMerge;
 
   @override
   State<ProjectGitPanel> createState() => _ProjectGitPanelState();
@@ -218,13 +220,17 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
     final baseDirty = diff?['base_dirty'] == true;
     final hasRemote = diff?['has_remote'] == true;
     final ahead = diff?['ahead'] as int? ?? 0;
+    final isWorktree =
+        diff?['worktree'] == true || widget.project['worktree_active'] == true;
+    final wtBranch =
+        diff?['worktree_branch'] ?? widget.project['worktree_branch'];
     final rawDiff = '${diff?['diff'] ?? ''}';
     final canDiscard =
         !widget.busy &&
         isRepo &&
         !baseDirty &&
         baseCommit != null &&
-        (files.isNotEmpty || commits.isNotEmpty);
+        (isWorktree || files.isNotEmpty || commits.isNotEmpty);
 
     return Card(
       key: const ValueKey('project-git-panel'),
@@ -261,6 +267,21 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
                 ),
               ],
             ),
+            if (isWorktree)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpace.xs),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Chip(
+                    key: const ValueKey('git-worktree-badge'),
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.account_tree_outlined, size: 16),
+                    label: Text(
+                      '${tr('Isolated worktree')}${wtBranch is String ? ' · $wtBranch' : ''}',
+                    ),
+                  ),
+                ),
+              ),
             if (diff == null) ...[
               if (widget.loading)
                 Text(tr('Loading git diff…'))
@@ -334,6 +355,16 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
                 spacing: AppSpace.sm,
                 runSpacing: AppSpace.xs,
                 children: [
+                  if (isWorktree && widget.onMerge != null)
+                    FilledButton(
+                      key: const ValueKey('git-merge-button'),
+                      onPressed:
+                          !widget.busy &&
+                              (files.isNotEmpty || commits.isNotEmpty)
+                          ? widget.onMerge
+                          : null,
+                      child: Text(tr('Merge to main checkout')),
+                    ),
                   FilledButton.tonal(
                     key: const ValueKey('git-commit-button'),
                     onPressed: !widget.busy && files.isNotEmpty
@@ -343,7 +374,8 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
                   ),
                   FilledButton.tonal(
                     key: const ValueKey('git-push-button'),
-                    onPressed: !widget.busy && hasRemote && ahead > 0
+                    onPressed:
+                        !widget.busy && !isWorktree && hasRemote && ahead > 0
                         ? widget.onPush
                         : null,
                     child: Text(tr('Push to remote')),

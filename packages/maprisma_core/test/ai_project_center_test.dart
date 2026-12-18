@@ -6839,5 +6839,387 @@ void main() {
         expect(afterMove.containsKey('git_snapshot'), isFalse);
       },
     );
+
+    test(
+      'use_worktree isolates runs and git_merge lands changes on acceptance',
+      () async {
+        final repoDir = '${temporary.path}/repo-wt';
+        Directory(repoDir).createSync();
+        final gitEnv = {
+          ...Platform.environment,
+          'GIT_AUTHOR_NAME': 'Test',
+          'GIT_AUTHOR_EMAIL': 'test@example.com',
+          'GIT_COMMITTER_NAME': 'Test',
+          'GIT_COMMITTER_EMAIL': 'test@example.com',
+        };
+        void runGit(List<String> args) {
+          final res = Process.runSync(
+            'git',
+            args,
+            workingDirectory: repoDir,
+            environment: gitEnv,
+          );
+          expect(res.exitCode, 0, reason: '${res.stderr}');
+        }
+
+        runGit(['init', '-b', 'main']);
+        File('$repoDir/app.txt').writeAsStringSync('base\n');
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'Initial']);
+
+        var item =
+            (await plugin.call('save', {
+                  'title': 'Worktree test',
+                  'brief': 'Modify safely in worktree.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit app.txt safely.',
+                  'use_worktree': true,
+                  'require_acceptance': true,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        final wtCwd = directories.single;
+        expect(wtCwd, isNot(repoDir));
+        expect(wtCwd, startsWith('${plugin.directory}/worktrees/'));
+        File('$wtCwd/app.txt').writeAsStringSync('updated in worktree\n');
+        expect(File('$repoDir/app.txt').readAsStringSync(), 'base\n');
+
+        await processes.single.finish('Updated in worktree.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'awaiting_acceptance');
+        expect(item['worktree_active'], isTrue);
+
+        final diff = await plugin.call('git_diff', {'id': item['id']});
+        expect(diff['worktree'], isTrue);
+        expect(diff['diff'], contains('+updated in worktree'));
+
+        // git_push refuses while unmerged worktree is active.
+        await expectLater(
+          plugin.call('git_push', {
+            'id': item['id'],
+            'revision': item['revision'],
+          }),
+          throwsA(errorCode('project_git_unavailable')),
+        );
+
+        final merged = await plugin.call('git_merge', {
+          'id': item['id'],
+          'revision': item['revision'],
+          'message': 'Apply worktree result',
+        });
+        final after = merged['project'] as Map<String, dynamic>;
+        expect(after['status'], 'completed');
+        expect(after['worktree_active'], isFalse);
+        expect(
+          File('$repoDir/app.txt').readAsStringSync(),
+          'updated in worktree\n',
+        );
+        expect(Directory(wtCwd).existsSync(), isFalse);
+
+        // Running with use_worktree on a non-git folder fails cleanly before launch.
+        var nonGit =
+            (await plugin.call('save', {
+                  'title': 'Non-git worktree test',
+                  'brief': 'Fails cleanly.',
+                  'path': workspace,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Do work.',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        nonGit = await approve(nonGit);
+        await plugin.call('run', {
+          'id': nonGit['id'],
+          'revision': nonGit['revision'],
+        });
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        nonGit = await project(plugin, nonGit['id'] as String);
+        expect(nonGit['status'], 'failed');
+        expect(
+          ((nonGit['events'] as List).last as Map)['text'],
+          'project_worktree_unavailable',
+        );
+
+        // git_discard on a worktree cleans up the temporary worktree directory.
+        var wtDiscard =
+            (await plugin.call('save', {
+                  'title': 'Worktree discard',
+                  'brief': 'Discard cleanly.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit temp.',
+                  'use_worktree': true,
+                  'require_acceptance': true,
+                }))['project']
+                as Map<String, dynamic>;
+        wtDiscard = await approve(wtDiscard);
+        await plugin.call('run', {
+          'id': wtDiscard['id'],
+          'revision': wtDiscard['revision'],
+        });
+        await waitUntil(() => processes.length == 2);
+        final wtDiscardDir = directories[1];
+        expect(Directory(wtDiscardDir).existsSync(), isTrue);
+        await processes[1].finish('Done in temp wt.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        wtDiscard = await project(plugin, wtDiscard['id'] as String);
+        final afterDiscard = await plugin.call('git_discard', {
+          'id': wtDiscard['id'],
+          'revision': wtDiscard['revision'],
+          'confirm': true,
+        });
+        expect((afterDiscard['project'] as Map)['worktree_active'], isFalse);
+        expect(Directory(wtDiscardDir).existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'cross-agent spent_usd accumulates and pauses run on budget_reached',
+      () async {
+        profiles.first['budget_option'] = '--max-budget-usd';
+        var item =
+            (await plugin.call('save', {
+                  'title': 'Budget cap test',
+                  'brief': 'Track total project spend.',
+                  'path': workspace,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'implementer',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'reviewer',
+                      'access': 'read-only',
+                    },
+                  ],
+                  'plan': 'Step 1 and 2.',
+                  'max_budget_usd': 1.00,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect(commands[0], containsAllInOrder(['--max-budget-usd', '1.00']));
+        await processes[0].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Part 1 done',
+            'total_cost_usd': 0.70,
+            'usage': {'input_tokens': 500, 'output_tokens': 200},
+          }),
+        );
+
+        await waitUntil(() => processes.length == 2);
+        // Second teammate receives remaining project budget (0.30), not 1.00.
+        expect(commands[1], containsAllInOrder(['--max-budget-usd', '0.30']));
+        await processes[1].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Part 2 done',
+            'total_cost_usd': 0.35,
+            'usage': {'input_tokens': 400, 'output_tokens': 150},
+          }),
+        );
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        // Reviewer was NOT started because cumulative spend (1.05) reached cap (1.00).
+        expect(processes.length, 2);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'paused');
+        expect(item['spent_usd'], closeTo(1.05, 1e-6));
+        expect((item['usage_tokens'] as Map)['input'], 900);
+        expect((item['usage_tokens'] as Map)['output'], 350);
+        expect(item['usage_entries'], hasLength(2));
+        expect([
+          for (final e in item['events'] as List) (e as Map)['type'],
+        ], contains('budget_reached'));
+
+        // Raising budget after budget_reached keeps checkpoint and resumes at member 2.
+        item =
+            (await plugin.call('save', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'title': item['title'],
+                  'brief': item['brief'],
+                  'path': item['path'],
+                  'team': item['team'],
+                  'max_budget_usd': 2.00,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(item['status'], 'paused');
+        expect(item['next_member'], 2);
+        item = await approve(item);
+        expect(item['status'], 'paused');
+        await plugin.call('continue', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 3);
+        // Only member 2 (reviewer) ran on continue with remaining budget 0.95.
+        expect(commands[2], containsAllInOrder(['--max-budget-usd', '0.95']));
+        await processes[2].finish('```verdict\npass\nLooks good.\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'completed');
+      },
+    );
+
+    test(
+      'pending worktree blocks fresh run, missing worktree refuses fallback, and Codex loses git_commit in worktree mode',
+      () async {
+        final repoDir = '${temporary.path}/repo-wt-guard';
+        Directory(repoDir).createSync();
+        final gitEnv = {
+          ...Platform.environment,
+          'GIT_AUTHOR_NAME': 'Test',
+          'GIT_AUTHOR_EMAIL': 'test@example.com',
+          'GIT_COMMITTER_NAME': 'Test',
+          'GIT_COMMITTER_EMAIL': 'test@example.com',
+        };
+        void runGit(List<String> args) {
+          final res = Process.runSync(
+            'git',
+            args,
+            workingDirectory: repoDir,
+            environment: gitEnv,
+          );
+          expect(res.exitCode, 0, reason: '${res.stderr}');
+        }
+
+        runGit(['init', '-b', 'main']);
+        File('$repoDir/file.txt').writeAsStringSync('base\n');
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'Initial']);
+
+        profiles.add({
+          'id': 'codex',
+          'name': 'Codex',
+          'installed': true,
+          'stdin': true,
+          'access_modes': ['read-only', 'project-edit', 'project-commands'],
+          'plan_argv': ['codex', 'plan'],
+          'run_argv': ['codex', 'edit'],
+          'run_commands_argv': ['codex', 'cmd', '--add-dir', '.git'],
+          'capabilities': {
+            'project-commands': {
+              'edit': true,
+              'shell': true,
+              'git_commit': true,
+            },
+          },
+        });
+
+        var codexWt =
+            (await plugin.call('save', {
+                  'title': 'Codex worktree gap',
+                  'brief': 'Commit work.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'codex',
+                      'role': 'lead',
+                      'access': 'project-commands',
+                    },
+                  ],
+                  'plan': '1. Edit\n```needs\nedit\ncommit\n```',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(
+          [for (final g in codexWt['access_gaps'] as List) g['need']],
+          ['commit'],
+        );
+
+        // Unmerged worktree in completed project blocks fresh run.
+        var wtProj =
+            (await plugin.call('save', {
+                  'title': 'Pending wt block',
+                  'brief': 'Edit.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit file.',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        wtProj = await approve(wtProj);
+        await plugin.call('run', {
+          'id': wtProj['id'],
+          'revision': wtProj['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        final wtCwd = directories.single;
+        await processes.single.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        wtProj = await project(plugin, wtProj['id'] as String);
+        expect(wtProj['status'], 'completed');
+        expect(wtProj['worktree_active'], isTrue);
+
+        // Refuses re-approval + fresh run (and scheduled run) while worktree active.
+        wtProj = await approve(wtProj);
+        await expectLater(
+          plugin.call('run', {
+            'id': wtProj['id'],
+            'revision': wtProj['revision'],
+          }),
+          throwsA(errorCode('project_worktree_pending')),
+        );
+
+        // Deleting worktree externally refuses git_diff and git_commit instead of falling back.
+        Directory(wtCwd).deleteSync(recursive: true);
+        await expectLater(
+          plugin.call('git_diff', {'id': wtProj['id']}),
+          throwsA(errorCode('project_worktree_unavailable')),
+        );
+        await expectLater(
+          plugin.call('git_commit', {
+            'id': wtProj['id'],
+            'revision': wtProj['revision'],
+            'message': 'Should fail',
+          }),
+          throwsA(errorCode('project_worktree_unavailable')),
+        );
+      },
+    );
   });
 }

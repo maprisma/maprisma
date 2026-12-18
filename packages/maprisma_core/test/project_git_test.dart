@@ -189,4 +189,136 @@ void main() {
     final res = await git.commit(repo, 'Safe commit bypassing hook', env);
     expect(res['commit'], matches(RegExp(r'^[0-9a-f]{40}$')));
   });
+
+  test(
+    'createWorktree, mergeWorktree, conflict abort, and removeWorktree',
+    () async {
+      final wtDir = '${Directory(repo).parent.path}/wt-one';
+      final wt = await git.createWorktree(
+        repo,
+        wtDir,
+        'maprisma/1234abcd',
+        env,
+      );
+      expect(wt['branch'], 'maprisma/1234abcd');
+      expect(Directory(wtDir).existsSync(), isTrue);
+
+      File('$wtDir/tracked.txt').writeAsStringSync('from worktree\n');
+      File('$wtDir/wt_only.txt').writeAsStringSync('new file\n');
+
+      // Dirty primary checkout refuses mergeWorktree.
+      File('$repo/tracked.txt').writeAsStringSync('dirty primary\n');
+      await expectLater(
+        git.mergeWorktree(repo, wtDir, 'maprisma/1234abcd', env),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_dirty_base',
+          ),
+        ),
+      );
+
+      // Clean primary checkout allows clean merge and removes worktree.
+      File('$repo/tracked.txt').writeAsStringSync('hello\n');
+      final merged = await git.mergeWorktree(
+        repo,
+        wtDir,
+        'maprisma/1234abcd',
+        env,
+        commitMessage: 'Merge isolated work',
+      );
+      expect(merged['merged'], isTrue);
+      expect(File('$repo/wt_only.txt').readAsStringSync(), 'new file\n');
+      expect(File('$repo/tracked.txt').readAsStringSync(), 'from worktree\n');
+      expect(Directory(wtDir).existsSync(), isFalse);
+
+      // Conflict in worktree aborts merge cleanly and preserves main checkout.
+      final wtDir2 = '${Directory(repo).parent.path}/wt-two';
+      await git.createWorktree(repo, wtDir2, 'maprisma/deadbeef', env);
+      File('$wtDir2/tracked.txt').writeAsStringSync('worktree side\n');
+      File('$repo/tracked.txt').writeAsStringSync('main side\n');
+      _git(repo, ['add', 'tracked.txt']);
+      _git(repo, ['commit', '-m', 'Main side change']);
+      await expectLater(
+        git.mergeWorktree(repo, wtDir2, 'maprisma/deadbeef', env),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_merge_conflict',
+          ),
+        ),
+      );
+      expect(File('$repo/tracked.txt').readAsStringSync(), 'main side\n');
+      await git.removeWorktree(repo, wtDir2, 'maprisma/deadbeef', env);
+      expect(Directory(wtDir2).existsSync(), isFalse);
+
+      // createWorktree rejects a dirty primary checkout.
+      File('$repo/tracked.txt').writeAsStringSync('dirty checkout\n');
+      await expectLater(
+        git.createWorktree(
+          repo,
+          '${Directory(repo).parent.path}/wt-dirty',
+          'maprisma/11223344',
+          env,
+        ),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_dirty_base',
+          ),
+        ),
+      );
+      File('$repo/tracked.txt').writeAsStringSync('main side\n');
+
+      // mergeWorktree verifies both primary base branch and worktree branch.
+      final wtDir3 = '${Directory(repo).parent.path}/wt-branch';
+      final wt3 = await git.createWorktree(
+        repo,
+        wtDir3,
+        'maprisma/cafe0001',
+        env,
+      );
+      File('$wtDir3/tracked.txt').writeAsStringSync('branch check\n');
+      await git.commit(wtDir3, 'Commit in wt', env);
+      _git(repo, ['checkout', '-b', 'other-main']);
+      await expectLater(
+        git.mergeWorktree(
+          repo,
+          wtDir3,
+          'maprisma/cafe0001',
+          env,
+          expectedBaseBranch: wt3['base_branch'] as String?,
+        ),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_branch_changed',
+          ),
+        ),
+      );
+      _git(repo, ['checkout', 'main']);
+      _git(wtDir3, ['checkout', '-b', 'stray-wt']);
+      await expectLater(
+        git.mergeWorktree(
+          repo,
+          wtDir3,
+          'maprisma/cafe0001',
+          env,
+          expectedBaseBranch: wt3['base_branch'] as String?,
+        ),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_branch_changed',
+          ),
+        ),
+      );
+      await git.removeWorktree(repo, wtDir3, 'maprisma/cafe0001', env);
+    },
+  );
 }

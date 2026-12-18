@@ -27,6 +27,7 @@ void main() {
       'timeout_minutes': 45,
       'max_budget_usd': 3.5,
       'require_acceptance': true,
+      'use_worktree': true,
     };
     Map<String, dynamic>? savedCall;
     await page.mount(tester, (operation, params) async {
@@ -41,6 +42,7 @@ void main() {
             'access',
             'acceptance',
             'git',
+            'worktree',
           ],
         };
       }
@@ -73,6 +75,7 @@ void main() {
       find.byKey(const ValueKey('goal-require-acceptance')),
       findsOneWidget,
     );
+    expect(find.byKey(const ValueKey('goal-use-worktree')), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const ValueKey('goal-timeout-minutes')),
@@ -89,6 +92,7 @@ void main() {
     expect(savedCall?['timeout_minutes'], 60);
     expect(savedCall?['max_budget_usd'], 5.25);
     expect(savedCall?['require_acceptance'], isTrue);
+    expect(savedCall?['use_worktree'], isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -101,6 +105,9 @@ void main() {
         'phase': 'running',
         'approved_version': 1,
         'approval_valid': true,
+        'spent_usd': 0.42,
+        'max_budget_usd': 2.0,
+        'usage_tokens': {'input': 100, 'cached': 50, 'output': 25},
         'review_verdict': 'changes_requested',
         'review_verdicts': [
           {
@@ -132,6 +139,7 @@ void main() {
               'access',
               'acceptance',
               'git',
+              'worktree',
             ],
           };
         }
@@ -181,6 +189,11 @@ void main() {
 
       await tester.tap(find.text('Activity').last);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('project-usage-summary')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Spent: \$0.42 / \$2.00'), findsOneWidget);
       expect(find.text('Done output'), findsOneWidget);
       expect(find.textContaining('lead · claude · exit 0'), findsOneWidget);
 
@@ -212,4 +225,86 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('worktree badge and merge button dispatch git_merge', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    var stored = {
+      ...page.project(status: 'awaiting_acceptance'),
+      'phase': 'running',
+      'approved_version': 1,
+      'approval_valid': true,
+      'use_worktree': true,
+      'worktree_active': true,
+      'worktree_branch': 'maprisma/00000001',
+    };
+    await page.mount(tester, (operation, params) async {
+      calls.add(operation);
+      if (operation == 'list') {
+        return {
+          'projects': [stored],
+          'capabilities': [
+            'board',
+            'order',
+            'messages',
+            'schedule',
+            'access',
+            'acceptance',
+            'git',
+            'worktree',
+          ],
+        };
+      }
+      if (operation == 'profiles') return {'profiles': []};
+      if (operation == 'git_diff') {
+        return {
+          'is_git_repo': true,
+          'worktree': true,
+          'worktree_branch': 'maprisma/00000001',
+          'branch': 'maprisma/00000001',
+          'base_commit': 'abcdef123456',
+          'base_dirty': false,
+          'files': [
+            {'status': 'M', 'path': 'lib/app.dart'},
+          ],
+          'commits_since_base': <Map<String, dynamic>>[],
+          'has_remote': true,
+          'ahead': 1,
+          'diff': '+wt change',
+          'truncated': false,
+        };
+      }
+      if (operation == 'git_merge') {
+        stored = {
+          ...stored,
+          'worktree_active': false,
+          'status': 'completed',
+          'revision': (stored['revision'] as int) + 1,
+        };
+        return {'project': stored, 'merged': true};
+      }
+      return {'project': stored};
+    });
+
+    await tester.tap(find.text('Saved project'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Activity').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('git-load-diff')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('git-worktree-badge')), findsOneWidget);
+    expect(find.byKey(const ValueKey('git-merge-button')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('git-merge-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(FilledButton, 'Merge to main checkout').last,
+    );
+    await tester.pumpAndSettle();
+    expect(calls, contains('git_merge'));
+
+    await tester.pumpWidget(const SizedBox());
+  });
 }

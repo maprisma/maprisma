@@ -126,7 +126,8 @@ class NewAddonEndToEndTest(unittest.TestCase):
         with mock.patch.object(agent_profiles.shutil, "which", lambda c: f"/bin/{c}"):
             self.assertIn("exampleagent", agent_profiles.researchers({"exampleagent"}))
             self.assertEqual(agent_profiles.research_command("exampleagent", "Q", Path("/s"))[1:],
-                             ["ask", "--web-only", "Q"])
+                             ["ask", "--web-only"])
+            self.assertEqual(agent_profiles.research_input("exampleagent", "Q"), b"Q")
 
     def test_connect_then_the_map_draws_the_line(self):
         import agent_details

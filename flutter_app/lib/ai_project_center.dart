@@ -100,10 +100,13 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   bool _confirming = false;
   // Task 104: the project's Allow push switch, and an approval that leaves
   // the steps the team can't do to the user ("Leave these to me").
-  bool _allowPush = false, _leaveGaps = false, _requireAcceptance = false;
+  bool _allowPush = false,
+      _leaveGaps = false,
+      _requireAcceptance = false,
+      _useWorktree = false;
   String? _error;
   int _tab = 0;
-  bool _acceptanceOn = false, _gitOn = false;
+  bool _acceptanceOn = false, _gitOn = false, _worktreeOn = false;
   Map<String, dynamic>? _gitDiff;
   bool _gitLoading = false;
 
@@ -776,6 +779,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         ? '${project!['max_budget_usd']}'
         : '';
     _requireAcceptance = project?['require_acceptance'] == true;
+    _useWorktree = project?['use_worktree'] == true;
     if (project?['id'] != _project?['id']) {
       _gitDiff = null;
     }
@@ -917,6 +921,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         'project_git_branch_changed' =>
           'Git branch changed since the run started.',
         'project_git_nothing_to_commit' => 'There are no changes to commit.',
+        'project_worktree_unavailable' =>
+          'Isolated Git worktrees require a clean repository root with at least one commit.',
+        'project_worktree_pending' =>
+          'Merge or discard the active isolated worktree before starting a new run.',
+        'project_git_merge_conflict' =>
+          'Merging worktree changes caused a conflict; main checkout was kept clean.',
         'project_git_failed' => 'Git command failed.',
         _ => 'The project operation failed.',
       });
@@ -983,6 +993,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         _scheduleOn = _board && caps is List && caps.contains('schedule');
         _acceptanceOn = caps is List && caps.contains('acceptance');
         _gitOn = caps is List && caps.contains('git');
+        _worktreeOn = caps is List && caps.contains('worktree');
         final fresh = _rows(results[0]['projects']);
         // A mark on its way stays (the read may be older than it).
         for (final p in fresh) {
@@ -1104,6 +1115,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             _requireAcceptance ||
             _project?['require_acceptance'] == true)
           'require_acceptance': _requireAcceptance,
+        if (_worktreeOn || _useWorktree || _project?['use_worktree'] == true)
+          'use_worktree': _useWorktree,
         if (timeoutMinutes != null || _project?['timeout_minutes'] != null)
           'timeout_minutes': timeoutMinutes,
         if (maxBudgetUsd != null || _project?['max_budget_usd'] != null)
@@ -2623,6 +2636,14 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     if (event['type'] == 'git_discarded') {
       return tr('Discarded agent changes back to base commit.');
     }
+    if (event['type'] == 'git_merged') {
+      return tr('Merged isolated worktree changes into the main checkout.');
+    }
+    if (event['type'] == 'budget_reached') {
+      return tr(
+        'The project budget limit was reached. Increase the budget or review the current work.',
+      );
+    }
     // The event contains a system message key, not the agent's output. Unknown
     // messages remain readable when a newer backend adds an event.
     return tr(text);
@@ -2748,6 +2769,37 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     }
   }
 
+  Future<void> _mergeGit() async {
+    final project = _project;
+    if (_busy || project == null) return;
+    if (!await _confirm(
+          'Merge worktree changes?',
+          'This commits pending worktree changes, merges them into your main checkout, and removes the temporary worktree.',
+          'Merge to main checkout',
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('git_merge', {
+        'id': project['id'],
+        'revision': project['revision'],
+      });
+      if (!mounted) return;
+      _takeProject(res);
+      await _refresh();
+      await _loadGitDiff();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _reworkProject() async {
     final project = _project;
     if (_busy || project == null) return;
@@ -2797,10 +2849,43 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
 
   Widget _activityPane() {
     final handoffEntries = _rows(_project?['handoff_entries']);
+    final spentUsd = (_project?['spent_usd'] as num?)?.toDouble() ?? 0.0;
+    final budgetUsd = (_project?['max_budget_usd'] as num?)?.toDouble();
+    final usageTokens = _project?['usage_tokens'] is Map
+        ? _project!['usage_tokens'] as Map
+        : const {};
+    final totalTokens =
+        ((usageTokens['input'] as int?) ?? 0) +
+        ((usageTokens['cached'] as int?) ?? 0) +
+        ((usageTokens['output'] as int?) ?? 0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _messagesPane(),
+        if (spentUsd > 0 || totalTokens > 0)
+          Padding(
+            key: const ValueKey('project-usage-summary'),
+            padding: const EdgeInsets.only(bottom: AppSpace.sm),
+            child: Wrap(
+              spacing: AppSpace.sm,
+              children: [
+                if (spentUsd > 0)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      budgetUsd != null
+                          ? '${tr('Spent')}: \$${spentUsd.toStringAsFixed(2)} / \$${budgetUsd.toStringAsFixed(2)}'
+                          : '${tr('Spent')}: \$${spentUsd.toStringAsFixed(2)}',
+                    ),
+                  ),
+                if (totalTokens > 0)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('$totalTokens ${tr('tokens')}'),
+                  ),
+              ],
+            ),
+          ),
         if (_gitOn && _project != null)
           ProjectGitPanel(
             project: _project!,
@@ -2812,6 +2897,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             onCommit: _commitGit,
             onPush: _pushGit,
             onDiscard: _discardGit,
+            onMerge: _mergeGit,
           ),
         Text(
           tr('Agent output'),
@@ -3066,27 +3152,20 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ),
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
-                    labelText: tr('Max budget USD per assignment (optional)'),
+                    labelText: tr('Max project budget USD (optional)'),
                     border: const OutlineInputBorder(),
                   ),
                 ),
               ),
             ],
           ),
-          if (_profiles.isNotEmpty &&
-              _maxBudgetUsd.text.trim().isNotEmpty &&
-              _runTeam.any((member) {
-                final profile = _profiles
-                    .where((p) => p['id'] == member['agent'])
-                    .firstOrNull;
-                return profile == null || profile['budget_option'] == null;
-              }))
+          if (_maxBudgetUsd.text.trim().isNotEmpty)
             Padding(
               key: const ValueKey('goal-budget-warning'),
               padding: const EdgeInsets.only(top: AppSpace.xs),
               child: Text(
                 tr(
-                  'Applied per assignment only to agents that support budget limits (currently Claude).',
+                  'Tracked across all assignments; native hard caps also apply where supported (Claude).',
                 ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -3110,6 +3189,24 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     _dirty = true;
                   }),
           ),
+          if (_worktreeOn || _useWorktree)
+            SwitchListTile(
+              key: const ValueKey('goal-use-worktree'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('Run in isolated Git worktree')),
+              subtitle: Text(
+                tr(
+                  'Keep your main checkout untouched until you merge or discard agent changes.',
+                ),
+              ),
+              value: _useWorktree,
+              onChanged: _busy || _running
+                  ? null
+                  : (value) => setState(() {
+                      _useWorktree = value;
+                      _dirty = true;
+                    }),
+            ),
         ],
       ],
     ),

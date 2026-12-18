@@ -20,6 +20,7 @@ class ProjectGit {
 
   static const int maxDiffBytes = 128 * 1024;
   static final _shaRe = RegExp(r'^[0-9a-f]{7,40}$');
+  static final _worktreeBranchRe = RegExp(r'^maprisma/[0-9a-f]{8,16}$');
 
   static const _baseEnvKeys = {
     'PATH',
@@ -582,5 +583,228 @@ class ProjectGit {
     if (cleanRes.exitCode != 0) {
       throw ServiceError('project_git_failed', _cleanReason(cleanRes.stderr));
     }
+  }
+
+  /// Creates an isolated Git worktree and branch for one project run.
+  Future<Map<String, dynamic>> createWorktree(
+    String repoPath,
+    String worktreePath,
+    String branchName,
+    Map<String, String> rawEnv,
+  ) async {
+    if (!_worktreeBranchRe.hasMatch(branchName)) {
+      throw const FormatException('Invalid worktree branch');
+    }
+    final env = _env(rawEnv);
+    if (!await _insideWorkTree(repoPath, env)) {
+      throw ServiceError('project_git_unavailable');
+    }
+    final repoRoot = await _ensureRepoRoot(repoPath, env);
+    final baseCommit = await _head(repoPath, env);
+    if (baseCommit == null) {
+      throw ServiceError('project_git_unavailable');
+    }
+    final statusRes = await _run(repoPath, [
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=normal',
+      '--',
+      '.',
+    ], env);
+    if (statusRes.exitCode != 0 || statusRes.stdout.trim().isNotEmpty) {
+      throw ServiceError('project_git_dirty_base');
+    }
+    final baseBranch = _boundBranch(await _branch(repoPath, env));
+    await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
+    final addRes = await _run(
+      repoPath,
+      ['worktree', 'add', '-b', branchName, worktreePath, 'HEAD'],
+      env,
+      timeout: const Duration(seconds: 30),
+    );
+    if (addRes.exitCode != 0) {
+      throw ServiceError(
+        'project_git_failed',
+        _cleanReason(addRes.stderr.isNotEmpty ? addRes.stderr : addRes.stdout),
+      );
+    }
+    return {
+      'path': _canonicalDir(worktreePath) ?? worktreePath,
+      'branch': branchName,
+      'base_commit': baseCommit,
+      'base_branch': baseBranch,
+      'repo_root': repoRoot,
+    };
+  }
+
+  /// Removes a project run's temporary worktree directory and branch.
+  Future<void> removeWorktree(
+    String repoPath,
+    String worktreePath,
+    String? branchName,
+    Map<String, String> rawEnv,
+  ) async {
+    final env = _env(rawEnv);
+    try {
+      await _run(
+        repoPath,
+        ['worktree', 'remove', '--force', worktreePath],
+        env,
+        timeout: const Duration(seconds: 15),
+      );
+    } on ServiceError {
+      // Best-effort removal when repo or worktree is already gone.
+    }
+    try {
+      await _run(
+        repoPath,
+        ['worktree', 'prune'],
+        env,
+        timeout: const Duration(seconds: 10),
+      );
+    } on ServiceError {
+      // Best-effort prune.
+    }
+    try {
+      final dir = Directory(worktreePath);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Best-effort local cleanup.
+    }
+    if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+      try {
+        await _run(
+          repoPath,
+          ['branch', '-D', branchName],
+          env,
+          timeout: const Duration(seconds: 10),
+        );
+      } on ServiceError {
+        // Branch may already be absent.
+      }
+    }
+  }
+
+  /// Synchronously cleans up a temporary worktree on project delete or move.
+  void removeWorktreeBestEffortSync(
+    String repoPath,
+    String worktreePath,
+    String? branchName,
+    Map<String, String> rawEnv,
+  ) {
+    final env = _env(rawEnv);
+    void runQuiet(List<String> args) {
+      try {
+        Process.runSync(
+          'git',
+          _gitArgs(args),
+          workingDirectory: repoPath,
+          environment: env,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+      } on ProcessException {
+        // Best-effort cleanup.
+      }
+    }
+
+    runQuiet(['worktree', 'remove', '--force', worktreePath]);
+    runQuiet(['worktree', 'prune']);
+    try {
+      final dir = Directory(worktreePath);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Best-effort local cleanup.
+    }
+    if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+      runQuiet(['branch', '-D', branchName]);
+    }
+  }
+
+  /// Commits any uncommitted worktree changes, merges [branchName] into the
+  /// clean primary checkout at [repoPath], and removes the temporary worktree.
+  Future<Map<String, dynamic>> mergeWorktree(
+    String repoPath,
+    String worktreePath,
+    String branchName,
+    Map<String, String> rawEnv, {
+    String? expectedBaseBranch,
+    String? commitMessage,
+  }) async {
+    if (!_worktreeBranchRe.hasMatch(branchName)) {
+      throw const FormatException('Invalid worktree branch');
+    }
+    final env = _env(rawEnv);
+    if (!await _insideWorkTree(repoPath, env) ||
+        !Directory(worktreePath).existsSync()) {
+      throw ServiceError('project_git_unavailable');
+    }
+    await _ensureRepoRoot(repoPath, env);
+    if (expectedBaseBranch != null &&
+        expectedBaseBranch.isNotEmpty &&
+        _boundBranch(await _branch(repoPath, env)) != expectedBaseBranch) {
+      throw ServiceError('project_git_branch_changed');
+    }
+    if (await _branch(worktreePath, env) != branchName) {
+      throw ServiceError('project_git_branch_changed');
+    }
+    final baseStatus = await _run(repoPath, [
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=normal',
+      '--',
+      '.',
+    ], env);
+    if (baseStatus.exitCode != 0 || baseStatus.stdout.trim().isNotEmpty) {
+      throw ServiceError('project_git_dirty_base');
+    }
+    final wtStatus = await _run(worktreePath, [
+      'status',
+      '--porcelain=v1',
+      '-uall',
+      '--',
+      '.',
+    ], env);
+    if (wtStatus.exitCode == 0 && wtStatus.stdout.trim().isNotEmpty) {
+      final trimmed = commitMessage?.trim() ?? '';
+      await commit(
+        worktreePath,
+        trimmed.isNotEmpty ? trimmed : 'Apply Maprisma project changes',
+        rawEnv,
+      );
+    }
+    final aheadRes = await _run(repoPath, [
+      'rev-list',
+      '--count',
+      'HEAD..$branchName',
+    ], env);
+    final ahead = aheadRes.exitCode == 0
+        ? int.tryParse(aheadRes.stdout.trim()) ?? 0
+        : 0;
+    if (ahead <= 0) {
+      throw ServiceError('project_git_nothing_to_commit');
+    }
+    final mergeRes = await _run(
+      repoPath,
+      ['merge', '--no-edit', branchName],
+      env,
+      timeout: const Duration(seconds: 30),
+    );
+    if (mergeRes.exitCode != 0) {
+      try {
+        await _run(repoPath, ['merge', '--abort'], env);
+      } on ServiceError {
+        // Best-effort abort.
+      }
+      throw ServiceError(
+        'project_git_merge_conflict',
+        _cleanReason(
+          mergeRes.stderr.isNotEmpty ? mergeRes.stderr : mergeRes.stdout,
+        ),
+      );
+    }
+    await removeWorktree(repoPath, worktreePath, branchName, rawEnv);
+    final newHead = await _head(repoPath, env);
+    return {'commit': ?newHead, 'merged': true};
   }
 }

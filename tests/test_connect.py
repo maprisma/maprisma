@@ -44,7 +44,7 @@ class ConnectTest(unittest.TestCase):
         result = connect.plan("hermes", self.rt, "Qwen", use_now=True, context={"Qwen": 98304})
         self.assertFalse(result.connected)
         new = result.changes[0].new
-        self.assertIn("providers:\n  llama-local:\n    name: llama.cpp (local)\n    api: http://127.0.0.1:8080/v1", new)
+        self.assertIn("providers:\n  llama-local:\n    name: llama.cpp\n    api: http://127.0.0.1:8080/v1", new)
         self.assertIn("      Qwen:\n        context_length: 98304\n      Gemma: {}", new)
         self.assertIn("model:\n  default: \"Qwen\"\n  provider: \"llama-local\"\n  base_url: ''\nagent:", new)
         self.assertIn("image_gen:\n  provider: nous", new)     # other blocks untouched

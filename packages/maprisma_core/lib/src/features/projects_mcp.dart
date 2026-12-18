@@ -124,6 +124,7 @@ const List<Map<String, Object?>> projectsMcpTools = [
               'Optional per-assignment USD limit passed only to agents with native budget flags (e.g. Claude).',
         },
         'require_acceptance': {'type': 'boolean'},
+        'use_worktree': {'type': 'boolean'},
       },
       'required': ['title', 'brief', 'path', 'team'],
       'additionalProperties': false,
