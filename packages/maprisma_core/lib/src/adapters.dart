@@ -323,6 +323,17 @@ final class Adapter {
       if (marker != null && (marker as String).trim().isEmpty) {
         throw const AdapterError('Invalid project denied marker');
       }
+      for (final optKey in ['budget_option', 'timeout_option']) {
+        final option = project[optKey];
+        if (option != null &&
+            (option is! String ||
+                option.isEmpty ||
+                !option.startsWith('--') ||
+                option.contains('\x00') ||
+                RegExp(r'\s').hasMatch(option))) {
+          throw const AdapterError('Invalid project option');
+        }
+      }
     }
     if (data.containsKey('ask')) {
       check('ask', 'ASK', _required('ask'));

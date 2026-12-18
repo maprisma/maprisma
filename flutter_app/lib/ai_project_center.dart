@@ -9,6 +9,7 @@ import 'app_look.dart';
 import 'project_access.dart';
 import 'project_agent_hint.dart';
 import 'project_board.dart';
+import 'project_git_pane.dart';
 import 'project_messages.dart';
 import 'project_page_parts.dart';
 import 'project_schedule.dart';
@@ -79,6 +80,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   final _path = TextEditingController();
   final _plan = TextEditingController();
   final _setupRequest = TextEditingController();
+  final _timeoutMinutes = TextEditingController();
+  final _maxBudgetUsd = TextEditingController();
   List<Map<String, dynamic>> _projects = [],
       _profiles = [],
       _runTeam = [],
@@ -97,9 +100,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   bool _confirming = false;
   // Task 104: the project's Allow push switch, and an approval that leaves
   // the steps the team can't do to the user ("Leave these to me").
-  bool _allowPush = false, _leaveGaps = false;
+  bool _allowPush = false, _leaveGaps = false, _requireAcceptance = false;
   String? _error;
   int _tab = 0;
+  bool _acceptanceOn = false, _gitOn = false;
+  Map<String, dynamic>? _gitDiff;
+  bool _gitLoading = false;
 
   /// The backend draws the board (its `list` lists the capability `board`;
   /// task 088). Without it the tab keeps the page with its list.
@@ -653,7 +659,14 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_title, _brief, _path, _plan]) {
+    for (final c in [
+      _title,
+      _brief,
+      _path,
+      _plan,
+      _timeoutMinutes,
+      _maxBudgetUsd,
+    ]) {
       c.addListener(_edited);
     }
     _plan.addListener(_planEdited);
@@ -693,7 +706,14 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       draft.dispose();
     }
     _messageDrafts.clear();
-    for (final c in [_title, _brief, _path, _plan]) {
+    for (final c in [
+      _title,
+      _brief,
+      _path,
+      _plan,
+      _timeoutMinutes,
+      _maxBudgetUsd,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -701,8 +721,15 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
 
   /// The four fields as the project was adopted: a click or a cursor move
   /// in a field (the controllers report those too) is not a change.
-  List<String> _adoptedTexts = const ['', '', '', ''];
-  List<String> get _texts => [_title.text, _brief.text, _path.text, _plan.text];
+  List<String> _adoptedTexts = const ['', '', '', '', '', ''];
+  List<String> get _texts => [
+    _title.text,
+    _brief.text,
+    _path.text,
+    _plan.text,
+    _timeoutMinutes.text,
+    _maxBudgetUsd.text,
+  ];
 
   /// An edit outside the four fields (a member's instructions): always a change.
   void _changed() {
@@ -742,6 +769,16 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     _brief.text = '${project?['brief'] ?? ''}';
     _path.text = '${project?['path'] ?? ''}';
     _plan.text = '${project?['plan'] ?? ''}';
+    _timeoutMinutes.text = project?['timeout_minutes'] != null
+        ? '${project!['timeout_minutes']}'
+        : '';
+    _maxBudgetUsd.text = project?['max_budget_usd'] != null
+        ? '${project!['max_budget_usd']}'
+        : '';
+    _requireAcceptance = project?['require_acceptance'] == true;
+    if (project?['id'] != _project?['id']) {
+      _gitDiff = null;
+    }
     _adoptedTexts = _texts;
     _runTeam = _rows(project?['team']);
     _allowPush = project?['allow_push'] == true;
@@ -871,6 +908,16 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         'project_store_full' ||
         'project_store_corrupt' =>
           'The saved project store is unavailable. Check the saved state before continuing.',
+        'project_not_awaiting_acceptance' =>
+          'This project is not awaiting acceptance.',
+        'project_git_unavailable' =>
+          'This folder is not a valid git repository.',
+        'project_git_dirty_base' =>
+          'Cannot discard automatically when starting working tree had uncommitted changes.',
+        'project_git_branch_changed' =>
+          'Git branch changed since the run started.',
+        'project_git_nothing_to_commit' => 'There are no changes to commit.',
+        'project_git_failed' => 'Git command failed.',
         _ => 'The project operation failed.',
       });
     }
@@ -934,6 +981,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         _messagesOn = caps is List && caps.contains('messages');
         _order = _board && caps is List && caps.contains('order');
         _scheduleOn = _board && caps is List && caps.contains('schedule');
+        _acceptanceOn = caps is List && caps.contains('acceptance');
+        _gitOn = caps is List && caps.contains('git');
         final fresh = _rows(results[0]['projects']);
         // A mark on its way stays (the read may be older than it).
         for (final p in fresh) {
@@ -1012,6 +1061,34 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       setState(() => _error = tr('Enter a title, goal and existing folder.'));
       return false;
     }
+    int? timeoutMinutes;
+    final rawTimeout = _timeoutMinutes.text.trim();
+    if (rawTimeout.isNotEmpty) {
+      timeoutMinutes = int.tryParse(rawTimeout);
+      if (timeoutMinutes == null ||
+          timeoutMinutes < 1 ||
+          timeoutMinutes > 1440) {
+        setState(
+          () => _error = tr('Enter a timeout between 1 and 1440 minutes.'),
+        );
+        return false;
+      }
+    }
+    double? maxBudgetUsd;
+    final rawBudget = _maxBudgetUsd.text.trim();
+    if (rawBudget.isNotEmpty) {
+      maxBudgetUsd = double.tryParse(rawBudget.replaceAll(',', '.'));
+      if (maxBudgetUsd == null ||
+          !maxBudgetUsd.isFinite ||
+          maxBudgetUsd <= 0 ||
+          maxBudgetUsd > 1000) {
+        setState(
+          () =>
+              _error = tr('Enter a budget greater than 0 and up to 1000 USD.'),
+        );
+        return false;
+      }
+    }
     try {
       final response = await widget.onCall('save', {
         if (_project != null) 'id': _project!['id'],
@@ -1023,6 +1100,14 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         'team': _runTeam,
         'plan_team': _planTeam,
         'allow_push': _allowPush,
+        if (_acceptanceOn ||
+            _requireAcceptance ||
+            _project?['require_acceptance'] == true)
+          'require_acceptance': _requireAcceptance,
+        if (timeoutMinutes != null || _project?['timeout_minutes'] != null)
+          'timeout_minutes': timeoutMinutes,
+        if (maxBudgetUsd != null || _project?['max_budget_usd'] != null)
+          'max_budget_usd': maxBudgetUsd,
         'setup_requests': {
           for (final phase in ['plan', 'run'])
             phase:
@@ -1695,6 +1780,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     'pausing' => 'Pausing',
     'waiting' => 'Needs attention',
     'awaiting_review' => 'Needs review',
+    'awaiting_acceptance' => 'Needs acceptance',
     'paused' => 'Paused',
     'interrupted' => 'Interrupted',
     'completed' || 'done' => 'Completed',
@@ -2512,35 +2598,268 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         return _failure(ServiceError(text));
       }
     }
+    if (event['type'] == 'timed_out') {
+      return tr(
+        'The assignment reached its time limit. Review partial work before continuing.',
+      );
+    }
+    if (event['type'] == 'awaiting_acceptance') {
+      return tr(
+        'The agents have finished. Review the result and accept or send back for rework.',
+      );
+    }
+    if (event['type'] == 'accepted') {
+      return tr('Changes were accepted.');
+    }
+    if (event['type'] == 'rework_started') {
+      return tr('Sending feedback back to the execution team.');
+    }
+    if (event['type'] == 'git_committed') {
+      return tr('Committed project changes.');
+    }
+    if (event['type'] == 'git_pushed') {
+      return tr('Pushed project commits to remote.');
+    }
+    if (event['type'] == 'git_discarded') {
+      return tr('Discarded agent changes back to base commit.');
+    }
     // The event contains a system message key, not the agent's output. Unknown
     // messages remain readable when a newer backend adds an event.
     return tr(text);
   }
 
-  Widget _activityPane() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _messagesPane(),
-      Text(tr('Agent output'), style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: AppSpace.sm),
-      SelectableText('${_project?['output'] ?? ''}'),
-      if ('${_project?['handoff'] ?? ''}'.isNotEmpty) ...[
-        const Divider(),
+  Future<void> _loadGitDiff() async {
+    final id = _project?['id'];
+    if (!_gitOn || id is! String || _gitLoading) return;
+    setState(() => _gitLoading = true);
+    try {
+      final result = await widget.onCall('git_diff', {'id': id});
+      if (mounted && _project?['id'] == id) {
+        setState(() => _gitDiff = result);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _gitLoading = false);
+    }
+  }
+
+  Future<void> _commitGit() async {
+    final project = _project;
+    if (_busy || project == null) return;
+    setState(() => _confirming = true);
+    String? message;
+    try {
+      message = await showProjectTextDialog(
+        context: context,
+        title: tr('Commit changes'),
+        label: tr('Commit message'),
+        confirmLabel: tr('Commit changes'),
+        cancelLabel: tr('Cancel'),
+        fieldKey: const ValueKey('git-commit-message'),
+        confirmKey: const ValueKey('git-commit-confirm'),
+        autofocus: true,
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+    if (message == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('git_commit', {
+        'id': project['id'],
+        'revision': project['revision'],
+        'message': message,
+      });
+      if (!mounted) return;
+      _takeProject(res);
+      await _refresh();
+      await _loadGitDiff();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pushGit() async {
+    final project = _project;
+    if (_busy || project == null) return;
+    if (!await _confirm(
+          'Push commits?',
+          'This pushes committed changes to the configured git remote.',
+          'Push to remote',
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('git_push', {
+        'id': project['id'],
+        'revision': project['revision'],
+      });
+      if (!mounted) return;
+      _takeProject(res);
+      await _refresh();
+      await _loadGitDiff();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _discardGit() async {
+    final project = _project;
+    if (_busy || project == null) return;
+    if (!await _confirm(
+          'Discard agent changes?',
+          'This resets modified tracked files and removes untracked files added since the run started.',
+          'Discard changes',
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('git_discard', {
+        'id': project['id'],
+        'revision': project['revision'],
+        'confirm': true,
+      });
+      if (!mounted) return;
+      _takeProject(res);
+      await _refresh();
+      await _loadGitDiff();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reworkProject() async {
+    final project = _project;
+    if (_busy || project == null) return;
+    if ((_dirty || _project == null) && !await _save()) return;
+    if (!mounted) return;
+    setState(() => _confirming = true);
+    String? feedback;
+    try {
+      feedback = await showProjectTextDialog(
+        context: context,
+        title: tr('Send back for rework'),
+        label: tr('Feedback (optional)'),
+        confirmLabel: tr('Send back for rework'),
+        cancelLabel: tr('Cancel'),
+        fieldKey: const ValueKey('rework-feedback'),
+        confirmKey: const ValueKey('rework-confirm'),
+        allowEmpty: true,
+        minLines: 3,
+        maxLines: 5,
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+    if (feedback == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('rework', {
+        'id': _project!['id'],
+        'revision': _project!['revision'],
+        if (feedback.isNotEmpty) 'feedback': feedback,
+      });
+      if (!mounted) return;
+      setState(() {
+        _takeProject(res);
+        _tab = 3;
+      });
+      await _refresh();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _activityPane() {
+    final handoffEntries = _rows(_project?['handoff_entries']);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _messagesPane(),
+        if (_gitOn && _project != null)
+          ProjectGitPanel(
+            project: _project!,
+            diff: _gitDiff,
+            loading: _gitLoading,
+            busy: _busy || _running,
+            tr: tr,
+            onRefreshDiff: _loadGitDiff,
+            onCommit: _commitGit,
+            onPush: _pushGit,
+            onDiscard: _discardGit,
+          ),
         Text(
-          tr('Saved handoff'),
+          tr('Agent output'),
           style: Theme.of(context).textTheme.titleMedium,
         ),
-        SelectableText('${_project!['handoff']}'),
+        const SizedBox(height: AppSpace.sm),
+        SelectableText(stripAnsi('${_project?['output'] ?? ''}')),
+        if (handoffEntries.isNotEmpty) ...[
+          const Divider(),
+          Text(
+            tr('Saved handoff'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          for (final entry in handoffEntries)
+            ExpansionTile(
+              title: Text(
+                '${entry['role'] ?? ''} · ${entry['agent'] ?? ''} · exit ${entry['exit_code'] ?? ''}',
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(AppSpace.sm),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SelectableText(
+                      stripAnsi('${entry['summary'] ?? ''}'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ] else if ('${_project?['handoff'] ?? ''}'.isNotEmpty) ...[
+          const Divider(),
+          Text(
+            tr('Saved handoff'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          SelectableText(stripAnsi('${_project!['handoff']}')),
+        ],
+        const Divider(),
+        for (final event in _rows(_project?['events']))
+          ListTile(
+            dense: true,
+            title: Text(_eventText(event)),
+            subtitle: Text('${event['at'] ?? ''}'),
+          ),
       ],
-      const Divider(),
-      for (final event in _rows(_project?['events']))
-        ListTile(
-          dense: true,
-          title: Text(_eventText(event)),
-          subtitle: Text('${event['at'] ?? ''}'),
-        ),
-    ],
-  );
+    );
+  }
 
   Widget _editor() {
     final approved =
@@ -2715,6 +3034,83 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         ),
         ?_importanceRow(),
         ?_scheduleRow(),
+        if (_acceptanceOn ||
+            _timeoutMinutes.text.isNotEmpty ||
+            _maxBudgetUsd.text.isNotEmpty ||
+            _requireAcceptance) ...[
+          const SizedBox(height: AppSpace.md),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('goal-timeout-minutes'),
+                  controller: _timeoutMinutes,
+                  enabled: !_busy && !_running,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: tr('Assignment timeout (minutes)'),
+                    hintText: '30',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('goal-max-budget'),
+                  controller: _maxBudgetUsd,
+                  enabled: !_busy && !_running,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: tr('Max budget USD per assignment (optional)'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_profiles.isNotEmpty &&
+              _maxBudgetUsd.text.trim().isNotEmpty &&
+              _runTeam.any((member) {
+                final profile = _profiles
+                    .where((p) => p['id'] == member['agent'])
+                    .firstOrNull;
+                return profile == null || profile['budget_option'] == null;
+              }))
+            Padding(
+              key: const ValueKey('goal-budget-warning'),
+              padding: const EdgeInsets.only(top: AppSpace.xs),
+              child: Text(
+                tr(
+                  'Applied per assignment only to agents that support budget limits (currently Claude).',
+                ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          SwitchListTile(
+            key: const ValueKey('goal-require-acceptance'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('Require human acceptance')),
+            subtitle: Text(
+              tr(
+                'Pause finished runs for your acceptance before marking them completed.',
+              ),
+            ),
+            value: _requireAcceptance,
+            onChanged: _busy || _running
+                ? null
+                : (value) => setState(() {
+                    _requireAcceptance = value;
+                    _dirty = true;
+                  }),
+          ),
+        ],
       ],
     ),
     1 => Column(
@@ -2897,6 +3293,15 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                           },
                   ),
                 if (_project != null)
+                  ProjectAcceptanceBanner(
+                    project: _project!,
+                    tr: tr,
+                    onAccept: _busy || _running
+                        ? null
+                        : () => _perform('accept'),
+                    onRework: _busy || _running ? null : _reworkProject,
+                  ),
+                if (_project != null)
                   ProjectStepsLeft(
                     project: _project!,
                     tr: tr,
@@ -2957,6 +3362,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ),
                 if ({'paused', 'interrupted', 'failed'}.contains(status))
                   ('Continue project', 'continue', !_dirty),
+                if (status == 'awaiting_acceptance') ...[
+                  ('Accept work', 'accept', !_running && !_dirty),
+                  ('Send back for rework', 'rework', !_running && approved),
+                ],
+                if (status == 'completed' && _acceptanceOn && approved)
+                  ('Send back for rework', 'rework', !_running),
                 if (_project != null) ('Delete project', 'delete', !_running),
               ];
               if (!narrow && box.maxWidth >= 600) {
@@ -2965,7 +3376,14 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   runSpacing: AppSpace.sm,
                   children: [
                     for (final (label, op, enabled) in actions)
-                      button(label, op, enabled: enabled),
+                      FilledButton.tonal(
+                        onPressed: _busy || !enabled
+                            ? null
+                            : () => op == 'rework'
+                                  ? _reworkProject()
+                                  : _perform(op),
+                        child: Text(tr(label)),
+                      ),
                   ],
                 );
               }
@@ -2975,6 +3393,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
               final preferred = [
                 if (_dirty) 'save',
                 'pause',
+                'accept',
                 'continue',
                 'run',
                 'review',
@@ -2999,7 +3418,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     key: const ValueKey('project-more'),
                     tooltip: tr('More'),
                     enabled: !_busy,
-                    onSelected: _perform,
+                    onSelected: (op) =>
+                        op == 'rework' ? _reworkProject() : _perform(op),
                     itemBuilder: (context) => [
                       for (final (label, op, enabled) in actions)
                         if (op != primary?.$2)

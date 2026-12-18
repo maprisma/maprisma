@@ -171,7 +171,7 @@ final class MapGraph {
   List<String> choices(Adapter adapter, String current) {
     final models = adapter.table('models'), reader = models['reader'];
     final out = <String>[];
-    if (reader == 'claude') out.addAll(['fable', 'opus', 'sonnet']);
+    if (reader == 'claude') out.addAll(['fable', 'opus', 'sonnet', 'haiku']);
     if (reader == 'codex') {
       final rows = files.json(
         '~/.codex/models_cache.json',
@@ -526,7 +526,9 @@ final class MapGraph {
         offeredServiceName[cid] = service;
         agentOfferedClouds.add(cid);
         final list = offeredByCloud.putIfAbsent(cid, () => <String>[]);
-        if (!list.any((existing) => existing.toLowerCase() == name.toLowerCase())) {
+        if (!list.any(
+          (existing) => existing.toLowerCase() == name.toLowerCase(),
+        )) {
           list.add(name);
         }
       }

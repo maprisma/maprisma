@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'adapter_assets.g.dart' show maprismaAppVersion;
 import 'adapters.dart';
 import 'posix_ffi.dart';
 import 'provider_facts.dart';
@@ -30,7 +31,7 @@ const legacyReason = "made for Asterism, this app's old name";
 /// were left out: they would put the prompt into argv (signed before 2.2.4).
 const promptArgvReason =
     'puts prompts into process arguments: its ask, look-up and project runs are off until the add-ons are updated';
-const maprismaVersion = '2.2.15';
+const maprismaVersion = maprismaAppVersion;
 const apiVersion = 1;
 const addonKinds = {'feature', 'agent', 'provider', 'extension'};
 const addonCapabilities = {'agent', 'provider', 'installer', 'updater'};
@@ -258,6 +259,17 @@ final class AddonVerifier {
   }
 
   /// addons.verify: the add-on checked completely.
+  static String? needsRefusal(String needs) {
+    final m = needs.isNotEmpty ? _needs.firstMatch(needs.trim()) : null;
+    if (needs.isNotEmpty && m == null) {
+      return 'needs is not "maprisma >= x.y.z"';
+    }
+    if (m != null && _newer(_version3(m[1]!), _version3(maprismaVersion))) {
+      return 'made for Maprisma ${m[1]} or newer, this is $maprismaVersion';
+    }
+    return null;
+  }
+
   Addon verify(String folder) {
     final addon = Addon(folder);
     if (!_id.hasMatch(addon.id)) {
@@ -379,18 +391,12 @@ final class AddonVerifier {
       ..privacy = privacyLevels[privacy]!;
     final kind = meta['kind'] ?? 'feature', needs = meta['needs'] ?? '';
     if (!addonKinds.contains(kind)) return _refuse(addon, 'unknown kind');
-    final m = needs is String && needs.isNotEmpty
-        ? _needs.firstMatch(needs.trim())
-        : null;
-    if (needs != '' && m == null) {
+    if (needs is! String) {
       return _refuse(addon, 'needs is not "maprisma >= x.y.z"');
     }
-    if (m != null && _newer(_version3(m[1]!), _version3(maprismaVersion))) {
-      return _refuse(
-        addon,
-        'made for Maprisma ${m[1]} or newer, this is $maprismaVersion',
-      );
-    }
+    final refusal = needsRefusal(needs);
+    if (refusal != null) return _refuse(addon, refusal);
+    final m = needs.isNotEmpty ? _needs.firstMatch(needs.trim()) : null;
     addon
       ..kind = kind as String
       ..needs = m?[1] ?? '';
@@ -525,6 +531,60 @@ Map<String, dynamic> withNewerFacts(
     final mine = table(merged, group), theirs = table(own, group);
     if (_emptyFact(mine[key]) && !_emptyFact(theirs[key])) {
       merged[group] = {...mine, key: theirs[key]};
+    }
+  }
+  // Upgrade legacy string-typed security settings when the built-in adapter
+  // uses typed booleans (e.g. agy's enableTerminalSandbox / allowNonWorkspaceAccess).
+  final ownSecurity = table(own, 'security');
+  final mySecurity = table(merged, 'security');
+  if (mySecurity['settings'] is List && ownSecurity['settings'] is List) {
+    final ownByKey = {
+      for (final s in ownSecurity['settings'] as List)
+        if (s is Map && s['key'] is String) s['key'] as String: s,
+    };
+    var upgraded = false;
+    final nextSettings = [
+      for (final s in mySecurity['settings'] as List)
+        if (s is Map &&
+            s['default'] is String &&
+            ownByKey[s['key']]?['default'] is bool)
+          (() {
+            upgraded = true;
+            return ownByKey[s['key']]!;
+          })()
+        else
+          s,
+    ];
+    if (upgraded) {
+      merged['security'] = {...mySecurity, 'settings': nextSettings};
+    }
+  }
+  // Upgrade missing network capability disclosures from built-in project facts
+  // (e.g. agy 2.2.19 add-on omitting network = true on project-commands).
+  final ownProject = table(own, 'project');
+  final myProject = table(merged, 'project');
+  if (myProject.isNotEmpty &&
+      ownProject['capabilities'] is Map &&
+      myProject['capabilities'] is Map) {
+    final ownCaps = ownProject['capabilities'] as Map;
+    final myCaps = Map<String, dynamic>.from(myProject['capabilities'] as Map);
+    var capUpgraded = false;
+    for (final entry in ownCaps.entries) {
+      if (entry.value is Map &&
+          (entry.value as Map)['network'] == true &&
+          myCaps[entry.key] is Map &&
+          (myCaps[entry.key] as Map)['network'] != true) {
+        myCaps[entry.key] = {...(myCaps[entry.key] as Map), 'network': true};
+        capUpgraded = true;
+      }
+    }
+    if (capUpgraded) {
+      merged['project'] = {
+        ...myProject,
+        'capabilities': myCaps,
+        if (ownProject['permissions'] is String)
+          'permissions': ownProject['permissions'],
+      };
     }
   }
   // research: the app's own when the add-on has none, answers only in text

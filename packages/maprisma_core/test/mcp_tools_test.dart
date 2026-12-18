@@ -89,4 +89,67 @@ void main() {
     expect(cachedTools(home.path, 'fixture')!['status'], 'ok');
     expect(cachedTools(home.path, 'missing'), isNull);
   });
+
+  test('a noisy stdio server exceeding maxLine fails fast and stops', () async {
+    final noisy = '${home.path}/noisy.py';
+    final pidFile = '${home.path}/noisy.pid';
+    File(noisy).writeAsStringSync('''
+import os, sys
+with open(${jsonEncode(pidFile)}, "w") as f:
+    f.write(str(os.getpid()))
+sys.stdout.write("x" * (${maxLine + 4096}))
+sys.stdout.flush()
+for _ in sys.stdin:
+    pass
+''');
+    final result = await askAndKeep(
+      'noisy',
+      _entry(noisy),
+      home: home.path,
+      environment: Platform.environment,
+      write: (_, _) {},
+    );
+    expect(result['status'], 'failed');
+    expect(result['error'], 'answer too large');
+    final pid = int.tryParse(File(pidFile).readAsStringSync().trim());
+    expect(pid, isNotNull);
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (Directory('/proc/$pid').existsSync() &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(Directory('/proc/$pid').existsSync(), isFalse);
+  });
+
+  test(
+    'two back-to-back lines totaling over maxLine still succeed if each line fits',
+    () async {
+      final multi = '${home.path}/multi.py';
+      final pad = 'a' * (maxLine - 500);
+      File(multi).writeAsStringSync('''
+import json, sys
+for line in sys.stdin:
+    q = json.loads(line)
+    if "id" not in q:
+        continue
+    if q["method"] == "initialize":
+        r = {"capabilities": {}, "serverInfo": {"name": "fixture", "version": "1"}, "pad": "$pad"}
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}) + "\\n" + ("b" * 2048) + "\\n")
+        sys.stdout.flush()
+    else:
+        r = {"tools": [{"name": "hello", "description": "Says hello"}]}
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}) + "\\n")
+        sys.stdout.flush()
+''');
+      final result = await askAndKeep(
+        'multi',
+        _entry(multi),
+        home: home.path,
+        environment: Platform.environment,
+        write: (_, _) {},
+      );
+      expect(result['status'], 'ok');
+      expect((result['tools'] as List).single['name'], 'hello');
+    },
+  );
 }

@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:maprisma_core/src/adapters.dart';
+import 'package:maprisma_core/src/addon_store.dart';
 import 'package:maprisma_core/src/addons.dart';
 import 'package:test/test.dart';
 
@@ -38,4 +41,70 @@ void main() {
       isNull,
     );
   });
+
+  test('maprismaVersion matches pubspec and accepts 2.2.19 add-ons', () {
+    final pubspec = File('../../flutter_app/pubspec.yaml').readAsStringSync();
+    final match = RegExp(
+      r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)',
+      multiLine: true,
+    ).firstMatch(pubspec);
+    expect(match, isNotNull);
+    expect(maprismaVersion, match!.group(1));
+    expect(AddonVerifier.needsRefusal('maprisma >= 2.2.19'), isNull);
+    expect(
+      AddonVerifier.needsRefusal('maprisma >= 99.0.0'),
+      'made for Maprisma 99.0.0 or newer, this is $maprismaVersion',
+    );
+    final catalog = File('../../../maprisma-addons/catalog.json');
+    final sig = File('../../../maprisma-addons/catalog.sig');
+    if (catalog.existsSync() && sig.existsSync()) {
+      final parsed = parseCatalog(
+        catalog.readAsBytesSync(),
+        sig.readAsBytesSync(),
+      );
+      expect(parsed, isNotNull);
+      expect(parsed, isNotEmpty);
+    }
+  });
+
+  test(
+    'withNewerFacts upgrades legacy agy string settings and network capability',
+    () {
+      final ownAgy = builtinAdapters().firstWhere((a) => a.command == 'agy');
+      final legacy = {
+        'command': 'agy',
+        'security': {
+          'file': '~/.gemini/antigravity-cli/settings.json',
+          'format': 'json',
+          'settings': [
+            {
+              'key': 'enableTerminalSandbox',
+              'default': 'off',
+              'recommended': 'on',
+              'choices': [
+                {'value': 'on', 'label': 'On', 'explain': '', 'risk': 0},
+                {'value': 'off', 'label': 'Off', 'explain': '', 'risk': 1},
+              ],
+            },
+          ],
+        },
+        'project': {
+          'plan': ['agy'],
+          'capabilities': {
+            'project-commands': {'edit': true, 'shell': true},
+          },
+        },
+      };
+      final upgraded = withNewerFacts(legacy, ownAgy.facts);
+      final sandbox =
+          ((upgraded['security'] as Map)['settings'] as List).single as Map;
+      expect(sandbox['default'], isFalse);
+      expect(sandbox['recommended'], isTrue);
+      expect(
+        ((upgraded['project'] as Map)['capabilities']
+            as Map)['project-commands']['network'],
+        isTrue,
+      );
+    },
+  );
 }

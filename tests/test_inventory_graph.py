@@ -173,7 +173,7 @@ class GraphTest(unittest.TestCase):
         self.assertEqual([n.label for n in g.column(1)], ["Pi", "Claude Code"])
         self.assertEqual({n.label for n in g.column(2)}, {"llama.cpp", "Anthropic"})
         # Claude Code's other models (online_models) stand beside the one in use, to switch to on the map.
-        self.assertEqual({n.label for n in g.column(3)}, {"opus", "fable", "sonnet", "qwen", "gemma"})
+        self.assertEqual({n.label for n in g.column(3)}, {"opus", "fable", "sonnet", "haiku", "qwen", "gemma"})
         self.assertNotIn(("agent:claude", "model:cloud:anthropic:sonnet", "default"),
                          {(e.source, e.target, e.kind) for e in g.edges})
         self.assertEqual({n.label for n in g.column(0)}, {"photo", "~/.agents/skills"})
@@ -188,7 +188,7 @@ class GraphTest(unittest.TestCase):
         inv.runtimes[0].models_dir = "~/Models"
         g = graph.build([pi, claude, missing], details, inv)
         groups = {n.label: n.group for n in g.column(3)}
-        self.assertEqual(groups, {"opus": "", "fable": "", "sonnet": "", "qwen": "~/Models", "gemma": "~/Models"})
+        self.assertEqual(groups, {"opus": "", "fable": "", "sonnet": "", "haiku": "", "qwen": "~/Models", "gemma": "~/Models"})
 
     def test_only_what_is_set_up(self):
         """The map has no places to add things: no local LLM that is not installed, no "+" boxes.

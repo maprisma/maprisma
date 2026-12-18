@@ -1,4 +1,5 @@
 export 'src/core.dart';
+export 'src/addons.dart' show maprismaVersion;
 export 'src/desktop.dart';
 export 'src/identity.dart';
 export 'src/posix_ffi.dart';

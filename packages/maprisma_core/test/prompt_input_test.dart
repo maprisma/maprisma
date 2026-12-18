@@ -105,10 +105,12 @@ void main() {
         output.substring(17, 90),
         output.substring(90),
       ];
+      final progress = <String>[];
       final text = await Stream.fromIterable(
         chunks,
-      ).transform(const AgyStreamJsonText()).join();
+      ).transform(AgyStreamJsonText(onProgress: progress.add)).join();
       expect(text, 'a diagnostic line\nReady.\n');
+      expect(progress, ['…']);
     },
   );
 

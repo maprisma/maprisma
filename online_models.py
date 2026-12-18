@@ -76,7 +76,7 @@ def codex_models(home: Path | None = None) -> list:
 
 
 def claude_choices(current: str = "", home: Path | None = None) -> list:
-    return list(CLAUDE_ALIASES)
+    return [*CLAUDE_ALIASES, "haiku"]
 
 
 def codex_choices(current: str = "", home: Path | None = None) -> list:

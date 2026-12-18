@@ -981,6 +981,8 @@ void main() {
           'messages',
           'schedule',
           'access',
+          'acceptance',
+          'git',
         ]);
         await host.shutdown();
       },

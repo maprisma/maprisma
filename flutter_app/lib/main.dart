@@ -12,7 +12,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:maprisma_core/maprisma_core.dart'
-    show InstanceLockState, takeInstanceLock, writeLaunchRecord;
+    show
+        InstanceLockState,
+        maprismaVersion,
+        takeInstanceLock,
+        writeLaunchRecord;
 import 'package:maprisma_ui/errors.dart' show installMaprismaErrorHandlers;
 import 'package:maprisma_ui/update.dart';
 
@@ -1218,7 +1222,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  static String _readInstalledAppVersion({String fallback = '2.2.19'}) {
+  static String _readInstalledAppVersion({String fallback = maprismaVersion}) {
     try {
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final file = File('$exeDir/data/flutter_assets/version.json');

@@ -91,24 +91,24 @@ choices = [
 key = "enableTerminalSandbox"
 title = "Sandbox for commands"
 explain = "Runs terminal commands in a sandbox."
-default = "off"
-recommended = "on"
+default = false
+recommended = true
 terms = ["sandbox"]
 choices = [
-  { value = "on", label = "On", explain = "Commands are fenced in.", risk = 0 },
-  { value = "off", label = "Off", explain = "Commands run with all your rights.", risk = 1 },
+  { value = true, label = "On", explain = "Commands are fenced in.", risk = 0 },
+  { value = false, label = "Off", explain = "Commands run with all your rights.", risk = 1 },
 ]
 
 [[security.settings]]
 key = "allowNonWorkspaceAccess"
 title = "Files outside the project"
 explain = "Whether Antigravity may read and write files outside the project folder."
-default = "off"
-recommended = "off"
+default = false
+recommended = false
 terms = ["sandbox"]
 choices = [
-  { value = "off", label = "Project only", explain = "Stays inside the project folder.", risk = 0 },
-  { value = "on", label = "Anywhere", explain = "May touch any file you can.", risk = 2 },
+  { value = false, label = "Project only", explain = "Stays inside the project folder.", risk = 0 },
+  { value = true, label = "Anywhere", explain = "May touch any file you can.", risk = 2 },
 ]
 
 [[security.rules]]
@@ -150,7 +150,7 @@ verified = false
 stdin = "agy-stream-json"              # every phase: one stream-json user event on stdin (as [ask])
 plan = ["agy", "--mode", "plan", "--sandbox", "--settings", "{\"toolPermission\":\"request-review\",\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[]}}", "--input-format", "stream-json", "--output-format", "stream-json"]
 run = ["agy", "--mode", "accept-edits", "--sandbox", "--settings", "{\"toolPermission\":\"request-review\",\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[]}}", "--input-format", "stream-json", "--output-format", "stream-json"]
-permissions = "Planning and review use plan mode. Edit project files: edits project files in the sandbox; commands needing approval are denied. Edit + commands: also runs build, test, install and git commit commands from a fixed list in its sandbox, git push only with Allow push. agy stops at the first other command and leaves the rest undone."
+permissions = "Planning and review use plan mode. Edit project files: edits project files in the sandbox; commands needing approval are denied. Edit + commands: also runs build, test, install and git commit commands from a fixed list in its sandbox (allowed commands can reach the network), git push only with Allow push; user MCP servers stay configured. agy stops at the first other command and leaves the rest undone."
 # Edit + commands (task 104, probed with agy 1.5.14 on 2026-11-24): permissions.allow command(...) rules
 # let these commands run without review in print mode (prefix rules: "command(cargo test)" allows
 # "cargo test --offline"; probed with "command(cargo)"). Only subcommands that build, test or check; no
@@ -167,16 +167,19 @@ run_commands = ["agy", "--mode", "accept-edits", "--sandbox", "--settings", "{\"
 run_commands_push = ["agy", "--mode", "accept-edits", "--sandbox", "--settings", "{\"toolPermission\":\"request-review\",\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[\"command(cargo build)\",\"command(cargo test)\",\"command(cargo check)\",\"command(cargo clippy)\",\"command(cargo fmt)\",\"command(flutter build)\",\"command(flutter test)\",\"command(flutter analyze)\",\"command(flutter pub get)\",\"command(dart test)\",\"command(dart analyze)\",\"command(dart format)\",\"command(npm test)\",\"command(npm ci)\",\"command(npm run build)\",\"command(npm run test)\",\"command(pnpm test)\",\"command(pnpm run build)\",\"command(python3 -m unittest)\",\"command(python3 -m pytest)\",\"command(pytest)\",\"command(tools/test-changed)\",\"command(./install.sh)\",\"command(./build.sh)\",\"command(pgrep)\",\"command(git status)\",\"command(git diff)\",\"command(git log)\",\"command(git show)\",\"command(git add)\",\"command(git commit)\",\"command(git rev-parse)\",\"command(git branch)\",\"command(git push)\"]}}", "--input-format", "stream-json", "--output-format", "stream-json"]
 denied_marker = "jetski: no output produced"
 model_option = "--model"
+timeout_option = "--print-timeout"
 [project.capabilities.project-edit]
 edit = true
 [project.capabilities.project-commands]
 edit = true
 shell = true
+network = true
 outside_project = true
 git_commit = true
 [project.capabilities.project-commands-push]
 edit = true
 shell = true
+network = true
 outside_project = true
 git_commit = true
 git_push = true

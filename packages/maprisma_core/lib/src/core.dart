@@ -332,6 +332,8 @@ final class CoreService {
         scheduler: _projectSchedules ? desktop.projectScheduler : null,
         requestPoll: _projectSchedules ? const Duration(seconds: 2) : null,
         translate: i18n.text,
+        ipc: true,
+        onRefresh: growDiscovery,
       );
 
   late final reads = ReadService(identity, settings, desktop, i18n)
@@ -385,7 +387,10 @@ final class CoreService {
     if (item.kind != 'provider') return [];
     final commands = {
       for (final x in (providerFacts['online_providers'] as List).cast<Map>())
-        if (item.provides.contains(x['key'])) ...(x['agents'] as List),
+        if (item.provides.contains(x['key']) &&
+            (!hiddenProviders.contains(x['key']) ||
+                addedProviders.contains(x['key'])))
+          ...(x['agents'] as List),
     };
     return [
       for (final a in reads.catalog.scan())

@@ -42,6 +42,8 @@ const featureCapabilitiesOwn = {
     'messages',
     'schedule',
     'access',
+    'acceptance',
+    'git',
   ],
 };
 

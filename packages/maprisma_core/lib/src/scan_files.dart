@@ -148,25 +148,48 @@ final class ScanFiles {
     return _json(path, limit, comments);
   }
 
-  Map<String, dynamic> _json(String path, int limit, bool comments) {
+  Map<String, dynamic> _json(String path, int limit, bool comments) =>
+      jsonChecked(path, limit: limit, comments: comments).data;
+
+  ({Map<String, dynamic> data, bool malformed}) jsonChecked(
+    String path, {
+    int limit = 512 * 1024,
+    bool comments = true,
+  }) {
+    final source = text(path, limit: limit);
+    if (source == null) {
+      return (data: const {}, malformed: exists(path));
+    }
+    if (source.trim().isEmpty) {
+      return (data: const {}, malformed: false);
+    }
     try {
-      final source = text(path, limit: limit);
-      final data = source == null
-          ? null
-          : jsonDecode(comments ? stripJsonComments(source) : source);
-      return data is Map<String, dynamic> ? data : {};
+      final data = jsonDecode(comments ? stripJsonComments(source) : source);
+      if (data is Map<String, dynamic>) {
+        return (data: data, malformed: false);
+      }
+      return (data: const {}, malformed: true);
     } on FormatException {
-      return {};
+      return (data: const {}, malformed: true);
     }
   }
 
-  Map<String, dynamic> toml(String path) {
+  Map<String, dynamic> toml(String path) => tomlChecked(path).data;
+
+  ({Map<String, dynamic> data, bool malformed}) tomlChecked(String path) {
+    final source = text(path);
+    if (source == null) {
+      return (data: const {}, malformed: exists(path));
+    }
+    if (source.trim().isEmpty) {
+      return (data: const {}, malformed: false);
+    }
     try {
-      return TomlDocument.parse(text(path) ?? '').toMap();
+      return (data: TomlDocument.parse(source).toMap(), malformed: false);
     } on TomlException {
-      return {};
+      return (data: const {}, malformed: true);
     } on FormatException {
-      return {};
+      return (data: const {}, malformed: true);
     }
   }
 
@@ -179,11 +202,9 @@ final class ScanFiles {
   }) {
     if (!Platform.isLinux) {
       try {
-        return Directory(expand(path))
-            .listSync(followLinks: false)
-            .take(limit)
-            .map((e) => e.path)
-            .toList();
+        return Directory(
+          expand(path),
+        ).listSync(followLinks: false).take(limit).map((e) => e.path).toList();
       } on FileSystemException {
         return const [];
       }
@@ -212,11 +233,9 @@ List<String> listDirectory(
   if (!p.isAbsolute(path) || path.contains('\x00') || limit <= 0) return [];
   if (!Platform.isLinux) {
     try {
-      return Directory(path)
-          .listSync(followLinks: false)
-          .take(limit)
-          .map((e) => e.path)
-          .toList();
+      return Directory(
+        path,
+      ).listSync(followLinks: false).take(limit).map((e) => e.path).toList();
     } on FileSystemException {
       if (rethrowUnreadable) rethrow;
       return [];

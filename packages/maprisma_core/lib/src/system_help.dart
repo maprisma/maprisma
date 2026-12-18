@@ -77,18 +77,37 @@ List<String> mcpServers(
   if (homeEnv.isNotEmpty && (env[homeEnv] ?? '').isNotEmpty) {
     path = p.join(env[homeEnv]!, p.basename(path));
   }
-  FileStat info;
   try {
-    info = FileStat.statSync(path);
-  } on FileSystemException catch (error) {
-    throw Refused(
-      '$path cannot be read (${error.osError?.message}); nothing was started',
-    );
-  }
-  if (info.type == FileSystemEntityType.notFound) return [];
-  try {
-    if (info.size > _maxConfig) throw const FormatException('too large');
-    final text = utf8.decode(File(path).readAsBytesSync());
+    final String text;
+    if (Platform.isLinux) {
+      final posix = Posix();
+      int? fd;
+      try {
+        fd = posix.openAt(-100, path, Posix.nonBlock | Posix.noFollow);
+        if (posix.stat(fd).uid != posix.uid) {
+          throw Refused('$path is not owned by you; nothing was started');
+        }
+        text = utf8.decode(posix.readDescriptor(fd, _maxConfig));
+      } on FileSystemException catch (error) {
+        if (error.osError?.errorCode == 2) return [];
+        throw Refused(
+          '$path cannot be read (${error.osError?.message ?? error.message}); nothing was started',
+        );
+      } finally {
+        if (fd != null) posix.close(fd);
+      }
+    } else {
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return [];
+      if (type != FileSystemEntityType.file) {
+        throw const FileSystemException('Not a regular file');
+      }
+      final file = File(path);
+      if (file.lengthSync() > _maxConfig) {
+        throw const FormatException('too large');
+      }
+      text = utf8.decode(file.readAsBytesSync());
+    }
     final format = '${mcp['format'] ?? ''}';
     final Object? data = format == 'toml'
         ? TomlDocument.parse(text).toMap()
@@ -132,6 +151,22 @@ List<String> _mcpOff(
 
 List<String> _insert(List<String> argv, List<String> options) =>
     argv.isEmpty ? argv : [argv.first, ...options, ...argv.skip(1)];
+
+/// Per-MCP-server disable flags for managed Project Center runs (`[closed].mcp_off`).
+/// Throws [Refused] when the agent's MCP config cannot be read or a server name is unsafe.
+List<String> projectMcpOff(
+  Adapter adapter,
+  Map<String, String> env,
+  String home,
+) {
+  final closed = adapter.table('closed');
+  final off = [
+    for (final s in closed['mcp_off'] as List? ?? const [])
+      if (s is String) s,
+  ];
+  if (off.isEmpty) return const [];
+  return _mcpOff(adapter, off, '${closed['home_env'] ?? ''}', env, home);
+}
 
 /// agent_guard.background: a look-up's argv, closed in to the web alone.
 List<String> guardBackground(

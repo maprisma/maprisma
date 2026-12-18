@@ -26,6 +26,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
+import yaml
 
 import connect
 import harnesses
@@ -42,6 +43,39 @@ class Choice:
     label: str
     explain: str
     risk: int = 1             # 0 safe, 1 low, 2 medium, 3 high
+
+
+def _leaf_strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value.strip().lower()]
+    if isinstance(value, dict):
+        out = []
+        for child in value.values():
+            out.extend(_leaf_strings(child))
+        return out
+    return ["unknown"]
+
+
+def _custom_risk(key: str, value, is_gate: bool = False) -> int:
+    if key == "defaultTools" and isinstance(value, list):
+        tools = {str(v).strip().lower() for v in value}
+        if "bash" in tools or "shell" in tools:
+            return 3
+        if "edit" in tools or "write" in tools:
+            return 2
+        if tools and tools <= {"read", "grep", "find", "ls"}:
+            return 0
+        return 2
+    if key.startswith("permission.") and isinstance(value, dict):
+        values = _leaf_strings(value)
+        if "allow" in values:
+            return 3 if key in ("permission.bash", "permission.external_directory") else 2
+        if values and all(v == "deny" for v in values):
+            return 0
+        if values and all(v in ("ask", "deny") for v in values):
+            return 1
+        return 2
+    return 2 if is_gate else 1
 
 
 @dataclass
@@ -63,13 +97,16 @@ class Setting:
     def value(self):
         return self.default if self.current is None else self.current
 
-    def choice(self) -> Choice:
+    def choice(self, unknown_risk: int | None = None) -> Choice:
         value = self.value()
         found = next((c for c in self.choices if _same(c.value, value)), None)
         if found is None and self.current is None:
             found = next((c for c in self.choices if c.value is None), None)
-        return found or Choice(value, _("Custom: {0}").format(_short(value)),
-                               _("Set by hand; Maprisma leaves it as it is."), 1)
+        if found is not None:
+            return found
+        risk = _custom_risk(self.key, value, is_gate=(unknown_risk == 2))
+        return Choice(value, _("Custom: {0}").format(_short(value)),
+                      _("Set by hand; Maprisma leaves it as it is."), risk)
 
 
 @dataclass
@@ -80,6 +117,33 @@ class Risk:
     lower: str                # what lowers it
     fix_key: str = ""         # a setting whose recommended value lowers it
     fix_value: object = None
+
+
+def _malformed_risk() -> Risk:
+    return Risk(
+        "medium",
+        _("Settings file could not be read"),
+        _("Maprisma could not parse this settings file, so effective permissions are unknown."),
+        _("Check the file for syntax errors or fix it in the agent."),
+    )
+
+
+_WILDCARD_ALLOW = re.compile(r"^(Bash|Shell|command)(\(\*?\)|\(\*\*?\))?$|^\*$")
+_INTERPRETER_ALLOW = re.compile(
+    r"^(Bash|Shell|command)\((python3?|sh|bash|zsh|dash|node|perl|ruby|pwsh|powershell)([: ].*)?\)$"
+)
+
+
+def _allow_rule_risk(entries: list) -> Risk | None:
+    if any(_WILDCARD_ALLOW.fullmatch(e) for e in entries):
+        return Risk("high", _("Every shell command allowed"), _(
+            "An allow rule lets any command run without asking."), _(
+            "Allow single commands such as Bash(git status) instead."))
+    if any(_INTERPRETER_ALLOW.fullmatch(e) for e in entries):
+        return Risk("medium", _("Broad script interpreter allowed"), _(
+            "An allow rule lets a shell or script interpreter run without asking, which can execute arbitrary commands."),
+            _("Allow specific subcommands instead of a whole interpreter."))
+    return None
 
 
 @dataclass
@@ -94,8 +158,13 @@ class Report:
     glossary: tuple = ("sandbox", "approval", "rules", "mcp")    # words explained besides the settings'
 
     def level(self) -> str:
+        import harnesses
         order = ("low", "medium", "high")
-        found = [r.level for r in self.risks if r.level in order] + [LEVELS[s.choice().risk] for s in self.settings]
+        harness = harnesses.get(self.agent)
+        gate_keys = {harness.asks_setting, harness.sandbox_setting} - {""} if harness is not None else set()
+        found = [r.level for r in self.risks if r.level in order] + [
+            LEVELS[s.choice(unknown_risk=2 if s.key in gate_keys else 1).risk] for s in self.settings
+        ]
         return max(found, key=order.index) if found else "medium"
 
     def terms(self) -> list:
@@ -111,6 +180,8 @@ class Report:
 
 
 def _same(a, b) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
     if isinstance(a, list) and isinstance(b, list):
         return sorted(map(str, a)) == sorted(map(str, b))
     return a == b
@@ -178,15 +249,48 @@ def terms() -> dict:
 
 # --- reading ---------------------------------------------------------------------------------
 
-def _json_file(path: Path) -> dict:
+def _json_file_checked(path: Path) -> tuple[dict, bool]:
     text = _read(path)
-    if not text:
-        return {}
+    if text is None:
+        return {}, path.exists() or path.is_symlink()
+    if not text.strip():
+        return {}, False
     try:
         data = json.loads(_strip_jsonc(text) if "//" in text or "/*" in text else text)
     except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        return {}, True
+    return (data, False) if isinstance(data, dict) else ({}, True)
+
+
+def _json_file(path: Path) -> dict:
+    return _json_file_checked(path)[0]
+
+
+def _toml_file_checked(path: Path) -> tuple[dict, bool]:
+    text = _read(path)
+    if text is None:
+        return {}, path.exists() or path.is_symlink()
+    if not text.strip():
+        return {}, False
+    try:
+        return tomllib.loads(text), False
+    except tomllib.TOMLDecodeError:
+        return {}, True
+
+
+def _yaml_file_checked(path: Path) -> tuple[str, bool]:
+    text = _read(path)
+    if text is None:
+        return "", path.exists() or path.is_symlink()
+    if not text.strip():
+        return text, False
+    try:
+        parsed = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text, True
+    if parsed is not None and not isinstance(parsed, dict):
+        return text, True
+    return text, False
 
 
 def _dig(data, key: str):
@@ -253,22 +357,28 @@ def _setting(report: Report, key: str):
 def risks(report: Report, mcp_servers: int = 0) -> list:
     """What the settings mean together, most serious first, each with what lowers it."""
     import harnesses
-    found = []
+    malformed_title = _("Settings file could not be read")
+    found = [r for r in report.risks if r.title == malformed_title]
+    precomputed_allow = [
+        r for r in report.risks
+        if r.title in (_("Every shell command allowed"), _("Broad script interpreter allowed"))
+    ]
+    found.extend(precomputed_allow)
     harness = harnesses.get(report.agent)
     sandbox_key = harness.sandbox_setting if harness is not None else ""
     sandbox = _setting(report, sandbox_key) if sandbox_key else None
-    sandboxed = sandbox is not None and sandbox.value() in (True, "enabled", "read-only", "workspace-write")
+    sandboxed = sandbox is not None and sandbox.value() in (True, "on", "enabled", "read-only", "workspace-write")
     asks_key = harness.asks_setting if harness is not None else ""
     asks = _setting(report, asks_key) if asks_key else None
-    if asks is not None and asks.choice().risk >= 3:
+    if asks is not None and asks.choice(unknown_risk=2).risk >= 3:
         found.append(Risk("high", _("Runs commands without asking"), _(
             "{0}: a wrong command or a prompt injection is carried out at once, with your rights.").format(
-                asks.choice().label),
+                asks.choice(unknown_risk=2).label),
             _("Let it ask first, or use this only in a container or virtual machine."), asks.key, asks.recommended))
-    if sandbox is not None and sandbox.choice().risk >= 3:
+    if sandbox is not None and sandbox.choice(unknown_risk=2).risk >= 3:
         found.append(Risk("high", _("No sandbox"), _("Commands may change anything in your home folder."),
                           _("Use the project-folder sandbox."), sandbox_key, sandbox.recommended))
-    elif sandbox_key and not sandboxed and asks is not None and asks.choice().risk >= 2:
+    elif sandbox_key and not sandboxed and asks is not None and asks.choice(unknown_risk=2).risk >= 2:
         found.append(Risk("medium", _("Acts on its own without a sandbox"), _(
             "It may do things without asking, and nothing fences in what the commands touch."),
             _("Switch the sandbox on, or let it ask first."), sandbox_key, _setting(report, sandbox_key).recommended))
@@ -283,10 +393,10 @@ def risks(report: Report, mcp_servers: int = 0) -> list:
                                   (c.label for c in setting.choices if _same(c.value, setting.recommended)), "")),
                               setting.key, setting.recommended))
     for title, key, entries in report.rules:
-        if key.endswith("allow") and any(re.fullmatch(r"(Bash|Shell)(\(\*?\)|\(\*\*?\))?|\*", e) for e in entries):
-            found.append(Risk("high", _("Every shell command allowed"), _(
-                "An allow rule lets any command run without asking."), _(
-                "Allow single commands such as Bash(git status) instead.")))
+        if key.endswith("allow"):
+            allow_risk = _allow_rule_risk(entries)
+            if allow_risk is not None and not any(r.title == allow_risk.title for r in found):
+                found.append(allow_risk)
     found += [Risk("low", *cast(tuple[str, str, str], s.warn), s.key, s.recommended) for s in report.settings
               if s.warn and s.choice().risk == 1]
     if mcp_servers:
@@ -354,6 +464,15 @@ def _json_set(text: str, key: str, value) -> str:
         if not node and len(parts) > 1:
             parent = _dig(data, ".".join(parts[:-2])) if len(parts) > 2 else data
             parent.pop(parts[-2], None)
+    elif len(parts) == 2 and parts[0] == "permission" and isinstance(node.get(parts[1]), dict) and isinstance(value, str):
+        perm = node[parts[1]]
+        if value == "deny":
+            for k in [k for k, v in perm.items() if v != "deny"]:
+                del perm[k]
+        elif value == "ask":
+            for k in [k for k, v in perm.items() if v == "allow"]:
+                del perm[k]
+        perm["*"] = value
     else:
         node[parts[-1]] = value
     return connect._dump(data)

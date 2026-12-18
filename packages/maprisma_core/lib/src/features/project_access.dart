@@ -3,6 +3,9 @@
 /// profile snapshot.
 library;
 
+import 'dart:convert';
+import 'dart:math' show max;
+
 /// The needs a plan can list, in display order, and the capability each one
 /// takes (adapters.dart: Adapter.projectCapabilities).
 const projectNeeds = [
@@ -184,4 +187,111 @@ String capabilityText(Map<String, bool> facts) {
   return 'edit files: ${yes('edit')}; run commands: ${yes('shell')}; '
       'network: ${yes('network')}; install outside the project: ${yes('outside_project')}; '
       'git commit: ${yes('git_commit')}; git push: ${yes('git_push')}';
+}
+
+/// Valid reviewer verdict statuses emitted by reviewers or stored per run.
+const reviewVerdictStatuses = {'pass', 'changes_requested', 'blocked'};
+
+/// Parses the last fenced `verdict` block (`pass` | `changes_requested` |
+/// `blocked` on line 1, optional short summary on remaining lines).
+({String status, String summary})? parseReviewVerdict(String output) {
+  final block = lastFencedBlock(output, 'verdict');
+  if (block == null) return null;
+  final lines = [
+    for (final raw in const LineSplitter().convert(block))
+      if (raw.trim().isNotEmpty) raw.trim(),
+  ];
+  if (lines.isEmpty) return null;
+  var status = lines.first
+      .replaceFirst(RegExp(r'^([-*•]|\d+[.)])\s*'), '')
+      .trim()
+      .toLowerCase();
+  if (status.startsWith('status:')) {
+    status = status.substring('status:'.length).trim();
+  }
+  status = status.split(RegExp(r'\s+')).first;
+  if (!reviewVerdictStatuses.contains(status)) return null;
+  var summary = lines.skip(1).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (summary.length > 500) summary = '${summary.substring(0, 499)}…';
+  return (status: status, summary: summary);
+}
+
+String _utf8Head(String value, int maxBytes) {
+  if (maxBytes <= 0) return '';
+  final encoded = utf8.encode(value);
+  if (encoded.length <= maxBytes) return value;
+  var end = maxBytes;
+  while (end > 0 && (encoded[end] & 0xc0) == 0x80) {
+    end--;
+  }
+  return utf8.decode(encoded.sublist(0, end));
+}
+
+String _utf8Tail(String value, int maxBytes) {
+  if (maxBytes <= 0) return '';
+  final encoded = utf8.encode(value);
+  if (encoded.length <= maxBytes) return value;
+  var start = encoded.length - maxBytes;
+  while (start < encoded.length && (encoded[start] & 0xc0) == 0x80) {
+    start++;
+  }
+  return utf8.decode(encoded.sublist(start));
+}
+
+/// Builds the bounded handoff text injected into the next assignment prompt,
+/// allocating budget fairly across structured member entries so earlier
+/// teammates' context is preserved.
+String formatHandoffForPrompt(
+  String legacyHandoff,
+  List<Map<String, dynamic>> entries,
+  int maxBytes,
+) {
+  if (maxBytes <= 0) return '';
+  if (entries.isEmpty) return _utf8Tail(legacyHandoff, maxBytes);
+  final count = entries.length;
+  final baseBudget = max(512, maxBytes ~/ count);
+  final headers = <String>[];
+  final summaries = <String>[];
+  for (final entry in entries) {
+    final role = '${entry['role'] ?? 'member'}';
+    final agent = '${entry['agent'] ?? 'agent'}';
+    final exitCode = entry['exit_code'];
+    final verdict = entry['verdict'];
+    final header =
+        '$role ($agent)${exitCode != null ? ', exit $exitCode' : ''}'
+        '${verdict is String && verdict.isNotEmpty ? ' [verdict: $verdict]' : ''}:';
+    headers.add(header);
+    summaries.add('${entry['summary'] ?? ''}'.trim());
+  }
+  // Measure unused budget from short entries and redistribute to longer ones.
+  var spare = 0;
+  final needs = <int>[];
+  for (var i = 0; i < count; i++) {
+    final headerBytes = utf8.encode(headers[i]).length + 2;
+    final bodyBytes = utf8.encode(summaries[i]).length;
+    final allowedBody = max(128, baseBudget - headerBytes);
+    if (bodyBytes <= allowedBody) {
+      spare += allowedBody - bodyBytes;
+      needs.add(0);
+    } else {
+      needs.add(bodyBytes - allowedBody);
+    }
+  }
+  final extraCount = needs.where((n) => n > 0).length;
+  final bonus = extraCount > 0 ? spare ~/ extraCount : 0;
+  final sections = <String>[];
+  for (var i = 0; i < count; i++) {
+    final headerBytes = utf8.encode(headers[i]).length + 2;
+    final allowedBody =
+        max(128, baseBudget - headerBytes) + (needs[i] > 0 ? bonus : 0);
+    final raw = summaries[i];
+    final body = utf8.encode(raw).length <= allowedBody
+        ? raw
+        : '${_utf8Head(raw, max(64, allowedBody - 4))}…';
+    sections.add('${headers[i]}\n$body');
+  }
+  final combined = sections.join('\n\n');
+  return utf8.encode(combined).length <= maxBytes
+      ? combined
+      : _utf8Tail(combined, maxBytes);
 }

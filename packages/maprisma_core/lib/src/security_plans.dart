@@ -44,6 +44,17 @@ String jsonSet(String text, String key, dynamic value) {
           : data;
       if (parent is Map) parent.remove(parts[parts.length - 2]);
     }
+  } else if (parts.length == 2 &&
+      parts[0] == 'permission' &&
+      node[parts[1]] is Map &&
+      value is String) {
+    final map = node[parts[1]] as Map;
+    if (value == 'deny') {
+      map.removeWhere((_, v) => v != 'deny');
+    } else if (value == 'ask') {
+      map.removeWhere((_, v) => v == 'allow');
+    }
+    map['*'] = value;
   } else {
     node[parts.last] = value;
   }

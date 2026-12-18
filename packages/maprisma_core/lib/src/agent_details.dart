@@ -510,7 +510,8 @@ final class DetailReaders {
             );
           }
         }
-        for (final e in files.json('$root/models-store.json').entries.take(50)) {
+        for (final e
+            in files.json('$root/models-store.json').entries.take(50)) {
           if (e.value is Map &&
               !info.providers.any((p) => p['name'] == e.key)) {
             final count = modelCount((e.value as Map)['models']);

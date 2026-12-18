@@ -228,8 +228,12 @@ void main() {
             'projects_message',
             'projects_message_drop',
             'projects_wait',
+            'projects_diff',
+            'projects_logs',
+            'projects_rework',
           ]),
         );
+        expect(names, isNot(contains('projects_accept')));
         final badTool = await projectsMcpReply({
           'jsonrpc': '2.0',
           'id': 3,
@@ -525,11 +529,108 @@ void main() {
         expect(done['status'], 'completed');
         expect(done['partial'], isTrue);
 
+        // Save with require_acceptance: true, run, verify awaiting_acceptance -> logs -> rework -> accept -> diff.
+        final gated =
+            _decodeToolPayload(
+                  await callTool('projects_save', {
+                    'id': id,
+                    'revision': done['revision'],
+                    'title': 'MCP Test Renamed',
+                    'brief': 'Build and commit changes',
+                    'path': workspace,
+                    'team': [
+                      {
+                        'agent': 'fixture',
+                        'role': 'lead',
+                        'access': 'project-edit',
+                      },
+                    ],
+                    'require_acceptance': true,
+                  }),
+                )['project']
+                as Map<String, dynamic>;
+        final reapproved =
+            _decodeToolPayload(
+                  await callTool('projects_review', {
+                    'id': id,
+                    'revision': gated['revision'],
+                    'approved': true,
+                    'accept_gaps': true,
+                  }),
+                )['project']
+                as Map<String, dynamic>;
+        final runGated = await callTool('projects_run', {
+          'id': id,
+          'revision': reapproved['revision'],
+        });
+        expect((runGated['result'] as Map)['isError'], isFalse);
+        while (processes.length < 3) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final waitAccept = callTool('projects_wait', {
+          'id': id,
+          'timeout_seconds': 5,
+        });
+        await processes.last.finish('First implementation.');
+        final awaiting =
+            _decodeToolPayload(await waitAccept)['project']
+                as Map<String, dynamic>;
+        expect(awaiting['status'], 'awaiting_acceptance');
+
+        final logs = _decodeToolPayload(
+          await callTool('projects_logs', {'id': id}),
+        );
+        expect(logs['files'], isNotEmpty);
+
+        final diff = _decodeToolPayload(
+          await callTool('projects_diff', {'id': id}),
+        );
+        expect(diff['is_git_repo'], isA<bool>());
+
+        // Host-only acceptance gate cannot be bypassed via MCP.
+        final deniedAccept = await callTool('projects_accept', {
+          'id': id,
+          'revision': awaiting['revision'],
+        });
+        expect(deniedAccept['error'], isNotNull);
+
+        // Rework can be requested over MCP, then only the host accepts completion.
+        final reworked =
+            _decodeToolPayload(
+                  await callTool('projects_rework', {
+                    'id': id,
+                    'revision': awaiting['revision'],
+                    'feedback': 'Polish test coverage',
+                  }),
+                )['project']
+                as Map<String, dynamic>;
+        expect(reworked['status'], 'running');
+        while (processes.length < 4) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final waitRework = callTool('projects_wait', {
+          'id': id,
+          'timeout_seconds': 5,
+        });
+        await processes.last.finish('Polished tests.');
+        final awaitingAgain =
+            _decodeToolPayload(await waitRework)['project']
+                as Map<String, dynamic>;
+        expect(awaitingAgain['status'], 'awaiting_acceptance');
+
+        final accepted =
+            (await plugin.call('accept', {
+                  'id': id,
+                  'revision': awaitingAgain['revision'],
+                }))['project']
+                as Map<String, dynamic>;
+        expect(accepted['status'], 'completed');
+
         // Delete cleanly.
         final deleted = _decodeToolPayload(
           await callTool('projects_delete', {
             'id': id,
-            'revision': done['revision'],
+            'revision': accepted['revision'],
           }),
         );
         expect(deleted['deleted'], isTrue);
@@ -660,7 +761,7 @@ void main() {
           isTrue,
         );
 
-        // A second projects-mcp against the same --data-dir gets project_center_busy.
+        // A second projects-mcp against the same --data-dir seamlessly coexists over IPC.
         final second = await Process.start(
           Platform.resolvedExecutable,
           [_entry, 'projects-mcp', '--data-dir', dataDir.path],
@@ -673,7 +774,42 @@ void main() {
         try {
           final init2 = await _rpc(second, lines2, 1, 'initialize');
           expect(init2['result'], isNotNull);
-          final busy = await _rpc(second, lines2, 2, 'tools/call', {
+          final sharedList = await _rpc(second, lines2, 2, 'tools/call', {
+            'name': 'projects_list',
+            'arguments': {},
+          });
+          expect((sharedList['result'] as Map)['isError'], isFalse);
+          final sharedPayload = _decodeToolPayload(
+            sharedList.cast<String, Object?>(),
+          );
+          expect((sharedPayload['projects'] as List).single['id'], proj['id']);
+        } finally {
+          await second.stdin.close();
+          await lines2.cancel();
+          expect(await second.exitCode.timeout(const Duration(seconds: 10)), 0);
+        }
+
+        // If the directory flock is held WITHOUT IPC, projects-mcp returns project_center_busy.
+        final lockedDir = Directory('${home.path}/locked-data')..createSync();
+        final io = Posix();
+        final centerFd = io.privateDirectory(
+          '${lockedDir.path}/ai-project-center',
+        );
+        expect(io.tryFlock(centerFd, shared: false), isTrue);
+        final busyProc = await Process.start(
+          Platform.resolvedExecutable,
+          [_entry, 'projects-mcp', '--data-dir', lockedDir.path],
+          environment: env,
+          includeParentEnvironment: false,
+        );
+        final lines3 = StreamIterator(
+          busyProc.stdout
+              .transform(utf8.decoder)
+              .transform(const LineSplitter()),
+        );
+        try {
+          await _rpc(busyProc, lines3, 1, 'initialize');
+          final busy = await _rpc(busyProc, lines3, 2, 'tools/call', {
             'name': 'projects_list',
             'arguments': {},
           });
@@ -683,9 +819,13 @@ void main() {
             'project_center_busy',
           );
         } finally {
-          await second.stdin.close();
-          await lines2.cancel();
-          expect(await second.exitCode.timeout(const Duration(seconds: 10)), 0);
+          io.close(centerFd);
+          await busyProc.stdin.close();
+          await lines3.cancel();
+          expect(
+            await busyProc.exitCode.timeout(const Duration(seconds: 10)),
+            0,
+          );
         }
 
         final deleted = await _rpc(process, lines, 5, 'tools/call', {

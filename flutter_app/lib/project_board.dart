@@ -89,6 +89,7 @@ String boardActivity(String? code) => switch (code) {
   'approve_again' => 'Approve again',
   'approved_blocked' => 'Approved · blocked',
   'ready_to_run' => 'Approved, ready to run',
+  'awaiting_acceptance' => 'Needs your acceptance',
   'agents_finished' => 'Agents finished',
   _ => 'Draft',
 };

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/project_board.dart';
+import 'package:maprisma/project_git_pane.dart';
 import 'package:maprisma/project_schedule.dart';
 
 /// The app reads its texts only from assets/translations (built by
@@ -17,6 +18,7 @@ void main() {
         'lib/ai_project_center.dart',
         'lib/main_tabs.dart',
         'lib/project_board.dart',
+        'lib/project_git_pane.dart',
         'lib/project_messages.dart',
         'lib/project_page_parts.dart',
         'lib/project_schedule.dart',
@@ -60,10 +62,34 @@ void main() {
         'approve_again',
         'approved_blocked',
         'ready_to_run',
+        'awaiting_acceptance',
         'agents_finished',
         'draft',
       ])
         boardActivity(code),
+      for (final verdict in ['pass', 'changes_requested', 'blocked', 'other'])
+        verdictLabel(verdict),
+      'Human acceptance required',
+      'Reviewer verdict',
+      'The assignment reached its time limit. Review partial work before continuing.',
+      'The agents have finished. Review the result and accept or send back for rework.',
+      'Changes were accepted.',
+      'Sending feedback back to the execution team.',
+      'Committed project changes.',
+      'Pushed project commits to remote.',
+      'Discarded agent changes back to base commit.',
+      'This project is not awaiting acceptance.',
+      'This folder is not a valid git repository.',
+      'Git branch changed since the run started.',
+      'There are no changes to commit.',
+      'Git command failed.',
+      'Needs acceptance',
+      'Accept work',
+      'Send back for rework',
+      'Push commits?',
+      'This pushes committed changes to the configured git remote.',
+      'Discard agent changes?',
+      'This resets modified tracked files and removes untracked files added since the run started.',
       for (final code in [
         'folder_missing',
         'folder_changed',

@@ -92,7 +92,9 @@ ProjectStage _stage(
     return approvalValid ? ProjectStage.ready : ProjectStage.approval;
   }
   if (status == 'running') return ProjectStage.run;
-  if (status == 'completed') return ProjectStage.finished;
+  if (status == 'completed' || status == 'awaiting_acceptance') {
+    return ProjectStage.finished;
+  }
   if (_stopped.contains(status)) {
     return phase == 'running' ? ProjectStage.run : ProjectStage.plan;
   }
@@ -134,6 +136,7 @@ ProjectState projectState(Map record, ProjectFacts facts) {
                 ? 'approved_blocked'
                 : 'ready_to_run',
           'completed' => 'agents_finished',
+          'awaiting_acceptance' => 'awaiting_acceptance',
           _ => 'draft',
         };
 
@@ -152,6 +155,7 @@ ProjectState projectState(Map record, ProjectFacts facts) {
   } else if (status == 'interrupted' || status == 'failed') {
     bucket = ProjectBucket.attention;
   } else if (status == 'awaiting_review' ||
+      status == 'awaiting_acceptance' ||
       status == 'paused' ||
       (reconcile && (status == 'ready' || status == 'completed')) ||
       approveAgain ||
