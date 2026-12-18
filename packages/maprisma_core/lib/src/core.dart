@@ -4,6 +4,7 @@ import 'provider_config_files.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'acp_detection.dart';
 import 'desktop.dart';
 import 'identity.dart';
 import 'posix_ffi.dart';

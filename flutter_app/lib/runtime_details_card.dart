@@ -146,7 +146,7 @@ class _RuntimeDetailsCardState extends State<RuntimeDetailsCard> {
                           ? Icons.error_outline
                           : Icons.info_outline,
                       color: r['level'] == 'ok'
-                          ? StatusColors.ok
+                          ? StatusColors.okFor(context)
                           : r['level'] == 'high'
                           ? scheme.error
                           : scheme.outline,

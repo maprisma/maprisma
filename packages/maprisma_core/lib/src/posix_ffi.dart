@@ -485,6 +485,14 @@ class Posix {
     if (_unlink(dir, native, 0) != 0) _fail();
   });
 
+  /// renameat(fromDir, from, toDir, to); throws on failure.
+  void renameAt(int fromDir, String from, int toDir, String to) => _path(
+    from,
+    (a) => _path(to, (b) {
+      if (_rename(fromDir, a, toDir, b) != 0) _fail();
+    }),
+  );
+
   /// futimens: the file's access and modification times, in nanoseconds.
   void setTimes(int fd, int atimeNs, int mtimeNs) {
     final times = calloc<Int64>(4);

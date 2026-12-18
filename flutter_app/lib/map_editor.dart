@@ -1004,7 +1004,7 @@ class _MapEditorState extends State<MapEditor>
                   ),
                 ),
                 Opacity(
-                  opacity: dimmed ? .3 : 1,
+                  opacity: dimmed ? .68 : 1,
                   child: Card(
                     color: face,
                     shape: RoundedRectangleBorder(

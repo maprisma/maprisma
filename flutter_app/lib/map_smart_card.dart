@@ -378,10 +378,14 @@ class SmartStatusIcon extends StatelessWidget {
       'warn' => Icon(
         Icons.warning_amber_rounded,
         size: size,
-        color: StatusColors.warn,
+        color: StatusColors.warnFor(context),
       ),
       'hint' => Icon(Icons.info_outline, size: size, color: colors.primary),
-      _ => Icon(Icons.check_circle, size: size, color: StatusColors.ok),
+      _ => Icon(
+        Icons.check_circle,
+        size: size,
+        color: StatusColors.okFor(context),
+      ),
     };
   }
 }

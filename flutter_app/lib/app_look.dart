@@ -13,6 +13,18 @@ abstract final class AppSpace {
 abstract final class StatusColors {
   static const ok = Colors.green;
   static const warn = Color(0xFFFFA000); // amber 700
+
+  /// Brightness-aware green meeting >= 4.5:1 contrast against surface.
+  static Color okFor(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xFF66BB6A)
+      : const Color(0xFF1B5E20);
+
+  /// Brightness-aware amber/brown meeting >= 4.5:1 contrast against surface.
+  static Color warnFor(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xFFFFB74D)
+      : const Color(0xFF9A5B00);
 }
 
 /// The top of every window and side page: title, an optional line under it,

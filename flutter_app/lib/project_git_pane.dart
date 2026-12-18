@@ -1,6 +1,7 @@
 import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_look.dart';
 import 'app_theme.dart' show monoFont;
@@ -48,7 +49,7 @@ class ProjectAcceptanceBanner extends StatelessWidget {
     final colors = theme.colorScheme;
     final overall = project['review_verdict'] as String?;
     final blocked = overall == 'blocked' || overall == 'changes_requested';
-    final borderColor = blocked ? StatusColors.warn : colors.primary;
+    final borderColor = blocked ? StatusColors.warnFor(context) : colors.primary;
 
     return Padding(
       key: const ValueKey('acceptance-banner'),
@@ -163,42 +164,84 @@ class ProjectGitPanel extends StatefulWidget {
 
 class _ProjectGitPanelState extends State<ProjectGitPanel> {
   bool _showDiff = false;
+  int _lineLimit = 400;
+
+  @override
+  void didUpdateWidget(covariant ProjectGitPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.project['id'] != oldWidget.project['id'] ||
+        widget.diff != oldWidget.diff) {
+      _lineLimit = 400;
+    }
+  }
 
   Widget _diffLines(BuildContext context, String rawDiff) {
     final colors = Theme.of(context).colorScheme;
+    final okColor = StatusColors.okFor(context);
     final mono = monoFont(context);
     final lines = rawDiff.split('\n');
-    final shown = lines.length > 400 ? lines.take(400).toList() : lines;
-    return Container(
-      key: const ValueKey('git-diff-box'),
-      padding: const EdgeInsets.all(AppSpace.sm),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: SelectableText.rich(
-        TextSpan(
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(fontFamily: mono),
-          children: [
-            for (var i = 0; i < shown.length; i++) ...[
-              TextSpan(
-                text: i + 1 < shown.length ? '${shown[i]}\n' : shown[i],
-                style: TextStyle(
-                  color: shown[i].startsWith('+') && !shown[i].startsWith('+++')
-                      ? Colors.green
-                      : shown[i].startsWith('-') && !shown[i].startsWith('---')
-                      ? colors.error
-                      : shown[i].startsWith('@@')
-                      ? colors.primary
-                      : null,
-                ),
-              ),
-            ],
-          ],
+    final shown = lines.length > _lineLimit ? lines.take(_lineLimit).toList() : lines;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const ValueKey('git-diff-box'),
+          padding: const EdgeInsets.all(AppSpace.sm),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: SelectableText.rich(
+            TextSpan(
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(fontFamily: mono),
+              children: [
+                for (var i = 0; i < shown.length; i++) ...[
+                  TextSpan(
+                    text: i + 1 < shown.length ? '${shown[i]}\n' : shown[i],
+                    style: TextStyle(
+                      color:
+                          shown[i].startsWith('+') &&
+                              !shown[i].startsWith('+++')
+                          ? okColor
+                          : shown[i].startsWith('-') &&
+                                !shown[i].startsWith('---')
+                          ? colors.error
+                          : shown[i].startsWith('@@')
+                          ? colors.primary
+                          : null,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
-      ),
+        if (lines.length > _lineLimit)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpace.xs),
+            child: Row(
+              key: const ValueKey('git-diff-line-cap'),
+              children: [
+                Expanded(
+                  child: Text(
+                    widget
+                        .tr('Showing {0} of {1} lines')
+                        .replaceAll('{0}', '${shown.length}')
+                        .replaceAll('{1}', '${lines.length}'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('git-diff-show-more'),
+                  onPressed: () => setState(() => _lineLimit += 400),
+                  child: Text(widget.tr('Show more')),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -467,6 +510,15 @@ class _ProjectTextDialog extends StatefulWidget {
 class _ProjectTextDialogState extends State<_ProjectTextDialog> {
   final _controller = TextEditingController();
 
+  bool get _canSubmit =>
+      widget.allowEmpty || _controller.text.trim().isNotEmpty;
+
+  void _submit() {
+    if (_canSubmit) {
+      Navigator.pop(context, _controller.text.trim());
+    }
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -474,34 +526,37 @@ class _ProjectTextDialogState extends State<_ProjectTextDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: TextField(
-      key: widget.fieldKey,
-      controller: _controller,
-      autofocus: widget.autofocus,
-      minLines: widget.minLines,
-      maxLines: widget.maxLines,
-      decoration: InputDecoration(
-        labelText: widget.label,
-        border: const OutlineInputBorder(),
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.enter, control: true): _submit,
+    },
+    child: AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: widget.fieldKey,
+        controller: _controller,
+        autofocus: widget.autofocus,
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        decoration: InputDecoration(
+          labelText: widget.label,
+          border: const OutlineInputBorder(),
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.cancelLabel),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, _, _) => FilledButton(
+            key: widget.confirmKey,
+            onPressed: _canSubmit ? _submit : null,
+            child: Text(widget.confirmLabel),
+          ),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(widget.cancelLabel),
-      ),
-      FilledButton(
-        key: widget.confirmKey,
-        onPressed: () {
-          final text = _controller.text.trim();
-          if (widget.allowEmpty || text.isNotEmpty) {
-            Navigator.pop(context, text);
-          }
-        },
-        child: Text(widget.confirmLabel),
-      ),
-    ],
   );
 }

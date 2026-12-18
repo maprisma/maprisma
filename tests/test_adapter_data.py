@@ -58,6 +58,8 @@ def snapshot(harness, home: Path) -> dict:
            if f.name not in CALLABLES}
     if not harness.plan_limits:
         out.pop("plan_limits")         # only an adapter that has it (the snapshots before it stay as they were)
+    if not harness.acp:
+        out.pop("acp")                 # only an adapter that declares ACP (preserves existing snapshots)
     if not harness.refused:
         out.pop("refused")             # only an add-on signed before 2.2.4 has refused tables
     out["access"] = plain(harness.access()) if harness.access else None
@@ -227,6 +229,23 @@ class CheckTest(unittest.TestCase):
         for path in sorted(adapter_data.ADAPTERS.glob("*.toml")):
             with self.subTest(file=path.name):
                 self.assertEqual(adapter_data.load(path).command, path.stem)
+
+    def test_acp_validation_rules(self):
+        data = self.claude()
+        data["acp"] = {"argv": ["claude", "--acp", "{prompt}"]}
+        self.refused(data, "invalid acp.argv")
+
+        data = self.claude()
+        data["acp"] = {"argv": ["claude-code-acp"], "companion": "../bad"}
+        self.refused(data, "invalid acp.companion")
+
+        data = self.claude()
+        data["acp"] = {"argv": ["claude-code-acp"], "companion": "claude-code-acp", "capabilities": {"shell": True}}
+        self.refused(data, "invalid acp.capabilities")
+
+        data = self.claude()
+        data["acp"] = {"argv": ["claude-code-acp"], "companion": "claude-code-acp", "protocol_version": 0}
+        self.refused(data, "protocol_version")
 
 
 def update_snapshots(source: str = "toml"):

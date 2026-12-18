@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -165,6 +165,7 @@ class Harness:
     limits: Callable | None = None    # limits() -> (plan, [agent_details.Limit]) from its own store
     plan_limits: tuple = ()           # (rpc, argv, home_env, store): its plan's limits asked of its own program
                                       # where no Omarchy collector is (adapter_data.LIMIT_RPCS, PLAN_LIMITS)
+    acp: dict = field(default_factory=dict)   # [acp]: ACP launch/capability metadata (adapter_data.ACP)
     access: Callable | None = None    # access() -> agent_status.Access: what it needs to work
     login_status: tuple | None = None  # (argv, text meaning "no", text meaning "yes")
     local_llm: LocalLlm | None = None  # can be pointed at a local LLM from the map (connect)
@@ -343,9 +344,13 @@ def _forget() -> None:
 
 
 def _empty(harness: Harness, name: str) -> bool:
-    """A field the agent left at its default (None, "", (), False)."""
-    default = next(f for f in dataclasses.fields(Harness) if f.name == name).default
-    return getattr(harness, name) == default
+    """A field the agent left at its default (None, "", (), False, {})."""
+    field = next(f for f in dataclasses.fields(Harness) if f.name == name)
+    if field.default is not dataclasses.MISSING:
+        return getattr(harness, name) == field.default
+    if field.default_factory is not dataclasses.MISSING:
+        return getattr(harness, name) == field.default_factory()
+    return False
 
 
 def _extended(harness: Harness) -> Harness:
@@ -366,7 +371,7 @@ def _extended(harness: Harness) -> Harness:
 NEWER_FACTS = ("home", "activity", "details", "program_dir", "web_search", "chat_app", "herdr", "logout",
                "start", "research", "rewrite", "task", "closed", "models", "tools_setting", "sandbox_setting",
                "asks_setting", "replies", "subagents", "sessions", "install_marks", "plan_limits",
-               "package")              # Omarchy 4.6's pacman package of the agent (claude-code, …)
+               "package", "acp")              # Omarchy 4.6's pacman package of the agent + ACP metadata
 
 
 def _with_newer_facts(harness: Harness) -> Harness:

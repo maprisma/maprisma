@@ -285,7 +285,7 @@ void main() {
             ),
           )
           .color,
-      StatusColors.warn,
+      StatusColors.warnFor(tester.element(find.textContaining('Higher risk'))),
     );
     await tester.pumpWidget(const SizedBox());
   });

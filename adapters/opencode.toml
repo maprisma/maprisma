@@ -74,6 +74,13 @@ helper = false                         # not for the other apps: run allows its 
 argv = ["opencode", "--prompt", "{prompt_file_instruction}"]
 verified = false
 
+[acp]
+# Managed AI Project Center runs stay disabled unless `project_enforced = true`
+# independently restricts native tools, filesystem writes, and MCP servers.
+argv = ["opencode", "acp"]
+protocol_version = 1
+capabilities = { file_read = true, file_write = true, terminal = true, mcp_pass_through = true }
+
 # No [project] (AI Project Center): no argv-only way to fence it. Every built-in agent, plan and explore
 # included, allows shell commands (base policy allows "*"; plan only denies edits), permissions come only
 # from config files or OPENCODE_CONFIG_CONTENT, and the project's own opencode.json, plugins and MCP

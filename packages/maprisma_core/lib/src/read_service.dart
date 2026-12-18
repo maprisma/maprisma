@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import 'acp_detection.dart';
 import 'activity_readers.dart';
 import 'ai_activity_log.dart';
 import 'agent_catalog.dart';
@@ -222,6 +223,14 @@ final class ReadService {
         ...details.read(agent.adapter).toJson(),
         'extra_usage': details.extraUsage(agent.adapter),
         'actions': details.actions(agent),
+        'acp': {
+          ...detectAgentAcp(
+            agent.adapter,
+            installed: agent.installed,
+            environment: files.identity.environment,
+          ),
+          'clients': detectAcpClients(files),
+        },
       };
     }
     if (method == 'connections.snapshot') {

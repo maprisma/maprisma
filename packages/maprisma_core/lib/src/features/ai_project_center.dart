@@ -14,6 +14,8 @@ import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
 import '../prompt_input.dart';
 import '../protocol.dart';
+import 'acp_client.dart';
+import 'acp_permissions.dart';
 import 'project_access.dart';
 import 'project_git.dart';
 import 'project_ipc.dart';
@@ -34,6 +36,15 @@ typedef ProjectRunner =
       bool Function() mayLaunch,
     );
 
+typedef AcpProcessStarter =
+    Future<InteractiveProjectProcess> Function(
+      List<String> argv,
+      String workingDirectory,
+      Map<String, String> environment,
+      String lock,
+      bool Function() mayLaunch,
+    );
+
 abstract interface class ProjectProcess {
   Stream<String> get output;
   Future<int> get exitCode;
@@ -46,11 +57,12 @@ abstract interface class ProjectProcess {
 }
 
 final class _ProjectAttempt {
-  _ProjectAttempt({this.sendNow = false});
+  _ProjectAttempt({this.sendNow = false, this.headless = false});
   bool cancelled = false;
   bool finished = false;
   bool cleanupFailed = false;
   ProjectProcess? process;
+  AcpClientSession? acpSession;
   final done = Completer<void>();
 
   /// The ids of waiting messages in a prompt whose agent has not started
@@ -63,6 +75,9 @@ final class _ProjectAttempt {
   /// Started by Send now: a failure before its first agent started returns
   /// to the paused checkpoint instead of failing the project.
   final bool sendNow;
+
+  /// Scheduled/headless run: never hangs waiting for interactive UI permission clicks.
+  final bool headless;
 }
 
 /// Durable project state belongs to this feature, not to the host's short-lived
@@ -73,6 +88,7 @@ final class AiProjectCenterPlugin {
     required this.agentProfiles,
     this.runtimeProfiles,
     ProjectRunner? runner,
+    AcpProcessStarter? acpRunner,
     Map<String, String>? environment,
     Posix? filesystem,
     this.authorize,
@@ -103,6 +119,7 @@ final class AiProjectCenterPlugin {
        _zone = zone,
        _scheduleClock = clock ?? DateTime.now,
        _customRunner = runner,
+       _customAcpRunner = acpRunner,
        _supervisorCommand = supervisor,
        _io = filesystem ?? Posix(),
        _rawEnvironment = Map.unmodifiable(environment ?? Platform.environment),
@@ -127,7 +144,7 @@ final class AiProjectCenterPlugin {
             bool refresh = false,
           }) {
             if (refresh) _onRefresh?.call();
-            return call(operation, params);
+            return call(operation, params, headless: true);
           }).then((server) {
             if (_closed) {
               unawaited(server?.close());
@@ -213,9 +230,21 @@ final class AiProjectCenterPlugin {
   void _advanceLifecycle(String id) =>
       _lifecycle[id] = (_lifecycle[id] ?? 0) + 1;
   final ProjectRunner? _customRunner;
+  final AcpProcessStarter? _customAcpRunner;
   final List<String>? _supervisorCommand;
   late final ProjectRunner _runner =
       _customRunner ?? _supervised(_supervisorCommand);
+  late final AcpProcessStarter _acpRunner =
+      _customAcpRunner ?? _supervisedAcp(_supervisorCommand);
+  final _pendingPermissions =
+      <String, ({String permissionId, Completer<AcpDecision> completer})>{};
+
+  void _cancelPendingPermissions(String id) {
+    final pending = _pendingPermissions.remove(id);
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.completer.complete(AcpDecision.deny);
+    }
+  }
 
   /// This controller still owns the project store (not closed or detached).
   bool _ownsStore() => !_closed && _directoryFd != null;
@@ -377,6 +406,25 @@ final class AiProjectCenterPlugin {
         return _startProcess(command, argv, cwd, env, input, lock, mayLaunch);
       };
 
+  static AcpProcessStarter _supervisedAcp(List<String>? supervisor) =>
+      (argv, cwd, env, lock, mayLaunch) async {
+        final command = supervisor ?? projectSupervisorCommand();
+        if (command == null) {
+          throw ServiceError('project_supervisor_unavailable');
+        }
+        return await _startProcess(
+              command,
+              argv,
+              cwd,
+              env,
+              null,
+              lock,
+              mayLaunch,
+              interactive: true,
+            )
+            as SupervisedProjectProcess;
+      };
+
   static Future<ProjectProcess> _startProcess(
     List<String> supervisor,
     List<String> argv,
@@ -384,8 +432,9 @@ final class AiProjectCenterPlugin {
     Map<String, String> env,
     String? input,
     String lock,
-    bool Function() owns,
-  ) async {
+    bool Function() owns, {
+    bool interactive = false,
+  }) async {
     final program = argv.first;
     String? executable;
     if (p.isAbsolute(program)) {
@@ -413,6 +462,7 @@ final class AiProjectCenterPlugin {
       input,
       lock,
       authorize: owns,
+      interactive: interactive,
     );
   }
 
@@ -464,6 +514,7 @@ final class AiProjectCenterPlugin {
                   'access',
                   'provider',
                   'runtime',
+                  'transport',
                 }.contains(key),
               ) ||
               !{'lead', 'implementer', 'reviewer'}.contains(entry['role'])) {
@@ -492,6 +543,11 @@ final class AiProjectCenterPlugin {
           if (!Adapter.projectAccess.contains(access)) {
             throw const FormatException('Invalid project access mode');
           }
+          final transport = entry['transport'];
+          if (transport != null &&
+              !const {'auto', 'acp', 'cli'}.contains(transport)) {
+            throw const FormatException('Invalid project transport');
+          }
           if (subagents is! List ||
               subagents.length > 8 ||
               subagents.any(
@@ -506,6 +562,8 @@ final class AiProjectCenterPlugin {
             'role': entry['role'],
             'access': entry['role'] == 'reviewer' ? 'read-only' : access,
             'instructions': _text(entry['instructions'] ?? '', 4000),
+            if (transport == 'acp' || transport == 'cli')
+              'transport': transport,
             if (model.isNotEmpty) 'model': model,
             if (provider.isNotEmpty) 'provider': provider,
             if (runtime.isNotEmpty) 'runtime': runtime,
@@ -836,6 +894,9 @@ final class AiProjectCenterPlugin {
                 saved['next_member'] < 0 ||
                 saved['next_member'] > 8)) {
           throw const FormatException();
+        }
+        if (item.remove('pending_permission') != null) {
+          recovered = true;
         }
         if (_activeStates.contains(item['status']) &&
             item['phase'] == 'setup' &&
@@ -1354,6 +1415,25 @@ final class AiProjectCenterPlugin {
       if (modes is List && !modes.contains(member['access'])) {
         throw ServiceError('project_access_unsupported');
       }
+      final useAcp = _useAcp(
+        member,
+        profile,
+        phase,
+        allowPush: item['allow_push'] == true,
+        item: item,
+      );
+      if (member['transport'] == 'acp' && !useAcp) {
+        throw _acpRejectionError(member, profile, phase, item: item) ??
+            ServiceError('project_agent_unavailable');
+      }
+      if (useAcp) {
+        if (profile == null ||
+            profile['acp_project_ready'] != true ||
+            !_validArgv(profile['acp_argv'])) {
+          throw ServiceError('project_agent_unavailable');
+        }
+        continue;
+      }
       final key = _argvKey(member, phase, item['allow_push'] == true, profile);
       if (profile == null || !_validArgv(profile[key])) {
         throw ServiceError('project_agent_unavailable');
@@ -1595,6 +1675,85 @@ final class AiProjectCenterPlugin {
     return 'run_argv';
   }
 
+  static bool _acpSettingsSupported(
+    Map member,
+    Map<String, dynamic> profile,
+    String phase, {
+    Map<String, dynamic>? item,
+  }) {
+    if (member['model'] case final String model when model.isNotEmpty) {
+      return false;
+    }
+    if (member['runtime'] case final String runtime when runtime.isNotEmpty) {
+      return false;
+    }
+    if (member['subagents'] case final List subs when subs.isNotEmpty) {
+      return false;
+    }
+    if (phase != 'setup' &&
+        item != null &&
+        item['max_budget_usd'] != null &&
+        profile['acp_budget_enforced'] != true) {
+      return false;
+    }
+    return true;
+  }
+
+  static ServiceError? _acpRejectionError(
+    Map member,
+    Map<String, dynamic>? profile,
+    String phase, {
+    Map<String, dynamic>? item,
+  }) {
+    if (profile == null ||
+        profile['acp_project_ready'] != true ||
+        !_validArgv(profile['acp_argv'])) {
+      return ServiceError('project_agent_unavailable');
+    }
+    if (member['model'] case final String model when model.isNotEmpty) {
+      return ServiceError('project_model_unsupported');
+    }
+    if (member['runtime'] case final String runtime when runtime.isNotEmpty) {
+      return ServiceError('project_provider_unsupported');
+    }
+    if (member['subagents'] case final List subs when subs.isNotEmpty) {
+      return ServiceError('project_subagents_unsupported');
+    }
+    if (phase != 'setup' &&
+        item != null &&
+        item['max_budget_usd'] != null &&
+        profile['acp_budget_enforced'] != true) {
+      return ServiceError('project_agent_unavailable');
+    }
+    return null;
+  }
+
+  static bool _useAcp(
+    Map member,
+    Map<String, dynamic>? profile,
+    String phase, {
+    bool allowPush = false,
+    Map<String, dynamic>? item,
+  }) {
+    if (phase == 'setup' || profile == null) return false;
+    if (profile['acp_project_ready'] != true ||
+        !_validArgv(profile['acp_argv'])) {
+      return false;
+    }
+    final transport = member['transport'];
+    if (transport == 'cli') return false;
+    final settingsOk = _acpSettingsSupported(
+      member,
+      profile,
+      phase,
+      item: item,
+    );
+    if (transport == 'acp') return settingsOk;
+    if (!settingsOk) return false;
+    final key = _argvKey(member, phase, allowPush, profile);
+    return !_validArgv(profile[key]);
+  }
+
   /// The capability level of [member] (task 104): its access, the push
   /// variant when Allow push uses it; read-only for reviewers and planning.
   static String _level(
@@ -1780,12 +1939,20 @@ final class AiProjectCenterPlugin {
       final profile = profiles[member['agent']];
       if (profile == null) return null;
       final key = _argvKey(member, phase, item['allow_push'] == true, profile);
+      final useAcp = _useAcp(
+        member,
+        profile,
+        phase,
+        allowPush: item['allow_push'] == true,
+        item: item,
+      );
       final definitions = profile['subagent_definitions'];
       final runtime = member['runtime'];
       final bindings = runtimes[runtime]?['bindings'];
       final binding = bindings is Map ? bindings[member['agent']] : null;
       return {
-        'argv': profile[key],
+        'argv': useAcp ? profile['acp_argv'] : profile[key],
+        if (useAcp) 'transport': 'acp',
         if (profile['binary'] is String &&
             (profile['binary'] as String).isNotEmpty)
           'binary': profile['binary'],
@@ -2499,6 +2666,7 @@ final class AiProjectCenterPlugin {
     String operation, {
     _ProjectAttempt? attempt,
     String? scheduled,
+    bool headless = false,
   }) {
     final item = _project(params, revision: true);
     _idle(item);
@@ -2609,7 +2777,8 @@ final class AiProjectCenterPlugin {
     // Intent reaches durable storage before any process is created.
     _put(item);
     _advanceLifecycle(item['id'] as String);
-    final active = attempt ?? _ProjectAttempt();
+    final active =
+        attempt ?? _ProjectAttempt(headless: scheduled != null || headless);
     _active[item['id'] as String] = active;
     unawaited(_execute(item['id'] as String, active, members, phase, lock));
     return {'project': _view(item)};
@@ -2742,7 +2911,22 @@ final class AiProjectCenterPlugin {
           item['allow_push'] == true,
           profile,
         );
-        if (!_validArgv(profile[key])) {
+        final useAcp = _useAcp(
+          member,
+          profile,
+          phase,
+          allowPush: item['allow_push'] == true,
+          item: item,
+        );
+        if (member['transport'] == 'acp' && !useAcp) {
+          throw _acpRejectionError(member, profile, phase, item: item) ??
+              ServiceError('project_agent_unavailable');
+        }
+        if (useAcp) {
+          if (!_validArgv(profile['acp_argv'])) {
+            throw ServiceError('project_agent_unavailable');
+          }
+        } else if (!_validArgv(profile[key])) {
           throw ServiceError('project_agent_unavailable');
         }
         // Waiting user messages go to this assignment (task 096); they count
@@ -2759,15 +2943,17 @@ final class AiProjectCenterPlugin {
         // The prompt never goes into argv (2.2.4): on stdin, or in a fresh
         // private file (0600, 0700 folder) removed when the run has ended.
         final stdinMode = profile['stdin'];
-        final stdin = validPromptStdin(stdinMode);
+        final stdin = useAcp || validPromptStdin(stdinMode);
         // Refused before any launch (waiting messages stay queued).
         if (utf8.encode(prompt).length > promptLimit) {
           throw ServiceError('project_prompt_too_large');
         }
-        final template = (profile[key] as List).cast<String>();
+        final template = useAcp
+            ? (profile['acp_argv'] as List).cast<String>()
+            : (profile[key] as List).cast<String>();
         // Model, provider and subagent options follow the template; a "--"
         // would turn them into prompt words.
-        if (!_validTemplate(profile, key)) {
+        if (!useAcp && !_validTemplate(profile, key)) {
           throw ServiceError('project_profile_invalid');
         }
         final memberIndex = item['next_member'] as int;
@@ -2816,12 +3002,12 @@ final class AiProjectCenterPlugin {
             : (phase == 'running' && wt != null
                   ? wt['path'] as String
                   : item['path'] as String);
-        final launchTemplate = phase == 'setup'
+        final launchTemplate = (phase == 'setup' || useAcp)
             ? template
             : _safeAddDirs(template, cwd);
         deletePromptFile(promptFile);
         promptFile = null;
-        if (!stdin) {
+        if (!stdin && !useAcp) {
           // Pinned, then pruned of old prompt files, then written.
           promptFile = writePromptFile(
             prompt,
@@ -2829,26 +3015,27 @@ final class AiProjectCenterPlugin {
             posix: Posix(),
           );
         }
-        final argv = [
-          ...(promptFile == null
-              ? launchTemplate
-              : fillPromptFile(launchTemplate, promptFile)),
-          ..._memberOptions(member, profile, runtimes),
-          if (phase != 'setup') ...[
-            if (budgetRemaining != null &&
-                _validCliOption(profile['budget_option'])) ...[
-              profile['budget_option'] as String,
-              (budgetRemaining < 0.01 ? 0.01 : budgetRemaining).toStringAsFixed(
-                2,
-              ),
-            ],
-            if (item['timeout_minutes'] case final int minutes
-                when _validCliOption(profile['timeout_option'])) ...[
-              profile['timeout_option'] as String,
-              '${minutes * 60}s',
-            ],
-          ],
-        ];
+        final argv = useAcp
+            ? launchTemplate
+            : [
+                ...(promptFile == null
+                    ? launchTemplate
+                    : fillPromptFile(launchTemplate, promptFile)),
+                ..._memberOptions(member, profile, runtimes),
+                if (phase != 'setup') ...[
+                  if (budgetRemaining != null &&
+                      _validCliOption(profile['budget_option'])) ...[
+                    profile['budget_option'] as String,
+                    (budgetRemaining < 0.01 ? 0.01 : budgetRemaining)
+                        .toStringAsFixed(2),
+                  ],
+                  if (item['timeout_minutes'] case final int minutes
+                      when _validCliOption(profile['timeout_option'])) ...[
+                    profile['timeout_option'] as String,
+                    '${minutes * 60}s',
+                  ],
+                ],
+              ];
         if (phase == 'running' &&
             memberIndex == 0 &&
             wt == null &&
@@ -2892,62 +3079,66 @@ final class AiProjectCenterPlugin {
             if (item['allow_push'] == true &&
                 phase == 'running' &&
                 member['role'] != 'reviewer' &&
-                key == 'run_commands_push_argv') ...const [
+                (key == 'run_commands_push_argv' || useAcp)) ...const [
               'SSH_AUTH_SOCK',
               'GIT_ASKPASS',
               'GH_TOKEN',
               'GITHUB_TOKEN',
             ],
           ];
-          process = await _runner(
-            argv,
-            cwd,
-            {
-              ...agentEnvironment(_rawEnvironment, allowExtra: allowExtra),
-              ...?(profile[_envKey(key)] as Map?)?.cast<String, String>(),
-              'MAPRISMA_PROJECT_MANAGED': '1',
-            },
-            stdin ? promptStdinText(prompt, stdinMode) : null,
-            lock,
-            // Per attempt: the store is still owned and the work not paused,
-            // halted or shut down while the supervisor was starting, and
-            // the --add-dir folders and any mcp_off profile are still valid.
-            () {
-              if (!_ownsStore() || active.cancelled) return false;
-              if (phase != 'setup') {
-                try {
-                  if (!const ListEquality<String>().equals(
-                    _safeAddDirs(template, cwd),
-                    launchTemplate,
-                  )) {
-                    folderChanged = true;
-                    return false;
-                  }
-                } on ServiceError {
+          final childEnv = <String, String>{
+            ...agentEnvironment(_rawEnvironment, allowExtra: allowExtra),
+            ...?(useAcp
+                ? null
+                : (profile[_envKey(key)] as Map?)?.cast<String, String>()),
+            'MAPRISMA_PROJECT_MANAGED': '1',
+          };
+          bool mayLaunch() {
+            if (!_ownsStore() || active.cancelled) return false;
+            if (phase != 'setup' && !useAcp) {
+              try {
+                if (!const ListEquality<String>().equals(
+                  _safeAddDirs(template, cwd),
+                  launchTemplate,
+                )) {
                   folderChanged = true;
                   return false;
                 }
-                if (profile['has_mcp_off'] == true) {
-                  try {
-                    final fresh = _profiles()[member['agent']];
-                    if (fresh == null ||
-                        fresh['project_supported'] == false ||
-                        !const ListEquality<Object?>().equals(
-                          fresh[key] as List?,
-                          profile[key] as List?,
-                        )) {
-                      profileChanged = true;
-                      return false;
-                    }
-                  } on Object {
+              } on ServiceError {
+                folderChanged = true;
+                return false;
+              }
+              if (profile['has_mcp_off'] == true) {
+                try {
+                  final fresh = _profiles()[member['agent']];
+                  if (fresh == null ||
+                      fresh['project_supported'] == false ||
+                      !const ListEquality<Object?>().equals(
+                        fresh[key] as List?,
+                        profile[key] as List?,
+                      )) {
                     profileChanged = true;
                     return false;
                   }
+                } on Object {
+                  profileChanged = true;
+                  return false;
                 }
               }
-              return true;
-            },
-          );
+            }
+            return true;
+          }
+
+          process = useAcp
+              ? await _acpRunner(argv, cwd, childEnv, lock, mayLaunch)
+              : await _runner(
+                  argv,
+                  cwd,
+                  childEnv,
+                  stdin ? promptStdinText(prompt, stdinMode) : null,
+                  lock,
+                  mayLaunch,
+                );
         } on ServiceError catch (error) {
           if (error.code == 'project_launch_withdrawn' && folderChanged) {
             throw ServiceError('project_folder_changed');
@@ -2974,7 +3165,7 @@ final class AiProjectCenterPlugin {
           onTimeout: () => false,
         );
         if (launched) {
-          if (messages.isNotEmpty) {
+          if (!useAcp && messages.isNotEmpty) {
             _deliver(id, messages, member, profile, phase);
           }
           if (!active.firstStart.isCompleted) active.firstStart.complete(null);
@@ -3020,101 +3211,222 @@ final class AiProjectCenterPlugin {
           );
         }
 
-        late final StreamSubscription<String> subscription;
+        void appendOutput(String text, {void Function(Object error)? onFault}) {
+          if (logHandle != null && logWritten < maxLogBytes) {
+            final raw = utf8.encode(text);
+            final room = maxLogBytes - logWritten;
+            final slice = raw.length <= room ? raw : raw.sublist(0, room);
+            try {
+              _io.write(logHandle, slice);
+              logWritten += slice.length;
+            } on Object {
+              // Secondary log write failure never aborts a run.
+            }
+          }
+          final combined = '$output$text';
+          truncated = truncated || utf8.encode(combined).length > maxOutput;
+          output = _bounded(combined, maxOutput);
+          updateLive();
+          if (DateTime.now().difference(lastSaved) >= streamingFlushInterval &&
+              _storageFault == null) {
+            try {
+              final progress = _copy(_projects[id]!);
+              progress[phase == 'setup' ? 'setup_output' : 'output'] = output;
+              progress[phase == 'setup'
+                      ? 'setup_output_truncated'
+                      : 'output_truncated'] =
+                  truncated;
+              _put(progress, increment: false);
+              lastSaved = DateTime.now();
+            } on Object catch (error) {
+              onFault?.call(error);
+            }
+          }
+        }
+
         var timedOut = false;
-        final int code;
+        late final int code;
         try {
-          // agy's stream-json events become the text of its answer.
-          subscription =
-              (stdinMode == agyStreamJson
-                      ? process.output.transform(
-                          AgyStreamJsonText(
-                            onProgress: (progress) {
-                              liveProgress = progress;
-                              updateLive();
-                            },
-                            onUsage: (event) {
-                              final parsed = usageFromEvent(
-                                event,
-                                fallbackModel: member['model'] as String?,
-                              );
-                              if (parsed != null) streamUsage = parsed;
-                            },
-                          ),
-                        )
-                      : process.output)
-                  .listen(
-                    (text) {
-                      if (logHandle != null && logWritten < maxLogBytes) {
-                        final raw = utf8.encode(text);
-                        final room = maxLogBytes - logWritten;
-                        final slice = raw.length <= room
-                            ? raw
-                            : raw.sublist(0, room);
-                        try {
-                          _io.write(logHandle, slice);
-                          logWritten += slice.length;
-                        } on Object {
-                          // Secondary log write failure never aborts a run.
-                        }
-                      }
-                      final combined = '$output$text';
-                      truncated =
-                          truncated || utf8.encode(combined).length > maxOutput;
-                      output = _bounded(combined, maxOutput);
-                      updateLive();
-                      if (DateTime.now().difference(lastSaved) >=
-                              streamingFlushInterval &&
-                          _storageFault == null) {
-                        try {
-                          final progress = _copy(_projects[id]!);
-                          progress[phase == 'setup'
-                                  ? 'setup_output'
-                                  : 'output'] =
-                              output;
-                          progress[phase == 'setup'
-                                  ? 'setup_output_truncated'
-                                  : 'output_truncated'] =
-                              truncated;
-                          _put(progress, increment: false);
-                          lastSaved = DateTime.now();
-                        } on Object catch (error) {
+          if (useAcp) {
+            final limit =
+                _assignmentTimeout ??
+                Duration(
+                  minutes:
+                      (item['timeout_minutes'] as int?) ??
+                      defaultTimeoutMinutes,
+                );
+            final broker = AcpPermissionBroker(
+              access: '${member['access'] ?? 'project-edit'}',
+              role: '${member['role']}',
+              phase: phase,
+              allowPush: item['allow_push'] == true,
+              effectiveCwd: cwd,
+              headless: active.headless,
+              onAskUser: (req) async {
+                if (!_ownsStore() || active.cancelled || active.headless) {
+                  return AcpDecision.deny;
+                }
+                final current = _projects[id];
+                if (current == null) return AcpDecision.deny;
+                final permId = _id();
+                final completer = Completer<AcpDecision>();
+                _cancelPendingPermissions(id);
+                _pendingPermissions[id] = (
+                  permissionId: permId,
+                  completer: completer,
+                );
+                final latest = _copy(current);
+                latest['pending_permission'] = {
+                  'id': permId,
+                  'tool': _text('${req['tool'] ?? ''}', 200),
+                  'kind': _text('${req['kind'] ?? 'other'}', 40),
+                  if (req['command'] is String)
+                    'command': _text(req['command'], 1000),
+                  if (req['paths'] is List)
+                    'paths': [
+                      for (final path in (req['paths'] as List).take(8))
+                        if (path is String) _text(path, 300),
+                    ],
+                  'requested_at': _now(),
+                };
+                try {
+                  _put(latest, increment: false);
+                  _onRefresh?.call();
+                } on Object {
+                  _cancelPendingPermissions(id);
+                  return AcpDecision.deny;
+                }
+                final decision = await completer.future;
+                if (_projects[id]?['pending_permission']?['id'] == permId) {
+                  final cleaned = _copy(_projects[id]!);
+                  cleaned.remove('pending_permission');
+                  try {
+                    _put(cleaned, increment: false);
+                    _onRefresh?.call();
+                  } on Object {
+                    // Best-effort clear.
+                  }
+                }
+                return decision;
+              },
+            );
+            final session = AcpClientSession(
+              process: process as InteractiveProjectProcess,
+              effectiveCwd: cwd,
+              broker: broker,
+              protocolVersion: (profile['acp_protocol_version'] as int?) ?? 1,
+              fallbackModel: member['model'] as String?,
+              onOutput: (chunk) => appendOutput(
+                chunk,
+                onFault: (error) {
+                  outputError = error;
+                  active.cancelled = true;
+                  unawaited(active.acpSession?.cancel().catchError((_) {}));
+                },
+              ),
+              onProgress: (progress) {
+                liveProgress = progress;
+                updateLive();
+              },
+              onUsage: (usage) {
+                streamUsage = usage;
+              },
+            );
+            active.acpSession = session;
+            try {
+              code = await session.run(
+                prompt,
+                timeout: limit,
+                onPromptSent: () {
+                  if (messages.isNotEmpty && _ownsStore()) {
+                    _deliver(id, messages, member, profile, phase);
+                  }
+                },
+              );
+            } on TimeoutException {
+              timedOut = true;
+              code = -1;
+            } on ServiceError catch (e) {
+              if (e.code == 'acp_cancelled' || active.cancelled) {
+                code = -1;
+              } else {
+                rethrow;
+              }
+            } finally {
+              active.acpSession = null;
+              _cancelPendingPermissions(id);
+              final after = _projects[id];
+              if (after != null && after['pending_permission'] != null) {
+                final cleaned = _copy(after)..remove('pending_permission');
+                try {
+                  _put(cleaned, increment: false);
+                } on Object {
+                  // Ignore cleanup storage failure.
+                }
+              }
+            }
+          } else {
+            late final StreamSubscription<String> subscription;
+            // agy's stream-json events become the text of its answer.
+            subscription =
+                (stdinMode == agyStreamJson
+                        ? process.output.transform(
+                            AgyStreamJsonText(
+                              onProgress: (progress) {
+                                liveProgress = progress;
+                                updateLive();
+                              },
+                              onUsage: (event) {
+                                final parsed = usageFromEvent(
+                                  event,
+                                  fallbackModel: member['model'] as String?,
+                                );
+                                if (parsed != null) streamUsage = parsed;
+                              },
+                            ),
+                          )
+                        : process.output)
+                    .listen(
+                      (text) => appendOutput(
+                        text,
+                        onFault: (error) {
                           outputError = error;
                           active.cancelled = true;
                           unawaited(process.stop().catchError((Object _) {}));
-                        }
-                      }
-                    },
-                    onError: (Object error) {
-                      outputError = error;
-                      unawaited(process.stop().catchError((Object _) {}));
-                    },
-                    onDone: () {
-                      if (!outputDone.isCompleted) outputDone.complete();
-                    },
-                  );
-          final limit =
-              _assignmentTimeout ??
-              Duration(
-                minutes:
-                    (item['timeout_minutes'] as int?) ?? defaultTimeoutMinutes,
-              );
-          final timeoutTimer = Timer(limit, () {
-            timedOut = true;
-            unawaited(process.stop().catchError((Object _) {}));
-          });
-          try {
-            code = await process.exitCode;
-          } finally {
-            timeoutTimer.cancel();
+                        },
+                      ),
+                      onError: (Object error) {
+                        outputError = error;
+                        unawaited(process.stop().catchError((Object _) {}));
+                      },
+                      onDone: () {
+                        if (!outputDone.isCompleted) outputDone.complete();
+                      },
+                    );
+            final limit =
+                _assignmentTimeout ??
+                Duration(
+                  minutes:
+                      (item['timeout_minutes'] as int?) ??
+                      defaultTimeoutMinutes,
+                );
+            final timeoutTimer = Timer(limit, () {
+              timedOut = true;
+              unawaited(process.stop().catchError((Object _) {}));
+            });
+            try {
+              code = await process.exitCode;
+            } finally {
+              timeoutTimer.cancel();
+            }
+            // Output delivered before the confirmed end belongs to this result.
+            try {
+              await outputDone.future.timeout(const Duration(seconds: 2));
+            } on TimeoutException {
+              // A process implementation that keeps its stream open.
+            }
+            await subscription.cancel();
           }
-          // Output delivered before the confirmed end belongs to this result.
-          try {
-            await outputDone.future.timeout(const Duration(seconds: 2));
-          } on TimeoutException {
-            // A process implementation that keeps its stream open.
-          }
-          await subscription.cancel();
         } finally {
           closeLog();
         }
@@ -3709,7 +4021,9 @@ final class AiProjectCenterPlugin {
   /// a failure keeps the attempt, its folder claim and its run lock.
   Future<void> _stopAttempt(String id, _ProjectAttempt active) async {
     active.cancelled = true;
+    _cancelPendingPermissions(id);
     try {
+      await active.acpSession?.cancel();
       await active.process?.stop();
       if (active.finished && active.cleanupFailed) {
         active.cleanupFailed = false;
@@ -3764,6 +4078,8 @@ final class AiProjectCenterPlugin {
     if (lifecycle) _advanceLifecycle(id);
     // Stop first: a storage fault must not keep agents running.
     active.cancelled = true;
+    _cancelPendingPermissions(id);
+    item.remove('pending_permission');
     if (item['status'] != 'pausing') {
       item['status'] = 'pausing';
       _event(
@@ -3975,6 +4291,7 @@ final class AiProjectCenterPlugin {
                 display.profiles,
                 display.runtimes,
                 item['allow_push'] == true,
+                item,
               ),
           ]);
     if (display != null) {
@@ -4113,6 +4430,7 @@ final class AiProjectCenterPlugin {
                   display.profiles,
                   display.runtimes,
                   item['allow_push'] == true,
+                  item,
                 ),
         },
     ];
@@ -4126,8 +4444,58 @@ final class AiProjectCenterPlugin {
     Map<String, Map<String, dynamic>> profiles,
     Map<String, Map<String, dynamic>> runtimes, [
     bool allowPush = false,
+    Map<String, dynamic>? item,
   ]) {
     final profile = profiles[member['agent']];
+    String? text(Object? value) =>
+        value is String && value.isNotEmpty ? value : null;
+    final agent = text(member['agent']);
+    final runtime = text(member['runtime']);
+    final model = text(member['model']);
+    final useAcp = _useAcp(
+      member,
+      profile,
+      phase,
+      allowPush: allowPush,
+      item: item,
+    );
+    if (member['transport'] == 'acp' && !useAcp) {
+      final rejection = _acpRejectionError(member, profile, phase, item: item);
+      return [
+        switch (rejection?.code) {
+          'project_model_unsupported' => _issue(
+            'model_unsupported',
+            'model',
+            'team',
+          ),
+          'project_provider_unsupported' => _issue(
+            'provider_unavailable',
+            'provider',
+            'team',
+          ),
+          'project_subagents_unsupported' => _issue(
+            'subagents_unsupported',
+            'agent',
+            'team',
+          ),
+          'project_agent_unavailable' => _issue(
+            profile == null || profile['acp_project_ready'] != true
+                ? 'agent_unavailable'
+                : 'launch_unavailable',
+            'agent',
+            'team',
+          ),
+          _ => _issue('launch_unavailable', 'agent', 'team'),
+        },
+      ];
+    }
+    if (useAcp) {
+      final modes = profile?['access_modes'];
+      if (modes is List && !modes.contains(member['access'])) {
+        return [_issue('access_unsupported', 'permission', 'team')];
+      }
+      return const [];
+    }
     // A level the adapter doesn't offer is access_unsupported (below), not
     // a missing agent.
     final key =
@@ -4136,11 +4504,6 @@ final class AiProjectCenterPlugin {
             !(profile['access_modes'] as List).contains(member['access'])
         ? 'plan_argv'
         : _argvKey(member, phase, allowPush, profile);
-    String? text(Object? value) =>
-        value is String && value.isNotEmpty ? value : null;
-    final agent = text(member['agent']);
-    final runtime = text(member['runtime']);
-    final model = text(member['model']);
     // Not installed, not for projects or no usable command: the map has
     // nothing to act on; another agent is chosen in the Team tab.
     if (profile == null || !_validArgv(profile[key])) {
@@ -4414,8 +4777,9 @@ final class AiProjectCenterPlugin {
 
   Future<Map<String, dynamic>> call(
     String operation,
-    Map<String, dynamic> params,
-  ) async {
+    Map<String, dynamic> params, {
+    bool headless = false,
+  }) async {
     if (_closed) throw ServiceError('project_center_closed');
     if (_storageFault != null &&
         !{'list', 'get', 'summary', 'profiles', 'pause'}.contains(operation) &&
@@ -4482,7 +4846,7 @@ final class AiProjectCenterPlugin {
       case 'plan':
       case 'run':
       case 'continue':
-        return _launch(params, operation);
+        return _launch(params, operation, headless: headless);
       case 'accept':
         return _accept(params);
       case 'rework':
@@ -4497,6 +4861,8 @@ final class AiProjectCenterPlugin {
         return _gitDiscard(params);
       case 'git_merge':
         return _gitMerge(params);
+      case 'permission_reply':
+        return _permissionReply(params);
       case 'logs':
         return _logs(params);
       case 'pause':
@@ -4981,6 +5347,54 @@ final class AiProjectCenterPlugin {
     _put(latest);
     _advanceLifecycle(id);
     return {'project': _view(latest)};
+  }
+
+  Future<Map<String, dynamic>> _permissionReply(
+    Map<String, dynamic> params,
+  ) async {
+    if (params.keys.any(
+          (key) =>
+              !{'id', 'permission_id', 'decision', 'revision'}.contains(key),
+        ) ||
+        params['permission_id'] is! String ||
+        params['decision'] is! String) {
+      throw const FormatException('Invalid permission reply');
+    }
+    final decision = switch (params['decision']) {
+      'allow_once' => AcpDecision.allowOnce,
+      'allow_for_run' => AcpDecision.allowForRun,
+      'deny' => AcpDecision.deny,
+      _ => throw const FormatException('Invalid permission decision'),
+    };
+    final item = _project(
+      params,
+      revision: params.containsKey('revision'),
+    );
+    final id = item['id'] as String;
+    final permId = params['permission_id'] as String;
+    final pending = _pendingPermissions[id];
+    final currentPerm = item['pending_permission'];
+    if (pending == null ||
+        pending.permissionId != permId ||
+        currentPerm is! Map ||
+        currentPerm['id'] != permId) {
+      throw ServiceError('project_changed');
+    }
+    _pendingPermissions.remove(id);
+    item.remove('pending_permission');
+    final toolLabel = '${currentPerm['tool'] ?? 'tool'}';
+    _event(
+      item,
+      decision == AcpDecision.deny ? 'permission_denied' : 'permission_allowed',
+      decision == AcpDecision.deny
+          ? 'Denied tool permission request ($toolLabel).'
+          : 'Allowed tool permission request ($toolLabel).',
+    );
+    _put(item, increment: false);
+    if (!pending.completer.isCompleted) {
+      pending.completer.complete(decision);
+    }
+    return {'project': _view(item)};
   }
 
   Future<Map<String, dynamic>> _gitMerge(Map<String, dynamic> params) async {

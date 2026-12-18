@@ -68,8 +68,8 @@ class _HealthCardState extends State<HealthCard> {
     final state = '${report['state']}';
     Color colorOf(String s) => switch (s) {
       'missing' => scheme.error,
-      'warn' => StatusColors.warn,
-      'ok' => StatusColors.ok,
+      'warn' => StatusColors.warnFor(context),
+      'ok' => StatusColors.okFor(context),
       _ => scheme.outline,
     };
     IconData iconOf(String s) => switch (s) {

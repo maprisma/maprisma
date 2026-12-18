@@ -191,4 +191,16 @@ void main() {
     expect(of('paused').activity, 'paused');
     expect(of('completed').bucket, ProjectBucket.finished);
   });
+
+  test('pending_permission routes running project to Needs you', () {
+    final state = projectState({
+      'status': 'running',
+      'phase': 'running',
+      'plan': 'Plan.',
+      'needs_reconciliation': false,
+      'pending_permission': {'id': 'perm-1', 'tool': 'bash'},
+    }, const ProjectFacts(approvalValid: true));
+    expect(state.activity, 'awaiting_permission');
+    expect(state.bucket, ProjectBucket.needsYou);
+  });
 }

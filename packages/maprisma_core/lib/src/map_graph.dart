@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
+import 'acp_detection.dart';
 import 'adapters.dart';
 import 'dsh_profile.dart';
 import 'agent_catalog.dart';
@@ -68,6 +69,8 @@ final class MapGraph {
     String group = '',
     String ownProvider = '',
     bool ownLogin = false,
+    bool acpSupported = false,
+    bool acpReady = false,
   }) {
     final existing = nodes.firstWhereOrNull((n) => n['id'] == id);
     if (existing != null) return existing;
@@ -89,6 +92,8 @@ final class MapGraph {
       // Agents: the app can start their sign-in there (access.logins, as
       // Ask AI's own_clouds login); dropping one onto it is refused without.
       'own_login': ownLogin,
+      if (acpSupported) 'acp_supported': true,
+      if (acpReady) 'acp_ready': true,
     };
     nodes.add(value);
     return value;
@@ -355,6 +360,11 @@ final class MapGraph {
       final runningText = instances.length == 1
           ? i18n.text('running')
           : i18n.text('{0} running').replaceAll('{0}', '${instances.length}');
+      final acp = detectAgentAcp(
+        agent.adapter,
+        installed: agent.installed,
+        environment: files.identity.environment,
+      );
       node(
         aid,
         1,
@@ -377,6 +387,8 @@ final class MapGraph {
             own.isNotEmpty &&
             (agent.adapter.table('access')['logins'] as List? ?? const [])
                 .isNotEmpty,
+        acpSupported: acp['supported'] == true,
+        acpReady: acp['ready'] == true,
       );
       var (model, modelProvider) = splitModel(info?.model ?? '');
       final local = <String, String>{};

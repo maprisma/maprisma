@@ -151,7 +151,7 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
     key: const ValueKey('addons-locked'),
     child: Row(
       children: [
-        const Icon(Icons.lock_clock, color: StatusColors.warn),
+        Icon(Icons.lock_clock, color: StatusColors.warnFor(context)),
         const SizedBox(width: AppSpace.md),
         Expanded(child: Text(lockedText)),
         if (widget.onShowTerminal != null) ...[

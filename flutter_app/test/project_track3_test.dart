@@ -211,6 +211,7 @@ void main() {
         find.byKey(const ValueKey('git-commit-message')),
         'Fix bounds',
       );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('git-commit-confirm')));
       await tester.pumpAndSettle();
       expect(calls, contains('git_commit'));

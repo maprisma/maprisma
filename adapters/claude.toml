@@ -201,3 +201,11 @@ tools = ["Read", "Glob", "Grep"]
 description = "Read-only project reviewer"
 prompt = "Inspect the project and return actionable correctness findings with file evidence, or CLEAN. Do not change files or run commands."
 tools = ["Read", "Glob", "Grep"]
+
+[acp]
+# Managed AI Project Center runs stay disabled unless `project_enforced = true`
+# independently restricts native tools, filesystem writes, and MCP servers.
+argv = ["claude-code-acp"]
+companion = "claude-code-acp"
+protocol_version = 1
+capabilities = { file_read = true, file_write = true, terminal = true, mcp_pass_through = true }

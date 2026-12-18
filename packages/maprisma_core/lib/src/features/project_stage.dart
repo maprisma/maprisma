@@ -117,8 +117,14 @@ ProjectState projectState(Map record, ProjectFacts facts) {
   final blocked =
       status == 'ready' && facts.approvalValid && facts.launchBlocked;
 
+  final pendingPermission =
+      const {'planning', 'running', 'reviewing'}.contains(status) &&
+      record['pending_permission'] is Map;
+
   final activity = stopping
       ? 'stopping'
+      : pendingPermission
+      ? 'awaiting_permission'
       : activeSetup
       ? 'setting_up_team'
       : switch (status) {
@@ -148,8 +154,11 @@ ProjectState projectState(Map record, ProjectFacts facts) {
       : null;
 
   final ProjectBucket bucket;
-  if (stopping ||
-      activeSetup ||
+  if (stopping) {
+    bucket = ProjectBucket.running;
+  } else if (pendingPermission) {
+    bucket = ProjectBucket.needsYou;
+  } else if (activeSetup ||
       const {'planning', 'running', 'reviewing'}.contains(status)) {
     bucket = ProjectBucket.running;
   } else if (status == 'interrupted' || status == 'failed') {

@@ -12,6 +12,7 @@ import 'project_board.dart';
 import 'project_git_pane.dart';
 import 'project_messages.dart';
 import 'project_page_parts.dart';
+import 'project_permission_banner.dart';
 import 'project_schedule.dart';
 import 'project_working.dart';
 import 'window_popup.dart';
@@ -767,6 +768,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       : [];
 
   void _adopt(Map<String, dynamic>? project) {
+    final prevId = _project?['id'];
     _project = project;
     _title.text = '${project?['title'] ?? ''}';
     _brief.text = '${project?['brief'] ?? ''}';
@@ -780,7 +782,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         : '';
     _requireAcceptance = project?['require_acceptance'] == true;
     _useWorktree = project?['use_worktree'] == true;
-    if (project?['id'] != _project?['id']) {
+    if (project?['id'] != prevId) {
       _gitDiff = null;
     }
     _adoptedTexts = _texts;
@@ -1616,9 +1618,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     try {
       if (now &&
           !await _confirm(
-            'Continue from saved handoff?',
-            'Review existing changes and output first. This starts a new agent session with the saved handoff; incomplete actions may already have changed files.',
-            'I reviewed the existing changes',
+            'Send message now?',
+            'Review existing changes and output first. This stops the current step and starts a new agent session immediately with your message and the saved handoff; incomplete actions may already have changed files.',
+            'Send now',
           )) {
         return;
       }
@@ -2030,7 +2032,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         if ('${_project?['setup_output'] ?? ''}'.isNotEmpty) ...[
           const Divider(),
           Text(tr('Setup helper output')),
-          SelectableText('${_project!['setup_output']}'),
+          SelectableText(stripAnsi('${_project!['setup_output']}')),
         ],
       ],
     );
@@ -2041,7 +2043,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     padding: const EdgeInsets.only(top: AppSpace.xs),
     child: Row(
       children: [
-        const Icon(Icons.warning_amber, size: 16, color: StatusColors.warn),
+        Icon(Icons.warning_amber, size: 16, color: StatusColors.warnFor(context)),
         const SizedBox(width: AppSpace.xs),
         Expanded(
           child: Text(
@@ -2295,10 +2297,23 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                                 _phase == 'plan' || member['role'] == 'reviewer'
                                 ? 'read-only'
                                 : defaultAccess(next['access_modes'] as List?);
+                            member.remove('transport');
                             _dirty = true;
                           }),
                   ),
                 ),
+                if (profile?['acp_project_ready'] == true)
+                  Padding(
+                    padding: const EdgeInsets.only(left: AppSpace.xs),
+                    child: Tooltip(
+                      message: tr('Supports live ACP tool permission control'),
+                      child: Chip(
+                        key: ValueKey('member-acp-badge-$index'),
+                        visualDensity: VisualDensity.compact,
+                        label: const Text('ACP'),
+                      ),
+                    ),
+                  ),
                 // What the chosen agent can and cannot do here.
                 AgentAbilityHint(
                   profile: profile,
@@ -2369,6 +2384,42 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             ),
             if (unsupportedAccess)
               Text(tr('Choose a supported access mode before saving.')),
+            if ((profile?['acp_project_ready'] == true &&
+                    profile?['acp_only'] != true) ||
+                member['transport'] == 'acp' ||
+                member['transport'] == 'cli')
+              DropdownButtonFormField<String>(
+                key: ValueKey(
+                  'transport-$_selection-$index-${member['agent']}',
+                ),
+                initialValue:
+                    const {
+                      'acp',
+                      'cli',
+                    }.contains(member['transport'])
+                    ? member['transport'] as String
+                    : 'auto',
+                decoration: InputDecoration(labelText: tr('Transport')),
+                items: [
+                  DropdownMenuItem(value: 'auto', child: Text(tr('Automatic'))),
+                  DropdownMenuItem(
+                    value: 'acp',
+                    enabled: profile?['acp_project_ready'] == true,
+                    child: Text(tr('ACP (live permissions)')),
+                  ),
+                  DropdownMenuItem(value: 'cli', child: Text(tr('CLI'))),
+                ],
+                onChanged: _teamLocked
+                    ? null
+                    : (value) => setState(() {
+                        if (value == null || value == 'auto') {
+                          member.remove('transport');
+                        } else {
+                          member['transport'] = value;
+                        }
+                        _dirty = true;
+                      }),
+              ),
             // What this level allows for this agent (task 104).
             if (!unsupportedAccess && facts != null && access != 'read-only')
               Padding(
@@ -2644,6 +2695,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         'The project budget limit was reached. Increase the budget or review the current work.',
       );
     }
+    if (event['type'] == 'permission_allowed' ||
+        event['type'] == 'permission_denied') {
+      return text;
+    }
     // The event contains a system message key, not the agent's output. Unknown
     // messages remain readable when a newer backend adds an event.
     return tr(text);
@@ -2740,9 +2795,13 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   Future<void> _discardGit() async {
     final project = _project;
     if (_busy || project == null) return;
+    final isWorktree =
+        project['worktree_active'] == true || _gitDiff?['worktree'] == true;
     if (!await _confirm(
-          'Discard agent changes?',
-          'This resets modified tracked files and removes untracked files added since the run started.',
+          isWorktree ? 'Discard isolated worktree?' : 'Discard agent changes?',
+          isWorktree
+              ? 'This removes the isolated worktree and its uncommitted or unmerged changes. Your main checkout is untouched.'
+              : 'This resets modified tracked files and removes untracked files added since the run started.',
           'Discard changes',
         ) ||
         !mounted) {
@@ -2793,6 +2852,29 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       _takeProject(res);
       await _refresh();
       await _loadGitDiff();
+    } catch (error) {
+      if (mounted) setState(() => _error = _failure(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _replyPermission(String permissionId, String decision) async {
+    final project = _project;
+    if (_busy || project == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCall('permission_reply', {
+        'id': project['id'],
+        'permission_id': permissionId,
+        'decision': decision,
+      });
+      if (!mounted) return;
+      _takeProject(res);
+      await _refresh();
     } catch (error) {
       if (mounted) setState(() => _error = _failure(error));
     } finally {
@@ -3388,6 +3470,13 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                             _leaveGaps = true;
                             _perform('review');
                           },
+                  ),
+                if (_project != null)
+                  ProjectPermissionBanner(
+                    project: _project!,
+                    busy: _busy,
+                    tr: tr,
+                    onDecision: _replyPermission,
                   ),
                 if (_project != null)
                   ProjectAcceptanceBanner(

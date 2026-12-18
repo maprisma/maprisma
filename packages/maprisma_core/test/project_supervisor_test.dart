@@ -568,4 +568,60 @@ void main() {
     expect(await good.exitCode, 0);
     expect(await output, contains('done'));
   }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('interactive mode keeps stdin open and separates stderr from stdout', () async {
+    final script = File('${temporary.path}/echo_acp.sh')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'read line\n'
+        'echo "ERR_LINE" >&2\n'
+        'echo "OUT:\$line"\n',
+      );
+    Process.runSync('chmod', ['755', script.path]);
+    final proc = await SupervisedProjectProcess.start(
+      supervisor!,
+      [script.path],
+      temporary.path,
+      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      null,
+      lock,
+      interactive: true,
+    );
+    final outBuf = <String>[];
+    final errBuf = <String>[];
+    final subOut = proc.output.listen(outBuf.add);
+    final subErr = proc.stderr.listen(errBuf.add);
+    proc.sendInput('hello-acp\n');
+    proc.closeInput();
+    expect(await proc.exitCode, 0);
+    await subOut.cancel();
+    await subErr.cancel();
+    expect(outBuf.join(), contains('OUT:hello-acp'));
+    expect(outBuf.join(), isNot(contains('ERR_LINE')));
+    expect(errBuf.join(), contains('ERR_LINE'));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('interactive mode survives child closing stdin immediately without crash', () async {
+    final script = File('${temporary.path}/close_stdin_acp.sh')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'exec 0<&-\n'
+        'sleep 0.2\n'
+        'echo "DONE"\n',
+      );
+    Process.runSync('chmod', ['755', script.path]);
+    final proc = await SupervisedProjectProcess.start(
+      supervisor!,
+      [script.path],
+      temporary.path,
+      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      null,
+      lock,
+      interactive: true,
+    );
+    expect(await proc.started, isTrue);
+    proc.sendInput('ignored-after-close\n');
+    await proc.stop();
+    expect(await proc.exitCode, isA<int>());
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

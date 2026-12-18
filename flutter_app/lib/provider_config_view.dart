@@ -705,7 +705,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     final color = errors.isNotEmpty
         ? colors.error
         : warnings.isNotEmpty
-        ? StatusColors.warn
+        ? StatusColors.warnFor(context)
         : colors.primary;
     return SectionCard(
       title: tr('Memory estimate'),

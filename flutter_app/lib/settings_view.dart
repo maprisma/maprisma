@@ -1143,6 +1143,9 @@ class SettingsView extends StatelessWidget {
         _Heading('map', _t('Usage statistics box')),
         const SizedBox(height: 8),
         ..._usageBoxRows(dense),
+        const SizedBox(height: AppSpace.md),
+        _Heading('map', _t('Activity log')),
+        const SizedBox(height: 8),
         SwitchListTile(
           title: Text(_t('AI activity log')),
           value: settings['ai_activity_log'] == true,

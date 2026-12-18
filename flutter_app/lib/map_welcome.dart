@@ -37,8 +37,8 @@ class UseCaseCards extends StatelessWidget {
           color: level == 'error'
               ? scheme.error
               : level == 'ok'
-              ? StatusColors.ok
-              : StatusColors.warn,
+              ? StatusColors.okFor(context)
+              : StatusColors.warnFor(context),
         ),
       ),
       title: Text('${f['title']}'),

@@ -245,7 +245,11 @@ Future<void> _projectsMcp(List<String> args) async {
         }) async {
           try {
             if (refresh) service.growDiscovery();
-            return await service.projectCenterCall(operation, params);
+            return await service.projectCenterCall(
+              operation,
+              params,
+              headless: true,
+            );
           } on ServiceError catch (error) {
             if (error.code != 'project_center_busy') rethrow;
             try {

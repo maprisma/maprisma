@@ -65,6 +65,39 @@ class AgentDetailsView extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         SelectableText('${tr('Version')}: ${agent['version']}'),
+        if (info?['acp'] case final Map acp when acp['supported'] == true) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Chip(
+                key: const ValueKey('agent-acp-chip'),
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  acp['ready'] == true
+                      ? Icons.verified_user_outlined
+                      : Icons.shield_outlined,
+                  size: 16,
+                ),
+                label: Text(
+                  tr(acp['ready'] == true ? 'ACP ready' : 'ACP supported'),
+                ),
+              ),
+              for (final client in acp['clients'] as List? ?? const [])
+                if (client is Map)
+                  Chip(
+                    key: ValueKey('agent-acp-client-${client['id']}'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      client['configured'] == true
+                          ? '${client['name']} (${tr('configured')})'
+                          : '${client['name']}',
+                    ),
+                  ),
+            ],
+          ),
+        ],
         if (onCall != null && agent['installed'] == true)
           HealthCard(
             key: ValueKey('health-$command'),
