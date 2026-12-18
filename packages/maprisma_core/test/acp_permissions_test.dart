@@ -43,6 +43,7 @@ final class _FakeInteractiveProcess implements InteractiveProjectProcess {
           'id': 99,
           'method': 'session/request_permission',
           'params': {
+            'sessionId': 'sess-1',
             'toolCall': {
               'toolCallId': 'call-1',
               'kind': 'execute',
@@ -96,7 +97,7 @@ final class _FakeInteractiveProcess implements InteractiveProjectProcess {
   Future<bool> get started => _started.future;
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({Duration wait = const Duration(seconds: 4)}) async {
     if (!_exit.isCompleted) _exit.complete(0);
     if (!_out.isClosed) await _out.close();
     if (!_err.isClosed) await _err.close();
@@ -457,5 +458,47 @@ void main() {
     }
     expect(live['status'], 'completed');
     expect(live['output'], contains('ACP finished cleanly'));
+  });
+
+  test('resolveConfinedPath and AcpPermissionBroker enforce Windows case and escalator rules', () async {
+    final temp = Directory.systemTemp.createTempSync('acp-case-win-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final root = Directory(p.join(temp.path, 'repo'))..createSync();
+    Directory(p.join(root.path, '.GIT')).createSync();
+    File(p.join(root.path, '.GIT', 'config')).writeAsStringSync('[core]\n');
+    File(p.join(root.path, 'AUTH.JSON')).writeAsStringSync('{}');
+
+    expect(
+      () => resolveConfinedPath(root.path, '.GIT/config', write: true),
+      throwsA(isA<ServiceError>()),
+    );
+    expect(
+      () => resolveConfinedPath(root.path, 'AUTH.JSON', write: false),
+      throwsA(isA<ServiceError>()),
+    );
+    expect(
+      () => resolveConfinedPath(root.path, '.CREDENTIALS.JSON', write: true),
+      throwsA(isA<ServiceError>()),
+    );
+
+    final broker = AcpPermissionBroker(
+      access: 'project-commands',
+      role: 'lead',
+      phase: 'running',
+      allowPush: false,
+      effectiveCwd: root.path,
+      headless: false,
+    );
+    const options = [
+      {'optionId': 'allow-once', 'name': 'Once', 'kind': 'allow_once'},
+      {'optionId': 'reject-once', 'name': 'Reject', 'kind': 'reject_once'},
+    ];
+    for (final cmd in ['runas /user:Administrator cmd', 'gsudo whoami']) {
+      final res = await broker.evaluate({
+        'toolCall': {'kind': 'execute', 'rawInput': {'command': cmd}},
+        'options': options,
+      });
+      expect(res.decision, AcpDecision.deny);
+    }
   });
 }

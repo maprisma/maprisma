@@ -825,6 +825,11 @@ class Posix {
     if (_chmodPath(name, mode) != 0) _fail();
   });
 
+  /// Lists entry basenames inside open directory descriptor [dirFd].
+  List<String> listDir(int dirFd) => Directory(
+    '/proc/self/fd/$dirFd',
+  ).listSync(followLinks: false).map((e) => p.basename(e.path)).toList();
+
   /// Python connect._write for an agent's settings: a fresh exclusive
   /// temporary file in the same folder (opened like the reference, through the
   /// kernel's lookup), its mode set before writing, fsync, then renamed over.

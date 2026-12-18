@@ -260,13 +260,23 @@ final class AgentCatalog {
         ? data
         : files.expand('~/.local/share/mise');
     final own = files.expand('~/.local/bin');
-    final folders = (env['PATH'] ?? '')
-        .split(':')
+    final sep = Platform.isWindows ? ';' : ':';
+    String? rawPath = env['PATH'];
+    if (rawPath == null && Platform.isWindows) {
+      for (final entry in env.entries) {
+        if (entry.key.toLowerCase() == 'path') {
+          rawPath = entry.value;
+          break;
+        }
+      }
+    }
+    final folders = (rawPath ?? '')
+        .split(sep)
         .where(
           (f) =>
               !p.equals(f, own) && !p.equals(f, mise) && !p.isWithin(mise, f),
         )
-        .join(':');
+        .join(sep);
     return whichIn(command, folders);
   }
 

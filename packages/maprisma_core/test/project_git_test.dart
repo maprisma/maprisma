@@ -321,4 +321,108 @@ void main() {
       await git.removeWorktree(repo, wtDir3, 'maprisma/cafe0001', env);
     },
   );
+
+  test('sanitizeEnvForTest, unsafe filters, and moved-HEAD discard', () async {
+    final baseEnv = ProjectGit.sanitizeEnvForTest({
+      'PATH': '/usr/bin',
+      'HOME': temp.path,
+      'USERPROFILE': r'C:\Users\dev',
+      'SYSTEMROOT': r'C:\Windows',
+      'APPDATA': r'C:\Users\dev\AppData\Roaming',
+      'LOCALAPPDATA': r'C:\Users\dev\AppData\Local',
+      'OPENAI_API_KEY': 'sk-secret',
+      'SSH_AUTH_SOCK': '/tmp/agent.sock',
+    });
+    expect(baseEnv.containsKey('GIT_CONFIG_NOSYSTEM'), isFalse);
+    expect(baseEnv['GIT_TERMINAL_PROMPT'], '0');
+    expect(baseEnv.containsKey('OPENAI_API_KEY'), isFalse);
+    expect(baseEnv.containsKey('SSH_AUTH_SOCK'), isFalse);
+    final pushEnv = ProjectGit.sanitizeEnvForTest(
+      {'PATH': '/usr/bin', 'SSH_AUTH_SOCK': '/tmp/agent.sock'},
+      push: true,
+    );
+    expect(pushEnv['SSH_AUTH_SOCK'], '/tmp/agent.sock');
+
+    // Moved HEAD after base snapshot is refused by discard without losing commits.
+    final cleanSnap = git.snapshotSync(repo, environment: env);
+    File('$repo/tracked.txt').writeAsStringSync('new commit\n');
+    await git.commit(repo, 'Second commit', env);
+    await expectLater(
+      git.discard(repo, cleanSnap, env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_discard_head_moved',
+        ),
+      ),
+    );
+    expect(File('$repo/tracked.txt').readAsStringSync(), 'new commit\n');
+
+    // Repository filters/commands are refused fail-closed.
+    _git(repo, ['config', 'filter.evil.smudge', 'echo pwned']);
+    expect(git.snapshotSync(repo, environment: env), {'is_git_repo': false});
+    await expectLater(
+      git.diff(repo, cleanSnap, environment: env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
+    );
+    await expectLater(
+      git.createWorktree(
+        repo,
+        '${Directory(repo).parent.path}/wt-evil',
+        'maprisma/deadbeef',
+        env,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
+    );
+    _git(repo, ['config', '--unset', 'filter.evil.smudge']);
+
+    // Custom merge drivers are also rejected.
+    _git(repo, ['config', 'merge.evil.driver', 'sh -c pwn']);
+    await expectLater(
+      git.diff(repo, cleanSnap, environment: env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
+    );
+    _git(repo, ['config', '--unset', 'merge.evil.driver']);
+
+    // Unrelated checkout at worktreePath is refused by mergeWorktree and never deleted by removeWorktree.
+    final foreignDir = '${Directory(repo).parent.path}/foreign-repo';
+    Directory(foreignDir).createSync();
+    _git(foreignDir, ['init', '-b', 'maprisma/1234abcd']);
+    _git(foreignDir, ['config', 'user.name', 'Test User']);
+    _git(foreignDir, ['config', 'user.email', 'test@example.com']);
+    File('$foreignDir/foreign.txt').writeAsStringSync('keep\n');
+    _git(foreignDir, ['add', 'foreign.txt']);
+    _git(foreignDir, ['commit', '-m', 'Foreign']);
+    await expectLater(
+      git.mergeWorktree(repo, foreignDir, 'maprisma/1234abcd', env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unavailable',
+        ),
+      ),
+    );
+    await git.removeWorktree(repo, foreignDir, 'maprisma/1234abcd', env);
+    expect(File('$foreignDir/foreign.txt').existsSync(), isTrue);
+  });
 }

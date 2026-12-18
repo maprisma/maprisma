@@ -427,8 +427,11 @@ final class ProcessTree {
 /// `supervise` mode, the bundle's plugin when the feature is embedded, or the
 /// Dart VM running the package's entry point in a development checkout.
 List<String>? projectSupervisorCommand() {
+  if (Platform.isWindows) {
+    return const [DirectWindowsProjectProcess.sentinel];
+  }
   final executable = Platform.resolvedExecutable;
-  if (p.basename(executable) == 'dart') {
+  if (p.basenameWithoutExtension(executable).toLowerCase() == 'dart') {
     final library = Isolate.resolvePackageUriSync(
       Uri.parse('package:maprisma_core/src/features/project_supervisor.dart'),
     );
@@ -467,7 +470,28 @@ List<String>? projectSupervisorCommand() {
 /// when neither exists.
 List<String>? projectScheduleCommand() {
   final executable = Platform.resolvedExecutable;
-  if (p.basename(executable) == 'dart') {
+  if (p.basenameWithoutExtension(executable).toLowerCase() == 'dart') {
+    if (Platform.isWindows) {
+      final library = Isolate.resolvePackageUriSync(
+        Uri.parse(
+          'package:maprisma_core/src/features/project_supervisor.dart',
+        ),
+      );
+      if (library == null) return null;
+      final script = p.join(
+        p.dirname(p.dirname(p.dirname(p.dirname(library.toFilePath())))),
+        'bin',
+        'maprisma-feature.dart',
+      );
+      if (!File(script).existsSync()) return null;
+      return [
+        executable,
+        '--disable-dart-dev',
+        if (Platform.packageConfig != null)
+          '--packages=${Uri.parse(Platform.packageConfig!).toFilePath()}',
+        script,
+      ];
+    }
     final command = projectSupervisorCommand();
     return command?.sublist(0, command.length - 1);
   }
@@ -475,7 +499,7 @@ List<String>? projectScheduleCommand() {
     appFolder(),
     'features',
     'ai-project-center',
-    'plugin',
+    'plugin${Platform.isWindows ? '.exe' : ''}',
   );
   return File(bundled).existsSync() ? [bundled] : null;
 }
@@ -487,6 +511,9 @@ abstract interface class InteractiveProjectProcess implements ProjectProcess {
   void sendInput(String data);
   void closeInput();
   Stream<String> get stderr;
+
+  @override
+  Future<void> stop({Duration wait = const Duration(seconds: 4)});
 }
 
 /// confirmed fails, and a later stop asks and waits again; nothing is cached
@@ -503,7 +530,7 @@ final class SupervisedProjectProcess implements InteractiveProjectProcess {
     // the final "stopped" line may still be buffered when the exit arrives.
   }
 
-  static Future<SupervisedProjectProcess> start(
+  static Future<InteractiveProjectProcess> start(
     List<String> supervisor,
     List<String> argv,
     String cwd,
@@ -513,6 +540,19 @@ final class SupervisedProjectProcess implements InteractiveProjectProcess {
     bool Function()? authorize,
     bool interactive = false,
   }) async {
+    if (Platform.isWindows &&
+        supervisor.length == 1 &&
+        supervisor.first == DirectWindowsProjectProcess.sentinel) {
+      return DirectWindowsProjectProcess.start(
+        argv,
+        cwd,
+        environment,
+        input,
+        lock: lock,
+        authorize: authorize,
+        interactive: interactive,
+      );
+    }
     final startup = Stopwatch()..start();
     final process = await Process.start(
       supervisor.first,
@@ -749,4 +789,419 @@ final class SupervisedProjectProcess implements InteractiveProjectProcess {
     }
     await _events.cancel();
   }
+}
+
+final class _JobBasicLimitInfo extends Struct {
+  @Int64()
+  external int perProcessUserTimeLimit;
+  @Int64()
+  external int perJobUserTimeLimit;
+  @Uint32()
+  external int limitFlags;
+  @Size()
+  external int minimumWorkingSetSize;
+  @Size()
+  external int maximumWorkingSetSize;
+  @Uint32()
+  external int activeProcessLimit;
+  @Size()
+  external int affinity;
+  @Uint32()
+  external int priorityClass;
+  @Uint32()
+  external int schedulingClass;
+}
+
+final class _IoCounters extends Struct {
+  @Uint64()
+  external int readOperationCount;
+  @Uint64()
+  external int writeOperationCount;
+  @Uint64()
+  external int otherOperationCount;
+  @Uint64()
+  external int readTransferCount;
+  @Uint64()
+  external int writeTransferCount;
+  @Uint64()
+  external int otherTransferCount;
+}
+
+final class _JobExtendedLimitInfo extends Struct {
+  external _JobBasicLimitInfo basicLimitInformation;
+  external _IoCounters ioInfo;
+  @Size()
+  external int processMemoryLimit;
+  @Size()
+  external int jobMemoryLimit;
+  @Size()
+  external int peakProcessMemoryUsed;
+  @Size()
+  external int peakJobMemoryUsed;
+}
+
+final class _JobBasicAccountingInfo extends Struct {
+  @Int64()
+  external int totalUserTime;
+  @Int64()
+  external int totalKernelTime;
+  @Int64()
+  external int thisPeriodTotalUserTime;
+  @Int64()
+  external int thisPeriodTotalKernelTime;
+  @Uint32()
+  external int totalPageFaultCount;
+  @Uint32()
+  external int totalProcesses;
+  @Uint32()
+  external int activeProcesses;
+  @Uint32()
+  external int totalTerminatedProcesses;
+}
+
+final class _WinJobApi {
+  static final _kernel32 = DynamicLibrary.open('kernel32.dll');
+  static final createJobObject = _kernel32.lookupFunction<
+      Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
+      Pointer<Void> Function(Pointer<Void>, Pointer<Void>)>('CreateJobObjectW');
+  static final setInfo = _kernel32.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint32, Pointer<Void>, Uint32),
+      int Function(Pointer<Void>, int, Pointer<Void>, int)>(
+      'SetInformationJobObject');
+  static final queryInfo = _kernel32.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint32, Pointer<Void>, Uint32, Pointer<Void>),
+      int Function(Pointer<Void>, int, Pointer<Void>, int, Pointer<Void>)>(
+      'QueryInformationJobObject');
+  static final openProcess = _kernel32.lookupFunction<
+      Pointer<Void> Function(Uint32, Int32, Uint32),
+      Pointer<Void> Function(int, int, int)>('OpenProcess');
+  static final assignProcess = _kernel32.lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<Void>),
+      int Function(Pointer<Void>, Pointer<Void>)>('AssignProcessToJobObject');
+  static final terminateJob = _kernel32.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint32),
+      int Function(Pointer<Void>, int)>('TerminateJobObject');
+  static final closeHandle = _kernel32.lookupFunction<
+      Int32 Function(Pointer<Void>),
+      int Function(Pointer<Void>)>('CloseHandle');
+}
+
+/// Windows process wrapper used when Linux `prctl` subreaper supervision is
+/// unavailable; assigns every child to a kill-on-close Job Object and holds
+/// the project run lock until cleanup completes.
+final class DirectWindowsProjectProcess implements InteractiveProjectProcess {
+  DirectWindowsProjectProcess._(
+    this._process,
+    this._jobHandle,
+    this._lockFile, {
+    required bool interactive,
+  }) {
+    _process.stdin.done.ignore();
+    _process.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(
+          (chunk) {
+            if (!_output.isClosed) _output.add(chunk);
+          },
+          onDone: () {
+            if (!_output.isClosed) unawaited(_output.close());
+          },
+          onError: (Object err) {
+            if (!_output.isClosed) _output.addError(err);
+          },
+        );
+    if (interactive) {
+      _process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .listen(
+            (chunk) {
+              if (!_stderr.isClosed) _stderr.add(chunk);
+            },
+            onDone: () {
+              if (!_stderr.isClosed) unawaited(_stderr.close());
+            },
+          );
+    } else {
+      _process.stderr.drain<void>().ignore();
+      unawaited(_stderr.close());
+    }
+  }
+
+  static const sentinel = '__windows_direct__';
+  static const _jobObjectBasicAccountingInfo = 8;
+  static const _jobObjectExtendedLimitInfo = 9;
+  static const _jobObjectLimitKillOnJobClose = 0x2000;
+  static const _processSetQuota = 0x0100;
+  static const _processTerminate = 0x0001;
+
+  final Process _process;
+  Pointer<Void>? _jobHandle;
+  RandomAccessFile? _lockFile;
+  final _output = StreamController<String>();
+  final _stderr = StreamController<String>.broadcast();
+  var _inputOpen = true;
+  var _cleanedUp = false;
+  Future<void>? _cleanupFuture;
+
+  static void _releaseLock(RandomAccessFile? lockFile) {
+    if (lockFile == null) return;
+    try {
+      lockFile.unlockSync();
+    } on FileSystemException {
+      // Ignore unlock error during failure cleanup.
+    }
+    try {
+      lockFile.closeSync();
+    } on FileSystemException {
+      // Ignore close error during failure cleanup.
+    }
+  }
+
+  static void _closeJob(Pointer<Void>? job) {
+    if (job == null || job.address == 0) return;
+    try {
+      _WinJobApi.terminateJob(job, 1);
+    } on Object {
+      // Best-effort job termination.
+    }
+    try {
+      _WinJobApi.closeHandle(job);
+    } on Object {
+      // Best-effort handle close.
+    }
+  }
+
+  static Future<DirectWindowsProjectProcess> start(
+    List<String> argv,
+    String cwd,
+    Map<String, String> environment,
+    String? input, {
+    required String lock,
+    bool Function()? authorize,
+    bool interactive = false,
+  }) async {
+    final lockType = FileSystemEntity.typeSync(lock, followLinks: false);
+    if (lockType == FileSystemEntityType.link ||
+        lockType == FileSystemEntityType.directory) {
+      throw ServiceError('project_agent_unavailable');
+    }
+    RandomAccessFile? lockFile;
+    try {
+      lockFile = File(lock).openSync(mode: FileMode.append);
+      lockFile.lockSync(FileLock.exclusive);
+    } on FileSystemException {
+      if (lockFile != null) {
+        try {
+          lockFile.closeSync();
+        } on FileSystemException {
+          // Ignore close failure.
+        }
+      }
+      throw ServiceError('project_agent_unavailable');
+    }
+
+    if (authorize != null && !authorize()) {
+      _releaseLock(lockFile);
+      throw ServiceError('project_launch_withdrawn');
+    }
+
+    final job = _WinJobApi.createJobObject(nullptr, nullptr);
+    if (job.address == 0) {
+      _releaseLock(lockFile);
+      throw ServiceError('project_agent_unavailable');
+    }
+    final info = calloc<_JobExtendedLimitInfo>();
+    final int configured;
+    try {
+      info.ref.basicLimitInformation.limitFlags = _jobObjectLimitKillOnJobClose;
+      configured = _WinJobApi.setInfo(
+        job,
+        _jobObjectExtendedLimitInfo,
+        info.cast<Void>(),
+        sizeOf<_JobExtendedLimitInfo>(),
+      );
+    } finally {
+      calloc.free(info);
+    }
+    if (configured == 0) {
+      _WinJobApi.closeHandle(job);
+      _releaseLock(lockFile);
+      throw ServiceError('project_agent_unavailable');
+    }
+
+    final Process process;
+    try {
+      process = await Process.start(
+        argv.first,
+        argv.skip(1).toList(),
+        workingDirectory: cwd,
+        environment: environment,
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
+    } on ProcessException {
+      _WinJobApi.closeHandle(job);
+      _releaseLock(lockFile);
+      throw ServiceError('project_agent_unavailable');
+    }
+
+    final procHandle = _WinJobApi.openProcess(
+      _processSetQuota | _processTerminate,
+      0,
+      process.pid,
+    );
+    var assigned = false;
+    if (procHandle.address != 0) {
+      try {
+        assigned = _WinJobApi.assignProcess(job, procHandle) != 0;
+      } finally {
+        _WinJobApi.closeHandle(procHandle);
+      }
+    }
+    if (!assigned) {
+      process.kill(ProcessSignal.sigkill);
+      _closeJob(job);
+      _releaseLock(lockFile);
+      throw ServiceError('project_agent_unavailable');
+    }
+
+    final managed = DirectWindowsProjectProcess._(
+      process,
+      job,
+      lockFile,
+      interactive: interactive,
+    );
+    if (!interactive) {
+      if (input != null && input.isNotEmpty) {
+        try {
+          process.stdin.write(input);
+        } on Object {
+          // Ignore write errors before close.
+        }
+      }
+      unawaited(process.stdin.close().catchError((Object _) {}));
+      managed._inputOpen = false;
+    }
+    return managed;
+  }
+
+  @override
+  void sendInput(String data) {
+    if (!_inputOpen) return;
+    try {
+      _process.stdin.write(data);
+    } on Object {
+      _inputOpen = false;
+    }
+  }
+
+  @override
+  void closeInput() {
+    if (!_inputOpen) return;
+    _inputOpen = false;
+    unawaited(_process.stdin.close().catchError((Object _) {}));
+  }
+
+  @override
+  Stream<String> get stderr => _stderr.stream;
+
+  @override
+  Stream<String> get output => _output.stream;
+
+  @override
+  Future<bool> get started => Future.value(true);
+
+  @override
+  Future<int> get exitCode => _process.exitCode;
+
+  static int? _jobActiveProcesses(Pointer<Void> job) {
+    final info = calloc<_JobBasicAccountingInfo>();
+    try {
+      final ok = _WinJobApi.queryInfo(
+        job,
+        _jobObjectBasicAccountingInfo,
+        info.cast<Void>(),
+        sizeOf<_JobBasicAccountingInfo>(),
+        nullptr,
+      );
+      if (ok == 0) return null;
+      return info.ref.activeProcesses;
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  Future<void> _performCleanup(Duration wait) async {
+    if (_cleanedUp) return;
+    _inputOpen = false;
+    final job = _jobHandle;
+    final deadline = DateTime.now().add(wait);
+    var confirmed = false;
+    if (job != null && job.address != 0) {
+      final terminated = _WinJobApi.terminateJob(job, 1) != 0;
+      if (terminated) {
+        while (true) {
+          final active = _jobActiveProcesses(job);
+          if (active == 0) {
+            confirmed = true;
+            break;
+          }
+          if (DateTime.now().isAfter(deadline)) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+    if (!confirmed) {
+      try {
+        final rem = deadline.difference(DateTime.now());
+        final timeout = rem > const Duration(milliseconds: 200)
+            ? rem
+            : const Duration(seconds: 2);
+        final kill = await Process.run(
+          'taskkill',
+          ['/PID', '${_process.pid}', '/T', '/F'],
+          runInShell: false,
+        ).timeout(timeout);
+        if (job != null && job.address != 0) {
+          confirmed = _jobActiveProcesses(job) == 0;
+        } else {
+          confirmed = kill.exitCode == 0 || kill.exitCode == 128;
+        }
+      } on Object {
+        confirmed = false;
+      }
+    }
+    if (!confirmed) {
+      throw ServiceError('project_processes_still_running');
+    }
+    try {
+      await _process.exitCode.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      throw ServiceError('project_processes_still_running');
+    }
+    if (job != null && job.address != 0) {
+      _WinJobApi.closeHandle(job);
+      _jobHandle = null;
+    }
+    _releaseLock(_lockFile);
+    _lockFile = null;
+    _cleanedUp = true;
+  }
+
+  @override
+  Future<void> stop({Duration wait = const Duration(seconds: 4)}) {
+    if (_cleanedUp) return Future.value();
+    final inflight = _cleanupFuture;
+    if (inflight != null) return inflight;
+    final run = _performCleanup(wait);
+    _cleanupFuture = run;
+    return run.whenComplete(() {
+      if (identical(_cleanupFuture, run)) _cleanupFuture = null;
+    });
+  }
+
+  /// Releases control during host disposal, waiting for job processes to exit
+  /// before releasing the project's run lock.
+  Future<void> detach() =>
+      stop(wait: const Duration(seconds: 2)).catchError((Object _) {});
 }

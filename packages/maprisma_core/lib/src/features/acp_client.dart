@@ -85,10 +85,10 @@ List<String> _confinedRelativeSegments(
       segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
     throw ServiceError('acp_path_forbidden');
   }
-  if (_credentialBasenames.contains(segments.last)) {
+  if (_credentialBasenames.contains(segments.last.toLowerCase())) {
     throw ServiceError('acp_path_forbidden');
   }
-  if (write && segments.contains('.git')) {
+  if (write && segments.any((seg) => seg.toLowerCase() == '.git')) {
     throw ServiceError('acp_path_forbidden');
   }
   return segments;
@@ -182,6 +182,9 @@ final class AcpClientSession {
   var _nextId = 1;
   var _cancelling = false;
   var _closed = false;
+  var _sessionReady = false;
+  var _permBusy = false;
+  int? _promptRequestId;
   String? _sessionId;
   final _pending = <int, Completer<Object?>>{};
   final _buffer = <int>[];
@@ -195,8 +198,10 @@ final class AcpClientSession {
   Future<Object?> _request(
     String method, [
     Map<String, dynamic>? params,
+    bool isPrompt = false,
   ]) async {
     final id = _nextId++;
+    if (isPrompt) _promptRequestId = id;
     final completer = Completer<Object?>();
     _pending[id] = completer;
     _sendRaw({
@@ -309,7 +314,22 @@ final class AcpClientSession {
       _assertNotHardlinkedNonLinux(resolved);
       final file = File(resolved);
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(content);
+      final tmp = File(
+        '${file.path}.tmp-${Random.secure().nextInt(1 << 32)}',
+      );
+      try {
+        tmp.writeAsBytesSync(bytes, flush: true);
+        _assertNotHardlinkedNonLinux(resolved);
+        tmp.renameSync(resolved);
+      } finally {
+        if (tmp.existsSync()) {
+          try {
+            tmp.deleteSync();
+          } on FileSystemException {
+            // Best-effort cleanup.
+          }
+        }
+      }
       return;
     }
     final posix = Posix();
@@ -380,6 +400,9 @@ final class AcpClientSession {
     if (msg.containsKey('id') && !msg.containsKey('method')) {
       final id = msg['id'];
       if (id is int) {
+        if (id == _promptRequestId) {
+          _sessionReady = false;
+        }
         final completer = _pending.remove(id);
         if (completer != null && !completer.isCompleted) {
           if (msg['error'] case final Map err) {
@@ -431,9 +454,31 @@ final class AcpClientSession {
     }
     final Object id = rawId;
     try {
+      if (method == 'session/request_permission' ||
+          method == 'fs/read_text_file' ||
+          method == 'fs/write_text_file') {
+        if (!_sessionReady || _cancelling || _closed) {
+          _replyError(id, -32600, 'ACP session is not active');
+          return;
+        }
+        final reqSid = params['sessionId'];
+        if (reqSid is! String || reqSid != _sessionId) {
+          _replyError(id, -32602, 'sessionId mismatch');
+          return;
+        }
+      }
       if (method == 'session/request_permission') {
-        final decision = await broker.evaluate(params);
-        _replyResult(id, decision.response);
+        if (_permBusy) {
+          _replyError(id, -32000, 'Another permission request is already active');
+          return;
+        }
+        _permBusy = true;
+        try {
+          final decision = await broker.evaluate(params);
+          _replyResult(id, decision.response);
+        } finally {
+          _permBusy = false;
+        }
         return;
       }
       if (method == 'fs/read_text_file') {
@@ -484,6 +529,7 @@ final class AcpClientSession {
   void _failAll(Object error) {
     if (_closed) return;
     _closed = true;
+    _sessionReady = false;
     for (final c in _pending.values) {
       if (!c.isCompleted) c.completeError(error);
     }
@@ -495,6 +541,7 @@ final class AcpClientSession {
     if (_closed) return;
     final bytes = utf8.encode(chunk);
     for (final b in bytes) {
+      if (_closed) return;
       if (b == 10) {
         final line = utf8.decode(_buffer, allowMalformed: true);
         _buffer.clear();
@@ -604,17 +651,24 @@ final class AcpClientSession {
         'ACP handshake timed out',
         cap: handshakeTimeout,
       );
-      if (created is! Map || created['sessionId'] is! String) {
+      if (created is! Map ||
+          created['sessionId'] is! String ||
+          (created['sessionId'] as String).isEmpty) {
         throw ServiceError('acp_invalid_session');
       }
       _sessionId = created['sessionId'] as String;
+      _sessionReady = true;
 
-      final promptFuture = _request('session/prompt', {
-        'sessionId': _sessionId,
-        'prompt': [
-          {'type': 'text', 'text': prompt},
-        ],
-      });
+      final promptFuture = _request(
+        'session/prompt',
+        {
+          'sessionId': _sessionId,
+          'prompt': [
+            {'type': 'text', 'text': prompt},
+          ],
+        },
+        true,
+      );
       onPromptSent?.call();
       final promptResult = await _awaitWithBudget(
         promptFuture,
@@ -655,6 +709,7 @@ final class AcpClientSession {
       await process.stop();
       return 0;
     } finally {
+      _sessionReady = false;
       await _sub?.cancel();
     }
   }
@@ -663,6 +718,7 @@ final class AcpClientSession {
   Future<void> cancel() async {
     if (_cancelling) return;
     _cancelling = true;
+    _sessionReady = false;
     final sid = _sessionId;
     if (sid != null) {
       try {

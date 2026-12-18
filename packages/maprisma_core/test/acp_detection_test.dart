@@ -42,9 +42,14 @@ void main() {
       detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
       isFalse,
     );
-    final companion = File(p.join(binDir.path, 'claude-code-acp'))
+    final companionName = Platform.isWindows
+        ? 'claude-code-acp.exe'
+        : 'claude-code-acp';
+    final companion = File(p.join(binDir.path, companionName))
       ..writeAsStringSync('#!/bin/sh\nexit 0\n');
-    Process.runSync('chmod', ['755', companion.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['755', companion.path]);
+    }
     expect(
       detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
       isTrue,
@@ -70,5 +75,40 @@ void main() {
       {'id': 'neovim', 'name': 'Neovim', 'configured': true},
       {'id': 'vscode', 'name': 'VS Code', 'configured': true},
     ]);
+  });
+
+  test('detectAgentAcp and detectAcpClients accept mixed-case Path env', () {
+    final temp = Directory.systemTemp.createTempSync('acp-win-env-test-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final binDir = Directory(p.join(temp.path, 'bin'))..createSync();
+    final companionName = Platform.isWindows
+        ? 'claude-code-acp.exe'
+        : 'claude-code-acp';
+    final companion = File(p.join(binDir.path, companionName))
+      ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['755', companion.path]);
+    }
+    final claude = builtinAdapters().firstWhere((a) => a.command == 'claude');
+
+    expect(
+      detectAgentAcp(
+        claude,
+        installed: true,
+        environment: {'Path': binDir.path},
+      )['ready'],
+      Platform.isWindows,
+    );
+
+    final identity = AppIdentity(
+      environment: {'HOME': temp.path, 'Path': binDir.path},
+    );
+    expect(
+      detectAcpClients(
+        ScanFiles(identity),
+        environment: identity.environment,
+      ),
+      isEmpty,
+    );
   });
 }

@@ -5,6 +5,7 @@ import 'dart:math' show Random;
 
 import 'package:path/path.dart' as p;
 
+import 'features/portable_posix.dart';
 import 'posix_ffi.dart';
 
 /// How a prompt reaches an agent (Maprisma 2.2.4): never in its process
@@ -265,6 +266,7 @@ String promptFilesDir(
   Posix? posix,
   String folder = 'prompts',
 }) {
+  if (!Platform.isLinux) return fallback;
   final runtime = env['XDG_RUNTIME_DIR'] ?? '';
   if (runtime.isEmpty || !p.isAbsolute(runtime)) return fallback;
   final normRuntime = p.normalize(runtime);
@@ -338,7 +340,17 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
 /// ended.
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
   final norm = p.normalize(dir);
-  final io = posix ?? Posix();
+  final io = posix ?? (Platform.isLinux ? Posix() : PortablePosix());
+  if (!Platform.isLinux && posix == null) {
+    final folder = Directory(norm);
+    if (!folder.existsSync()) folder.createSync(recursive: true);
+    final random = Random.secure();
+    final name =
+        '${[for (var i = 0; i < 16; i++) random.nextInt(256).toRadixString(16).padLeft(2, '0')].join()}.md';
+    final path = p.join(norm, name);
+    io.atomicWrite(path, utf8.encode(prompt.replaceAll('\x00', '')));
+    return path;
+  }
   final fd = pinPromptDir(norm, io);
   try {
     pruneAt(io, fd);
@@ -372,6 +384,7 @@ void deletePromptFile(String? path) {
 /// regular `.md` files (looked at without following links), removed through
 /// the folder's descriptor.
 void pruneAt(Posix io, int dir, {Duration age = const Duration(hours: 24)}) {
+  if (!Platform.isLinux) return;
   final cutoff = DateTime.now().subtract(age).microsecondsSinceEpoch * 1000;
   List<FileSystemEntity> entries;
   try {
@@ -407,7 +420,29 @@ void prunePromptFiles(
   Posix? posix,
 }) {
   final norm = p.normalize(dir);
-  final io = posix ?? Posix();
+  if (!Platform.isLinux && posix == null) {
+    final d = Directory(norm);
+    if (!d.existsSync() ||
+        FileSystemEntity.typeSync(norm, followLinks: false) ==
+            FileSystemEntityType.link) {
+      return;
+    }
+    final cutoff = DateTime.now().subtract(age);
+    try {
+      for (final ent in d.listSync(followLinks: false)) {
+        if (ent is File && ent.path.endsWith('.md')) {
+          final st = ent.statSync();
+          if (st.modified.isBefore(cutoff)) {
+            ent.deleteSync();
+          }
+        }
+      }
+    } on FileSystemException {
+      // Best-effort cleanup.
+    }
+    return;
+  }
+  final io = posix ?? (Platform.isLinux ? Posix() : PortablePosix());
   final st = io.lstatOwn(norm);
   if (st == null || st.mode & 0xf000 != 0x4000 || st.uid != io.uid) return;
   int fd;

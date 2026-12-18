@@ -10,12 +10,14 @@ import 'package:path/path.dart' as p;
 import '../action_rules.dart' show RuleRefused;
 import '../adapters.dart' show Adapter;
 import '../agent_start.dart' show isAgentSessionVar;
+import '../desktop.dart' show whichIn;
 import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
 import '../prompt_input.dart';
 import '../protocol.dart';
 import 'acp_client.dart';
 import 'acp_permissions.dart';
+import 'portable_posix.dart';
 import 'project_access.dart';
 import 'project_git.dart';
 import 'project_ipc.dart';
@@ -121,7 +123,7 @@ final class AiProjectCenterPlugin {
        _customRunner = runner,
        _customAcpRunner = acpRunner,
        _supervisorCommand = supervisor,
-       _io = filesystem ?? Posix(),
+       _io = filesystem ?? (Platform.isLinux ? Posix() : PortablePosix()),
        _rawEnvironment = Map.unmodifiable(environment ?? Platform.environment),
        _environment = agentEnvironment(environment ?? Platform.environment) {
     _directoryFd = _io.privateDirectory(directory);
@@ -352,10 +354,16 @@ final class AiProjectCenterPlugin {
     'DBUS_SESSION_BUS_ADDRESS',
     'XAUTHORITY',
     'SYSTEMROOT',
+    'WINDIR',
     'COMSPEC',
     'LOCALAPPDATA',
     'APPDATA',
     'USERPROFILE',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'PATHEXT',
+    'PROGRAMFILES',
+    'PROGRAMFILES(X86)',
   };
   static const _safeEnvPrefixes = [
     'LC_',
@@ -374,6 +382,9 @@ final class AiProjectCenterPlugin {
     Iterable<String> allowExtra = const [],
   }) {
     final extra = Set<String>.of(allowExtra);
+    final extraUpper = Platform.isWindows
+        ? extra.map((k) => k.toUpperCase()).toSet()
+        : const <String>{};
     return {
       for (final entry in source.entries)
         if (!isAgentSessionVar(entry.key) &&
@@ -384,6 +395,9 @@ final class AiProjectCenterPlugin {
               'MAPRISMA_CORE_WORKER',
             }.contains(entry.key) &&
             (_safeEnvExact.contains(entry.key) ||
+                (Platform.isWindows &&
+                    (_safeEnvExact.contains(entry.key.toUpperCase()) ||
+                        extraUpper.contains(entry.key.toUpperCase()))) ||
                 _safeEnvPrefixes.any(entry.key.startsWith) ||
                 extra.contains(entry.key)))
           entry.key: entry.value,
@@ -407,25 +421,34 @@ final class AiProjectCenterPlugin {
       };
 
   static AcpProcessStarter _supervisedAcp(List<String>? supervisor) =>
-      (argv, cwd, env, lock, mayLaunch) async {
+      (argv, cwd, env, lock, mayLaunch) {
         final command = supervisor ?? projectSupervisorCommand();
         if (command == null) {
           throw ServiceError('project_supervisor_unavailable');
         }
-        return await _startProcess(
-              command,
-              argv,
-              cwd,
-              env,
-              null,
-              lock,
-              mayLaunch,
-              interactive: true,
-            )
-            as SupervisedProjectProcess;
+        return _startProcess(
+          command,
+          argv,
+          cwd,
+          env,
+          null,
+          lock,
+          mayLaunch,
+          interactive: true,
+        );
       };
 
-  static Future<ProjectProcess> _startProcess(
+  static String? _pathEnv(Map<String, String> env) {
+    final direct = env['PATH'];
+    if (direct != null) return direct;
+    if (!Platform.isWindows) return null;
+    for (final entry in env.entries) {
+      if (entry.key.toLowerCase() == 'path') return entry.value;
+    }
+    return null;
+  }
+
+  static Future<InteractiveProjectProcess> _startProcess(
     List<String> supervisor,
     List<String> argv,
     String cwd,
@@ -439,16 +462,9 @@ final class AiProjectCenterPlugin {
     String? executable;
     if (p.isAbsolute(program)) {
       executable = program;
-    } else if (!program.contains('/')) {
-      for (final entry in (env['PATH'] ?? '').split(':')) {
-        if (!p.isAbsolute(entry)) continue;
-        final candidate = p.join(entry, program);
-        final stat = FileStat.statSync(candidate);
-        if (stat.type == FileSystemEntityType.file && stat.mode & 0x49 != 0) {
-          executable = candidate;
-          break;
-        }
-      }
+    } else if (!program.contains('/') &&
+        (!Platform.isWindows || !program.contains(r'\'))) {
+      executable = whichIn(program, _pathEnv(env), absoluteOnly: true);
     }
     if (executable == null) throw ServiceError('project_agent_unavailable');
     // A subreaper supervisor owns the whole descendant tree, including
@@ -1500,6 +1516,10 @@ final class AiProjectCenterPlugin {
     var rootChecked = false;
     void checkRootWritable() {
       if (rootChecked) return;
+      if (!Platform.isLinux) {
+        rootChecked = true;
+        return;
+      }
       final posix = Posix();
       int? fd;
       try {
@@ -2063,7 +2083,11 @@ final class AiProjectCenterPlugin {
     if (params.containsKey('max_budget_usd')) {
       final b = params['max_budget_usd'];
       if (b != null &&
-          (b is! num || !b.isFinite || b <= 0 || b > maxBudgetUsd)) {
+          (b is! num ||
+              !b.isFinite ||
+              b <= 0 ||
+              b > maxBudgetUsd ||
+              b.toDouble() < 0.01)) {
         throw const FormatException('Invalid max_budget_usd');
       }
     }
@@ -2120,6 +2144,9 @@ final class AiProjectCenterPlugin {
     );
     item['brief'] = _text(params['brief'] ?? item['brief'], 16 * 1024);
     item['path'] = _folder(params['path'] ?? item['path']);
+    if (pathBefore != item['path']) {
+      item.remove('git_snapshot');
+    }
     item['team'] = _team(params['team'] ?? item['team']);
     // Stored only when on (task 104): a project from before reads off.
     if (params['allow_push'] == true) {
@@ -2148,7 +2175,9 @@ final class AiProjectCenterPlugin {
       if (params['max_budget_usd'] == null) {
         item.remove('max_budget_usd');
       } else {
-        item['max_budget_usd'] = (params['max_budget_usd'] as num).toDouble();
+        item['max_budget_usd'] =
+            ((params['max_budget_usd'] as num).toDouble() * 10000).floor() /
+            10000.0;
       }
     }
     if (params.containsKey('plan_team')) {
@@ -2890,10 +2919,18 @@ final class AiProjectCenterPlugin {
             ? (item['max_budget_usd'] as num?)?.toDouble()
             : null;
         final spentBefore = (item['spent_usd'] as num?)?.toDouble() ?? 0.0;
-        final budgetRemaining = budgetLimit != null
-            ? budgetLimit - spentBefore
+        final int? limitMicros =
+            budgetLimit != null ? (budgetLimit * 1000000).round() : null;
+        final int? remainingMicros = limitMicros != null
+            ? limitMicros - (spentBefore * 1000000).round()
             : null;
-        if (budgetRemaining != null && budgetRemaining <= 0.0001) {
+        final int? remainingCents = remainingMicros != null
+            ? (remainingMicros > 0 ? remainingMicros ~/ 10000 : 0)
+            : null;
+        final double? budgetFlooredCents =
+            remainingCents != null ? remainingCents / 100.0 : null;
+        if (remainingMicros != null &&
+            (remainingMicros <= 100 || (remainingCents ?? 0) < 1)) {
           item['status'] = 'paused';
           if (phase == 'running') item['needs_reconciliation'] = false;
           item['checkpoint_kind'] = 'assignment';
@@ -2956,6 +2993,8 @@ final class AiProjectCenterPlugin {
         if (!useAcp && !_validTemplate(profile, key)) {
           throw ServiceError('project_profile_invalid');
         }
+        // Check host policy before creating a new checkout/worktree or launching.
+        authorize?.call(member['agent'] as String);
         final memberIndex = item['next_member'] as int;
         Map<String, dynamic>? wt = item['worktree'] is Map
             ? Map<String, dynamic>.from(item['worktree'] as Map)
@@ -3011,8 +3050,8 @@ final class AiProjectCenterPlugin {
           // Pinned, then pruned of old prompt files, then written.
           promptFile = writePromptFile(
             prompt,
-            promptFilesDir(_environment, p.join(directory, 'prompts')),
-            posix: Posix(),
+            promptFilesDir(_environment, p.join(directory, 'prompts'), posix: _io),
+            posix: _io,
           );
         }
         final argv = useAcp
@@ -3023,11 +3062,10 @@ final class AiProjectCenterPlugin {
                     : fillPromptFile(launchTemplate, promptFile)),
                 ..._memberOptions(member, profile, runtimes),
                 if (phase != 'setup') ...[
-                  if (budgetRemaining != null &&
+                  if (budgetFlooredCents != null &&
                       _validCliOption(profile['budget_option'])) ...[
                     profile['budget_option'] as String,
-                    (budgetRemaining < 0.01 ? 0.01 : budgetRemaining)
-                        .toStringAsFixed(2),
+                    budgetFlooredCents.toStringAsFixed(2),
                   ],
                   if (item['timeout_minutes'] case final int minutes
                       when _validCliOption(profile['timeout_option'])) ...[
@@ -3673,6 +3711,17 @@ final class AiProjectCenterPlugin {
         if (phase == 'setup') {
           item['setup_error'] = code;
           _event(item, 'setup_failed', code);
+        } else if (active.cancelled &&
+            phase != 'setup' &&
+            !(error is ServiceError && error.code == 'project_store_full')) {
+          item['status'] = 'paused';
+          item['checkpoint_kind'] = 'handoff';
+          if (phase == 'running') item['needs_reconciliation'] = true;
+          _event(
+            item,
+            'paused',
+            'All owned agent processes were stopped. The saved handoff may contain incomplete work.',
+          );
         } else if (active.sendNow && !active.firstStart.isCompleted) {
           // Send now's continuation never started an agent: the paused
           // checkpoint stays, still to be confirmed before continuing.
@@ -4918,15 +4967,14 @@ final class AiProjectCenterPlugin {
   }
 
   void _pruneAssignmentLogs(int dirFd) {
-    List<FileSystemEntity> entries;
+    List<String> entries;
     try {
-      entries = Directory('/proc/self/fd/$dirFd').listSync(followLinks: false);
+      entries = _io.listDir(dirFd);
     } on FileSystemException {
       return;
     }
     final files = <(String name, int mtimeNs)>[];
-    for (final entry in entries) {
-      final name = p.basename(entry.path);
+    for (final name in entries) {
       if (!_logFileRe.hasMatch(name)) continue;
       final st = _io.statAt(dirFd, name);
       if (st == null || st.mode & 0xf000 != 0x8000 || st.uid != _io.uid) {
@@ -5008,12 +5056,9 @@ final class AiProjectCenterPlugin {
           _io.close(fd);
         }
       }
-      final entries = Directory(
-        '/proc/self/fd/$dirFd',
-      ).listSync(followLinks: false);
+      final entries = _io.listDir(dirFd);
       final files = <(int mtimeNs, Map<String, dynamic> row)>[];
-      for (final entry in entries) {
-        final name = p.basename(entry.path);
+      for (final name in entries) {
         if (!_logFileRe.hasMatch(name)) continue;
         final st = _io.statAt(dirFd, name);
         if (st == null ||
@@ -5430,6 +5475,16 @@ final class AiProjectCenterPlugin {
     if (latest['status'] == 'awaiting_acceptance') {
       latest['status'] = 'completed';
       latest['accepted_at'] = _now();
+    } else if (const {
+          'paused',
+          'interrupted',
+          'failed',
+        }.contains(latest['status']) &&
+        latest['phase'] == 'running') {
+      latest['status'] = 'ready';
+      latest['next_member'] = 0;
+      latest['assignment_started'] = false;
+      latest['checkpoint_kind'] = 'none';
     }
     _event(
       latest,
@@ -6018,7 +6073,11 @@ final class AiProjectCenterPlugin {
     for (final active in _active.values) {
       active.cancelled = true;
       final process = active.process;
-      if (process is SupervisedProjectProcess) unawaited(process.detach());
+      if (process is SupervisedProjectProcess) {
+        unawaited(process.detach());
+      } else if (process is DirectWindowsProjectProcess) {
+        unawaited(process.detach());
+      }
     }
     if (_directoryFd != null) {
       _io.close(_directoryFd!);

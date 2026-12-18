@@ -4,8 +4,9 @@ import 'dart:io';
 
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
+import 'package:maprisma_core/src/features/portable_posix.dart';
 import 'package:maprisma_core/src/features/project_supervisor.dart'
-    show projectSupervisorCommand;
+    show InteractiveProjectProcess, projectSupervisorCommand;
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:test/test.dart';
@@ -7221,5 +7222,308 @@ void main() {
         );
       },
     );
+
+    test(
+      'PortablePosix store, sub-cent budget guard, and pausing ACP session work cleanly',
+      () async {
+        // 1. PortablePosix works without libc FFI for create/save/list/reopen/logs,
+        //    and refuses symlinked lock files without truncating their targets.
+        final lockProbeDir = Directory('${temporary.path}/lock-probe')
+          ..createSync();
+        final secretTarget = File('${lockProbeDir.path}/victim.txt')
+          ..writeAsStringSync('keep-me');
+        Link('${lockProbeDir.path}/.dir.lock').createSync(secretTarget.path);
+        final portableFs = PortablePosix();
+        final probeFd = portableFs.existingDirectory(lockProbeDir.path);
+        expect(portableFs.tryFlock(probeFd, shared: false), isFalse);
+        expect(secretTarget.readAsStringSync(), 'keep-me');
+        portableFs.close(probeFd);
+
+        // PortablePosix locks <id>.lock directly (matching DirectWindowsProjectProcess).
+        final fileLockPath = '${lockProbeDir.path}/run.lock';
+        File(fileLockPath).writeAsStringSync('');
+        final lockHolder = PortablePosix();
+        final lockProbe2 = PortablePosix();
+        final fdA = lockHolder.openAt(-100, fileLockPath, Posix.noFollow);
+        expect(lockHolder.tryFlock(fdA, shared: false), isTrue);
+        final fdB = lockProbe2.openAt(-100, fileLockPath, Posix.noFollow);
+        expect(lockProbe2.tryFlock(fdB, shared: false), isFalse);
+        lockHolder.close(fdA);
+        expect(lockProbe2.tryFlock(fdB, shared: false), isTrue);
+        lockProbe2.close(fdB);
+
+        final portableDir = Directory('${temporary.path}/portable')..createSync();
+        var portable = AiProjectCenterPlugin(
+          portableDir.path,
+          agentProfiles: () => profiles,
+          filesystem: PortablePosix(),
+        );
+        for (final badBudget in [0.00001, 0.00996]) {
+          await expectLater(
+            portable.call('save', {
+              'title': 'Tiny budget',
+              'brief': 'Should fail.',
+              'path': workspace,
+              'team': [
+                {'agent': 'fixture', 'role': 'lead'},
+              ],
+              'max_budget_usd': badBudget,
+            }),
+            throwsFormatException,
+          );
+        }
+        final savedMin =
+            (await portable.call('save', {
+                  'title': 'One cent',
+                  'brief': 'Should succeed.',
+                  'path': workspace,
+                  'team': [
+                    {'agent': 'fixture', 'role': 'lead'},
+                  ],
+                  'max_budget_usd': 0.01,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(savedMin['max_budget_usd'], 0.01);
+        expect(
+          (await portable.call('logs', {'id': savedMin['id']}))['files'],
+          isEmpty,
+        );
+        await portable.shutdown();
+        portable = AiProjectCenterPlugin(
+          portableDir.path,
+          agentProfiles: () => profiles,
+          filesystem: PortablePosix(),
+        );
+        final listed = (await portable.call('list', const {}))['projects'] as List;
+        expect(listed.single['id'], savedMin['id']);
+        expect(listed.single['max_budget_usd'], 0.01);
+        await portable.shutdown();
+
+        // 2. Fixed-point budget math: 0.03 - 0.02 == 0.01 still runs with 0.01,
+        //    while 0.03 - 0.0201 triggers budget_reached before second launch.
+        final budgetProfiles = [
+          {...profiles.single, 'budget_option': '--max-budget-usd'},
+        ];
+        final budgetDir = Directory('${temporary.path}/budget-fixed')
+          ..createSync();
+        final budgetCmds = <List<String>>[];
+        final budgetProcs = <FakeProjectProcess>[];
+        final budgetPlugin = AiProjectCenterPlugin(
+          budgetDir.path,
+          agentProfiles: () => budgetProfiles,
+          filesystem: PortablePosix(),
+          runner: (argv, cwd, environment, input, _, _) async {
+            budgetCmds.add(argv);
+            final p = FakeProjectProcess();
+            budgetProcs.add(p);
+            return p;
+          },
+        );
+        addTearDown(() async => budgetPlugin.shutdown());
+        final exactOneCent =
+            (await budgetPlugin.call('save', {
+                  'title': 'Exact one cent left',
+                  'brief': 'Budget test.',
+                  'path': workspace,
+                  'team': [
+                    {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+                    {'agent': 'fixture', 'role': 'implementer', 'access': 'project-edit'},
+                  ],
+                  'plan': 'Step 1.',
+                  'max_budget_usd': 0.03,
+                }))['project']
+                as Map<String, dynamic>;
+        final approvedBudget =
+            (await budgetPlugin.call('review', {
+                  'id': exactOneCent['id'],
+                  'revision': exactOneCent['revision'],
+                  'approved': true,
+                  'accept_gaps': true,
+                }))['project']
+                as Map<String, dynamic>;
+        await budgetPlugin.call('run', {
+          'id': approvedBudget['id'],
+          'revision': approvedBudget['revision'],
+        });
+        await waitUntil(() => budgetProcs.length == 1);
+        // Report 0.02 spent -> exact 0.01 remaining despite 0.03 - 0.02 float drift.
+        await budgetProcs[0].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'First done.',
+            'total_cost_usd': 0.02,
+            'usage': {'input_tokens': 10, 'output_tokens': 5},
+          }),
+        );
+        await waitUntil(() => budgetProcs.length == 2);
+        expect(budgetCmds[1], containsAllInOrder(['--max-budget-usd', '0.01']));
+        await budgetProcs[1].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Second done.',
+            'total_cost_usd': 0.01,
+            'usage': {'input_tokens': 10, 'output_tokens': 5},
+          }),
+        );
+        await waitUntil(() => budgetPlugin.summary()['running'] == 0);
+        expect(
+          (await budgetPlugin.call('logs', {'id': exactOneCent['id']}))['files'],
+          hasLength(2),
+        );
+
+        // Sub-cent remainder (0.03 - 0.0201 = 0.0099 < 0.01) pauses budget_reached before second launch.
+        final subCent =
+            (await budgetPlugin.call('save', {
+                  'title': 'Sub-cent left',
+                  'brief': 'Budget test 2.',
+                  'path': workspace,
+                  'team': [
+                    {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+                    {'agent': 'fixture', 'role': 'implementer', 'access': 'project-edit'},
+                  ],
+                  'plan': 'Step 1.',
+                  'max_budget_usd': 0.03,
+                }))['project']
+                as Map<String, dynamic>;
+        final approvedSub =
+            (await budgetPlugin.call('review', {
+                  'id': subCent['id'],
+                  'revision': subCent['revision'],
+                  'approved': true,
+                  'accept_gaps': true,
+                }))['project']
+                as Map<String, dynamic>;
+        await budgetPlugin.call('run', {
+          'id': approvedSub['id'],
+          'revision': approvedSub['revision'],
+        });
+        await waitUntil(() => budgetProcs.length == 3);
+        await budgetProcs[2].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Part 1.',
+            'total_cost_usd': 0.0201,
+            'usage': {'input_tokens': 10, 'output_tokens': 5},
+          }),
+        );
+        await waitUntil(() => budgetPlugin.summary()['running'] == 0);
+        expect(budgetProcs.length, 3);
+        final pausedSub = await project(budgetPlugin, subCent['id'] as String);
+        expect(pausedSub['status'], 'paused');
+        expect([
+          for (final e in pausedSub['events'] as List) (e as Map)['type'],
+        ], contains('budget_reached'));
+
+        // 2. Pausing while an ACP session is active records status 'paused'.
+        final acpDir = Directory('${temporary.path}/acp-pause')..createSync();
+        final fakeAcp = _PauseAcpProcess();
+        final acpPlugin = AiProjectCenterPlugin(
+          acpDir.path,
+          agentProfiles: () => [
+            {
+              'id': 'gemini',
+              'name': 'Gemini CLI',
+              'installed': true,
+              'project_supported': true,
+              'acp_only': true,
+              'acp_supported': true,
+              'acp_ready': true,
+              'acp_project_ready': true,
+              'acp_protocol_version': 1,
+              'acp_argv': ['gemini', '--acp'],
+              'access_modes': ['read-only', 'project-edit'],
+            },
+          ],
+          acpRunner: (argv, cwd, env, lock, mayLaunch) async {
+            expect(mayLaunch(), isTrue);
+            return fakeAcp;
+          },
+        );
+        addTearDown(() async => acpPlugin.shutdown());
+        final p1 =
+            (await acpPlugin.call('save', {
+                  'title': 'ACP Pause',
+                  'brief': 'Test pause.',
+                  'path': workspace,
+                  'team': [
+                    {'agent': 'gemini', 'role': 'lead', 'access': 'project-edit'},
+                  ],
+                  'plan': 'Do work.',
+                }))['project']
+                as Map<String, dynamic>;
+        final p2 =
+            (await acpPlugin.call('review', {
+                  'id': p1['id'],
+                  'revision': p1['revision'],
+                  'approved': true,
+                  'accept_gaps': true,
+                }))['project']
+                as Map<String, dynamic>;
+        final running =
+            (await acpPlugin.call('run', {
+                  'id': p2['id'],
+                  'revision': p2['revision'],
+                }))['project']
+                as Map<String, dynamic>;
+        await waitUntil(() => fakeAcp.promptReceived);
+        await acpPlugin.call('pause', {
+          'id': running['id'],
+          'revision': running['revision'],
+        });
+        await waitUntil(() => acpPlugin.summary()['running'] == 0);
+        final paused = await project(acpPlugin, p1['id'] as String);
+        expect(paused['status'], 'paused');
+        expect(paused['checkpoint_kind'], 'handoff');
+      },
+    );
   });
+}
+
+final class _PauseAcpProcess implements InteractiveProjectProcess {
+  final _out = StreamController<String>();
+  final _err = StreamController<String>.broadcast();
+  final _exit = Completer<int>();
+  bool promptReceived = false;
+
+  @override
+  void sendInput(String data) {
+    for (final line in LineSplitter.split(data)) {
+      if (line.trim().isEmpty) continue;
+      final msg = jsonDecode(line) as Map<String, dynamic>;
+      switch (msg['method']) {
+        case 'initialize':
+          _out.add(
+            '${jsonEncode({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'protocolVersion': 1}})}\n',
+          );
+        case 'session/new':
+          _out.add(
+            '${jsonEncode({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'sessionId': 'sess-pause'}})}\n',
+          );
+        case 'session/prompt':
+          promptReceived = true;
+      }
+    }
+  }
+
+  @override
+  void closeInput() {}
+
+  @override
+  Stream<String> get output => _out.stream;
+
+  @override
+  Stream<String> get stderr => _err.stream;
+
+  @override
+  Future<bool> get started => Future.value(true);
+
+  @override
+  Future<int> get exitCode => _exit.future;
+
+  @override
+  Future<void> stop({Duration wait = const Duration(seconds: 4)}) async {
+    if (!_exit.isCompleted) _exit.complete(-1);
+    if (!_out.isClosed) await _out.close();
+    if (!_err.isClosed) await _err.close();
+  }
 }
