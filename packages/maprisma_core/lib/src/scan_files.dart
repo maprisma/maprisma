@@ -182,7 +182,7 @@ final class ScanFiles {
         return Directory(expand(path))
             .listSync(followLinks: false)
             .take(limit)
-            .map((e) => p.basename(e.path))
+            .map((e) => e.path)
             .toList();
       } on FileSystemException {
         return const [];
@@ -210,6 +210,18 @@ List<String> listDirectory(
   bool rethrowUnreadable = false,
 }) {
   if (!p.isAbsolute(path) || path.contains('\x00') || limit <= 0) return [];
+  if (!Platform.isLinux) {
+    try {
+      return Directory(path)
+          .listSync(followLinks: false)
+          .take(limit)
+          .map((e) => e.path)
+          .toList();
+    } on FileSystemException {
+      if (rethrowUnreadable) rethrow;
+      return [];
+    }
+  }
   int? fd;
   Pointer<Void> directory = nullptr;
   final result = <String>[];

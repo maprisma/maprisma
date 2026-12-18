@@ -76,7 +76,7 @@ class Posix {
       nonBlock = 0x800,
       cloexec = 0x80000,
       directory = 0x10000;
-  int get uid => _uid();
+  int get uid => Platform.isLinux ? _uid() : 0;
   Never _fail() => throw FileSystemException(
     'POSIX operation failed',
     '',

@@ -41,10 +41,11 @@ String shellJoin(List<String> words) => words.map(shellQuote).join(' ');
 /// shutil.which over a PATH.
 String? whichIn(String program, String? path) {
   final sep = Platform.isWindows ? ';' : ':';
-  final exts = Platform.isWindows && !program.contains('.')
-      ? const ['', '.exe', '.cmd', '.bat', '.com']
+  final exts = Platform.isWindows
+      ? const ['.exe', '.cmd', '.bat', '.com', '']
       : const [''];
-  for (final folder in (path ?? '').split(sep)) {
+  for (final rawFolder in (path ?? '').split(sep)) {
+    final folder = Platform.isWindows ? rawFolder.trim().replaceAll('"', '') : rawFolder;
     if (folder.isEmpty) continue;
     for (final ext in exts) {
       final candidate = p.join(folder, '$program$ext');
