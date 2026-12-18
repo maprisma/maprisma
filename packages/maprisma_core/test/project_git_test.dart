@@ -424,5 +424,234 @@ void main() {
     );
     await git.removeWorktree(repo, foreignDir, 'maprisma/1234abcd', env);
     expect(File('$foreignDir/foreign.txt').existsSync(), isTrue);
+
+    // mergeWorktree preserves local ignored files on both fast-forward and 3-way merges.
+    File('$repo/.gitignore').writeAsStringSync('local.secret\nunrelated.cache\n');
+    await git.commit(repo, 'Add gitignore', env);
+    File('$repo/local.secret').writeAsStringSync('keep local ignored\n');
+    File('$repo/unrelated.cache').writeAsStringSync('keep cache\n');
+    final wtIgn = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-ignore',
+      'maprisma/feedface',
+      env,
+    );
+    File('${wtIgn['path']}/local.secret').writeAsStringSync('incoming tracked\n');
+    _git(wtIgn['path'] as String, ['add', '-f', 'local.secret']);
+    _git(wtIgn['path'] as String, ['commit', '-m', 'Force-track ignored name']);
+    await expectLater(
+      git.mergeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_merge_conflict',
+        ),
+      ),
+    );
+    expect(File('$repo/local.secret').readAsStringSync(), 'keep local ignored\n');
+    expect(File('$repo/.git/MERGE_HEAD').existsSync(), isFalse);
+    expect(Directory(wtIgn['path'] as String).existsSync(), isTrue);
+
+    File('$repo/base_advance.txt').writeAsStringSync('base\n');
+    await git.commit(repo, 'Advance base', env);
+    await expectLater(
+      git.mergeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_merge_conflict',
+        ),
+      ),
+    );
+    expect(File('$repo/local.secret').readAsStringSync(), 'keep local ignored\n');
+    expect(File('$repo/.git/MERGE_HEAD').existsSync(), isFalse);
+    expect(Directory(wtIgn['path'] as String).existsSync(), isTrue);
+    await git.removeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env);
+
+    // Unrelated local ignored files do not block clean non-colliding merges.
+    final wtClean = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-clean',
+      'maprisma/cafef00d',
+      env,
+    );
+    File('${wtClean['path']}/safe_feature.txt').writeAsStringSync('ok\n');
+    final merged = await git.mergeWorktree(
+      repo,
+      wtClean['path'] as String,
+      'maprisma/cafef00d',
+      env,
+    );
+    expect(merged['merged'], isTrue);
+    expect(File('$repo/unrelated.cache').readAsStringSync(), 'keep cache\n');
+    expect(File('$repo/safe_feature.txt').readAsStringSync(), 'ok\n');
+
+    // Base deletes tracked file, user recreates it ignored; unrelated wt change merges cleanly.
+    File('$repo/deleted_by_base.txt').writeAsStringSync('v1\n');
+    await git.commit(repo, 'Track deleted_by_base', env);
+    final wtDel = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-del',
+      'maprisma/11112222',
+      env,
+    );
+    File('${wtDel['path']}/feature2.txt').writeAsStringSync('wt2\n');
+    _git(repo, ['rm', 'deleted_by_base.txt']);
+    File('$repo/.gitignore').writeAsStringSync(
+      'local.secret\nunrelated.cache\ndeleted_by_base.txt\ncfg/local.tmp\n',
+    );
+    await git.commit(repo, 'Base deletes tracked file', env);
+    File('$repo/deleted_by_base.txt').writeAsStringSync('user ignored\n');
+    final mergedDel = await git.mergeWorktree(
+      repo,
+      wtDel['path'] as String,
+      'maprisma/11112222',
+      env,
+    );
+    expect(mergedDel['merged'], isTrue);
+    expect(File('$repo/deleted_by_base.txt').readAsStringSync(), 'user ignored\n');
+    expect(File('$repo/feature2.txt').readAsStringSync(), 'wt2\n');
+
+    // Tracked file -> dir/file and dir/file -> file conversions succeed cleanly.
+    File('$repo/cfg').writeAsStringSync('plain\n');
+    await git.commit(repo, 'Add plain cfg', env);
+    final wtF2d = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-f2d',
+      'maprisma/22223333',
+      env,
+    );
+    _git(wtF2d['path'] as String, ['rm', 'cfg']);
+    Directory('${wtF2d['path']}/cfg').createSync();
+    File('${wtF2d['path']}/cfg/defaults').writeAsStringSync('dir mode\n');
+    final mergedF2d = await git.mergeWorktree(
+      repo,
+      wtF2d['path'] as String,
+      'maprisma/22223333',
+      env,
+    );
+    expect(mergedF2d['merged'], isTrue);
+    expect(File('$repo/cfg/defaults').readAsStringSync(), 'dir mode\n');
+
+    final wtD2f = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-d2f',
+      'maprisma/33334444',
+      env,
+    );
+    _git(wtD2f['path'] as String, ['rm', '-r', 'cfg']);
+    File('${wtD2f['path']}/cfg').writeAsStringSync('back to file\n');
+    final mergedD2f = await git.mergeWorktree(
+      repo,
+      wtD2f['path'] as String,
+      'maprisma/33334444',
+      env,
+    );
+    expect(mergedD2f['merged'], isTrue);
+    expect(File('$repo/cfg').readAsStringSync(), 'back to file\n');
+
+    // Tracked directory containing ignored file blocks dir -> file replacement.
+    _git(repo, ['rm', 'cfg']);
+    Directory('$repo/cfg').createSync();
+    File('$repo/cfg/tracked').writeAsStringSync('t\n');
+    await git.commit(repo, 'Cfg dir with tracked child', env);
+    File('$repo/cfg/local.tmp').writeAsStringSync('keep cfg tmp\n');
+    final wtBlock = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-block',
+      'maprisma/44445555',
+      env,
+    );
+    _git(wtBlock['path'] as String, ['rm', '-r', 'cfg']);
+    File('${wtBlock['path']}/cfg').writeAsStringSync('file wants cfg\n');
+    await expectLater(
+      git.mergeWorktree(
+        repo,
+        wtBlock['path'] as String,
+        'maprisma/44445555',
+        env,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_merge_conflict',
+        ),
+      ),
+    );
+    expect(File('$repo/cfg/local.tmp').readAsStringSync(), 'keep cfg tmp\n');
+    await git.removeWorktree(repo, wtBlock['path'] as String, 'maprisma/44445555', env);
+
+    // Sibling ignored file inside cache/ does not block incoming cache/defaults.ini.
+    File('$repo/.gitignore').writeAsStringSync(
+      'local.secret\nunrelated.cache\ndeleted_by_base.txt\ncfg/local.tmp\ncache/\n',
+    );
+    await git.commit(repo, 'Ignore cache dir', env);
+    Directory('$repo/cache').createSync();
+    File('$repo/cache/local.db').writeAsStringSync('keep db\n');
+    final wtSib = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-sib',
+      'maprisma/55556666',
+      env,
+    );
+    Directory('${wtSib['path']}/cache').createSync();
+    File('${wtSib['path']}/cache/defaults.ini').writeAsStringSync('[ok]\n');
+    _git(wtSib['path'] as String, ['add', '-f', 'cache/defaults.ini']);
+    final mergedSib = await git.mergeWorktree(
+      repo,
+      wtSib['path'] as String,
+      'maprisma/55556666',
+      env,
+    );
+    expect(mergedSib['merged'], isTrue);
+    expect(File('$repo/cache/local.db').readAsStringSync(), 'keep db\n');
+    expect(File('$repo/cache/defaults.ini').readAsStringSync(), '[ok]\n');
+
+    // Overridden branch.<base>.mergeOptions (--no-ff -Xours) passes consistently across merge-tree & merge.
+    File('$repo/ours.txt').writeAsStringSync('line1\n');
+    await git.commit(repo, 'Add ours.txt', env);
+    final wtOurs = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-ours',
+      'maprisma/66667777',
+      env,
+    );
+    File('${wtOurs['path']}/ours.txt').writeAsStringSync('from wt\n');
+    File('$repo/ours.txt').writeAsStringSync('from base\n');
+    await git.commit(repo, 'Base edit ours.txt', env);
+    _git(repo, ['config', '--local', 'branch.main.mergeOptions', '--unsupported-placeholder']);
+    _git(repo, ['config', '--local', '--add', 'branch.main.mergeOptions', '--no-ff -Xours']);
+    final mergedOurs = await git.mergeWorktree(
+      repo,
+      wtOurs['path'] as String,
+      'maprisma/66667777',
+      env,
+    );
+    expect(mergedOurs['merged'], isTrue);
+    expect(File('$repo/ours.txt').readAsStringSync(), 'from base\n');
+
+    // >240-char branch with --ff overriding merge.ff=false preserves 1-parent fast-forward.
+    final longBranch = 'long-${'a' * 245}';
+    _git(repo, ['checkout', '-b', longBranch]);
+    _git(repo, ['config', '--local', 'merge.ff', 'false']);
+    _git(repo, ['config', '--local', 'branch.$longBranch.mergeOptions', '--ff']);
+    final wtFf = await git.createWorktree(
+      repo,
+      '${Directory(repo).parent.path}/wt-ff',
+      'maprisma/77778888',
+      env,
+    );
+    File('${wtFf['path']}/ff_long.txt').writeAsStringSync('fast-forward\n');
+    final mergedFf = await git.mergeWorktree(
+      repo,
+      wtFf['path'] as String,
+      'maprisma/77778888',
+      env,
+    );
+    expect(mergedFf['merged'], isTrue);
+    expect(File('$repo/ff_long.txt').readAsStringSync(), 'fast-forward\n');
   });
 }
