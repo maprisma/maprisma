@@ -151,16 +151,19 @@ def card_name(pc: PC) -> str:
     return (pc.gpu or pc.vendor.upper())[:60]
 
 
-# Local LLM servers offered after llama.cpp and LM Studio (mirrors local_helper.lastRuntimes).
-LAST_RUNTIMES = frozenset({"ollama", "vllm", "jan", "koboldcpp", "strata"})
+def _is_preferred_local(key: str) -> bool:
+    import providers
+    return key in providers.PREFERRED_LOCAL
 
 
 def first_local_llm() -> str:
-    """The local LLM suggested first: the first one the app installs itself (llama.cpp / LM Studio first)."""
+    """The local LLM suggested first: the first one the app installs itself."""
     import install_ctl
     import providers
     local = list(providers.local())
-    ordered = [p for p in local if p.key not in LAST_RUNTIMES] + [p for p in local if p.key in LAST_RUNTIMES]
+    ordered = [p for p in local if _is_preferred_local(p.key)] + [
+        p for p in local if not _is_preferred_local(p.key)
+    ]
     return next((p.key for p in ordered if install_ctl.installer(p.key) is not None),
                 next((p.key for p in ordered), ""))
 
@@ -175,7 +178,7 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     installed = [a for a in agent_list if a.installed]
     names = {a.command: a.name for a in agent_list}
     runtimes = [rt for rt in inventory.runtimes if rt.installed]
-    preferred_rt = next((rt for rt in runtimes if rt.key not in LAST_RUNTIMES),
+    preferred_rt = next((rt for rt in runtimes if _is_preferred_local(rt.key)),
                         runtimes[0] if runtimes else None)
     models = sorted({m for rt in runtimes for m in rt.models})
     mcp_names = [m.name + " " + (m.target or "") for m in inventory.mcp]

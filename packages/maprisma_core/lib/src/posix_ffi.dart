@@ -10,9 +10,7 @@ import 'package:path/path.dart' as p;
 /// Linux-only descriptor operations. No shell, credentials or UI-supplied argv.
 /// statx's fixed Linux ABI avoids architecture-dependent struct stat offsets.
 class Posix {
-  Posix() {
-    if (!Platform.isLinux) throw UnsupportedError('Linux core required');
-  }
+  Posix();
   static final _lib = DynamicLibrary.open('libc.so.6');
   static final _openat = _lib
       .lookupFunction<
@@ -78,7 +76,7 @@ class Posix {
       nonBlock = 0x800,
       cloexec = 0x80000,
       directory = 0x10000;
-  int get uid => _uid();
+  int get uid => Platform.isLinux ? _uid() : 0;
   Never _fail() => throw FileSystemException(
     'POSIX operation failed',
     '',
@@ -487,6 +485,14 @@ class Posix {
     if (_unlink(dir, native, 0) != 0) _fail();
   });
 
+  /// renameat(fromDir, from, toDir, to); throws on failure.
+  void renameAt(int fromDir, String from, int toDir, String to) => _path(
+    from,
+    (a) => _path(to, (b) {
+      if (_rename(fromDir, a, toDir, b) != 0) _fail();
+    }),
+  );
+
   /// futimens: the file's access and modification times, in nanoseconds.
   void setTimes(int fd, int atimeNs, int mtimeNs) {
     final times = calloc<Int64>(4);
@@ -580,6 +586,17 @@ class Posix {
   }
 
   Uint8List readRegular(String path, int limit, {bool follow = false}) {
+    if (!Platform.isLinux) {
+      final type = FileSystemEntity.typeSync(path, followLinks: follow);
+      if (type != FileSystemEntityType.file) {
+        throw FileSystemException('Not a regular file', path);
+      }
+      final f = File(path);
+      if (f.lengthSync() > limit) {
+        throw FileSystemException('File exceeds bound', path);
+      }
+      return f.readAsBytesSync();
+    }
     final fd = openAt(-100, path, nonBlock | (follow ? 0 : noFollow));
     try {
       return readDescriptor(fd, limit);
@@ -811,10 +828,16 @@ class Posix {
   /// Python connect._write for an agent's settings: a fresh exclusive
   /// temporary file in the same folder (opened like the reference, through the
   /// kernel's lookup), its mode set before writing, fsync, then renamed over.
-  void replaceFile(String path, List<int> bytes, int mode) {
+  void replaceFile(
+    String path,
+    List<int> bytes,
+    int mode, {
+    void Function(int dirFd, String baseName)? beforeRename,
+  }) {
     final dir = openAt(-100, p.dirname(path), directory);
+    final baseName = p.basename(path);
     final temporary =
-        '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
+        '.$baseName-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
     int? fd;
     var created = false, renamed = false;
     try {
@@ -825,9 +848,12 @@ class Posix {
       sync(fd);
       close(fd);
       fd = null;
+      if (beforeRename != null) {
+        beforeRename(dir, baseName);
+      }
       _path(
         temporary,
-        (from) => _path(p.basename(path), (to) {
+        (from) => _path(baseName, (to) {
           if (_rename(dir, from, dir, to) != 0) _fail();
         }),
       );
@@ -842,6 +868,29 @@ class Posix {
   }
 
   void atomicWrite(String path, List<int> bytes) {
+    if (!Platform.isLinux) {
+      final dir = Directory(p.dirname(path));
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final tmp = File(
+        p.join(
+          dir.path,
+          '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}',
+        ),
+      );
+      try {
+        tmp.writeAsBytesSync(bytes, flush: true);
+        tmp.renameSync(path);
+      } finally {
+        if (tmp.existsSync()) {
+          try {
+            tmp.deleteSync();
+          } on FileSystemException {
+            // already renamed
+          }
+        }
+      }
+      return;
+    }
     final dir = privateDirectory(p.dirname(path));
     final temporary =
         '.${p.basename(path)}-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
@@ -872,6 +921,7 @@ class Posix {
   /// pidfd pins the process identity. Start time and UID are checked after open;
   /// an exited/reused PID cannot make this descriptor target its replacement.
   bool signalOwned(int pid, String expectedStart, int signal) {
+    if (!Platform.isLinux) return false;
     if (pid <= 0 || ![0, 15].contains(signal)) return false;
     late final int Function(int, int) open;
     late final int Function(int, int, Pointer<Void>, int) send;
@@ -928,7 +978,7 @@ class Posix {
       >('poll');
 
   /// os.pidfd_open: the pidfd pins this process; -1 when it is gone.
-  int pidfdOpen(int pid) => pid > 0 ? _pidfdOpen(pid, 0) : -1;
+  int pidfdOpen(int pid) => Platform.isLinux && pid > 0 ? _pidfdOpen(pid, 0) : -1;
 
   /// signal.pidfd_send_signal (errors ignored, as the reference does).
   void pidfdSignal(int fd, int signal) => _pidfdSend(fd, signal, nullptr, 0);

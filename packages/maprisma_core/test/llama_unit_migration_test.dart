@@ -200,11 +200,11 @@ ExecStart=/usr/local/bin/llama-server --port 8080
     },
   );
 
-  test('CoreService startup migrates owned llama unit once and reloads', () {
-    File(unitPath).writeAsStringSync(
-      '[Unit]\nDescription=llama.cpp model router (installed by Maprisma)\nAfter=network.target\n\n'
-      '[Service]\nExecStart=/usr/local/bin/llama-server --models-preset x\n',
-    );
+  test('CoreService startup does not silently migrate llama unit', () {
+    const oldUnit =
+        '[Unit]\nDescription=llama.cpp model router (installed by Maprisma)\nAfter=network.target\n\n'
+        '[Service]\nExecStart=/usr/local/bin/llama-server --models-preset x\n';
+    File(unitPath).writeAsStringSync(oldUnit);
     var reloads = 0;
     final first = CoreService(
       environment: {'HOME': home.path},
@@ -212,21 +212,8 @@ ExecStart=/usr/local/bin/llama-server --port 8080
       projectSchedules: false,
     );
     first.dispose();
-    expect(reloads, 1);
-    final patched = File(unitPath).readAsStringSync();
-    expect(patched, contains(LlamaCppInstaller.startLimitInterval));
-    expect(patched, contains(LlamaCppInstaller.startLimitBurst));
-    expect(patched, contains(LlamaCppInstaller.execStartPre));
-
-    // Second startup is a no-op (no extra daemon-reload).
-    final second = CoreService(
-      environment: {'HOME': home.path},
-      daemonReload: () => reloads++,
-      projectSchedules: false,
-    );
-    second.dispose();
-    expect(reloads, 1);
-    expect(File(unitPath).readAsStringSync(), patched);
+    expect(reloads, 0);
+    expect(File(unitPath).readAsStringSync(), oldUnit);
   });
 
   test('StartLimit keys anywhere in file and with arbitrary spacing count', () {
@@ -345,17 +332,19 @@ ExecStart=/usr/local/bin/llama-server --port 8080
   });
 
   test(
-    'ProviderOps.start logs and continues when llama unit migration fails',
+    'ProviderOps.start does not silently rewrite llama-server.service',
     () async {
       final identity = AppIdentity(environment: {'HOME': home.path});
       final files = ScanFiles(identity);
       final rt = RuntimeRecord('llamacpp', 'llama.cpp')
         ..installed = true
         ..service = 'llama-server';
+      const oldUnit =
+          '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n'
+          '[Service]\nExecStart=/usr/local/bin/llama-server\n';
+      File(unitPath).writeAsStringSync(oldUnit);
 
-      // Case 1: injected migration throws.
       final calls = <List<String>>[];
-      final logs = <String>[];
       final ops = ProviderOps(
         files,
         ProviderScans(files),
@@ -363,9 +352,6 @@ ExecStart=/usr/local/bin/llama-server --port 8080
           calls.add(argv);
           return (true, '');
         },
-        migrateLlama: (host, {unitPath}) async =>
-            throw const FileSystemException('read-only fs'),
-        log: logs.add,
       );
       final (ok, msg) = await ops.start(rt);
       expect(ok, isTrue);
@@ -373,36 +359,39 @@ ExecStart=/usr/local/bin/llama-server --port 8080
       expect(calls, [
         ['systemctl', '--user', 'start', 'llama-server.service'],
       ]);
-      expect(logs, hasLength(1));
-      expect(logs.single, contains('read-only fs'));
+      expect(File(unitPath).readAsStringSync(), oldUnit);
+    },
+  );
 
-      // Case 2: real migrateLlamaUnit fails on a read-only unit directory.
-      File(unitPath).writeAsStringSync(
-        '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n'
-        '[Service]\nExecStart=/usr/local/bin/llama-server\n',
+  test(
+    'planLlamaUnitMigration is read-only and migrateLlamaUnit rejects intervening edits',
+    () async {
+      final posix = Posix();
+      final host = InstallHost(home.path, posix);
+      const oldUnit =
+          '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n'
+          '[Service]\nExecStart=/usr/local/bin/llama-server\n';
+      File(unitPath).writeAsStringSync(oldUnit);
+
+      final plan = planLlamaUnitMigration(home.path, posix: posix);
+      expect(plan, isNotNull);
+      expect(plan!.oldText, oldUnit);
+      expect(plan.newText, contains(LlamaCppInstaller.execStartPre));
+      expect(File(unitPath).readAsStringSync(), oldUnit);
+
+      const edited = '$oldUnit# custom edit\n';
+      File(unitPath).writeAsStringSync(edited);
+      var reloads = 0;
+      await expectLater(
+        () => migrateLlamaUnit(
+          host,
+          expectedOld: plan.oldText,
+          daemonReload: () async => reloads++,
+        ),
+        throwsA(isA<StateError>()),
       );
-      final calls2 = <List<String>>[];
-      final logs2 = <String>[];
-      final ops2 = ProviderOps(
-        files,
-        ProviderScans(files),
-        runner: (argv) async {
-          calls2.add(argv);
-          return (true, '');
-        },
-        log: logs2.add,
-      );
-      Process.runSync('chmod', ['500', unitsDir]);
-      try {
-        final (ok2, _) = await ops2.start(rt);
-        expect(ok2, isTrue);
-        expect(calls2, [
-          ['systemctl', '--user', 'start', 'llama-server.service'],
-        ]);
-        expect(logs2, hasLength(1));
-      } finally {
-        Process.runSync('chmod', ['700', unitsDir]);
-      }
+      expect(File(unitPath).readAsStringSync(), edited);
+      expect(reloads, 0);
     },
   );
 }

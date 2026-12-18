@@ -163,7 +163,7 @@ class ProjectAccessGaps extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: AppSpace.md),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border.all(color: StatusColors.warn),
+          border: Border.all(color: StatusColors.warnFor(context)),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Padding(
@@ -173,10 +173,10 @@ class ProjectAccessGaps extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.warning_amber,
                     size: 18,
-                    color: StatusColors.warn,
+                    color: StatusColors.warnFor(context),
                   ),
                   const SizedBox(width: AppSpace.xs),
                   Expanded(
@@ -277,10 +277,10 @@ class ProjectStepsLeft extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.warning_amber,
                 size: 18,
-                color: StatusColors.warn,
+                color: StatusColors.warnFor(context),
               ),
               const SizedBox(width: AppSpace.xs),
               Expanded(

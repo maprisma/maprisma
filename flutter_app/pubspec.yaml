@@ -1,7 +1,7 @@
 name: maprisma
 description: Maprisma desktop frontend.
 publish_to: none
-version: 2.2.15+1
+version: 2.3.0+1
 environment:
   sdk: ^3.9.0
 dependencies:
@@ -12,7 +12,7 @@ dependencies:
       url: https://github.com/maprisma/maprisma-kit.git
       path: packages/maprisma_ui
       tag_pattern: v{{version}}
-    version: ^0.7.0
+    version: ^0.8.11
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -29,7 +29,7 @@ dev_dependencies:
       url: https://github.com/maprisma/maprisma-kit.git
       path: packages/maprisma_core_kit
       tag_pattern: v{{version}}
-    version: ^0.7.0
+    version: ^0.8.11
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true

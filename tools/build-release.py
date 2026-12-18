@@ -36,7 +36,13 @@ def version() -> str:
     found = re.search(r'^MAPRISMA_VERSION = "([0-9.]+)"', (ROOT / 'addons.py').read_text(), re.M)
     if not found:
         sys.exit('no MAPRISMA_VERSION in addons.py')
-    return found.group(1)
+    ver = found.group(1)
+    pubspec = re.search(r'^version:\s*([0-9.]+)', (ROOT / 'flutter_app/pubspec.yaml').read_text(), re.M)
+    if not pubspec:
+        sys.exit('no version in flutter_app/pubspec.yaml')
+    if pubspec.group(1) != ver:
+        sys.exit(f'version mismatch: addons.py has {ver}, flutter_app/pubspec.yaml has {pubspec.group(1)}')
+    return ver
 
 
 def release_identity(stage: Path):

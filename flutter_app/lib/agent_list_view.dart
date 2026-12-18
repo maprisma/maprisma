@@ -14,6 +14,7 @@ class AgentListView extends StatelessWidget {
     required this.tr,
     required this.onSearch,
     required this.onSelected,
+    this.onBack,
   });
   final List<Map<String, dynamic>> catalog;
   final String search;
@@ -22,6 +23,7 @@ class AgentListView extends StatelessWidget {
   final String Function(String) tr;
   final ValueChanged<String> onSearch;
   final ValueChanged<String> onSelected;
+  final VoidCallback? onBack;
   @override
   Widget build(BuildContext context) {
     final agents = catalog.where(
@@ -46,7 +48,18 @@ class AgentListView extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text(tr('Agents')),
+          child: Row(
+            children: [
+              Expanded(child: Text(tr('Agents'))),
+              if (onBack != null)
+                TextButton.icon(
+                  key: const ValueKey('agent-list-back'),
+                  onPressed: onBack,
+                  icon: const Icon(Icons.arrow_back, size: 18),
+                  label: Text(tr('Back')),
+                ),
+            ],
+          ),
         ),
         Expanded(
           child: ListView(
@@ -56,7 +69,9 @@ class AgentListView extends StatelessWidget {
                   selected: agent['command'] == selected,
                   leading: Icon(
                     Icons.smart_toy_outlined,
-                    color: agent['installed'] == true ? StatusColors.ok : null,
+                    color: agent['installed'] == true
+                        ? StatusColors.okFor(context)
+                        : null,
                   ),
                   title: Text(agent['name'] as String),
                   subtitle: Text(

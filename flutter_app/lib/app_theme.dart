@@ -109,7 +109,7 @@ ThemeData appTheme(
       primary: accent,
       onPrimary: accent == null
           ? null
-          : (accent.computeLuminance() > .4 ? Colors.black : Colors.white),
+          : (accent.computeLuminance() > 0.1791 ? Colors.black : Colors.white),
       surface: background,
       onSurface: foreground,
       surfaceContainerLowest: step(.02),

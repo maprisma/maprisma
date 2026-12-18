@@ -137,6 +137,10 @@ void main() {
     final done = s('completed', phase: 'running', valid: true);
     expect(done.activity, 'agents_finished');
     expect(done.bucket, ProjectBucket.finished);
+    final accepting = s('awaiting_acceptance', phase: 'running', valid: true);
+    expect(accepting.stage, ProjectStage.finished);
+    expect(accepting.activity, 'awaiting_acceptance');
+    expect(accepting.bucket, ProjectBucket.needsYou);
     // Its approval going stale later does not make it "need you".
     expect(s('completed', phase: 'running').bucket, ProjectBucket.finished);
   });
@@ -155,6 +159,7 @@ void main() {
       'paused',
       'interrupted',
       'failed',
+      'awaiting_acceptance',
       'completed',
     ]) {
       for (final phase in ['planning', 'running', 'setup']) {
@@ -185,5 +190,17 @@ void main() {
     // Other statuses are not blocked.
     expect(of('paused').activity, 'paused');
     expect(of('completed').bucket, ProjectBucket.finished);
+  });
+
+  test('pending_permission routes running project to Needs you', () {
+    final state = projectState({
+      'status': 'running',
+      'phase': 'running',
+      'plan': 'Plan.',
+      'needs_reconciliation': false,
+      'pending_permission': {'id': 'perm-1', 'tool': 'bash'},
+    }, const ProjectFacts(approvalValid: true));
+    expect(state.activity, 'awaiting_permission');
+    expect(state.bucket, ProjectBucket.needsYou);
   });
 }

@@ -7,6 +7,7 @@ import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/plan_worker.dart';
 import 'package:maprisma_core/src/agent_progress.dart';
 import 'package:maprisma_core/src/ai_activity_log.dart';
+import 'package:maprisma_core/src/features/project_ipc.dart';
 import 'package:maprisma_core/src/features/projects_mcp.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/provider_watch.dart';
@@ -153,6 +154,7 @@ Future<void> _projectsMcp(List<String> args) async {
     projectDataDir: dataDir,
     projectSchedules: false,
   );
+  final effectiveDataDir = dataDir ?? service.identity.dataDir;
   final activeCancels = <Object, ProjectsMcpCancel>{};
   final inFlight = <Future<void>>{};
   var shuttingDown = false;
@@ -240,9 +242,27 @@ Future<void> _projectsMcp(List<String> args) async {
           operation,
           params, {
           bool refresh = false,
-        }) {
-          if (refresh) service.growDiscovery();
-          return service.projectCenterCall(operation, params);
+        }) async {
+          try {
+            if (refresh) service.growDiscovery();
+            return await service.projectCenterCall(
+              operation,
+              params,
+              headless: true,
+            );
+          } on ServiceError catch (error) {
+            if (error.code != 'project_center_busy') rethrow;
+            try {
+              return await ProjectIpcClient.call(
+                effectiveDataDir,
+                operation,
+                params,
+                refresh: refresh,
+              );
+            } on ProjectIpcUnavailable {
+              throw error;
+            }
+          }
         }, cancelToken: token);
         if (response != null) writeJson(response);
       } on Object {

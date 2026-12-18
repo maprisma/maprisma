@@ -23,9 +23,7 @@ NOT_CHAT = re.compile(r"tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffu
                       r"stable-?diffusion|speech|asr|vision-encoder", re.IGNORECASE)
 REMOTE_TAG = re.compile(r"[:-]cloud$", re.IGNORECASE)   # Ollama's cloud models: left out (best effort only)
 MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
-LOCAL_PORTS = (8080, 11434, 1234)    # llama-server, Ollama, LM Studio (plugin_ai LOCAL_PORTS)
-USUAL_PORTS = {"llamacpp": 8080, "lmstudio": 1234, "ollama": 11434, "vllm": 8000, "jan": 6767,
-               "koboldcpp": 5001, "strata": 8080}
+LOCAL_PORTS = (8080, 11434, 1234)    # plugin_ai LOCAL_PORTS
 GPU_SHARE = 0.85            # of the card's memory a helper model may take (its context needs the rest)
 MIN_BYTES = 2 * 1024 ** 3   # smaller models answer AI help questions too poorly
 CONSENT_PREFIX = "local-server-v3:"
@@ -47,9 +45,10 @@ class Candidate:
 
 def server_port(rt) -> int | None:
     """The port a detected model server serves on: from its address, else its usual one."""
+    import providers
     match = re.search(r":([0-9]{1,5})(?:/.*)?$", getattr(rt, "address", "") or "")
     port = int(match.group(1)) if match else 0
-    return port if 0 < port < 65536 else USUAL_PORTS.get(getattr(rt, "key", ""))
+    return port if 0 < port < 65536 else providers.usual_port(getattr(rt, "key", ""))
 
 
 def candidates(runtimes, size_of=None) -> list[Candidate]:

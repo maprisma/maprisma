@@ -28,99 +28,223 @@ Map<String, Map<String, bool>> projectCapabilities(Map project) {
   };
 }
 
+Map<String, Map<String, bool>> acpProjectCapabilities() {
+  Map<String, bool> caps({
+    bool edit = false,
+    bool shell = false,
+    bool gitCommit = false,
+    bool gitPush = false,
+  }) => {
+    'edit': edit,
+    'shell': shell,
+    'network': false,
+    'outside_project': false,
+    'git_commit': gitCommit,
+    'git_push': gitPush,
+  };
+  return {
+    'read-only': caps(),
+    'project-edit': caps(edit: true),
+    'project-commands': caps(edit: true, shell: true, gitCommit: true),
+    'project-commands-push': caps(
+      edit: true,
+      shell: true,
+      gitCommit: true,
+      gitPush: true,
+    ),
+  };
+}
+
 extension FeatureRoutes on CoreService {
+  static List<String>? _withMcpOff(Object? raw, List<String> off) {
+    if (raw is! List) return null;
+    final words = [for (final w in raw) '$w'];
+    if (off.isEmpty || words.isEmpty) return words;
+    return [words.first, ...off, ...words.skip(1)];
+  }
+
   List<Map<String, dynamic>> projectAgentProfiles() {
     addons.reload(enabledAddons());
     reads.catalog.adapters = addons.adapters;
     return [
       for (final agent in reads.catalog.scan())
-        if (agent.adapter.table('project').isEmpty)
-          // Known, but without a managed profile: never a candidate, yet a
-          // request naming it must be answered with an explained exclusion.
-          <String, dynamic>{
-            'id': agent.command,
-            'name': agent.name,
-            'aliases': [agent.adapter.label],
-            'installed': agent.installed,
-            'project_supported': false,
-          }
-        else
-          (() {
-            final localProviders = agent.installed
-                ? [
-                    for (final provider
-                        in reads.details.read(agent.adapter).providers)
-                      if (provider['local'] == true)
-                        '${provider['id'] ?? provider['name']}',
-                  ]
-                : <String>[];
+        (() {
+          final acp = detectAgentAcp(
+            agent.adapter,
+            installed: agent.installed,
+            environment: identity.environment,
+          );
+          final acpReady = acp['ready'] == true;
+          final acpSupported = acp['supported'] == true;
+          final acpProjectReady =
+              acpReady && acp['project_enforced'] == true;
+          final acpVersion = acp['protocol_version'] as int?;
+          final project = agent.adapter.table('project');
+          final localProviders = agent.installed
+              ? [
+                  for (final provider
+                      in reads.details.read(agent.adapter).providers)
+                    if (provider['local'] == true)
+                      '${provider['id'] ?? provider['name']}',
+                ]
+              : <String>[];
+          final models = agent.installed
+              ? edits.online
+                    .choices(agent.adapter)
+                    .where(
+                      (model) => !localProviders.any(
+                        (provider) => model.startsWith('$provider/'),
+                      ),
+                    )
+                    .toList()
+              : <String>[];
+          if (project.isEmpty) {
+            if (!acpProjectReady) {
+              // Known, without CLI project config or policy-enforced ACP adapter:
+              // never a candidate, yet a request naming it returns an explained exclusion.
+              return <String, dynamic>{
+                'id': agent.command,
+                'name': agent.name,
+                'aliases': [agent.adapter.label],
+                'installed': agent.installed,
+                'project_supported': false,
+                'acp_supported': acpSupported,
+                'acp_ready': acpReady,
+                'acp_project_ready': false,
+                'acp_protocol_version': ?acpVersion,
+                if (acp['argv'] != null) 'acp_argv': acp['argv'],
+                if (acp['companion'] != null) 'acp_companion': acp['companion'],
+                if (acp['capabilities'] != null)
+                  'acp_capabilities': acp['capabilities'],
+              };
+            }
+            final binary = whichIn(agent.command, identity.environment['PATH'] ?? '');
             return <String, dynamic>{
               'id': agent.command,
               'name': agent.name,
               'aliases': [agent.adapter.label],
               'installed': agent.installed,
-              // How the prompt goes in (2.2.4): on stdin (true or
-              // "agy-stream-json"), else a private file named in argv.
-              if (agent.adapter.table('project')['stdin'] != null)
-                'stdin': agent.adapter.table('project')['stdin'],
-              'plan_argv': agent.adapter.table('project')['plan'],
-              'run_argv': agent.adapter.table('project')['run'],
-              'setup_argv': agent.adapter.table('project')['setup'],
-              // Edit + commands (task 104); push only with Allow push.
-              'run_commands_argv': agent.adapter.table(
-                'project',
-              )['run_commands'],
-              'run_commands_push_argv': agent.adapter.table(
-                'project',
-              )['run_commands_push'],
-              'capabilities': projectCapabilities(
-                agent.adapter.table('project'),
-              ),
-              'denied_marker': agent.adapter.table('project')['denied_marker'],
-              // Fixed variables per phase (goose's GOOSE_MODE): validated
-              // with the adapter, checked again at every dispatch.
-              for (final phase in Adapter.projectPhases)
-                if (((agent.adapter.table('project')['env'] as Map?)?[phase]
-                            as Map?)
-                        ?.isNotEmpty ==
-                    true)
-                  '${phase}_env': Map<String, dynamic>.from(
-                    (agent.adapter.table('project')['env'] as Map)[phase]
-                        as Map,
-                  ),
-              'access_modes':
-                  agent.adapter.table('project')['access_modes'] ??
-                  [
-                    'read-only',
-                    'project-edit',
-                    if (agent.adapter.table('project')['run_commands'] != null)
-                      'project-commands',
-                  ],
-              'models': agent.installed
-                  ? edits.online
-                        .choices(agent.adapter)
-                        .where(
-                          (model) => !localProviders.any(
-                            (provider) => model.startsWith('$provider/'),
-                          ),
-                        )
-                        .toList()
-                  : [],
+              'project_supported': true,
+              'acp_only': true,
+              'acp_supported': true,
+              'acp_ready': true,
+              'acp_project_ready': true,
+              'acp_protocol_version': ?acpVersion,
+              'acp_argv': acp['argv'],
+              if (acp['companion'] != null) 'acp_companion': acp['companion'],
+              'acp_capabilities': acp['capabilities'],
+              if (binary != null && binary.isNotEmpty) 'binary': binary,
+              if (agent.version.isNotEmpty) 'version': agent.version,
+              'access_env': [
+                for (final name
+                    in agent.adapter.table('access')['env'] as List? ??
+                        const [])
+                  if (name is String && name.isNotEmpty) name,
+              ],
+              'capabilities': acpProjectCapabilities(),
+              'access_modes': const [
+                'read-only',
+                'project-edit',
+                'project-commands',
+              ],
+              'models': models,
               'local_providers': localProviders,
-              'permissions': agent.adapter.table('project')['permissions'],
-              'native_subagents':
-                  agent.adapter.table('project')['native_subagents'] == true,
-              'model_option': agent.adapter.table('project')['model_option'],
-              'provider_option': agent.adapter.table(
-                'project',
-              )['provider_option'],
-              'subagent_option': agent.adapter.table(
-                'project',
-              )['subagent_option'],
-              'subagent_definitions':
-                  agent.adapter.table('project')['subagent_definitions'] ?? {},
+              'permissions':
+                  'Live ACP permission brokering: read-only blocks writes and commands; Edit project files allows in-project edits; Edit + commands gates shell execution and git push.',
+              'native_subagents': false,
+              'subagent_definitions': const <String, dynamic>{},
             };
-          })(),
+          }
+          final List<String> mcpOff;
+          try {
+            mcpOff = projectMcpOff(
+              agent.adapter,
+              identity.environment,
+              identity.home,
+            );
+          } on Refused {
+              return <String, dynamic>{
+                'id': agent.command,
+                'name': agent.name,
+                'aliases': [agent.adapter.label],
+                'installed': agent.installed,
+                'project_supported': false,
+                'acp_supported': acpSupported,
+                'acp_ready': acpReady,
+                'acp_project_ready': false,
+                'acp_protocol_version': ?acpVersion,
+              };
+            }
+            final hasMcpOff =
+                (agent.adapter.table('closed')['mcp_off'] as List? ?? const [])
+                    .isNotEmpty;
+            final binary = agent.installed
+                ? whichIn(agent.command, identity.environment['PATH'] ?? '')
+                : null;
+            return <String, dynamic>{
+              'id': agent.command,
+              'name': agent.name,
+              'aliases': [agent.adapter.label],
+              'installed': agent.installed,
+              'acp_supported': acpSupported,
+              'acp_ready': acpReady,
+              'acp_project_ready': acpProjectReady,
+              'acp_protocol_version': ?acpVersion,
+              if (acp['argv'] != null) 'acp_argv': acp['argv'],
+            if (acp['companion'] != null) 'acp_companion': acp['companion'],
+            if (acp['capabilities'] != null)
+              'acp_capabilities': acp['capabilities'],
+            if (hasMcpOff) 'has_mcp_off': true,
+            if (binary != null && binary.isNotEmpty) 'binary': binary,
+            if (agent.version.isNotEmpty) 'version': agent.version,
+            'access_env': [
+              for (final name
+                  in agent.adapter.table('access')['env'] as List? ?? const [])
+                if (name is String && name.isNotEmpty) name,
+            ],
+            // How the prompt goes in (2.2.4): on stdin (true or
+            // "agy-stream-json"), else a private file named in argv.
+            if (project['stdin'] != null) 'stdin': project['stdin'],
+            'plan_argv': _withMcpOff(project['plan'], mcpOff),
+            'run_argv': _withMcpOff(project['run'], mcpOff),
+            'setup_argv': _withMcpOff(project['setup'], mcpOff),
+            // Edit + commands (task 104); push only with Allow push.
+            'run_commands_argv': _withMcpOff(project['run_commands'], mcpOff),
+            'run_commands_push_argv': _withMcpOff(
+              project['run_commands_push'],
+              mcpOff,
+            ),
+            'capabilities': projectCapabilities(project),
+            'denied_marker': project['denied_marker'],
+            // Fixed variables per phase (goose's GOOSE_MODE): validated
+            // with the adapter, checked again at every dispatch.
+            for (final phase in Adapter.projectPhases)
+              if (((project['env'] as Map?)?[phase] as Map?)?.isNotEmpty ==
+                  true)
+                '${phase}_env': Map<String, dynamic>.from(
+                  (project['env'] as Map)[phase] as Map,
+                ),
+            'access_modes':
+                project['access_modes'] ??
+                [
+                  'read-only',
+                  'project-edit',
+                  if (project['run_commands'] != null) 'project-commands',
+                ],
+            'models': models,
+            'local_providers': localProviders,
+            'permissions': project['permissions'],
+            'native_subagents': project['native_subagents'] == true,
+            'model_option': project['model_option'],
+            if (project['budget_option'] is String)
+              'budget_option': project['budget_option'],
+            if (project['timeout_option'] is String)
+              'timeout_option': project['timeout_option'],
+            'provider_option': project['provider_option'],
+            'subagent_option': project['subagent_option'],
+            'subagent_definitions': project['subagent_definitions'] ?? {},
+          };
+        })(),
     ];
   }
 
@@ -202,6 +326,15 @@ extension FeatureRoutes on CoreService {
             'continue',
             'message',
             'message_drop',
+            'accept',
+            'rework',
+            'git_diff',
+            'git_commit',
+            'git_push',
+            'git_discard',
+            'git_merge',
+            'permission_reply',
+            'logs',
           }.contains(operation) =>
         operation,
       _ => throw ServiceError('feature_operation_unknown'),
@@ -237,10 +370,11 @@ extension FeatureRoutes on CoreService {
 
   Future<Map<String, dynamic>> projectCenterCall(
     String operation,
-    Map<String, dynamic> params,
-  ) {
+    Map<String, dynamic> params, {
+    bool headless = false,
+  }) {
     projectCenter.discoveryGeneration = discoveryGeneration;
-    return projectCenter.call(operation, params);
+    return projectCenter.call(operation, params, headless: headless);
   }
 
   /// What the Project Center backend needs from the host with each request.

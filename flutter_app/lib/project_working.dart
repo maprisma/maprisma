@@ -279,9 +279,14 @@ class _ProjectWorkingState extends State<ProjectWorking> {
     _lastSetup = setup;
     // No dispatch yet (the attempt just started or continued): the stored
     // output is the last attempt's.
-    final output = work.key == null || work.output == _baseline
+    final live = widget.project?['live_progress'];
+    final liveLine = live is String && live.trim().isNotEmpty
+        ? live.trim()
+        : null;
+    final output = work.key == null
         ? null
-        : lastOutputLine(work.output);
+        : liveLine ??
+              (work.output == _baseline ? null : lastOutputLine(work.output));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final elapsed = workingFor(

@@ -14,10 +14,15 @@ import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
 import '../prompt_input.dart';
 import '../protocol.dart';
+import 'acp_client.dart';
+import 'acp_permissions.dart';
 import 'project_access.dart';
+import 'project_git.dart';
+import 'project_ipc.dart';
 import 'project_schedule.dart';
 import 'project_stage.dart';
 import 'project_supervisor.dart';
+import 'project_usage.dart';
 
 /// The process boundary deliberately has no agent-specific command knowledge.
 /// Installed, reviewed adapter facts supply the launch profiles.
@@ -27,6 +32,15 @@ typedef ProjectRunner =
       String workingDirectory,
       Map<String, String> environment,
       String? input,
+      String lock,
+      bool Function() mayLaunch,
+    );
+
+typedef AcpProcessStarter =
+    Future<InteractiveProjectProcess> Function(
+      List<String> argv,
+      String workingDirectory,
+      Map<String, String> environment,
       String lock,
       bool Function() mayLaunch,
     );
@@ -43,11 +57,12 @@ abstract interface class ProjectProcess {
 }
 
 final class _ProjectAttempt {
-  _ProjectAttempt({this.sendNow = false});
+  _ProjectAttempt({this.sendNow = false, this.headless = false});
   bool cancelled = false;
   bool finished = false;
   bool cleanupFailed = false;
   ProjectProcess? process;
+  AcpClientSession? acpSession;
   final done = Completer<void>();
 
   /// The ids of waiting messages in a prompt whose agent has not started
@@ -60,6 +75,9 @@ final class _ProjectAttempt {
   /// Started by Send now: a failure before its first agent started returns
   /// to the paused checkpoint instead of failing the project.
   final bool sendNow;
+
+  /// Scheduled/headless run: never hangs waiting for interactive UI permission clicks.
+  final bool headless;
 }
 
 /// Durable project state belongs to this feature, not to the host's short-lived
@@ -70,6 +88,7 @@ final class AiProjectCenterPlugin {
     required this.agentProfiles,
     this.runtimeProfiles,
     ProjectRunner? runner,
+    AcpProcessStarter? acpRunner,
     Map<String, String>? environment,
     Posix? filesystem,
     this.authorize,
@@ -81,15 +100,29 @@ final class AiProjectCenterPlugin {
     DateTime Function()? clock,
     Duration? requestPoll,
     String Function(String text)? translate,
+    Duration? assignmentTimeout,
+    bool ipc = false,
+    void Function()? onRefresh,
+    ProjectGit? git,
+    Object? Function(String agent, String cwd)? usageSnapshot,
+    AssignmentUsage? Function(String agent, String cwd, Object? before)?
+    usageDelta,
   }) : _translate = translate ?? _same,
+       _assignmentTimeout = assignmentTimeout,
+       _onRefresh = onRefresh,
+       _git = git ?? const ProjectGit(),
+       _usageSnapshot = usageSnapshot,
+       _usageDelta = usageDelta,
        directory = p.join(dataDirectory, 'ai-project-center'),
        _scheduler = scheduler,
        _requestPoll = requestPoll,
        _zone = zone,
        _scheduleClock = clock ?? DateTime.now,
        _customRunner = runner,
+       _customAcpRunner = acpRunner,
        _supervisorCommand = supervisor,
        _io = filesystem ?? Posix(),
+       _rawEnvironment = Map.unmodifiable(environment ?? Platform.environment),
        _environment = agentEnvironment(environment ?? Platform.environment) {
     _directoryFd = _io.privateDirectory(directory);
     try {
@@ -103,6 +136,23 @@ final class AiProjectCenterPlugin {
       _directoryFd = null;
       rethrow;
     }
+    if (ipc) {
+      _ipcReady =
+          ProjectIpcServer.start(directory, _directoryFd!, _io, (
+            operation,
+            params, {
+            bool refresh = false,
+          }) {
+            if (refresh) _onRefresh?.call();
+            return call(operation, params, headless: true);
+          }).then((server) {
+            if (_closed) {
+              unawaited(server?.close());
+            } else {
+              _ipcServer = server;
+            }
+          });
+    }
     // The timers follow the store (task 101): written when missing or
     // different, removed for projects without a schedule; requests from
     // timers that fired while another process owned the store, too.
@@ -111,6 +161,19 @@ final class AiProjectCenterPlugin {
       _startRequests();
     }
   }
+
+  final Duration? _assignmentTimeout;
+  final void Function()? _onRefresh;
+  final ProjectGit _git;
+  final Object? Function(String agent, String cwd)? _usageSnapshot;
+  final AssignmentUsage? Function(String agent, String cwd, Object? before)?
+  _usageDelta;
+  final _gitBusy = <String, String>{};
+  ProjectIpcServer? _ipcServer;
+  Future<void>? _ipcReady;
+
+  /// Resolves when optional private IPC startup finishes.
+  Future<void> get ipcReady => _ipcReady ?? Future.value();
 
   void _startRequests() {
     final poll = _requestPoll;
@@ -167,16 +230,34 @@ final class AiProjectCenterPlugin {
   void _advanceLifecycle(String id) =>
       _lifecycle[id] = (_lifecycle[id] ?? 0) + 1;
   final ProjectRunner? _customRunner;
+  final AcpProcessStarter? _customAcpRunner;
   final List<String>? _supervisorCommand;
   late final ProjectRunner _runner =
       _customRunner ?? _supervised(_supervisorCommand);
+  late final AcpProcessStarter _acpRunner =
+      _customAcpRunner ?? _supervisedAcp(_supervisorCommand);
+  final _pendingPermissions =
+      <String, ({String permissionId, Completer<AcpDecision> completer})>{};
+
+  void _cancelPendingPermissions(String id) {
+    final pending = _pendingPermissions.remove(id);
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.completer.complete(AcpDecision.deny);
+    }
+  }
 
   /// This controller still owns the project store (not closed or detached).
   bool _ownsStore() => !_closed && _directoryFd != null;
+  final Map<String, String> _rawEnvironment;
   final Map<String, String> _environment;
   final Posix _io;
   final _projects = <String, Map<String, dynamic>>{};
   final _active = <String, _ProjectAttempt>{};
+  final _liveOutput =
+      <
+        String,
+        ({String phase, String output, bool truncated, String? progress})
+      >{};
   int? _directoryFd;
   bool _closed = false;
   String? _storageFault;
@@ -185,7 +266,16 @@ final class AiProjectCenterPlugin {
   static const maxOutput = 64 * 1024;
   static const maxPlan = 48 * 1024;
   static const maxNotDone = 40;
+  static const maxUsageEntries = 32;
   static const maxStore = 16 * 1024 * 1024;
+  static const defaultTimeoutMinutes = 30;
+  static const minTimeoutMinutes = 1;
+  static const maxTimeoutMinutes = 1440;
+  static const maxBudgetUsd = 1000.0;
+  static const maxLogBytes = 512 * 1024;
+  static const maxLogFilesPerProject = 20;
+  static const maxHandoffEntries = 16;
+  static const streamingFlushInterval = Duration(seconds: 10);
 
   /// User messages to a running project (task 096): the bytes of one, how
   /// many may wait at once and how many (waiting and delivered) are kept.
@@ -217,23 +307,88 @@ final class AiProjectCenterPlugin {
     'paused',
     'interrupted',
     'failed',
+    'awaiting_acceptance',
     'completed',
   };
 
-  /// The environment an agent receives: the user's, without the variables of
-  /// the session or of Maprisma's own processes. An agent working on a
-  /// Maprisma checkout must not reach the installed bundle or its workers.
-  static Map<String, String> agentEnvironment(Map<String, String> source) =>
-      Map.of(source)..removeWhere(
-        (key, _) =>
-            isAgentSessionVar(key) ||
-            key.startsWith('MAPRISMA_FEATURE_') ||
-            const {
+  static const _safeEnvExact = {
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'SHELL',
+    'PATH',
+    'LANG',
+    'TERM',
+    'COLORTERM',
+    'TMPDIR',
+    'TEMP',
+    'TMP',
+    'TZ',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'NODE_EXTRA_CA_CERTS',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'NO_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'no_proxy',
+    'CODEX_HOME',
+    'CLAUDE_CONFIG_DIR',
+    'PI_CODING_AGENT_DIR',
+    'GOOSE_PATH_ROOT',
+    'ANTHROPIC_BASE_URL',
+    'OPENAI_BASE_URL',
+    'OLLAMA_HOST',
+    'CARGO_HOME',
+    'RUSTUP_HOME',
+    'GOPATH',
+    'GOBIN',
+    'PUB_CACHE',
+    'FLUTTER_ROOT',
+    'VIRTUAL_ENV',
+    'DISPLAY',
+    'WAYLAND_DISPLAY',
+    'DBUS_SESSION_BUS_ADDRESS',
+    'XAUTHORITY',
+    'SYSTEMROOT',
+    'COMSPEC',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'USERPROFILE',
+  };
+  static const _safeEnvPrefixes = [
+    'LC_',
+    'XDG_',
+    'MISE_',
+    'ASDF_',
+    'NVM_',
+    'PYENV_',
+  ];
+
+  /// The environment an agent receives: an explicit safe baseline allowlist
+  /// plus optional per-agent `allowExtra` keys, never session recursion vars
+  /// or Maprisma's own worker/page variables.
+  static Map<String, String> agentEnvironment(
+    Map<String, String> source, {
+    Iterable<String> allowExtra = const [],
+  }) {
+    final extra = Set<String>.of(allowExtra);
+    return {
+      for (final entry in source.entries)
+        if (!isAgentSessionVar(entry.key) &&
+            !entry.key.startsWith('MAPRISMA_FEATURE_') &&
+            !const {
               'MAPRISMA_PAGE',
               'MAPRISMA_VIEW',
               'MAPRISMA_CORE_WORKER',
-            }.contains(key),
-      );
+            }.contains(entry.key) &&
+            (_safeEnvExact.contains(entry.key) ||
+                _safeEnvPrefixes.any(entry.key.startsWith) ||
+                extra.contains(entry.key)))
+          entry.key: entry.value,
+    };
+  }
 
   String get _path => p.join(directory, 'projects.json');
   static String _now() => DateTime.now().toUtc().toIso8601String();
@@ -251,6 +406,25 @@ final class AiProjectCenterPlugin {
         return _startProcess(command, argv, cwd, env, input, lock, mayLaunch);
       };
 
+  static AcpProcessStarter _supervisedAcp(List<String>? supervisor) =>
+      (argv, cwd, env, lock, mayLaunch) async {
+        final command = supervisor ?? projectSupervisorCommand();
+        if (command == null) {
+          throw ServiceError('project_supervisor_unavailable');
+        }
+        return await _startProcess(
+              command,
+              argv,
+              cwd,
+              env,
+              null,
+              lock,
+              mayLaunch,
+              interactive: true,
+            )
+            as SupervisedProjectProcess;
+      };
+
   static Future<ProjectProcess> _startProcess(
     List<String> supervisor,
     List<String> argv,
@@ -258,8 +432,9 @@ final class AiProjectCenterPlugin {
     Map<String, String> env,
     String? input,
     String lock,
-    bool Function() owns,
-  ) async {
+    bool Function() owns, {
+    bool interactive = false,
+  }) async {
     final program = argv.first;
     String? executable;
     if (p.isAbsolute(program)) {
@@ -287,6 +462,7 @@ final class AiProjectCenterPlugin {
       input,
       lock,
       authorize: owns,
+      interactive: interactive,
     );
   }
 
@@ -338,6 +514,7 @@ final class AiProjectCenterPlugin {
                   'access',
                   'provider',
                   'runtime',
+                  'transport',
                 }.contains(key),
               ) ||
               !{'lead', 'implementer', 'reviewer'}.contains(entry['role'])) {
@@ -366,6 +543,11 @@ final class AiProjectCenterPlugin {
           if (!Adapter.projectAccess.contains(access)) {
             throw const FormatException('Invalid project access mode');
           }
+          final transport = entry['transport'];
+          if (transport != null &&
+              !const {'auto', 'acp', 'cli'}.contains(transport)) {
+            throw const FormatException('Invalid project transport');
+          }
           if (subagents is! List ||
               subagents.length > 8 ||
               subagents.any(
@@ -380,6 +562,8 @@ final class AiProjectCenterPlugin {
             'role': entry['role'],
             'access': entry['role'] == 'reviewer' ? 'read-only' : access,
             'instructions': _text(entry['instructions'] ?? '', 4000),
+            if (transport == 'acp' || transport == 'cli')
+              'transport': transport,
             if (model.isNotEmpty) 'model': model,
             if (provider.isNotEmpty) 'provider': provider,
             if (runtime.isNotEmpty) 'runtime': runtime,
@@ -465,6 +649,173 @@ final class AiProjectCenterPlugin {
           _text(event['text'], 4000);
         }
         if (item.containsKey('messages')) _checkMessages(item['messages']);
+        if (item.containsKey('timeout_minutes') &&
+            item['timeout_minutes'] != null &&
+            (item['timeout_minutes'] is! int ||
+                (item['timeout_minutes'] as int) < minTimeoutMinutes ||
+                (item['timeout_minutes'] as int) > maxTimeoutMinutes)) {
+          throw const FormatException();
+        }
+        if (item.containsKey('max_budget_usd') &&
+            item['max_budget_usd'] != null &&
+            (item['max_budget_usd'] is! num ||
+                !(item['max_budget_usd'] as num).isFinite ||
+                (item['max_budget_usd'] as num) <= 0 ||
+                (item['max_budget_usd'] as num) > maxBudgetUsd)) {
+          throw const FormatException();
+        }
+        if (item.containsKey('use_worktree') && item['use_worktree'] is! bool) {
+          throw const FormatException();
+        }
+        final worktree = item['worktree'];
+        if (worktree != null) {
+          try {
+            if (worktree is! Map ||
+                worktree['path'] is! String ||
+                worktree['branch'] is! String ||
+                worktree['base_commit'] is! String) {
+              throw const FormatException();
+            }
+            _text(worktree['path'], 1024, required: true);
+            _text(worktree['branch'], 260, required: true);
+            _text(worktree['base_commit'], 64, required: true);
+            if (worktree['base_branch'] != null) {
+              _text(worktree['base_branch'], 260);
+            }
+            if (worktree['repo_root'] != null) {
+              _text(worktree['repo_root'], 1024);
+            }
+          } on FormatException {
+            item.remove('worktree');
+          }
+        }
+        try {
+          if (item['spent_usd'] != null) {
+            final s = item['spent_usd'];
+            if (s is! num || !s.isFinite || s < 0 || s > 1000000) {
+              throw const FormatException();
+            }
+          }
+          if (item['usage_tokens'] != null) {
+            final t = item['usage_tokens'];
+            if (t is! Map ||
+                [
+                  'input',
+                  'cached',
+                  'output',
+                ].any((k) => t[k] is! int || (t[k] as int) < 0)) {
+              throw const FormatException();
+            }
+          }
+          final uEntries = item['usage_entries'];
+          if (uEntries != null) {
+            if (uEntries is! List ||
+                uEntries.length > maxUsageEntries ||
+                uEntries.any(
+                  (u) =>
+                      u is! Map ||
+                      u['role'] is! String ||
+                      u['agent'] is! String ||
+                      u['input'] is! int ||
+                      u['cached'] is! int ||
+                      u['output'] is! int ||
+                      (u['cost_usd'] != null &&
+                          (u['cost_usd'] is! num ||
+                              !(u['cost_usd'] as num).isFinite ||
+                              (u['cost_usd'] as num) < 0)),
+                )) {
+              throw const FormatException();
+            }
+          }
+        } on FormatException {
+          item.remove('spent_usd');
+          item.remove('usage_tokens');
+          item.remove('usage_entries');
+        }
+        if (item.containsKey('require_acceptance') &&
+            item['require_acceptance'] is! bool) {
+          throw const FormatException();
+        }
+        if (item['review_verdict'] != null &&
+            !reviewVerdictStatuses.contains(item['review_verdict'])) {
+          throw const FormatException();
+        }
+        final verdicts = item['review_verdicts'];
+        if (verdicts != null &&
+            (verdicts is! List ||
+                verdicts.length > 16 ||
+                verdicts.any(
+                  (v) =>
+                      v is! Map ||
+                      v['agent'] is! String ||
+                      (v['agent'] as String).length > 100 ||
+                      !reviewVerdictStatuses.contains(v['status']) ||
+                      v['summary'] is! String ||
+                      (v['summary'] as String).length > 1000,
+                ))) {
+          throw const FormatException();
+        }
+        if (item.containsKey('rework_count') &&
+            (item['rework_count'] is! int ||
+                (item['rework_count'] as int) < 0)) {
+          throw const FormatException();
+        }
+        if (item['accepted_at'] != null) {
+          _text(item['accepted_at'], 50, required: true);
+        }
+        final snapshot = item['git_snapshot'];
+        if (snapshot != null) {
+          try {
+            if (snapshot is! Map || snapshot['is_git_repo'] is! bool) {
+              throw const FormatException();
+            }
+            if (snapshot['base_commit'] != null) {
+              _text(snapshot['base_commit'], 64);
+            }
+            if (snapshot['git_branch'] != null) {
+              _text(snapshot['git_branch'], 260);
+            }
+            if (snapshot['worktree_root'] != null) {
+              _text(snapshot['worktree_root'], 1024);
+            }
+            if (snapshot['project_path'] != null) {
+              _text(snapshot['project_path'], 1024);
+            }
+            if (snapshot['base_dirty'] != null &&
+                snapshot['base_dirty'] is! bool) {
+              throw const FormatException();
+            }
+            final untracked = snapshot['base_untracked'];
+            if (untracked != null &&
+                (untracked is! List ||
+                    untracked.length > 200 ||
+                    untracked.any((f) => f is! String || f.length > 512))) {
+              throw const FormatException();
+            }
+          } on FormatException {
+            // Drop corrupted or oversized git metadata without rejecting store.
+            item.remove('git_snapshot');
+          }
+        }
+        final entries = item['handoff_entries'];
+        if (entries != null &&
+            (entries is! List ||
+                entries.length > maxHandoffEntries ||
+                entries.any(
+                  (e) =>
+                      e is! Map ||
+                      e['role'] is! String ||
+                      (e['role'] as String).length > 40 ||
+                      e['agent'] is! String ||
+                      (e['agent'] as String).length > 100 ||
+                      e['exit_code'] is! int ||
+                      e['summary'] is! String ||
+                      (e['summary'] as String).length > 8192 ||
+                      (e['verdict'] != null &&
+                          !reviewVerdictStatuses.contains(e['verdict'])),
+                ))) {
+          throw const FormatException();
+        }
         // Task 104 fields, absent in stores from before.
         if (item.containsKey('allow_push') && item['allow_push'] != true) {
           throw const FormatException();
@@ -543,6 +894,9 @@ final class AiProjectCenterPlugin {
                 saved['next_member'] < 0 ||
                 saved['next_member'] > 8)) {
           throw const FormatException();
+        }
+        if (item.remove('pending_permission') != null) {
+          recovered = true;
         }
         if (_activeStates.contains(item['status']) &&
             item['phase'] == 'setup' &&
@@ -785,6 +1139,17 @@ final class AiProjectCenterPlugin {
   /// A project as the client sees it, with derived facts.
   Map<String, dynamic> _view(Map<String, dynamic> item) {
     final view = _copy(item);
+    final live = _liveOutput[item['id']];
+    if (live != null) {
+      if (live.phase == 'setup') {
+        view['setup_output'] = live.output;
+        view['setup_output_truncated'] = live.truncated;
+      } else {
+        view['output'] = live.output;
+        view['output_truncated'] = live.truncated;
+      }
+      if (live.progress != null) view['live_progress'] = live.progress;
+    }
     // For display, from the shared snapshot (the header, the board and the
     // project page agree); launches check against a fresh one.
     view['approval_valid'] = _displayApprovalValid(item);
@@ -794,6 +1159,18 @@ final class AiProjectCenterPlugin {
     view['messages_queued'] = _queued(item).length;
     view['schedule'] = item['schedule'];
     view['next_run'] = _nextRun(item);
+    view['require_acceptance'] = item['require_acceptance'] == true;
+    view['use_worktree'] = item['use_worktree'] == true;
+    final wt = item['worktree'];
+    view['worktree_active'] = wt is Map;
+    view['worktree_branch'] = wt is Map ? wt['branch'] : null;
+    view['spent_usd'] = (item['spent_usd'] as num?)?.toDouble() ?? 0.0;
+    view['usage_tokens'] =
+        item['usage_tokens'] ??
+        const <String, int>{'input': 0, 'cached': 0, 'output': 0};
+    view['usage_entries'] ??= const <Map<String, dynamic>>[];
+    view['review_verdicts'] ??= const <Map<String, dynamic>>[];
+    view['rework_count'] ??= 0;
     view.addAll(_accessView(item));
     return view;
   }
@@ -815,11 +1192,18 @@ final class AiProjectCenterPlugin {
       'access_gaps': access.gaps,
       'accepted_gaps': item['accepted_gaps'] ?? const [],
       'not_done': notDone,
-      'partial': item['status'] == 'completed' && notDone.isNotEmpty,
+      'partial':
+          (item['status'] == 'completed' ||
+              item['status'] == 'awaiting_acceptance') &&
+          notDone.isNotEmpty,
       if (includeEffective)
         'effective_capabilities': <String, Map<String, Map<String, bool>>>{
           for (final entry in profiles.entries)
-            entry.key: _effectiveCapabilities(entry.value, item['path']),
+            entry.key: _effectiveCapabilities(
+              entry.value,
+              item['path'],
+              isolatedWorktree: item['use_worktree'] == true,
+            ),
         },
     };
   }
@@ -942,13 +1326,39 @@ final class AiProjectCenterPlugin {
   }
 
   void _idle(Map<String, dynamic> item) {
-    if (_active.containsKey(item['id']) ||
+    final id = item['id'] as String;
+    if (_active.containsKey(id) ||
+        _gitBusy.containsKey(id) ||
         _activeStates.contains(item['status'])) {
       throw ServiceError('project_already_running');
     }
-    if (_runHeld(item['id'] as String)) {
+    if (_runHeld(id)) {
       throw ServiceError('project_still_pausing');
     }
+  }
+
+  void _checkFolderNotBusy(String projectId, String folder) {
+    final conflict =
+        _projects.values.any((other) {
+          final path = other['path'] as String?;
+          final id = other['id'] as String;
+          return id != projectId &&
+              path != null &&
+              (path == folder ||
+                  p.isWithin(path, folder) ||
+                  p.isWithin(folder, path)) &&
+              (_active.containsKey(id) ||
+                  _runHeld(id) ||
+                  _gitBusy.containsKey(id));
+        }) ||
+        _gitBusy.entries.any(
+          (e) =>
+              e.key != projectId &&
+              (e.value == folder ||
+                  p.isWithin(e.value, folder) ||
+                  p.isWithin(folder, e.value)),
+        );
+    if (conflict) throw ServiceError('project_folder_busy');
   }
 
   Map<String, Map<String, dynamic>> _profiles() => {
@@ -1004,6 +1414,25 @@ final class AiProjectCenterPlugin {
       final modes = profile?['access_modes'];
       if (modes is List && !modes.contains(member['access'])) {
         throw ServiceError('project_access_unsupported');
+      }
+      final useAcp = _useAcp(
+        member,
+        profile,
+        phase,
+        allowPush: item['allow_push'] == true,
+        item: item,
+      );
+      if (member['transport'] == 'acp' && !useAcp) {
+        throw _acpRejectionError(member, profile, phase, item: item) ??
+            ServiceError('project_agent_unavailable');
+      }
+      if (useAcp) {
+        if (profile == null ||
+            profile['acp_project_ready'] != true ||
+            !_validArgv(profile['acp_argv'])) {
+          throw ServiceError('project_agent_unavailable');
+        }
+        continue;
       }
       final key = _argvKey(member, phase, item['allow_push'] == true, profile);
       if (profile == null || !_validArgv(profile[key])) {
@@ -1181,8 +1610,9 @@ final class AiProjectCenterPlugin {
   /// `.git` file, missing, or a symlink).
   static Map<String, Map<String, bool>> _effectiveCapabilities(
     Map<String, dynamic>? profile,
-    Object? projectPath,
-  ) {
+    Object? projectPath, {
+    bool isolatedWorktree = false,
+  }) {
     final capabilities = profile?['capabilities'];
     final out = <String, Map<String, bool>>{
       if (capabilities is Map)
@@ -1204,12 +1634,14 @@ final class AiProjectCenterPlugin {
       final template = profile?[key];
       if (!_hasAddDirGit(template)) continue;
       var kept = false;
-      try {
-        kept = _hasAddDirGit(
-          _safeAddDirs((template as List).cast<String>(), projectPath),
-        );
-      } on ServiceError {
-        kept = false;
+      if (!isolatedWorktree) {
+        try {
+          kept = _hasAddDirGit(
+            _safeAddDirs((template as List).cast<String>(), projectPath),
+          );
+        } on ServiceError {
+          kept = false;
+        }
       }
       if (!kept) {
         facts['git_commit'] = false;
@@ -1243,6 +1675,85 @@ final class AiProjectCenterPlugin {
     return 'run_argv';
   }
 
+  static bool _acpSettingsSupported(
+    Map member,
+    Map<String, dynamic> profile,
+    String phase, {
+    Map<String, dynamic>? item,
+  }) {
+    if (member['model'] case final String model when model.isNotEmpty) {
+      return false;
+    }
+    if (member['runtime'] case final String runtime when runtime.isNotEmpty) {
+      return false;
+    }
+    if (member['subagents'] case final List subs when subs.isNotEmpty) {
+      return false;
+    }
+    if (phase != 'setup' &&
+        item != null &&
+        item['max_budget_usd'] != null &&
+        profile['acp_budget_enforced'] != true) {
+      return false;
+    }
+    return true;
+  }
+
+  static ServiceError? _acpRejectionError(
+    Map member,
+    Map<String, dynamic>? profile,
+    String phase, {
+    Map<String, dynamic>? item,
+  }) {
+    if (profile == null ||
+        profile['acp_project_ready'] != true ||
+        !_validArgv(profile['acp_argv'])) {
+      return ServiceError('project_agent_unavailable');
+    }
+    if (member['model'] case final String model when model.isNotEmpty) {
+      return ServiceError('project_model_unsupported');
+    }
+    if (member['runtime'] case final String runtime when runtime.isNotEmpty) {
+      return ServiceError('project_provider_unsupported');
+    }
+    if (member['subagents'] case final List subs when subs.isNotEmpty) {
+      return ServiceError('project_subagents_unsupported');
+    }
+    if (phase != 'setup' &&
+        item != null &&
+        item['max_budget_usd'] != null &&
+        profile['acp_budget_enforced'] != true) {
+      return ServiceError('project_agent_unavailable');
+    }
+    return null;
+  }
+
+  static bool _useAcp(
+    Map member,
+    Map<String, dynamic>? profile,
+    String phase, {
+    bool allowPush = false,
+    Map<String, dynamic>? item,
+  }) {
+    if (phase == 'setup' || profile == null) return false;
+    if (profile['acp_project_ready'] != true ||
+        !_validArgv(profile['acp_argv'])) {
+      return false;
+    }
+    final transport = member['transport'];
+    if (transport == 'cli') return false;
+    final settingsOk = _acpSettingsSupported(
+      member,
+      profile,
+      phase,
+      item: item,
+    );
+    if (transport == 'acp') return settingsOk;
+    if (!settingsOk) return false;
+    final key = _argvKey(member, phase, allowPush, profile);
+    return !_validArgv(profile[key]);
+  }
+
   /// The capability level of [member] (task 104): its access, the push
   /// variant when Allow push uses it; read-only for reviewers and planning.
   static String _level(
@@ -1270,6 +1781,13 @@ final class AiProjectCenterPlugin {
                 !isAgentSessionVar(e.key as String) &&
                 Adapter.validProjectEnvVar(e.key as String, e.value),
           );
+
+  static bool _validCliOption(Object? value) =>
+      value is String &&
+      value.isNotEmpty &&
+      value.startsWith('--') &&
+      !value.contains('\x00') &&
+      !RegExp(r'\s').hasMatch(value);
 
   static bool _validArgv(Object? value) =>
       value is List &&
@@ -1382,7 +1900,11 @@ final class AiProjectCenterPlugin {
                     in profile?['access_modes'] as List? ?? const [])
                   '$mode',
               ],
-              capabilities: _effectiveCapabilities(profile, item['path']),
+              capabilities: _effectiveCapabilities(
+                profile,
+                item['path'],
+                isolatedWorktree: item['use_worktree'] == true,
+              ),
             );
           })(),
     ];
@@ -1417,12 +1939,29 @@ final class AiProjectCenterPlugin {
       final profile = profiles[member['agent']];
       if (profile == null) return null;
       final key = _argvKey(member, phase, item['allow_push'] == true, profile);
+      final useAcp = _useAcp(
+        member,
+        profile,
+        phase,
+        allowPush: item['allow_push'] == true,
+        item: item,
+      );
       final definitions = profile['subagent_definitions'];
       final runtime = member['runtime'];
       final bindings = runtimes[runtime]?['bindings'];
       final binding = bindings is Map ? bindings[member['agent']] : null;
       return {
-        'argv': profile[key],
+        'argv': useAcp ? profile['acp_argv'] : profile[key],
+        if (useAcp) 'transport': 'acp',
+        if (profile['binary'] is String &&
+            (profile['binary'] as String).isNotEmpty)
+          'binary': profile['binary'],
+        if (profile['version'] is String &&
+            (profile['version'] as String).isNotEmpty)
+          'version': profile['version'],
+        if (profile['access_env'] case final List accessEnv
+            when accessEnv.isNotEmpty)
+          'access_env': [for (final name in accessEnv) '$name']..sort(),
         // Only when declared (sorted): approvals saved before env existed
         // stay valid, and an empty table is no change.
         if (profile[_envKey(key)] case final Map env when env.isNotEmpty)
@@ -1430,6 +1969,12 @@ final class AiProjectCenterPlugin {
             for (final name in env.keys.toList()..sort()) name: env[name],
           },
         for (final fact in _launchFacts) fact: profile[fact],
+        if (item['max_budget_usd'] != null &&
+            profile['budget_option'] is String)
+          'budget_option': profile['budget_option'],
+        if (item['timeout_minutes'] != null &&
+            profile['timeout_option'] is String)
+          'timeout_option': profile['timeout_option'],
         'subagents': {
           for (final id in member['subagents'] as List? ?? const [])
             id: definitions is Map ? definitions[id] : null,
@@ -1462,6 +2007,11 @@ final class AiProjectCenterPlugin {
               ],
               // Task 104, only when set: approvals from before stay valid.
               if (item['allow_push'] == true) 'allow_push': true,
+              if (item['use_worktree'] == true) 'use_worktree': true,
+              if (item['timeout_minutes'] != null)
+                'timeout_minutes': item['timeout_minutes'],
+              if (item['max_budget_usd'] != null)
+                'max_budget_usd': item['max_budget_usd'],
               if (item.containsKey('accepted_gaps'))
                 'access_gaps': [
                   for (final gap in _access(item, profiles).gaps) gap['need'],
@@ -1485,12 +2035,37 @@ final class AiProjectCenterPlugin {
         'setup_requests',
         'plan',
         'allow_push',
+        'timeout_minutes',
+        'max_budget_usd',
+        'require_acceptance',
+        'use_worktree',
       }.contains(key),
     )) {
       throw const FormatException('Invalid project fields');
     }
     if (params.containsKey('allow_push') && params['allow_push'] is! bool) {
       throw const FormatException('Invalid allow_push');
+    }
+    if (params.containsKey('use_worktree') && params['use_worktree'] is! bool) {
+      throw const FormatException('Invalid use_worktree');
+    }
+    if (params.containsKey('require_acceptance') &&
+        params['require_acceptance'] is! bool) {
+      throw const FormatException('Invalid require_acceptance');
+    }
+    if (params.containsKey('timeout_minutes')) {
+      final t = params['timeout_minutes'];
+      if (t != null &&
+          (t is! int || t < minTimeoutMinutes || t > maxTimeoutMinutes)) {
+        throw const FormatException('Invalid timeout_minutes');
+      }
+    }
+    if (params.containsKey('max_budget_usd')) {
+      final b = params['max_budget_usd'];
+      if (b != null &&
+          (b is! num || !b.isFinite || b <= 0 || b > maxBudgetUsd)) {
+        throw const FormatException('Invalid max_budget_usd');
+      }
     }
     final creating = !params.containsKey('id');
     if (creating && _projects.length >= maxProjects) {
@@ -1524,13 +2099,19 @@ final class AiProjectCenterPlugin {
         : _project(params, revision: true);
     _idle(item);
     final titleBefore = item['title'];
-    final before = jsonEncode([
+    final pathBefore = item['path'];
+    final coreBefore = jsonEncode([
       item['brief'],
       item['path'],
       item['team'],
       item['plan_team'],
       item['plan'],
       item['allow_push'] == true,
+      item['use_worktree'] == true,
+    ]);
+    final limitsBefore = jsonEncode([
+      item['timeout_minutes'],
+      item['max_budget_usd'],
     ]);
     item['title'] = _text(
       params['title'] ?? item['title'],
@@ -1545,6 +2126,30 @@ final class AiProjectCenterPlugin {
       item['allow_push'] = true;
     } else if (params['allow_push'] == false) {
       item.remove('allow_push');
+    }
+    if (params['use_worktree'] == true) {
+      item['use_worktree'] = true;
+    } else if (params['use_worktree'] == false) {
+      item.remove('use_worktree');
+    }
+    if (params['require_acceptance'] == true) {
+      item['require_acceptance'] = true;
+    } else if (params['require_acceptance'] == false) {
+      item.remove('require_acceptance');
+    }
+    if (params.containsKey('timeout_minutes')) {
+      if (params['timeout_minutes'] == null) {
+        item.remove('timeout_minutes');
+      } else {
+        item['timeout_minutes'] = params['timeout_minutes'];
+      }
+    }
+    if (params.containsKey('max_budget_usd')) {
+      if (params['max_budget_usd'] == null) {
+        item.remove('max_budget_usd');
+      } else {
+        item['max_budget_usd'] = (params['max_budget_usd'] as num).toDouble();
+      }
     }
     if (params.containsKey('plan_team')) {
       if (params['plan_team'] == null) {
@@ -1578,7 +2183,8 @@ final class AiProjectCenterPlugin {
       item['plan_version'] = (item['plan_version'] as int) + 1;
     }
     item['plan'] = plan;
-    if (before !=
+    final coreChanged =
+        coreBefore !=
         jsonEncode([
           item['brief'],
           item['path'],
@@ -1586,15 +2192,39 @@ final class AiProjectCenterPlugin {
           item['plan_team'],
           item['plan'],
           item['allow_push'] == true,
-        ])) {
+          item['use_worktree'] == true,
+        ]);
+    final limitsChanged =
+        limitsBefore !=
+        jsonEncode([item['timeout_minutes'], item['max_budget_usd']]);
+    if (coreChanged || limitsChanged) {
       item['approved_version'] = null;
       item['approved_digest'] = null;
       item.remove('accepted_gaps');
-      item['status'] = plan.isEmpty ? 'draft' : 'awaiting_review';
-      item['next_member'] = 0;
-      item['assignment_started'] = false;
-      item.remove('setup_proposal');
-      item.remove('setup_context');
+      final checkpoint =
+          !coreChanged &&
+          item['phase'] == 'running' &&
+          {'paused', 'interrupted', 'failed'}.contains(item['status']);
+      if (!checkpoint) {
+        item['status'] = plan.isEmpty ? 'draft' : 'awaiting_review';
+        item['next_member'] = 0;
+        item['assignment_started'] = false;
+        item.remove('setup_proposal');
+        item.remove('setup_context');
+      }
+    }
+    if (item['path'] != pathBefore) {
+      if (pathBefore is String && pathBefore.isNotEmpty) {
+        _cleanupWorktreeSync(item, pathBefore);
+      }
+      item.remove('worktree');
+      item.remove('git_snapshot');
+      item.remove('spent_usd');
+      item.remove('usage_tokens');
+      item.remove('usage_entries');
+      item.remove('review_verdict');
+      item.remove('review_verdicts');
+      item.remove('accepted_at');
     }
     if (item['title'] != titleBefore) {
       // The proposal was drafted for the previous title; the approval was not.
@@ -2036,6 +2666,7 @@ final class AiProjectCenterPlugin {
     String operation, {
     _ProjectAttempt? attempt,
     String? scheduled,
+    bool headless = false,
   }) {
     final item = _project(params, revision: true);
     _idle(item);
@@ -2084,27 +2715,37 @@ final class AiProjectCenterPlugin {
     final members = _members(item, phase);
     // Different projects must not write in the same folder concurrently.
     final folder = item['path'] as String;
-    if (_projects.values.any((other) {
-      final path = other['path'] as String?;
-      final id = other['id'] as String;
-      return id != item['id'] &&
-          path != null &&
-          (path == folder ||
-              p.isWithin(path, folder) ||
-              p.isWithin(folder, path)) &&
-          (_active.containsKey(id) || _runHeld(id));
-    })) {
-      throw ServiceError('project_folder_busy');
-    }
+    _checkFolderNotBusy(item['id'] as String, folder);
     if (!continuing) {
+      if (phase == 'running' &&
+          item['needs_reconciliation'] != true &&
+          item['worktree'] is Map) {
+        throw ServiceError('project_worktree_pending');
+      }
       item['next_member'] = 0;
-      if (phase == 'running') item.remove('not_done');
+      if (phase == 'running') {
+        item.remove('not_done');
+        item.remove('review_verdict');
+        item.remove('review_verdicts');
+        item.remove('accepted_at');
+        if (item['needs_reconciliation'] != true) {
+          item.remove('git_snapshot');
+          item.remove('spent_usd');
+          item.remove('usage_tokens');
+          item.remove('usage_entries');
+        }
+      } else if (phase == 'planning') {
+        item.remove('spent_usd');
+        item.remove('usage_tokens');
+        item.remove('usage_entries');
+      }
       // A fresh attempt: its first member has not started (Continue keeps
       // the checkpoint's value).
       item['assignment_started'] = false;
       if (item['needs_reconciliation'] != true) {
         item['output'] = '';
         item['handoff'] = '';
+        item.remove('handoff_entries');
       }
     }
     if (phase == 'planning') {
@@ -2136,7 +2777,8 @@ final class AiProjectCenterPlugin {
     // Intent reaches durable storage before any process is created.
     _put(item);
     _advanceLifecycle(item['id'] as String);
-    final active = attempt ?? _ProjectAttempt();
+    final active =
+        attempt ?? _ProjectAttempt(headless: scheduled != null || headless);
     _active[item['id'] as String] = active;
     unawaited(_execute(item['id'] as String, active, members, phase, lock));
     return {'project': _view(item)};
@@ -2161,7 +2803,11 @@ final class AiProjectCenterPlugin {
   ]) {
     final reviewing = member['role'] == 'reviewer';
     final level = _level(member, item['allow_push'] == true, profile);
-    final facts = _effectiveCapabilities(profile, item['path'])[level];
+    final facts = _effectiveCapabilities(
+      profile,
+      item['path'],
+      isolatedWorktree: item['use_worktree'] == true,
+    )[level];
     return [
       'Project: ${item['title']}',
       'Goal:\n${item['brief']}',
@@ -2180,7 +2826,9 @@ final class AiProjectCenterPlugin {
       if (phase != 'planning')
         reviewing
             ? 'Review the existing changes against the approved plan, read-only. '
-                  'Report findings with file and line, or state that no findings remain. Do not edit or publish.'
+                  'Report findings with file and line, or state that no findings remain. Do not edit or publish.\n\n'
+                  'End your answer with a fenced block named verdict whose first line is pass, '
+                  'changes_requested, or blocked, followed by a concise summary of your finding.'
             : 'Carry out your assigned work from the approved plan in this project folder. '
                   'Respect project instructions and the configured permissions. '
                   'Do not publish or expand the approved scope. Report work completed, checks and unresolved items.',
@@ -2194,9 +2842,11 @@ final class AiProjectCenterPlugin {
             'assigned work you did not do or could not do, with the reason; leave the block empty when everything is done.',
       ],
       if ((item['plan'] as String).isNotEmpty) 'Plan:\n${item['plan']}',
-      if ((item['handoff'] as String).isNotEmpty)
+      if ((item['handoff'] as String).isNotEmpty ||
+          (item['handoff_entries'] as List? ?? const []).isNotEmpty)
         'Saved handoff (may describe partial work; inspect actual files before continuing, '
-            'and never repeat an uncertain side effect without checking):\n${_bounded(item['handoff'] as String, 16 * 1024)}',
+            'and never repeat an uncertain side effect without checking):\n'
+            '${formatHandoffForPrompt(item['handoff'] as String, (item['handoff_entries'] as List? ?? const []).whereType<Map<String, dynamic>>().toList(), 16 * 1024)}',
       if (messages.isNotEmpty)
         'Messages from the user, sent while this project was running (oldest first). '
             'Follow them where they refine or correct earlier instructions, within the approved '
@@ -2236,13 +2886,47 @@ final class AiProjectCenterPlugin {
         if (phase != 'setup' && _folder(item['path']) != item['path']) {
           throw ServiceError('project_folder_changed');
         }
+        final budgetLimit = phase != 'setup'
+            ? (item['max_budget_usd'] as num?)?.toDouble()
+            : null;
+        final spentBefore = (item['spent_usd'] as num?)?.toDouble() ?? 0.0;
+        final budgetRemaining = budgetLimit != null
+            ? budgetLimit - spentBefore
+            : null;
+        if (budgetRemaining != null && budgetRemaining <= 0.0001) {
+          item['status'] = 'paused';
+          if (phase == 'running') item['needs_reconciliation'] = false;
+          item['checkpoint_kind'] = 'assignment';
+          _event(
+            item,
+            'budget_reached',
+            'The project budget limit was reached. Increase the budget or review the current work.',
+          );
+          _record(item);
+          return;
+        }
         final key = _argvKey(
           member,
           phase,
           item['allow_push'] == true,
           profile,
         );
-        if (!_validArgv(profile[key])) {
+        final useAcp = _useAcp(
+          member,
+          profile,
+          phase,
+          allowPush: item['allow_push'] == true,
+          item: item,
+        );
+        if (member['transport'] == 'acp' && !useAcp) {
+          throw _acpRejectionError(member, profile, phase, item: item) ??
+              ServiceError('project_agent_unavailable');
+        }
+        if (useAcp) {
+          if (!_validArgv(profile['acp_argv'])) {
+            throw ServiceError('project_agent_unavailable');
+          }
+        } else if (!_validArgv(profile[key])) {
           throw ServiceError('project_agent_unavailable');
         }
         // Waiting user messages go to this assignment (task 096); they count
@@ -2259,27 +2943,71 @@ final class AiProjectCenterPlugin {
         // The prompt never goes into argv (2.2.4): on stdin, or in a fresh
         // private file (0600, 0700 folder) removed when the run has ended.
         final stdinMode = profile['stdin'];
-        final stdin = validPromptStdin(stdinMode);
+        final stdin = useAcp || validPromptStdin(stdinMode);
         // Refused before any launch (waiting messages stay queued).
         if (utf8.encode(prompt).length > promptLimit) {
           throw ServiceError('project_prompt_too_large');
         }
-        final template = (profile[key] as List).cast<String>();
+        final template = useAcp
+            ? (profile['acp_argv'] as List).cast<String>()
+            : (profile[key] as List).cast<String>();
         // Model, provider and subagent options follow the template; a "--"
         // would turn them into prompt words.
-        if (!_validTemplate(profile, key)) {
+        if (!useAcp && !_validTemplate(profile, key)) {
           throw ServiceError('project_profile_invalid');
         }
-        // Every --add-dir stays inside the project folder (no symlink out).
+        final memberIndex = item['next_member'] as int;
+        Map<String, dynamic>? wt = item['worktree'] is Map
+            ? Map<String, dynamic>.from(item['worktree'] as Map)
+            : null;
+        if (phase == 'running' && item['use_worktree'] == true) {
+          if (wt == null) {
+            if (memberIndex != 0) {
+              throw ServiceError('project_worktree_unavailable');
+            }
+            final wtParent = p.join(directory, 'worktrees');
+            final wtParentFd = _io.privateDirectory(wtParent);
+            _io.close(wtParentFd);
+            final wtPath = p.join(wtParent, id);
+            final branch = 'maprisma/${id.substring(0, 8)}';
+            try {
+              wt = await _git.createWorktree(
+                item['path'] as String,
+                wtPath,
+                branch,
+                _rawEnvironment,
+              );
+            } on ServiceError catch (error) {
+              throw ServiceError('project_worktree_unavailable', error.reason);
+            }
+            item['worktree'] = wt;
+            item['git_snapshot'] = {
+              'is_git_repo': true,
+              'base_commit': wt['base_commit'],
+              'git_branch': wt['branch'],
+              'base_dirty': false,
+              'worktree_root': wt['path'],
+              'project_path': wt['path'],
+            };
+          } else {
+            final wtPath = wt['path'];
+            if (wtPath is! String || !Directory(wtPath).existsSync()) {
+              throw ServiceError('project_worktree_unavailable');
+            }
+          }
+        }
+        // Every --add-dir stays inside the effective working directory (no symlink out).
         final cwd = phase == 'setup'
             ? p.join(directory, 'setup-workspace')
-            : item['path'] as String;
-        final launchTemplate = phase == 'setup'
+            : (phase == 'running' && wt != null
+                  ? wt['path'] as String
+                  : item['path'] as String);
+        final launchTemplate = (phase == 'setup' || useAcp)
             ? template
             : _safeAddDirs(template, cwd);
         deletePromptFile(promptFile);
         promptFile = null;
-        if (!stdin) {
+        if (!stdin && !useAcp) {
           // Pinned, then pruned of old prompt files, then written.
           promptFile = writePromptFile(
             prompt,
@@ -2287,12 +3015,36 @@ final class AiProjectCenterPlugin {
             posix: Posix(),
           );
         }
-        final argv = [
-          ...(promptFile == null
-              ? launchTemplate
-              : fillPromptFile(launchTemplate, promptFile)),
-          ..._memberOptions(member, profile, runtimes),
-        ];
+        final argv = useAcp
+            ? launchTemplate
+            : [
+                ...(promptFile == null
+                    ? launchTemplate
+                    : fillPromptFile(launchTemplate, promptFile)),
+                ..._memberOptions(member, profile, runtimes),
+                if (phase != 'setup') ...[
+                  if (budgetRemaining != null &&
+                      _validCliOption(profile['budget_option'])) ...[
+                    profile['budget_option'] as String,
+                    (budgetRemaining < 0.01 ? 0.01 : budgetRemaining)
+                        .toStringAsFixed(2),
+                  ],
+                  if (item['timeout_minutes'] case final int minutes
+                      when _validCliOption(profile['timeout_option'])) ...[
+                    profile['timeout_option'] as String,
+                    '${minutes * 60}s',
+                  ],
+                ],
+              ];
+        if (phase == 'running' &&
+            memberIndex == 0 &&
+            wt == null &&
+            item['git_snapshot'] == null) {
+          final snap = _git.snapshotSync(cwd, environment: _rawEnvironment);
+          if (snap['is_git_repo'] == true) {
+            item['git_snapshot'] = snap;
+          }
+        }
         item['status'] = phase == 'setup'
             ? 'planning'
             : member['role'] == 'reviewer'
@@ -2310,45 +3062,89 @@ final class AiProjectCenterPlugin {
         // Re-check host policy at dispatch time, including later teammates;
         // a rule may have changed while the previous assignment was running.
         authorize?.call(member['agent'] as String);
+        // Session-file fallback runs only inside an exclusive isolated worktree;
+        // shared primary checkouts use per-assignment structured output only so
+        // unrelated interactive sessions are never charged to the project.
+        final sessionBefore = (phase != 'setup' && wt != null)
+            ? _usageSnapshot?.call(member['agent'] as String, cwd)
+            : null;
         final ProjectProcess process;
         final startup = Stopwatch()..start();
         var folderChanged = false;
+        var profileChanged = false;
         try {
-          process = await _runner(
-            argv,
-            cwd,
-            {
-              ..._environment,
-              ...?(profile[_envKey(key)] as Map?)?.cast<String, String>(),
-              'MAPRISMA_PROJECT_MANAGED': '1',
-            },
-            stdin ? promptStdinText(prompt, stdinMode) : null,
-            lock,
-            // Per attempt: the store is still owned and the work not paused,
-            // halted or shut down while the supervisor was starting, and
-            // the --add-dir folders are still what was checked.
-            () {
-              if (!_ownsStore() || active.cancelled) return false;
-              if (phase != 'setup') {
-                try {
-                  if (!const ListEquality<String>().equals(
-                    _safeAddDirs(template, cwd),
-                    launchTemplate,
-                  )) {
-                    folderChanged = true;
-                    return false;
-                  }
-                } on ServiceError {
+          final allowExtra = <String>[
+            for (final name in profile['access_env'] as List? ?? const [])
+              if (name is String && name.isNotEmpty) name,
+            if (item['allow_push'] == true &&
+                phase == 'running' &&
+                member['role'] != 'reviewer' &&
+                (key == 'run_commands_push_argv' || useAcp)) ...const [
+              'SSH_AUTH_SOCK',
+              'GIT_ASKPASS',
+              'GH_TOKEN',
+              'GITHUB_TOKEN',
+            ],
+          ];
+          final childEnv = <String, String>{
+            ...agentEnvironment(_rawEnvironment, allowExtra: allowExtra),
+            ...?(useAcp
+                ? null
+                : (profile[_envKey(key)] as Map?)?.cast<String, String>()),
+            'MAPRISMA_PROJECT_MANAGED': '1',
+          };
+          bool mayLaunch() {
+            if (!_ownsStore() || active.cancelled) return false;
+            if (phase != 'setup' && !useAcp) {
+              try {
+                if (!const ListEquality<String>().equals(
+                  _safeAddDirs(template, cwd),
+                  launchTemplate,
+                )) {
                   folderChanged = true;
                   return false;
                 }
+              } on ServiceError {
+                folderChanged = true;
+                return false;
               }
-              return true;
-            },
-          );
+              if (profile['has_mcp_off'] == true) {
+                try {
+                  final fresh = _profiles()[member['agent']];
+                  if (fresh == null ||
+                      fresh['project_supported'] == false ||
+                      !const ListEquality<Object?>().equals(
+                        fresh[key] as List?,
+                        profile[key] as List?,
+                      )) {
+                    profileChanged = true;
+                    return false;
+                  }
+                } on Object {
+                  profileChanged = true;
+                  return false;
+                }
+              }
+            }
+            return true;
+          }
+
+          process = useAcp
+              ? await _acpRunner(argv, cwd, childEnv, lock, mayLaunch)
+              : await _runner(
+                  argv,
+                  cwd,
+                  childEnv,
+                  stdin ? promptStdinText(prompt, stdinMode) : null,
+                  lock,
+                  mayLaunch,
+                );
         } on ServiceError catch (error) {
           if (error.code == 'project_launch_withdrawn' && folderChanged) {
             throw ServiceError('project_folder_changed');
+          }
+          if (error.code == 'project_launch_withdrawn' && profileChanged) {
+            throw ServiceError('project_plan_not_approved');
           }
           // Withdrawn before launch because of a pause/halt/shutdown: a stop
           // without side effects, not a failure.
@@ -2369,7 +3165,7 @@ final class AiProjectCenterPlugin {
           onTimeout: () => false,
         );
         if (launched) {
-          if (messages.isNotEmpty) {
+          if (!useAcp && messages.isNotEmpty) {
             _deliver(id, messages, member, profile, phase);
           }
           if (!active.firstStart.isCompleted) active.firstStart.complete(null);
@@ -2382,64 +3178,277 @@ final class AiProjectCenterPlugin {
           throw ServiceError('project_agent_unavailable');
         }
         if (active.cancelled) await process.stop();
+        final logHandle = _openAssignmentLog(
+          id,
+          '${item['run_id'] ?? _id()}-$memberIndex-${member['role']}.log',
+        );
+        var logClosed = false;
+        void closeLog() {
+          if (logHandle != null && !logClosed) {
+            logClosed = true;
+            try {
+              _io.close(logHandle);
+            } on Object {
+              // Already closed.
+            }
+          }
+        }
+
+        var logWritten = 0;
         var output = '';
         var truncated = false;
+        String? liveProgress;
+        AssignmentUsage? streamUsage;
         DateTime lastSaved = DateTime.now();
         Object? outputError;
         final outputDone = Completer<void>();
-        // agy's stream-json events become the text of its answer.
-        final subscription =
-            (stdinMode == agyStreamJson
-                    ? process.output.transform(const AgyStreamJsonText())
-                    : process.output)
-                .listen(
-                  (text) {
-                    final combined = '$output$text';
-                    truncated =
-                        truncated || utf8.encode(combined).length > maxOutput;
-                    output = _bounded(combined, maxOutput);
-                    if (DateTime.now().difference(lastSaved).inMilliseconds >=
-                            500 &&
-                        _storageFault == null) {
-                      try {
-                        final progress = _copy(_projects[id]!);
-                        progress[phase == 'setup' ? 'setup_output' : 'output'] =
-                            output;
-                        progress[phase == 'setup'
-                                ? 'setup_output_truncated'
-                                : 'output_truncated'] =
-                            truncated;
-                        _put(progress, increment: false);
-                        lastSaved = DateTime.now();
-                      } on Object catch (error) {
-                        outputError = error;
-                        active.cancelled = true;
-                        unawaited(process.stop().catchError((Object _) {}));
-                      }
-                    }
-                  },
-                  onError: (Object error) {
-                    outputError = error;
-                    unawaited(process.stop().catchError((Object _) {}));
-                  },
-                  onDone: () {
-                    if (!outputDone.isCompleted) outputDone.complete();
-                  },
-                );
-        final code = await process.exitCode;
-        // Output delivered before the confirmed end belongs to this result.
-        try {
-          await outputDone.future.timeout(const Duration(seconds: 2));
-        } on TimeoutException {
-          // A process implementation that keeps its stream open.
+        void updateLive() {
+          _liveOutput[id] = (
+            phase: phase,
+            output: output,
+            truncated: truncated,
+            progress: liveProgress,
+          );
         }
-        await subscription.cancel();
+
+        void appendOutput(String text, {void Function(Object error)? onFault}) {
+          if (logHandle != null && logWritten < maxLogBytes) {
+            final raw = utf8.encode(text);
+            final room = maxLogBytes - logWritten;
+            final slice = raw.length <= room ? raw : raw.sublist(0, room);
+            try {
+              _io.write(logHandle, slice);
+              logWritten += slice.length;
+            } on Object {
+              // Secondary log write failure never aborts a run.
+            }
+          }
+          final combined = '$output$text';
+          truncated = truncated || utf8.encode(combined).length > maxOutput;
+          output = _bounded(combined, maxOutput);
+          updateLive();
+          if (DateTime.now().difference(lastSaved) >= streamingFlushInterval &&
+              _storageFault == null) {
+            try {
+              final progress = _copy(_projects[id]!);
+              progress[phase == 'setup' ? 'setup_output' : 'output'] = output;
+              progress[phase == 'setup'
+                      ? 'setup_output_truncated'
+                      : 'output_truncated'] =
+                  truncated;
+              _put(progress, increment: false);
+              lastSaved = DateTime.now();
+            } on Object catch (error) {
+              onFault?.call(error);
+            }
+          }
+        }
+
+        var timedOut = false;
+        late final int code;
+        try {
+          if (useAcp) {
+            final limit =
+                _assignmentTimeout ??
+                Duration(
+                  minutes:
+                      (item['timeout_minutes'] as int?) ??
+                      defaultTimeoutMinutes,
+                );
+            final broker = AcpPermissionBroker(
+              access: '${member['access'] ?? 'project-edit'}',
+              role: '${member['role']}',
+              phase: phase,
+              allowPush: item['allow_push'] == true,
+              effectiveCwd: cwd,
+              headless: active.headless,
+              onAskUser: (req) async {
+                if (!_ownsStore() || active.cancelled || active.headless) {
+                  return AcpDecision.deny;
+                }
+                final current = _projects[id];
+                if (current == null) return AcpDecision.deny;
+                final permId = _id();
+                final completer = Completer<AcpDecision>();
+                _cancelPendingPermissions(id);
+                _pendingPermissions[id] = (
+                  permissionId: permId,
+                  completer: completer,
+                );
+                final latest = _copy(current);
+                latest['pending_permission'] = {
+                  'id': permId,
+                  'tool': _text('${req['tool'] ?? ''}', 200),
+                  'kind': _text('${req['kind'] ?? 'other'}', 40),
+                  if (req['command'] is String)
+                    'command': _text(req['command'], 1000),
+                  if (req['paths'] is List)
+                    'paths': [
+                      for (final path in (req['paths'] as List).take(8))
+                        if (path is String) _text(path, 300),
+                    ],
+                  'requested_at': _now(),
+                };
+                try {
+                  _put(latest, increment: false);
+                  _onRefresh?.call();
+                } on Object {
+                  _cancelPendingPermissions(id);
+                  return AcpDecision.deny;
+                }
+                final decision = await completer.future;
+                if (_projects[id]?['pending_permission']?['id'] == permId) {
+                  final cleaned = _copy(_projects[id]!);
+                  cleaned.remove('pending_permission');
+                  try {
+                    _put(cleaned, increment: false);
+                    _onRefresh?.call();
+                  } on Object {
+                    // Best-effort clear.
+                  }
+                }
+                return decision;
+              },
+            );
+            final session = AcpClientSession(
+              process: process as InteractiveProjectProcess,
+              effectiveCwd: cwd,
+              broker: broker,
+              protocolVersion: (profile['acp_protocol_version'] as int?) ?? 1,
+              fallbackModel: member['model'] as String?,
+              onOutput: (chunk) => appendOutput(
+                chunk,
+                onFault: (error) {
+                  outputError = error;
+                  active.cancelled = true;
+                  unawaited(active.acpSession?.cancel().catchError((_) {}));
+                },
+              ),
+              onProgress: (progress) {
+                liveProgress = progress;
+                updateLive();
+              },
+              onUsage: (usage) {
+                streamUsage = usage;
+              },
+            );
+            active.acpSession = session;
+            try {
+              code = await session.run(
+                prompt,
+                timeout: limit,
+                onPromptSent: () {
+                  if (messages.isNotEmpty && _ownsStore()) {
+                    _deliver(id, messages, member, profile, phase);
+                  }
+                },
+              );
+            } on TimeoutException {
+              timedOut = true;
+              code = -1;
+            } on ServiceError catch (e) {
+              if (e.code == 'acp_cancelled' || active.cancelled) {
+                code = -1;
+              } else {
+                rethrow;
+              }
+            } finally {
+              active.acpSession = null;
+              _cancelPendingPermissions(id);
+              final after = _projects[id];
+              if (after != null && after['pending_permission'] != null) {
+                final cleaned = _copy(after)..remove('pending_permission');
+                try {
+                  _put(cleaned, increment: false);
+                } on Object {
+                  // Ignore cleanup storage failure.
+                }
+              }
+            }
+          } else {
+            late final StreamSubscription<String> subscription;
+            // agy's stream-json events become the text of its answer.
+            subscription =
+                (stdinMode == agyStreamJson
+                        ? process.output.transform(
+                            AgyStreamJsonText(
+                              onProgress: (progress) {
+                                liveProgress = progress;
+                                updateLive();
+                              },
+                              onUsage: (event) {
+                                final parsed = usageFromEvent(
+                                  event,
+                                  fallbackModel: member['model'] as String?,
+                                );
+                                if (parsed != null) streamUsage = parsed;
+                              },
+                            ),
+                          )
+                        : process.output)
+                    .listen(
+                      (text) => appendOutput(
+                        text,
+                        onFault: (error) {
+                          outputError = error;
+                          active.cancelled = true;
+                          unawaited(process.stop().catchError((Object _) {}));
+                        },
+                      ),
+                      onError: (Object error) {
+                        outputError = error;
+                        unawaited(process.stop().catchError((Object _) {}));
+                      },
+                      onDone: () {
+                        if (!outputDone.isCompleted) outputDone.complete();
+                      },
+                    );
+            final limit =
+                _assignmentTimeout ??
+                Duration(
+                  minutes:
+                      (item['timeout_minutes'] as int?) ??
+                      defaultTimeoutMinutes,
+                );
+            final timeoutTimer = Timer(limit, () {
+              timedOut = true;
+              unawaited(process.stop().catchError((Object _) {}));
+            });
+            try {
+              code = await process.exitCode;
+            } finally {
+              timeoutTimer.cancel();
+            }
+            // Output delivered before the confirmed end belongs to this result.
+            try {
+              await outputDone.future.timeout(const Duration(seconds: 2));
+            } on TimeoutException {
+              // A process implementation that keeps its stream open.
+            }
+            await subscription.cancel();
+          }
+        } finally {
+          closeLog();
+        }
         await process.stop();
         active.process = null;
         deletePromptFile(promptFile);
         promptFile = null;
         if (outputError != null) throw outputError!;
         item = _copy(_projects[id]!);
+        if (phase != 'setup') {
+          final parsedOut = parseAssignmentUsage(
+            output,
+            fallbackModel: member['model'] as String?,
+          );
+          final sessionAfter = _usageDelta?.call(
+            member['agent'] as String,
+            cwd,
+            sessionBefore,
+          );
+          final used = parsedOut ?? streamUsage ?? sessionAfter;
+          if (used != null) _accumulateUsage(item, member, used);
+        }
         item[phase == 'setup' ? 'setup_output' : 'output'] = output;
         item[phase == 'setup' ? 'setup_output_truncated' : 'output_truncated'] =
             truncated;
@@ -2450,16 +3459,67 @@ final class AiProjectCenterPlugin {
             'The local output limit was reached; the most recent output is shown.',
           );
         }
+        ({String status, String summary})? verdict;
+        if (phase == 'running' &&
+            member['role'] == 'reviewer' &&
+            code == 0 &&
+            !timedOut &&
+            !active.cancelled) {
+          verdict = parseReviewVerdict(output);
+          if (verdict != null) {
+            final existing = [
+              for (final v in item['review_verdicts'] as List? ?? const [])
+                if (v is Map) Map<String, dynamic>.from(v),
+            ];
+            existing.add({
+              'agent': '${member['agent']}',
+              'status': verdict.status,
+              'summary': verdict.summary,
+            });
+            item['review_verdicts'] = existing.take(16).toList();
+            item['review_verdict'] = _aggregateVerdict(existing);
+          }
+        }
         if (phase != 'setup') {
           item['handoff'] = _bounded(
             '${item['handoff']}\n\n${member['role']} (${member['agent']}), exit $code:\n$output',
             maxOutput,
           );
+          final entries = [
+            for (final e in item['handoff_entries'] as List? ?? const [])
+              if (e is Map) Map<String, dynamic>.from(e),
+            <String, dynamic>{
+              'role': '${member['role']}',
+              'agent': '${member['agent']}',
+              'exit_code': timedOut ? -1 : code,
+              if (verdict != null) 'verdict': verdict.status,
+              'summary': _bounded(output.trim(), 4096),
+            },
+          ];
+          if (entries.length > maxHandoffEntries) {
+            entries.removeRange(0, entries.length - maxHandoffEntries);
+          }
+          item['handoff_entries'] = entries;
         }
         if (active.cancelled) {
           // A stop, possibly after a storage fault: keep the result anyway.
           _record(item);
           break;
+        }
+        if (timedOut) {
+          if (phase == 'setup') {
+            throw ServiceError('project_setup_agent_failed');
+          }
+          item['status'] = 'interrupted';
+          if (phase == 'running') item['needs_reconciliation'] = true;
+          item['checkpoint_kind'] = 'handoff';
+          _event(
+            item,
+            'timed_out',
+            'The assignment reached its time limit. Review partial work before continuing.',
+          );
+          _record(item);
+          return;
         }
         _put(item);
         if (code != 0) {
@@ -2515,6 +3575,21 @@ final class AiProjectCenterPlugin {
           '${member['role']} ended successfully.',
         );
         _put(item);
+        if (budgetLimit != null &&
+            ((item['spent_usd'] as num?)?.toDouble() ?? 0.0) >=
+                budgetLimit - 0.0001 &&
+            (item['next_member'] as int) < members.length) {
+          item['status'] = 'paused';
+          if (phase == 'running') item['needs_reconciliation'] = false;
+          item['checkpoint_kind'] = 'assignment';
+          _event(
+            item,
+            'budget_reached',
+            'The project budget limit was reached. Increase the budget or review the current work.',
+          );
+          _record(item);
+          return;
+        }
       }
       final item = _copy(_projects[id]!);
       if (phase == 'setup') {
@@ -2530,10 +3605,17 @@ final class AiProjectCenterPlugin {
         _record(item);
         return;
       }
+      final needsAcceptance =
+          phase == 'running' &&
+          (item['require_acceptance'] == true ||
+              item['review_verdict'] == 'changes_requested' ||
+              item['review_verdict'] == 'blocked');
       item['status'] = active.cancelled
           ? 'paused'
           : phase == 'planning'
           ? 'awaiting_review'
+          : needsAcceptance
+          ? 'awaiting_acceptance'
           : 'completed';
       if (!active.cancelled && phase == 'running') {
         // Steps the approval knowingly left to the user (task 104).
@@ -2553,11 +3635,17 @@ final class AiProjectCenterPlugin {
       item['checkpoint_kind'] = active.cancelled ? 'handoff' : 'assignment';
       _event(
         item,
-        active.cancelled ? 'paused' : 'finished',
+        active.cancelled
+            ? 'paused'
+            : (phase == 'running' && needsAcceptance)
+            ? 'awaiting_acceptance'
+            : 'finished',
         active.cancelled
             ? 'All owned agent processes have stopped. The saved handoff may contain incomplete work.'
             : phase == 'planning'
             ? 'The plan is ready for your review.'
+            : needsAcceptance
+            ? 'The agents have finished. Review the result and accept or send back for rework.'
             : 'The configured agents have ended. Review the result and verification evidence.',
       );
       _record(item);
@@ -2616,6 +3704,7 @@ final class AiProjectCenterPlugin {
       }
       // A process that may still run keeps its file until the next prune.
       if (!active.cleanupFailed) deletePromptFile(promptFile);
+      _liveOutput.remove(id);
       if (active.cleanupFailed) {
         // Retain the attempt and its folder claim until cleanup is confirmed.
         // Neither Pause nor a successful agent exit may fabricate a checkpoint.
@@ -2684,11 +3773,28 @@ final class AiProjectCenterPlugin {
         else
           message,
     ];
+    final deliveredText = [
+      for (final message in messages)
+        'User message (${message['at']}), given to ${member['role']} (${member['agent']}):\n${message['text']}',
+    ].join('\n\n');
     item['handoff'] = _bounded(
-      '${item['handoff']}\n\n'
-      '${[for (final message in messages) 'User message (${message['at']}), given to ${member['role']} (${member['agent']}):\n${message['text']}'].join('\n\n')}',
+      '${item['handoff']}\n\n$deliveredText',
       maxOutput,
     );
+    final entries = [
+      for (final e in item['handoff_entries'] as List? ?? const [])
+        if (e is Map) Map<String, dynamic>.from(e),
+      <String, dynamic>{
+        'role': 'user_message',
+        'agent': '${member['agent']}',
+        'exit_code': 0,
+        'summary': _bounded(deliveredText, 4096),
+      },
+    ];
+    if (entries.length > maxHandoffEntries) {
+      entries.removeRange(0, entries.length - maxHandoffEntries);
+    }
+    item['handoff_entries'] = entries;
     _event(
       item,
       'message_delivered',
@@ -2915,7 +4021,9 @@ final class AiProjectCenterPlugin {
   /// a failure keeps the attempt, its folder claim and its run lock.
   Future<void> _stopAttempt(String id, _ProjectAttempt active) async {
     active.cancelled = true;
+    _cancelPendingPermissions(id);
     try {
+      await active.acpSession?.cancel();
       await active.process?.stop();
       if (active.finished && active.cleanupFailed) {
         active.cleanupFailed = false;
@@ -2970,6 +4078,8 @@ final class AiProjectCenterPlugin {
     if (lifecycle) _advanceLifecycle(id);
     // Stop first: a storage fault must not keep agents running.
     active.cancelled = true;
+    _cancelPendingPermissions(id);
+    item.remove('pending_permission');
     if (item['status'] != 'pausing') {
       item['status'] = 'pausing';
       _event(
@@ -3181,6 +4291,7 @@ final class AiProjectCenterPlugin {
                 display.profiles,
                 display.runtimes,
                 item['allow_push'] == true,
+                item,
               ),
           ]);
     if (display != null) {
@@ -3319,6 +4430,7 @@ final class AiProjectCenterPlugin {
                   display.profiles,
                   display.runtimes,
                   item['allow_push'] == true,
+                  item,
                 ),
         },
     ];
@@ -3332,8 +4444,58 @@ final class AiProjectCenterPlugin {
     Map<String, Map<String, dynamic>> profiles,
     Map<String, Map<String, dynamic>> runtimes, [
     bool allowPush = false,
+    Map<String, dynamic>? item,
   ]) {
     final profile = profiles[member['agent']];
+    String? text(Object? value) =>
+        value is String && value.isNotEmpty ? value : null;
+    final agent = text(member['agent']);
+    final runtime = text(member['runtime']);
+    final model = text(member['model']);
+    final useAcp = _useAcp(
+      member,
+      profile,
+      phase,
+      allowPush: allowPush,
+      item: item,
+    );
+    if (member['transport'] == 'acp' && !useAcp) {
+      final rejection = _acpRejectionError(member, profile, phase, item: item);
+      return [
+        switch (rejection?.code) {
+          'project_model_unsupported' => _issue(
+            'model_unsupported',
+            'model',
+            'team',
+          ),
+          'project_provider_unsupported' => _issue(
+            'provider_unavailable',
+            'provider',
+            'team',
+          ),
+          'project_subagents_unsupported' => _issue(
+            'subagents_unsupported',
+            'agent',
+            'team',
+          ),
+          'project_agent_unavailable' => _issue(
+            profile == null || profile['acp_project_ready'] != true
+                ? 'agent_unavailable'
+                : 'launch_unavailable',
+            'agent',
+            'team',
+          ),
+          _ => _issue('launch_unavailable', 'agent', 'team'),
+        },
+      ];
+    }
+    if (useAcp) {
+      final modes = profile?['access_modes'];
+      if (modes is List && !modes.contains(member['access'])) {
+        return [_issue('access_unsupported', 'permission', 'team')];
+      }
+      return const [];
+    }
     // A level the adapter doesn't offer is access_unsupported (below), not
     // a missing agent.
     final key =
@@ -3342,11 +4504,6 @@ final class AiProjectCenterPlugin {
             !(profile['access_modes'] as List).contains(member['access'])
         ? 'plan_argv'
         : _argvKey(member, phase, allowPush, profile);
-    String? text(Object? value) =>
-        value is String && value.isNotEmpty ? value : null;
-    final agent = text(member['agent']);
-    final runtime = text(member['runtime']);
-    final model = text(member['model']);
     // Not installed, not for projects or no usable command: the map has
     // nothing to act on; another agent is chosen in the Team tab.
     if (profile == null || !_validArgv(profile[key])) {
@@ -3508,6 +4665,13 @@ final class AiProjectCenterPlugin {
       'needs_reconciliation': item['needs_reconciliation'] == true,
       'processes_stopping': derived.stopping,
       'messages_queued': _queued(item).length,
+      if (item['review_verdict'] != null)
+        'review_verdict': item['review_verdict'],
+      if (item['timeout_minutes'] != null)
+        'timeout_minutes': item['timeout_minutes'],
+      if (item['max_budget_usd'] != null)
+        'max_budget_usd': item['max_budget_usd'],
+      if (item['require_acceptance'] == true) 'require_acceptance': true,
       for (final entry in _accessView(item, includeEffective: false).entries)
         if (const {
           'allow_push',
@@ -3578,7 +4742,8 @@ final class AiProjectCenterPlugin {
       } else if (const {'planning', 'running', 'reviewing'}.contains(status)) {
         running++;
       }
-      if (state.activity != 'stopping' && status == 'awaiting_review') {
+      if (state.activity != 'stopping' &&
+          (status == 'awaiting_review' || status == 'awaiting_acceptance')) {
         waiting++;
       }
       final agents = <String>{
@@ -3612,8 +4777,9 @@ final class AiProjectCenterPlugin {
 
   Future<Map<String, dynamic>> call(
     String operation,
-    Map<String, dynamic> params,
-  ) async {
+    Map<String, dynamic> params, {
+    bool headless = false,
+  }) async {
     if (_closed) throw ServiceError('project_center_closed');
     if (_storageFault != null &&
         !{'list', 'get', 'summary', 'profiles', 'pause'}.contains(operation) &&
@@ -3629,6 +4795,7 @@ final class AiProjectCenterPlugin {
       'continue',
       'setup',
       'setup_apply',
+      'rework',
     }.contains(operation)) {
       _dropDisplay();
     }
@@ -3658,7 +4825,9 @@ final class AiProjectCenterPlugin {
         final next = Map.of(_projects)..remove(item['id']);
         _persist(next, deleting: true);
         _projects.remove(item['id']);
+        _cleanupWorktreeSync(item, item['path'] as String);
         _lifecycle.remove(item['id']);
+        _removeProjectLogs(item['id'] as String);
         // Its timer goes with it (task 101).
         if (item['schedule'] != null) {
           unawaited(
@@ -3677,7 +4846,25 @@ final class AiProjectCenterPlugin {
       case 'plan':
       case 'run':
       case 'continue':
-        return _launch(params, operation);
+        return _launch(params, operation, headless: headless);
+      case 'accept':
+        return _accept(params);
+      case 'rework':
+        return _rework(params);
+      case 'git_diff':
+        return _gitDiff(params);
+      case 'git_commit':
+        return _gitCommit(params);
+      case 'git_push':
+        return _gitPush(params);
+      case 'git_discard':
+        return _gitDiscard(params);
+      case 'git_merge':
+        return _gitMerge(params);
+      case 'permission_reply':
+        return _permissionReply(params);
+      case 'logs':
+        return _logs(params);
       case 'pause':
         return _pause(params);
       case 'message':
@@ -3687,6 +4874,571 @@ final class AiProjectCenterPlugin {
       default:
         throw ServiceError('project_operation_unknown');
     }
+  }
+
+  static final _logFileRe = RegExp(
+    r'^[0-9a-f]{32}-\d+-(?:lead|implementer|reviewer|setup)\.log$',
+  );
+
+  static String? _aggregateVerdict(List<Map<String, dynamic>> verdicts) {
+    if (verdicts.isEmpty) return null;
+    if (verdicts.any((v) => v['status'] == 'blocked')) return 'blocked';
+    if (verdicts.any((v) => v['status'] == 'changes_requested')) {
+      return 'changes_requested';
+    }
+    return 'pass';
+  }
+
+  int? _openAssignmentLog(String projectId, String fileName) {
+    if (!_logFileRe.hasMatch(fileName)) return null;
+    final logDir = p.join(directory, 'logs', projectId);
+    int? dirFd;
+    try {
+      dirFd = _io.privateDirectory(logDir);
+      _pruneAssignmentLogs(dirFd);
+      final fd = _io.openAt(
+        dirFd,
+        fileName,
+        1 | 0x40 | 0x80 | Posix.noFollow,
+        0x180,
+      );
+      _io.chmod(fd, 0x180);
+      return fd;
+    } on Object {
+      return null;
+    } finally {
+      if (dirFd != null) {
+        try {
+          _io.close(dirFd);
+        } on Object {
+          // Ignore close error.
+        }
+      }
+    }
+  }
+
+  void _pruneAssignmentLogs(int dirFd) {
+    List<FileSystemEntity> entries;
+    try {
+      entries = Directory('/proc/self/fd/$dirFd').listSync(followLinks: false);
+    } on FileSystemException {
+      return;
+    }
+    final files = <(String name, int mtimeNs)>[];
+    for (final entry in entries) {
+      final name = p.basename(entry.path);
+      if (!_logFileRe.hasMatch(name)) continue;
+      final st = _io.statAt(dirFd, name);
+      if (st == null || st.mode & 0xf000 != 0x8000 || st.uid != _io.uid) {
+        continue;
+      }
+      files.add((name, st.mtimeNs));
+    }
+    if (files.length < maxLogFilesPerProject) return;
+    files.sort((a, b) => a.$2.compareTo(b.$2));
+    final toRemove = files.length - maxLogFilesPerProject + 1;
+    for (var i = 0; i < toRemove; i++) {
+      try {
+        _io.unlinkAt(dirFd, files[i].$1);
+      } on FileSystemException {
+        // Gone already.
+      }
+    }
+  }
+
+  void _removeProjectLogs(String projectId) {
+    final logDir = p.join(directory, 'logs', projectId);
+    try {
+      final type = FileSystemEntity.typeSync(logDir, followLinks: false);
+      if (type == FileSystemEntityType.directory) {
+        Directory(logDir).deleteSync(recursive: true);
+      }
+    } on FileSystemException {
+      // Best-effort cleanup.
+    }
+  }
+
+  Map<String, dynamic> _logs(Map<String, dynamic> params) {
+    if (params.keys.any((key) => !{'id', 'file'}.contains(key))) {
+      throw const FormatException('Invalid logs fields');
+    }
+    final item = _project(params);
+    final projectId = item['id'] as String;
+    final logDir = p.join(directory, 'logs', projectId);
+    final requested = params['file'];
+    if (requested != null &&
+        (requested is! String || !_logFileRe.hasMatch(requested))) {
+      throw const FormatException('Invalid log filename');
+    }
+    final stat = _io.lstatOwn(logDir);
+    if (stat == null || stat.mode & 0xf000 != 0x4000 || stat.uid != _io.uid) {
+      if (requested != null) throw ServiceError('project_log_not_found');
+      return const {'files': <Map<String, dynamic>>[]};
+    }
+    final int dirFd;
+    try {
+      dirFd = _io.openAt(-100, logDir, Posix.directory | Posix.noFollow);
+    } on FileSystemException {
+      if (requested != null) throw ServiceError('project_log_not_found');
+      return const {'files': <Map<String, dynamic>>[]};
+    }
+    try {
+      if (requested is String) {
+        final int fd;
+        try {
+          fd = _io.openAt(dirFd, requested, Posix.noFollow | Posix.nonBlock);
+        } on FileSystemException {
+          throw ServiceError('project_log_not_found');
+        }
+        try {
+          final st = _io.statFull(fd);
+          if (st.mode & 0xf000 != 0x8000 ||
+              st.uid != _io.uid ||
+              st.nlink != 1) {
+            throw ServiceError('project_log_not_found');
+          }
+          final bytes = _io.readPrefix(fd, maxLogBytes);
+          return {
+            'file': requested,
+            'size': st.size,
+            'truncated': st.size > maxLogBytes,
+            'content': utf8.decode(bytes, allowMalformed: true),
+          };
+        } finally {
+          _io.close(fd);
+        }
+      }
+      final entries = Directory(
+        '/proc/self/fd/$dirFd',
+      ).listSync(followLinks: false);
+      final files = <(int mtimeNs, Map<String, dynamic> row)>[];
+      for (final entry in entries) {
+        final name = p.basename(entry.path);
+        if (!_logFileRe.hasMatch(name)) continue;
+        final st = _io.statAt(dirFd, name);
+        if (st == null ||
+            st.mode & 0xf000 != 0x8000 ||
+            st.uid != _io.uid ||
+            st.nlink != 1) {
+          continue;
+        }
+        files.add((
+          st.mtimeNs,
+          {
+            'name': name,
+            'size': st.size,
+            'modified_at': DateTime.fromMicrosecondsSinceEpoch(
+              st.mtimeNs ~/ 1000,
+              isUtc: true,
+            ).toIso8601String(),
+          },
+        ));
+      }
+      files.sort((a, b) => b.$1.compareTo(a.$1));
+      return {
+        'files': [for (final f in files) f.$2],
+      };
+    } finally {
+      _io.close(dirFd);
+    }
+  }
+
+  Map<String, dynamic> _accept(Map<String, dynamic> params) {
+    if (params.keys.any((key) => !{'id', 'revision'}.contains(key))) {
+      throw const FormatException('Invalid accept fields');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    if (item['status'] != 'awaiting_acceptance') {
+      throw ServiceError('project_not_awaiting_acceptance');
+    }
+    item['status'] = 'completed';
+    item['accepted_at'] = _now();
+    _event(item, 'accepted', 'Changes were accepted.');
+    _put(item);
+    _advanceLifecycle(item['id'] as String);
+    return {'project': _view(item)};
+  }
+
+  Map<String, dynamic> _rework(Map<String, dynamic> params) {
+    if (params.keys.any(
+      (key) => !{'id', 'revision', 'feedback'}.contains(key),
+    )) {
+      throw const FormatException('Invalid rework fields');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    if (item['phase'] != 'running' ||
+        !const {'awaiting_acceptance', 'completed'}.contains(item['status'])) {
+      throw ServiceError('project_not_awaiting_acceptance');
+    }
+    if (item['approved_version'] != item['plan_version'] ||
+        item['approved_digest'] != _approval(item)) {
+      throw ServiceError('project_plan_not_approved');
+    }
+    if (_active.length >= maxConcurrent) {
+      throw ServiceError('project_capacity');
+    }
+    final feedback = params['feedback'] == null
+        ? ''
+        : _text(params['feedback'], 4096);
+    final members = _members(item, 'running');
+    final folder = item['path'] as String;
+    _checkFolderNotBusy(item['id'] as String, folder);
+    final verdictLines = [
+      for (final v in item['review_verdicts'] as List? ?? const [])
+        if (v is Map)
+          '- ${v['agent']}: ${v['status']}${(v['summary'] as String? ?? '').isNotEmpty ? ' — ${v['summary']}' : ''}',
+    ];
+    final reworkSummary = [
+      if (verdictLines.isNotEmpty)
+        'Reviewer findings:\n${verdictLines.join('\n')}',
+      if (feedback.trim().isNotEmpty) 'User feedback:\n${feedback.trim()}',
+    ].join('\n\n');
+    if (reworkSummary.isNotEmpty) {
+      item['handoff'] = _bounded(
+        '${item['handoff']}\n\nRework request:\n$reworkSummary',
+        maxOutput,
+      );
+      final entries = [
+        for (final e in item['handoff_entries'] as List? ?? const [])
+          if (e is Map) Map<String, dynamic>.from(e),
+        <String, dynamic>{
+          'role': 'rework',
+          'agent': 'user',
+          'exit_code': 0,
+          'summary': _bounded(reworkSummary, 4096),
+        },
+      ];
+      if (entries.length > maxHandoffEntries) {
+        entries.removeRange(0, entries.length - maxHandoffEntries);
+      }
+      item['handoff_entries'] = entries;
+    }
+    item.remove('review_verdict');
+    item.remove('review_verdicts');
+    item.remove('not_done');
+    item.remove('accepted_at');
+    item['rework_count'] = ((item['rework_count'] as int?) ?? 0) + 1;
+    item['next_member'] = 0;
+    item['assignment_started'] = false;
+    item['needs_reconciliation'] = false;
+    item['checkpoint_kind'] = 'none';
+    item['status'] = 'running';
+    item['run_id'] = _id();
+    _event(
+      item,
+      'rework_started',
+      'Sending feedback back to the execution team.',
+    );
+    final lock = _runLock(item['id'] as String);
+    _put(item);
+    _advanceLifecycle(item['id'] as String);
+    final active = _ProjectAttempt();
+    _active[item['id'] as String] = active;
+    unawaited(_execute(item['id'] as String, active, members, 'running', lock));
+    return {'project': _view(item)};
+  }
+
+  void _cleanupWorktreeSync(Map<String, dynamic> item, String repoPath) {
+    final wt = item['worktree'];
+    if (wt is! Map) return;
+    final wtPath = wt['path'];
+    if (wtPath is! String || wtPath.isEmpty) return;
+    _git.removeWorktreeBestEffortSync(
+      repoPath,
+      wtPath,
+      wt['branch'] as String?,
+      _rawEnvironment,
+    );
+  }
+
+  static void _accumulateUsage(
+    Map<String, dynamic> item,
+    Map<String, dynamic> member,
+    AssignmentUsage used,
+  ) {
+    final prevSpent = (item['spent_usd'] as num?)?.toDouble() ?? 0.0;
+    if (used.costUsd != null) {
+      item['spent_usd'] = prevSpent + used.costUsd!;
+    }
+    final prevTokens = item['usage_tokens'] is Map
+        ? Map<String, dynamic>.from(item['usage_tokens'] as Map)
+        : <String, dynamic>{};
+    item['usage_tokens'] = <String, int>{
+      'input': ((prevTokens['input'] as int?) ?? 0) + used.input,
+      'cached': ((prevTokens['cached'] as int?) ?? 0) + used.cached,
+      'output': ((prevTokens['output'] as int?) ?? 0) + used.output,
+    };
+    final entries = [
+      for (final e in item['usage_entries'] as List? ?? const [])
+        if (e is Map) Map<String, dynamic>.from(e),
+      <String, dynamic>{
+        'role': '${member['role']}',
+        'agent': '${member['agent']}',
+        if (used.model != null && used.model!.isNotEmpty) 'model': used.model,
+        'input': used.input,
+        'cached': used.cached,
+        'output': used.output,
+        if (used.costUsd != null) 'cost_usd': used.costUsd,
+        'estimated': used.estimated,
+      },
+    ];
+    if (entries.length > maxUsageEntries) {
+      entries.removeRange(0, entries.length - maxUsageEntries);
+    }
+    item['usage_entries'] = entries;
+  }
+
+  Future<Map<String, dynamic>> _gitDiff(Map<String, dynamic> params) async {
+    if (params.keys.any((key) => key != 'id')) {
+      throw const FormatException('Invalid git_diff fields');
+    }
+    final item = _project(params);
+    if (_folder(item['path']) != item['path']) {
+      throw ServiceError('project_folder_changed');
+    }
+    final wt = item['worktree'];
+    if (wt != null) {
+      if (wt is! Map ||
+          wt['path'] is! String ||
+          !Directory(wt['path'] as String).existsSync()) {
+        throw ServiceError('project_worktree_unavailable');
+      }
+      final result = await _git.diff(
+        wt['path'] as String,
+        item['git_snapshot'] as Map<String, dynamic>?,
+        environment: _rawEnvironment,
+      );
+      return {...result, 'worktree': true, 'worktree_branch': wt['branch']};
+    }
+    return _git.diff(
+      item['path'] as String,
+      item['git_snapshot'] as Map<String, dynamic>?,
+      environment: _rawEnvironment,
+    );
+  }
+
+  Future<T> _withGitLock<T>(
+    Map<String, dynamic> item,
+    Future<T> Function(String folder) action,
+  ) async {
+    final id = item['id'] as String;
+    final folder = item['path'] as String;
+    if (_folder(folder) != folder) {
+      throw ServiceError('project_folder_changed');
+    }
+    _checkFolderNotBusy(id, folder);
+    _gitBusy[id] = folder;
+    try {
+      return await action(folder);
+    } finally {
+      _gitBusy.remove(id);
+    }
+  }
+
+  Future<Map<String, dynamic>> _gitCommit(Map<String, dynamic> params) async {
+    if (params.keys.any(
+      (key) => !{'id', 'revision', 'message'}.contains(key),
+    )) {
+      throw const FormatException('Invalid git_commit fields');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    final id = item['id'] as String;
+    final message = _text(params['message'], 2000, required: true);
+    final wt = item['worktree'];
+    String? targetOverride;
+    if (wt != null) {
+      if (wt is! Map ||
+          wt['path'] is! String ||
+          !Directory(wt['path'] as String).existsSync()) {
+        throw ServiceError('project_worktree_unavailable');
+      }
+      targetOverride = wt['path'] as String;
+    }
+    final result = await _withGitLock(
+      item,
+      (folder) =>
+          _git.commit(targetOverride ?? folder, message, _rawEnvironment),
+    );
+    final latest = _copy(_projects[id] ?? item);
+    _event(latest, 'git_committed', 'Committed project changes.');
+    _put(latest);
+    return {'project': _view(latest), ...result};
+  }
+
+  Future<Map<String, dynamic>> _gitPush(Map<String, dynamic> params) async {
+    if (params.keys.any((key) => !{'id', 'revision'}.contains(key))) {
+      throw const FormatException('Invalid git_push fields');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    if (item['worktree'] is Map) {
+      throw ServiceError('project_git_unavailable');
+    }
+    final id = item['id'] as String;
+    final result = await _withGitLock(
+      item,
+      (folder) => _git.push(folder, _rawEnvironment),
+    );
+    final latest = _copy(_projects[id] ?? item);
+    _event(latest, 'git_pushed', 'Pushed project commits to remote.');
+    _put(latest);
+    return {'project': _view(latest), ...result};
+  }
+
+  Future<Map<String, dynamic>> _gitDiscard(Map<String, dynamic> params) async {
+    if (params.keys.any(
+      (key) => !{'id', 'revision', 'confirm'}.contains(key),
+    )) {
+      throw const FormatException('Invalid git_discard fields');
+    }
+    if (params['confirm'] != true) {
+      throw const FormatException('Confirmation required');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    final id = item['id'] as String;
+    final snapshot = item['git_snapshot'] as Map<String, dynamic>?;
+    final wt = item['worktree'] is Map
+        ? Map<String, dynamic>.from(item['worktree'] as Map)
+        : null;
+    await _withGitLock(item, (folder) async {
+      if (wt != null) {
+        await _git.removeWorktree(
+          folder,
+          '${wt['path'] ?? ''}',
+          wt['branch'] as String?,
+          _rawEnvironment,
+        );
+      } else {
+        await _git.discard(folder, snapshot, _rawEnvironment);
+      }
+    });
+    final latest = _copy(_projects[id] ?? item);
+    latest['needs_reconciliation'] = false;
+    latest['next_member'] = 0;
+    latest['assignment_started'] = false;
+    latest['checkpoint_kind'] = 'none';
+    latest.remove('worktree');
+    latest.remove('git_snapshot');
+    latest.remove('spent_usd');
+    latest.remove('usage_tokens');
+    latest.remove('usage_entries');
+    latest.remove('review_verdict');
+    latest.remove('review_verdicts');
+    latest.remove('not_done');
+    latest.remove('accepted_at');
+    final approved =
+        latest['approved_version'] == latest['plan_version'] &&
+        latest['approved_digest'] == _approval(latest);
+    latest['status'] = approved
+        ? 'ready'
+        : ((latest['plan'] as String).trim().isEmpty
+              ? 'draft'
+              : 'awaiting_review');
+    latest['phase'] = approved ? 'running' : 'planning';
+    _event(
+      latest,
+      'git_discarded',
+      'Discarded agent changes back to base commit.',
+    );
+    _put(latest);
+    _advanceLifecycle(id);
+    return {'project': _view(latest)};
+  }
+
+  Future<Map<String, dynamic>> _permissionReply(
+    Map<String, dynamic> params,
+  ) async {
+    if (params.keys.any(
+          (key) =>
+              !{'id', 'permission_id', 'decision', 'revision'}.contains(key),
+        ) ||
+        params['permission_id'] is! String ||
+        params['decision'] is! String) {
+      throw const FormatException('Invalid permission reply');
+    }
+    final decision = switch (params['decision']) {
+      'allow_once' => AcpDecision.allowOnce,
+      'allow_for_run' => AcpDecision.allowForRun,
+      'deny' => AcpDecision.deny,
+      _ => throw const FormatException('Invalid permission decision'),
+    };
+    final item = _project(
+      params,
+      revision: params.containsKey('revision'),
+    );
+    final id = item['id'] as String;
+    final permId = params['permission_id'] as String;
+    final pending = _pendingPermissions[id];
+    final currentPerm = item['pending_permission'];
+    if (pending == null ||
+        pending.permissionId != permId ||
+        currentPerm is! Map ||
+        currentPerm['id'] != permId) {
+      throw ServiceError('project_changed');
+    }
+    _pendingPermissions.remove(id);
+    item.remove('pending_permission');
+    final toolLabel = '${currentPerm['tool'] ?? 'tool'}';
+    _event(
+      item,
+      decision == AcpDecision.deny ? 'permission_denied' : 'permission_allowed',
+      decision == AcpDecision.deny
+          ? 'Denied tool permission request ($toolLabel).'
+          : 'Allowed tool permission request ($toolLabel).',
+    );
+    _put(item, increment: false);
+    if (!pending.completer.isCompleted) {
+      pending.completer.complete(decision);
+    }
+    return {'project': _view(item)};
+  }
+
+  Future<Map<String, dynamic>> _gitMerge(Map<String, dynamic> params) async {
+    if (params.keys.any(
+      (key) => !{'id', 'revision', 'message'}.contains(key),
+    )) {
+      throw const FormatException('Invalid git_merge fields');
+    }
+    final item = _project(params, revision: true);
+    _idle(item);
+    final wt = item['worktree'];
+    if (wt is! Map || wt['path'] is! String || wt['branch'] is! String) {
+      throw ServiceError('project_git_unavailable');
+    }
+    final id = item['id'] as String;
+    final message = params['message'] == null
+        ? null
+        : _text(params['message'], 2000);
+    final result = await _withGitLock(
+      item,
+      (folder) => _git.mergeWorktree(
+        folder,
+        wt['path'] as String,
+        wt['branch'] as String,
+        _rawEnvironment,
+        expectedBaseBranch: wt['base_branch'] as String?,
+        commitMessage: message,
+      ),
+    );
+    final latest = _copy(_projects[id] ?? item);
+    latest.remove('worktree');
+    latest.remove('git_snapshot');
+    if (latest['status'] == 'awaiting_acceptance') {
+      latest['status'] = 'completed';
+      latest['accepted_at'] = _now();
+    }
+    _event(
+      latest,
+      'git_merged',
+      'Merged isolated worktree changes into the main checkout.',
+    );
+    _put(latest);
+    _advanceLifecycle(id);
+    return {'project': _view(latest), ...result};
   }
 
   /// Stores [item] without a new revision (a setting or a schedule note,
@@ -4257,6 +6009,9 @@ final class AiProjectCenterPlugin {
   void detach() {
     _closed = true;
     _requestTimer?.cancel();
+    _ipcServer?.unlinkNow();
+    unawaited(_ipcServer?.close().catchError((Object _) {}));
+    _ipcServer = null;
     for (final id in {..._projects.keys, ..._lifecycle.keys}) {
       _advanceLifecycle(id);
     }
@@ -4301,6 +6056,13 @@ final class AiProjectCenterPlugin {
       _closed = false;
       if (_scheduler != null) _startRequests();
       throw ServiceError('project_still_pausing');
+    }
+    if (_ipcReady != null) {
+      await _ipcReady!.catchError((Object _) {});
+    }
+    if (_ipcServer != null) {
+      await _ipcServer!.close().catchError((Object _) {});
+      _ipcServer = null;
     }
     if (_directoryFd != null) {
       _io.close(_directoryFd!);

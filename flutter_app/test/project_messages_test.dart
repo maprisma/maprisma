@@ -288,7 +288,7 @@ void main() {
     await tester.pump();
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    expect(find.text('Continue from saved handoff?'), findsOneWidget);
+    expect(find.text('Send message now?'), findsOneWidget);
     // Cancel sends nothing and keeps the text.
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
@@ -299,9 +299,7 @@ void main() {
     );
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'I reviewed the existing changes'),
-    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send now'));
     await tester.pumpAndSettle();
     expect(store.sent, [
       {
@@ -328,9 +326,7 @@ void main() {
     await tester.pump();
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'I reviewed the existing changes'),
-    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send now'));
     await tester.pumpAndSettle();
     expect(store.sent.single['mode'], 'now');
     expect(
@@ -577,9 +573,7 @@ void main() {
     await tester.pump();
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'I reviewed the existing changes'),
-    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send now'));
     await tester.pumpAndSettle();
   }
 
@@ -646,9 +640,7 @@ void main() {
     await tester.pump();
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'I reviewed the existing changes'),
-    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send now'));
     await tester.pump();
     expect(find.byKey(const ValueKey('message-progress')), findsOneWidget);
     expect(enabled(tester, send), isFalse);
@@ -714,9 +706,7 @@ void main() {
     await tester.pump();
     await tester.tap(sendNow);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, 'I reviewed the existing changes'),
-    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send now'));
     await tester.pump();
     // To the plan and back while the agent is still starting: still busy.
     await tester.tap(find.widgetWithText(ChoiceChip, 'Plan'));

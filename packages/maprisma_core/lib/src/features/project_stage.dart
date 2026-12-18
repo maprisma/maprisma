@@ -92,7 +92,9 @@ ProjectStage _stage(
     return approvalValid ? ProjectStage.ready : ProjectStage.approval;
   }
   if (status == 'running') return ProjectStage.run;
-  if (status == 'completed') return ProjectStage.finished;
+  if (status == 'completed' || status == 'awaiting_acceptance') {
+    return ProjectStage.finished;
+  }
   if (_stopped.contains(status)) {
     return phase == 'running' ? ProjectStage.run : ProjectStage.plan;
   }
@@ -115,8 +117,14 @@ ProjectState projectState(Map record, ProjectFacts facts) {
   final blocked =
       status == 'ready' && facts.approvalValid && facts.launchBlocked;
 
+  final pendingPermission =
+      const {'planning', 'running', 'reviewing'}.contains(status) &&
+      record['pending_permission'] is Map;
+
   final activity = stopping
       ? 'stopping'
+      : pendingPermission
+      ? 'awaiting_permission'
       : activeSetup
       ? 'setting_up_team'
       : switch (status) {
@@ -134,6 +142,7 @@ ProjectState projectState(Map record, ProjectFacts facts) {
                 ? 'approved_blocked'
                 : 'ready_to_run',
           'completed' => 'agents_finished',
+          'awaiting_acceptance' => 'awaiting_acceptance',
           _ => 'draft',
         };
 
@@ -145,13 +154,17 @@ ProjectState projectState(Map record, ProjectFacts facts) {
       : null;
 
   final ProjectBucket bucket;
-  if (stopping ||
-      activeSetup ||
+  if (stopping) {
+    bucket = ProjectBucket.running;
+  } else if (pendingPermission) {
+    bucket = ProjectBucket.needsYou;
+  } else if (activeSetup ||
       const {'planning', 'running', 'reviewing'}.contains(status)) {
     bucket = ProjectBucket.running;
   } else if (status == 'interrupted' || status == 'failed') {
     bucket = ProjectBucket.attention;
   } else if (status == 'awaiting_review' ||
+      status == 'awaiting_acceptance' ||
       status == 'paused' ||
       (reconcile && (status == 'ready' || status == 'completed')) ||
       approveAgain ||

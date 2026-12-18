@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -16,6 +17,52 @@ class OverlayWindow extends StatefulWidget {
 }
 
 class _OverlayWindowState extends State<OverlayWindow> {
+  final _scopeNode = FocusScopeNode(
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+  );
+  FocusNode? _previousFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _previousFocus = FocusManager.instance.primaryFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scopeNode.hasFocus) return;
+      final target = _scopeNode.traversalDescendants
+          .where((n) => n.canRequestFocus && !n.skipTraversal)
+          .firstOrNull;
+      if (target != null) {
+        target.requestFocus();
+      } else {
+        _scopeNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    final prev = _previousFocus;
+    final current = FocusManager.instance.primaryFocus;
+    final focusWasInside =
+        current == null ||
+        current == _scopeNode ||
+        _scopeNode.descendants.contains(current);
+    _scopeNode.dispose();
+    super.dispose();
+    if (focusWasInside && prev != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future<void>.microtask(() {
+          if (prev.context != null && prev.canRequestFocus) {
+            final now = FocusManager.instance.primaryFocus;
+            if (now == null || now is FocusScopeNode) {
+              prev.requestFocus();
+            }
+          }
+        });
+      });
+    }
+  }
+
   // The handles sit in this rim around the card, never over its buttons.
   static const _rim = 8.0;
 
@@ -62,59 +109,74 @@ class _OverlayWindowState extends State<OverlayWindow> {
       bottom: y > 0 ? 0 : (y == 0 ? corner : null),
       width: x == 0 ? null : (y == 0 ? grip : corner),
       height: y == 0 ? null : (x == 0 ? grip : corner),
-      child: MouseRegion(
-        cursor: cursor,
-        child: GestureDetector(
-          key: ValueKey('overlay-edge-$x-$y'),
-          behavior: HitTestBehavior.opaque,
-          onPanUpdate: (d) => _drag(area, shown, d.delta, x, y),
-          onDoubleTap: _reset,
+      child: ExcludeSemantics(
+        child: MouseRegion(
+          cursor: cursor,
+          child: GestureDetector(
+            key: ValueKey('overlay-edge-$x-$y'),
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: (d) => _drag(area, shown, d.delta, x, y),
+            onDoubleTap: _reset,
+          ),
         ),
       ),
     );
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      const ModalBarrier(color: Colors.black54, dismissible: false),
-      LayoutBuilder(
-        builder: (context, area) {
-          final room = area.biggest;
-          final shown = Size(
-            math.min(OverlayWindow._wide ?? room.width * .8, room.width),
-            math.min(OverlayWindow._high ?? room.height * .85, room.height),
-          );
-          return Center(
-            child: SizedBox.fromSize(
-              size: shown,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Card(
-                    margin: const EdgeInsets.all(_rim),
-                    clipBehavior: Clip.antiAlias,
-                    elevation: 8,
-                    child: FocusScope(child: widget.child),
+  Widget build(BuildContext context) => BlockSemantics(
+    child: Semantics(
+      scopesRoute: true,
+      explicitChildNodes: true,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ModalBarrier(color: Colors.black54, dismissible: false),
+          LayoutBuilder(
+            builder: (context, area) {
+              final room = area.biggest;
+              final shown = Size(
+                math.min(OverlayWindow._wide ?? room.width * .8, room.width),
+                math.min(OverlayWindow._high ?? room.height * .85, room.height),
+              );
+              return Center(
+                child: SizedBox.fromSize(
+                  size: shown,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Card(
+                        margin: const EdgeInsets.all(_rim),
+                        clipBehavior: Clip.antiAlias,
+                        elevation: 8,
+                        child: FocusScope(
+                          node: _scopeNode,
+                          autofocus: true,
+                          child: FocusTraversalGroup(
+                            policy: OrderedTraversalPolicy(),
+                            child: widget.child,
+                          ),
+                        ),
+                      ),
+                      for (final (x, y) in const [
+                        (-1, 0),
+                        (1, 0),
+                        (0, -1),
+                        (0, 1),
+                        (-1, -1),
+                        (1, -1),
+                        (-1, 1),
+                        (1, 1),
+                      ])
+                        _handle(room, shown, x, y),
+                    ],
                   ),
-                  for (final (x, y) in const [
-                    (-1, 0),
-                    (1, 0),
-                    (0, -1),
-                    (0, 1),
-                    (-1, -1),
-                    (1, -1),
-                    (-1, 1),
-                    (1, 1),
-                  ])
-                    _handle(room, shown, x, y),
-                ],
-              ),
-            ),
-          );
-        },
+                ),
+              );
+            },
+          ),
+        ],
       ),
-    ],
+    ),
   );
 }

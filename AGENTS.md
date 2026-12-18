@@ -41,9 +41,9 @@
 - Nothing outward-facing (push, release, marketplace post, AUR upload) unless Uwe says so. Do not commit
   `docs/technical/` or the plugin toggle's LOCAL ONLY block.
 
-## Working together: Claude and Antigravity (Uwe, 2026-10-30)
+## Workflow and reviews (updated 2026-12-11)
 
-Two agents work on this repo, each a whole task at a time, each reviewing the other's.
+Work one whole task at a time; do not use Claude or Codex for reviews.
 
 - **Two parts, one contract.** GUI: `flutter_app/`. Core: `packages/maprisma_core/` with the Python
   reference, `tests/`, `tools/diff-core.py` and `adapters/`. They meet only in the protocol:
@@ -55,20 +55,16 @@ Two agents work on this repo, each a whole task at a time, each reviewing the ot
   (it probes the core without a network) and keeps what is written by hand. Raise `"protocol"` when a route
   changes incompatibly.
 - **A task:** `docs/tasks/<nr>-<name>.md` (goal, routes, UI, acceptance; template in `docs/tasks/README.md`).
-  The author works on branch `task/<nr>-<name>` in their own worktree and commits in this order: `protocol:`
+  Work on branch `task/<nr>-<name>` and commit in this order: `protocol:`
   (routes.json + docs), `core:`, `gui:`, each with `tools/test-changed` green.
-- **Worktrees:** Claude `/mnt/Data/Projects/maprisma-claude`, Antigravity `/mnt/Data/Projects/maprisma-agy`
-  (`git worktree`s of this repo). Never edit the other agent's worktree or `main`; Uwe merges. To review, check
-  the task branch out detached in your own worktree (`git checkout --detach task/<nr>-<name>`): a branch can be
-  checked out in one worktree only. Antigravity reviews headless and read-only:
-  `agy -p "<review task>" --mode plan --sandbox`, its answer saved as the review round.
-- **Review:** the other agent reads the task branch only (no edits) and writes `docs/reviews/<nr>-<name>.md`
+- **Review:** run read-only reviews with Antigravity (e.g., a read-only subagent or headless
+  `agy -p "<review task>" --mode plan --sandbox`, no edits) and write `docs/reviews/<nr>-<name>.md`
   (template in `docs/reviews/README.md`): findings most severe first, each with file:line, what goes wrong and
-  when. A round with no finding says **CLEAN**. The author fixes, answers under each finding and asks for the
-  next round until CLEAN. A change to `routes.json` always needs this review.
+  when. A round with no finding says **CLEAN**. Fix findings, answer under each finding and repeat
+  until CLEAN. A change to `routes.json` always needs this review.
 - **Before asking for review (author):** inspect the whole branch's changes against `main`,
   then run only their related checks/tests (`tools/test-changed --base main --list`
   shows the automatic selection). Report the checks actually run.
 - **Suites (complete, at final task validation and before a push):** `MAPRISMA_PUB_OFFLINE=1 tools/flutter-dev check`,
   `python3 -m unittest discover -s tests -q`, `UV_OFFLINE=1 tools/typecheck.sh`.
-- Neither agent pushes, publishes or signs. Signing add-ons is Uwe's.
+- Do not push, publish or sign without Uwe's OK. Signing add-ons is Uwe's.

@@ -87,21 +87,84 @@ String? agyStreamJsonAnswer(String output) {
 /// event or a stream without newlines) is left out unread, with a short
 /// note: what is kept never grows past [maxLine].
 final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
-  const AgyStreamJsonText({this.maxLine = 1 << 20});
+  const AgyStreamJsonText({
+    this.maxLine = 1 << 20,
+    this.onProgress,
+    this.onUsage,
+  });
 
   /// The longest line read, in UTF-16 code units (1 MiB of ASCII).
   final int maxLine;
 
+  /// Optional callback invoked for intermediate `step_update` / `status`
+  /// stream-json events without altering the emitted text output.
+  final void Function(String progress)? onProgress;
+
+  /// Optional callback invoked when a stream-json event carries usage or cost data.
+  final void Function(Map<String, dynamic> usage)? onUsage;
+
   static String _leftOut(int maxLine) =>
       'agy: an output line longer than $maxLine characters was left out\n';
 
-  static Iterable<String> _line(String line) sync* {
+  static String? _progressText(Map event) {
+    final kind = event['event'];
+    if (kind != 'step_update' && kind != 'status') return null;
+    final payload =
+        event[kind] ?? event['step'] ?? event['status'] ?? event['message'];
+    final raw = switch (payload) {
+      String s => s,
+      Map m =>
+        '${m['title'] ?? m['step'] ?? m['tool'] ?? m['message'] ?? m['status'] ?? m['text'] ?? ''}',
+      _ => '${event['message'] ?? event['text'] ?? ''}',
+    };
+    final clean = raw
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty) return null;
+    return clean.length > 200 ? '${clean.substring(0, 199)}…' : clean;
+  }
+
+  static Iterable<String> _line(
+    String line, {
+    void Function(String progress)? onProgress,
+    void Function(Map<String, dynamic> usage)? onUsage,
+  }) sync* {
     final text = line.endsWith('\r')
         ? line.substring(0, line.length - 1)
         : line;
     if (!text.trim().startsWith('{')) {
       if (text.trim().isNotEmpty) yield '$text\n';
       return;
+    }
+    if (onProgress != null || onUsage != null) {
+      try {
+        final decoded = jsonDecode(text.trim());
+        if (decoded is Map) {
+          if (onProgress != null) {
+            final progress = _progressText(decoded);
+            if (progress != null) onProgress(progress);
+          }
+          if (onUsage != null) {
+            final map = Map<String, dynamic>.from(decoded);
+            final result = map['result'];
+            final hasUsage =
+                map['usage'] is Map ||
+                map['token_usage'] is Map ||
+                map['usageMetadata'] is Map ||
+                map['total_cost_usd'] is num ||
+                map['cost_usd'] is num ||
+                (result is Map &&
+                    (result['usage'] is Map ||
+                        result['stats'] is Map ||
+                        result['total_cost_usd'] is num ||
+                        result['cost_usd'] is num));
+            if (hasUsage) onUsage(map);
+          }
+        }
+      } on FormatException {
+        // Ignore malformed intermediate JSON lines here; handled below.
+      }
     }
     try {
       final answer = agyStreamJsonAnswer(text);
@@ -133,7 +196,9 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
         if (dropping) {
           out.add(_leftOut(maxLine));
         } else {
-          out.addAll(_line(line.toString()));
+          out.addAll(
+            _line(line.toString(), onProgress: onProgress, onUsage: onUsage),
+          );
         }
         line.clear();
         dropping = false;
@@ -144,7 +209,9 @@ final class AgyStreamJsonText extends StreamTransformerBase<String, String> {
     if (dropping) {
       yield _leftOut(maxLine);
     } else if (line.isNotEmpty) {
-      yield* Stream.fromIterable(_line(line.toString()));
+      yield* Stream.fromIterable(
+        _line(line.toString(), onProgress: onProgress, onUsage: onUsage),
+      );
     }
   }
 }

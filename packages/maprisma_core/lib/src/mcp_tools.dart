@@ -109,6 +109,28 @@ final class _Stdio implements _Link {
   _Stdio(this.process) : deadline = DateTime.now().add(toolsTimeout) {
     _reading = process.stdout.listen(
       (chunk) {
+        if (_overflowed) return;
+        for (final byte in chunk) {
+          if (byte == 10) {
+            _lineLen = 0;
+          } else {
+            _lineLen++;
+            if (_lineLen > maxLine) {
+              _overflowed = true;
+              unawaited(_reading.cancel());
+              unawaited(endGroup(process, taken: group));
+              _wake();
+              return;
+            }
+          }
+        }
+        if (_buffer.length + chunk.length > maxLine * 2) {
+          _overflowed = true;
+          unawaited(_reading.cancel());
+          unawaited(endGroup(process, taken: group));
+          _wake();
+          return;
+        }
         _buffer.addAll(chunk);
         _wake();
       },
@@ -149,6 +171,8 @@ final class _Stdio implements _Link {
   final _buffer = <int>[];
   late final StreamSubscription<List<int>> _reading;
   var _ended = false;
+  var _overflowed = false;
+  var _lineLen = 0;
   Completer<void>? _waiting;
 
   void _wake() {
@@ -175,11 +199,13 @@ final class _Stdio implements _Link {
   @override
   Future<Map<String, dynamic>> answer(int wanted) async {
     while (true) {
+      if (_overflowed) throw AskError('answer too large');
       var newline = _buffer.indexOf(10);
       while (newline >= 0) {
         final line = _buffer.sublist(0, newline);
         _buffer.removeRange(0, newline + 1);
         newline = _buffer.indexOf(10);
+        if (line.length > maxLine) throw AskError('answer too large');
         dynamic message;
         try {
           message = jsonDecode(utf8.decode(line, allowMalformed: true));
@@ -188,7 +214,9 @@ final class _Stdio implements _Link {
         }
         if (message is Map && message['id'] == wanted) return _result(message);
       }
-      if (_buffer.length > maxLine) throw AskError('answer too large');
+      if (_overflowed || _buffer.length > maxLine) {
+        throw AskError('answer too large');
+      }
       if (_ended) throw AskError('the server stopped');
       final left = _left;
       if (left <= Duration.zero) throw TimeoutException('no answer');

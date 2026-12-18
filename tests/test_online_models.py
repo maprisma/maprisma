@@ -19,7 +19,7 @@ class OnlineModelsTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def test_choices(self):
-        self.assertEqual(om.choices("claude", "opus", self.home), ["fable", "opus", "sonnet"])
+        self.assertEqual(om.choices("claude", "opus", self.home), ["fable", "opus", "sonnet", "haiku"])
         self.assertEqual(om.choices("claude", "claude-x-1", self.home)[0], "claude-x-1")   # in use: always there
         (self.home / ".codex").mkdir()
         (self.home / ".codex/models_cache.json").write_text(json.dumps({"models": [

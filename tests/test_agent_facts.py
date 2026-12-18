@@ -81,12 +81,21 @@ class FactsTest(unittest.TestCase):
     def test_an_add_on_signed_before_gets_the_newer_facts(self):
         import dataclasses
         claude = next(h for h in harnesses.built_in_adapters() if h.command == "claude")
-        defaults = {f.name: f.default for f in dataclasses.fields(harnesses.Harness)}
+        defaults = {
+            f.name: (
+                f.default_factory()
+                if f.default is dataclasses.MISSING and f.default_factory is not dataclasses.MISSING
+                else f.default
+            )
+            for f in dataclasses.fields(harnesses.Harness)
+        }
         old = dataclasses.replace(claude, **{n: defaults[n] for n in harnesses.NEWER_FACTS})   # as signed before
         self.assertEqual(old.home, "")
+        self.assertEqual(old.acp, {})
         filled = harnesses._with_newer_facts(old)
         self.assertEqual((filled.home, filled.logout, filled.sandbox_setting),
                          ("~/.claude", ("claude", "auth", "logout"), "sandbox.enabled"))
+        self.assertEqual(filled.acp, claude.acp)
         self.assertIs(harnesses._with_newer_facts(claude), claude)
 
     def test_an_older_text_look_up_gives_way_to_one_that_says_its_tokens(self):
@@ -96,7 +105,7 @@ class FactsTest(unittest.TestCase):
         old = dataclasses.replace(claude, research=text_only, research_output="text", task=())
         filled = harnesses._with_newer_facts(old)
         self.assertEqual((filled.research, filled.research_output), (claude.research, "claude-json"))
-        self.assertEqual(filled.task, ("claude", "{prompt}"))
+        self.assertEqual(filled.task, claude.task)
 
     def test_an_add_on_look_up_with_the_prompt_in_argv_gives_way(self):
         import dataclasses

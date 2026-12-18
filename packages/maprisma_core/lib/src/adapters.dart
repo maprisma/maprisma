@@ -252,6 +252,12 @@ final class Adapter {
     'git_commit',
     'git_push',
   ];
+  static const acpCapabilities = [
+    'file_read',
+    'file_write',
+    'terminal',
+    'mcp_pass_through',
+  ];
 
   static bool validProjectEnv(Object? env) =>
       env is Map &&
@@ -322,6 +328,17 @@ final class Adapter {
       final marker = project['denied_marker'];
       if (marker != null && (marker as String).trim().isEmpty) {
         throw const AdapterError('Invalid project denied marker');
+      }
+      for (final optKey in ['budget_option', 'timeout_option']) {
+        final option = project[optKey];
+        if (option != null &&
+            (option is! String ||
+                option.isEmpty ||
+                !option.startsWith('--') ||
+                option.contains('\x00') ||
+                RegExp(r'\s').hasMatch(option))) {
+          throw const AdapterError('Invalid project option');
+        }
       }
     }
     if (data.containsKey('ask')) {
@@ -491,6 +508,43 @@ final class Adapter {
             !(store['file'] as String).startsWith('~/')) {
           throw const AdapterError('Invalid plan_limits store');
         }
+      }
+    }
+    if (data.containsKey('acp')) {
+      check('acp', 'ACP', ['argv']);
+      final acp = t('acp');
+      final companion = acp['companion'];
+      if (companion != null &&
+          (companion is! String ||
+              !RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$').hasMatch(companion))) {
+        throw const AdapterError('Invalid acp.companion');
+      }
+      final argv = acp['argv'] as List;
+      final companionStr = companion is String ? companion : '';
+      final okBin =
+          configureOk(argv, command) ||
+          (companionStr.isNotEmpty && configureOk(argv, companionStr));
+      if (!okBin ||
+          argv.any(
+            (a) =>
+                (a as String).contains(promptPlaceholder) ||
+                promptFilePlaceholders.any(a.contains),
+          )) {
+        throw const AdapterError('Invalid acp.argv');
+      }
+      final ver = acp['protocol_version'] ?? 1;
+      if (ver is! int || ver < 1) {
+        throw const AdapterError('Invalid acp.protocol_version');
+      }
+      final caps = acp['capabilities'] as Map? ?? const {};
+      for (final e in caps.entries) {
+        if (!acpCapabilities.contains(e.key) || e.value is! bool) {
+          throw const AdapterError('Invalid acp.capabilities');
+        }
+      }
+      final enforced = acp['project_enforced'];
+      if (enforced != null && enforced is! bool) {
+        throw const AdapterError('Invalid acp.project_enforced');
       }
     }
     check('sessions', 'SESSIONS');

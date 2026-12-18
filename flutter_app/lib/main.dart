@@ -12,7 +12,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:maprisma_core/maprisma_core.dart'
-    show InstanceLockState, takeInstanceLock, writeLaunchRecord;
+    show
+        InstanceLockState,
+        maprismaVersion,
+        takeInstanceLock,
+        writeLaunchRecord;
 import 'package:maprisma_ui/errors.dart' show installMaprismaErrorHandlers;
 import 'package:maprisma_ui/update.dart';
 
@@ -946,10 +950,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _card?.closable == false ||
       smartWindowsShown.value > 0;
 
+  bool get _modalRouteOpen => _navigator.currentState?.canPop() ?? false;
+
   /// Every window is modal: Esc or its own buttons lead out of it. What opens
   /// from inside one is not blocked, only the header and the app's keys.
   bool get _keysBlocked =>
       _navigationBlocked || _card != null || _visibleTerminal != null;
+
+  bool get _shortcutBlocked => _keysBlocked || _modalRouteOpen;
 
   bool get _hasTaskView =>
       _showReports ||
@@ -1218,6 +1226,25 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
+  static String _readInstalledAppVersion({String fallback = maprismaVersion}) {
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final file = File('$exeDir/data/flutter_assets/version.json');
+      if (file.existsSync()) {
+        final decoded = jsonDecode(file.readAsStringSync());
+        if (decoded is Map) {
+          final raw = decoded['version'];
+          if (raw is String && raw.trim().isNotEmpty) {
+            return raw.trim().split('+').first;
+          }
+        }
+      }
+    } on Object {
+      // Fall back to compile-time fallback (e.g. under flutter_tester).
+    }
+    return fallback;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1229,7 +1256,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             id: 'maprisma',
             repo: 'maprisma/maprisma',
             assetPrefix: 'Maprisma',
-            version: '2.2.10',
+            version: _readInstalledAppVersion(),
           ),
           language: _locale?.languageCode ?? 'en',
         );
@@ -4194,6 +4221,25 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _discardJob(Map<String, dynamic> job) async {
+    final yes = await showDialog<bool>(
+      context: _navigator.currentContext!,
+      builder: (context) => AlertDialog(
+        title: Text(tr('Discard interrupted download?')),
+        content: Text(tr('This deletes the partial download data.')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancel')),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-discard-job'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Discard')),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
     try {
       await _client.jobsDiscard(id: job['id']);
     } catch (_) {
@@ -5297,15 +5343,16 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       height: 26,
       child: Row(
         children: [
-          IconButton(
-            key: ValueKey('details-${node['id']}'),
-            padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            constraints: compact,
-            tooltip: tr('Details'),
-            onPressed: () => _aiNode(node),
-            icon: const Icon(Icons.info_outline, size: 16),
-          ),
+          if (node['kind'] != 'cloud')
+            IconButton(
+              key: ValueKey('details-${node['id']}'),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: compact,
+              tooltip: tr('Details'),
+              onPressed: () => _aiNode(node),
+              icon: const Icon(Icons.info_outline, size: 16),
+            ),
           if (node['kind'] == 'runtime' && _tunable(node))
             IconButton(
               key: ValueKey('performance-${node['id']}'),
@@ -5424,23 +5471,43 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     try {
       final reply = await _client.agentsHaltPreview(command: command);
       if (!mounted) return;
-      String? token;
+      final instances = [
+        for (final raw in reply['instances'] as List)
+          if (raw is Map) Map<String, dynamic>.from(raw),
+      ];
+      String? token = instances.length == 1
+          ? instances.single['preview'] as String?
+          : null;
       final yes = await _cardReview(
         tr('Stop external instance'),
-        (confirm, cancel) => TaskReview(
-          content: Column(
-            children: [
-              for (final item in reply['instances'] as List)
-                ListTile(
-                  title: Text(item['label'] as String),
-                  onTap: () {
-                    token = item['preview'] as String;
-                    confirm();
-                  },
-                ),
+        (confirm, cancel) => StatefulBuilder(
+          builder: (context, setModalState) => TaskReview(
+            content: Column(
+              children: [
+                for (final item in instances)
+                  ListTile(
+                    selected: token == item['preview'],
+                    leading: Icon(
+                      token == item['preview']
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                    ),
+                    title: Text(item['label'] as String),
+                    onTap: () => setModalState(
+                      () => token = item['preview'] as String,
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: cancel, child: Text(tr('Cancel'))),
+              FilledButton(
+                key: const ValueKey('confirm-halt-agent'),
+                onPressed: token == null ? null : confirm,
+                child: Text(tr('Stop')),
+              ),
             ],
           ),
-          actions: [TextButton(onPressed: cancel, child: Text(tr('Cancel')))],
         ),
       );
       if (!yes || token == null) return;
@@ -6935,9 +7002,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ...WidgetsApp.defaultActions,
         _HelpIntent: CallbackAction<_HelpIntent>(
           onInvoke: (_) {
-            if (_showReports && !_keysBlocked) {
+            if (_showReports && !_shortcutBlocked) {
               unawaited(_reportsKey.currentState?.showHelp());
-            } else if (!_keysBlocked && _snapshot != null) {
+            } else if (!_shortcutBlocked && _snapshot != null) {
               _openHelp();
             }
             return null;
@@ -6945,7 +7012,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
         _SettingsIntent: CallbackAction<_SettingsIntent>(
           onInvoke: (_) {
-            if (!_keysBlocked && _snapshot != null && !_showSettings) {
+            if (!_shortcutBlocked && _snapshot != null && !_showSettings) {
               _toggleSettings();
             }
             return null;
@@ -6953,30 +7020,37 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
         _RefreshIntent: CallbackAction<_RefreshIntent>(
           onInvoke: (_) {
-            if (!_keysBlocked) _retry();
+            if (!_shortcutBlocked) _retry();
             return null;
           },
         ),
         _ZoomIntent: CallbackAction<_ZoomIntent>(
           onInvoke: (intent) {
-            if (_mapOnScreen && !_keysBlocked) _zoom(intent.factor);
+            if (_mapOnScreen && !_shortcutBlocked) _zoom(intent.factor);
             return null;
           },
         ),
         // Esc (Flutter's dismiss key) and Backspace: back from a page; only
-        // when nothing nearer took the key.
+        // when nothing nearer took the key (and never while a modal dialog is open).
         DismissIntent: _BackAction<DismissIntent>(
-          () => (_card?.closable ?? false) || _canGoBack || _canCloseTopLevel,
+          () =>
+              !_modalRouteOpen &&
+              ((_card?.closable ?? false) || _canGoBack || _canCloseTopLevel),
           () => (_card?.closable ?? false) ? _closeCard() : _backOrClose(),
         ),
         _EscIntent: _BackAction<_EscIntent>(
-          () => (_card?.closable ?? false) || _canGoBack || _canCloseTopLevel,
+          () =>
+              !_modalRouteOpen &&
+              ((_card?.closable ?? false) || _canGoBack || _canCloseTopLevel),
           () => (_card?.closable ?? false) ? _closeCard() : _backOrClose(),
         ),
-        _BackIntent: _BackAction<_BackIntent>(() => _canGoBack, _goBack),
+        _BackIntent: _BackAction<_BackIntent>(
+          () => !_modalRouteOpen && _canGoBack,
+          _goBack,
+        ),
         _TabIntent: CallbackAction<_TabIntent>(
           onInvoke: (intent) {
-            if (!_keysBlocked) unawaited(_selectTab(intent.tab));
+            if (!_shortcutBlocked) unawaited(_selectTab(intent.tab));
             return null;
           },
         ),
@@ -7558,8 +7632,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                       },
                                     ),
                             ),
-                          MapSmartCard(
-                            key: const ValueKey('ask-ai-card'),
+                          ExcludeFocus(
+                            excluding:
+                                _card != null ||
+                                (_visibleTerminal != null && _browser == null),
+                            child: MapSmartCard(
+                              key: const ValueKey('ask-ai-card'),
                             showBar: false,
                             column: _askColumn,
                             title:
@@ -7592,9 +7670,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                               prefill: candidate,
                             ),
                             onMenu: _smartMenu,
-                            performancePage: _performancePage,
-                            onTask: _smartTask,
-                            onApplied: _onSmartApplied,
+                              performancePage: _performancePage,
+                              onTask: _smartTask,
+                              onApplied: _onSmartApplied,
+                            ),
                           ),
                           if (_card != null)
                             _host(_card!, _closeCard, overlay: true),
@@ -7655,6 +7734,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     tr: tr,
     onSearch: (value) => setState(() => _search = value),
     onSelected: _selectAgent,
+    onBack: _selected == null ? _goBack : null,
   );
 
   Widget _details() => AgentDetailsView(

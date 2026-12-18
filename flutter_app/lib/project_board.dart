@@ -89,6 +89,8 @@ String boardActivity(String? code) => switch (code) {
   'approve_again' => 'Approve again',
   'approved_blocked' => 'Approved · blocked',
   'ready_to_run' => 'Approved, ready to run',
+  'awaiting_permission' => 'Needs permission',
+  'awaiting_acceptance' => 'Needs your acceptance',
   'agents_finished' => 'Agents finished',
   _ => 'Draft',
 };
@@ -916,10 +918,10 @@ class ProjectCard extends StatelessWidget {
                     Row(
                       key: const ValueKey('card-access'),
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.warning_amber,
                           size: 14,
-                          color: StatusColors.warn,
+                          color: StatusColors.warnFor(context),
                         ),
                         const SizedBox(width: AppSpace.xs),
                         Expanded(

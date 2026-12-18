@@ -40,16 +40,23 @@ String shellJoin(List<String> words) => words.map(shellQuote).join(' ');
 
 /// shutil.which over a PATH.
 String? whichIn(String program, String? path) {
-  for (final folder in (path ?? '').split(':')) {
+  final sep = Platform.isWindows ? ';' : ':';
+  final exts = Platform.isWindows
+      ? const ['.exe', '.cmd', '.bat', '.com', '']
+      : const [''];
+  for (final rawFolder in (path ?? '').split(sep)) {
+    final folder = Platform.isWindows ? rawFolder.trim().replaceAll('"', '') : rawFolder;
     if (folder.isEmpty) continue;
-    final candidate = p.join(folder, program);
-    try {
-      final st = File(candidate).statSync();
-      if (st.type == FileSystemEntityType.file && st.mode & 0x49 != 0) {
-        return candidate;
+    for (final ext in exts) {
+      final candidate = p.join(folder, '$program$ext');
+      try {
+        final st = File(candidate).statSync();
+        if (st.type == FileSystemEntityType.file && (Platform.isWindows || st.mode & 0x49 != 0)) {
+          return candidate;
+        }
+      } on FileSystemException {
+        continue;
       }
-    } on FileSystemException {
-      continue;
     }
   }
   return null;
@@ -147,12 +154,18 @@ String installCommand(String desktop, String package, String? searchPath) {
 /// of its own; no shell, no command line built from text). False when there
 /// is no xdg-open.
 bool openDocument(String path, String? searchPath) {
+  if (Platform.isWindows) {
+    return _detached(['rundll32.exe', 'url.dll,FileProtocolHandler', path], p.dirname(path));
+  }
   final opener = whichIn('xdg-open', searchPath);
   return opener != null && _detached([opener, path], p.dirname(path));
 }
 
 /// A web page (an https link already checked) in the default browser.
 bool openWebPage(String url, String? searchPath, String home) {
+  if (Platform.isWindows) {
+    return _detached(['rundll32.exe', 'url.dll,FileProtocolHandler', url], home);
+  }
   final opener = whichIn('xdg-open', searchPath);
   return opener != null && _detached([opener, url], home);
 }

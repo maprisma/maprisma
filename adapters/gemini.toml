@@ -68,6 +68,13 @@ helper = false
 argv = ["gemini", "-i", "{prompt_file_instruction}"]
 verified = false
 
+[acp]
+# Managed AI Project Center runs stay disabled unless `project_enforced = true`
+# independently restricts native tools, filesystem writes, and MCP servers.
+argv = ["gemini", "--acp"]
+protocol_version = 1
+capabilities = { file_read = true, file_write = true, terminal = true, mcp_pass_through = true }
+
 
 # No [project] (gemini-cli v0.70.0 from documentation, reviewed 2026-11-23): headless "deny" for edits
 # and shell is a default-tier policy (1.010) that user policies (4.x, incl. saved "Always Allow") and

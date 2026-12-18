@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart';
-import 'installers.dart' show InstallHost, KoboldCppInstaller, migrateLlamaUnit;
+import 'installers.dart' show InstallHost, KoboldCppInstaller;
 import 'strata.dart';
 import 'model_downloads.dart';
 import 'model_hub.dart';
@@ -159,17 +159,10 @@ final class ProviderOps {
     this.files,
     this.providers, {
     Future<(bool, String)> Function(List<String> argv)? runner,
-    Future<bool> Function(InstallHost host, {String? unitPath})? migrateLlama,
-    void Function(String line)? log,
-  }) : _runner = runner ?? runCommand,
-       _migrateLlama = migrateLlama ?? migrateLlamaUnit,
-       _log = log ?? stderr.writeln;
+  }) : _runner = runner ?? runCommand;
   final ScanFiles files;
   final ProviderScans providers;
   final Future<(bool, String)> Function(List<String> argv) _runner;
-  final Future<bool> Function(InstallHost host, {String? unitPath})
-  _migrateLlama;
-  final void Function(String line) _log;
   static const shapes = {
     'runtime.start': {'key'},
     'runtime.stop': {'key'},
@@ -307,17 +300,6 @@ final class ProviderOps {
     if (rt.key == 'strata') return _strata(true);
     if (rt.key == 'lmstudio' && rt.service.isEmpty) {
       return _lmsRun(['server', 'start']);
-    }
-    if (rt.key == 'llamacpp' && rt.service.isNotEmpty) {
-      try {
-        await _migrateLlama(
-          InstallHost(files.identity.home, files.posix),
-          unitPath:
-              '${files.identity.home}/.config/systemd/user/${rt.service}.service',
-        );
-      } on Object catch (error) {
-        _log('Maprisma: llama unit migration failed: $error');
-      }
     }
     return rt.service.isNotEmpty
         ? _systemctl('start', rt)

@@ -1,4 +1,5 @@
 import 'package:collection/collection.dart';
+import 'package:yaml/yaml.dart';
 import 'adapters.dart';
 import 'adapter_assets.g.dart';
 import 'agent_details.dart';
@@ -13,6 +14,47 @@ bool sameSecurityValue(dynamic a, dynamic b) {
   }
   return const DeepCollectionEquality().equals(a, b);
 }
+
+List<String> _leafStrings(dynamic value) {
+  if (value is String) return [value.trim().toLowerCase()];
+  if (value is Map) {
+    return [for (final v in value.values) ..._leafStrings(v)];
+  }
+  return ['unknown'];
+}
+
+int _customSecurityRisk(String key, dynamic value, {bool isGate = false}) {
+  if (key == 'defaultTools' && value is List) {
+    final tools = {for (final v in value) '$v'.trim().toLowerCase()};
+    if (tools.contains('bash') || tools.contains('shell')) return 3;
+    if (tools.contains('edit') || tools.contains('write')) return 2;
+    if (tools.isNotEmpty &&
+        tools.every((t) => const {'read', 'grep', 'find', 'ls'}.contains(t))) {
+      return 0;
+    }
+    return 2;
+  }
+  if (key.startsWith('permission.') && value is Map) {
+    final sub = key.substring(11);
+    final values = _leafStrings(value);
+    if (values.contains('allow')) {
+      return sub == 'bash' || sub == 'external_directory' ? 3 : 2;
+    }
+    if (values.isNotEmpty && values.every((v) => v == 'deny')) return 0;
+    if (values.isNotEmpty && values.every((v) => v == 'ask' || v == 'deny')) {
+      return 1;
+    }
+    return 2;
+  }
+  return isGate ? 2 : 1;
+}
+
+final _wildcardAllowRule = RegExp(
+  r'^(Bash|Shell|command)(\(\*?\)|\(\*\*?\))?$|^\*$',
+);
+final _interpreterAllowRule = RegExp(
+  r'^(Bash|Shell|command)\((python3?|sh|bash|zsh|dash|node|perl|ruby|pwsh|powershell)([: ].*)?\)$',
+);
 
 final class SecurityReports {
   SecurityReports(this.files, this.i18n);
@@ -29,13 +71,39 @@ final class SecurityReports {
     }
     final path = spec['file'] as String? ?? '',
         format = spec['format'] ?? 'json';
-    final data = format == 'toml'
-        ? files.toml(path)
-        : format == 'yaml'
-        ? yamlMap(files.text(path) ?? '')
-        : files.json(path);
+    var malformed = false;
+    var yamlText = '';
+    late final Map<String, dynamic> data;
+    if (path.isEmpty) {
+      data = const {};
+    } else if (format == 'toml') {
+      final parsed = files.tomlChecked(path);
+      data = parsed.data;
+      malformed = parsed.malformed;
+    } else if (format == 'yaml') {
+      final raw = files.text(path);
+      malformed = raw == null && files.exists(path);
+      yamlText = raw ?? '';
+      if (yamlText.trim().isNotEmpty) {
+        try {
+          final parsed = loadYaml(yamlText);
+          if (parsed != null && parsed is! Map) malformed = true;
+          data = parsed is Map ? Map<String, dynamic>.from(parsed) : const {};
+        } on YamlException {
+          malformed = true;
+          data = const {};
+        }
+      } else {
+        data = const {};
+      }
+    } else {
+      final parsed = files.jsonChecked(path);
+      data = parsed.data;
+      malformed = parsed.malformed;
+    }
     final settings = <Map<String, dynamic>>[],
         rules = <List<dynamic>>[],
+        rawAllowEntries = <List<String>>[],
         risks = <Map<String, dynamic>>[];
     String tr(dynamic value) => i18n.text(value as String? ?? '');
     dynamic current(String key) {
@@ -58,7 +126,7 @@ final class SecurityReports {
         final block = RegExp(
           '^${RegExp.escape(parts[0])}:[ \t]*\n((?:[ \t]+.*\n?|[ \t]*\n)+)',
           multiLine: true,
-        ).firstMatch(files.text(path) ?? '');
+        ).firstMatch(yamlText);
         if (block == null) return null;
         final match = RegExp(
           '^[ \t]+${RegExp.escape(parts[1])}:[ \t]*(.*?)[ \t]*(?:#.*)?\$',
@@ -114,10 +182,10 @@ final class SecurityReports {
             : [],
       });
     }
-    List<String> strings(dynamic value) => value is List
+    List<String> strings(dynamic value, {int take = 200}) => value is List
         ? value
               .whereType<String>()
-              .take(200)
+              .take(take)
               .map((s) => boundedText(s, 300))
               .toList()
         : [];
@@ -137,12 +205,20 @@ final class SecurityReports {
             .map((e) => e.key)
             .toList();
       }
-      var entries = strings(value);
+      var rawEntries = strings(value, take: 2000);
+      var entries = rawEntries.take(200).toList();
       if (entries.isEmpty && rule['also'] is String) {
-        entries = strings(dig(files.json(rule['also']), rule['key']));
+        rawEntries = strings(
+          dig(files.json(rule['also']), rule['key']),
+          take: 2000,
+        );
+        entries = rawEntries.take(200).toList();
       }
       if (entries.isNotEmpty) {
         rules.add([tr(rule['title']), rule['key'], entries]);
+        if ((rule['key'] as String).endsWith('allow')) {
+          rawAllowEntries.add(rawEntries);
+        }
       }
     }
     final sandboxKey = adapter.table('security')['sandbox'] ?? '',
@@ -167,11 +243,13 @@ final class SecurityReports {
           : value == null
           ? 'None'
           : '$value';
+      final key = setting['key'] as String? ?? '';
+      final isGate = key == asksKey || key == sandboxKey;
       return {
         'value': value,
         'label': tr('Custom: {0}').replaceAll('{0}', boundedText(label, 80)),
         'explain': tr('Set by hand; Maprisma leaves it as it is.'),
-        'risk': 1,
+        'risk': _customSecurityRisk(key, value, isGate: isGate),
       };
     }
 
@@ -193,10 +271,22 @@ final class SecurityReports {
       });
     }
 
+    if (malformed) {
+      risk(
+        'medium',
+        tr('Settings file could not be read'),
+        tr(
+          'Maprisma could not parse this settings file, so effective permissions are unknown.',
+        ),
+        tr('Check the file for syntax errors or fix it in the agent.'),
+      );
+    }
+
     final sandboxed =
         sandbox != null &&
         [
           true,
+          'on',
           'enabled',
           'read-only',
           'workspace-write',
@@ -259,17 +349,22 @@ final class SecurityReports {
         );
       }
     }
-    for (final rule in rules) {
-      if ((rule[1] as String).endsWith('allow') &&
-          (rule[2] as List).any(
-            (s) =>
-                RegExp(r'^(Bash|Shell)(\(\*?\)|\(\*\*?\))?$|^\*$').hasMatch(s),
-          )) {
+    for (final entries in rawAllowEntries) {
+      if (entries.any((s) => _wildcardAllowRule.hasMatch(s))) {
         risk(
           'high',
           tr('Every shell command allowed'),
           tr('An allow rule lets any command run without asking.'),
           tr('Allow single commands such as Bash(git status) instead.'),
+        );
+      } else if (entries.any((s) => _interpreterAllowRule.hasMatch(s))) {
+        risk(
+          'medium',
+          tr('Broad script interpreter allowed'),
+          tr(
+            'An allow rule lets a shell or script interpreter run without asking, which can execute arbitrary commands.',
+          ),
+          tr('Allow specific subcommands instead of a whole interpreter.'),
         );
       }
     }

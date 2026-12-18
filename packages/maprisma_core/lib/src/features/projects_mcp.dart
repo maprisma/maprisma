@@ -21,6 +21,8 @@ const _readOnlyTools = {
   'projects_summary',
   'projects_list',
   'projects_get',
+  'projects_diff',
+  'projects_logs',
   'projects_wait',
 };
 
@@ -113,6 +115,16 @@ const List<Map<String, Object?>> projectsMcpTools = [
         'setup_requests': {'type': 'object'},
         'plan': {'type': 'string'},
         'allow_push': {'type': 'boolean'},
+        'timeout_minutes': {
+          'type': ['integer', 'null'],
+        },
+        'max_budget_usd': {
+          'type': ['number', 'null'],
+          'description':
+              'Optional per-assignment USD limit passed only to agents with native budget flags (e.g. Claude).',
+        },
+        'require_acceptance': {'type': 'boolean'},
+        'use_worktree': {'type': 'boolean'},
       },
       'required': ['title', 'brief', 'path', 'team'],
       'additionalProperties': false,
@@ -336,6 +348,48 @@ const List<Map<String, Object?>> projectsMcpTools = [
       'additionalProperties': false,
     },
   },
+  {
+    'name': 'projects_diff',
+    'description':
+        'Inspect git branch, changed files, commits since base, and bounded unified diff for a project.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'id': {'type': 'string'},
+      },
+      'required': ['id'],
+      'additionalProperties': false,
+    },
+  },
+  {
+    'name': 'projects_logs',
+    'description':
+        'List saved per-assignment execution logs for a project, or read one log file by name.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'id': {'type': 'string'},
+        'file': {'type': 'string'},
+      },
+      'required': ['id'],
+      'additionalProperties': false,
+    },
+  },
+  {
+    'name': 'projects_rework',
+    'description':
+        'Send reviewer findings or feedback back to the execution team and start a rework run.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'id': {'type': 'string'},
+        'revision': {'type': 'integer'},
+        'feedback': {'type': 'string'},
+      },
+      'required': ['id', 'revision'],
+      'additionalProperties': false,
+    },
+  },
 ];
 
 const _directOperations = {
@@ -356,6 +410,9 @@ const _directOperations = {
   'projects_pause': 'pause',
   'projects_message': 'message',
   'projects_message_drop': 'message_drop',
+  'projects_diff': 'git_diff',
+  'projects_logs': 'logs',
+  'projects_rework': 'rework',
 };
 
 final Map<String, Set<String>> _allowedKeysByTool = {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
 import 'package:maprisma_core/src/features/project_supervisor.dart'
     show projectSupervisorCommand;
@@ -2178,7 +2179,7 @@ void main() {
       temporary.path,
       agentProfiles: () => profiles,
       filesystem: TestPosix(),
-      environment: {'GOOSE_MODE': 'approve', 'KEEP': 'me'},
+      environment: {'GOOSE_MODE': 'approve', 'LANG': 'en_US.UTF-8'},
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
         environments.add(environment);
@@ -2192,7 +2193,7 @@ void main() {
     await plugin.call('plan', {'id': item['id'], 'revision': item['revision']});
     await waitUntil(() => processes.length == 1);
     expect(environments.single['GOOSE_MODE'], 'auto');
-    expect(environments.single['KEEP'], 'me');
+    expect(environments.single['LANG'], 'en_US.UTF-8');
     await processes.single.finish('The plan.');
     await waitUntil(() => plugin.summary()['running'] == 0);
   });
@@ -6241,5 +6242,984 @@ void main() {
       final finished = await project(plugin, item['id'] as String);
       expect(finished['plan'], '1. The plan.\n');
     });
+
+    test(
+      'approval invalidates on binary, version, or mcp_off change',
+      () async {
+        profiles.single['binary'] = '/usr/bin/fixture';
+        profiles.single['version'] = '1.0.0';
+        var item = await save(plan: '1. Do work.');
+        item = await approve(item);
+        expect(item['status'], 'ready');
+
+        profiles.single['version'] = '2.0.0';
+        await expectLater(
+          plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
+          throwsA(errorCode('project_plan_not_approved')),
+        );
+
+        item = await approve(await project(plugin, item['id'] as String));
+        expect(item['status'], 'ready');
+        profiles.single['binary'] = '/opt/fixture';
+        await expectLater(
+          plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
+          throwsA(errorCode('project_plan_not_approved')),
+        );
+
+        item = await approve(await project(plugin, item['id'] as String));
+        expect(item['status'], 'ready');
+        profiles.single['access_env'] = ['ANTHROPIC_API_KEY'];
+        await expectLater(
+          plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
+          throwsA(errorCode('project_plan_not_approved')),
+        );
+      },
+    );
+
+    test(
+      'has_mcp_off profile edited during supervisor startup withdraws launch',
+      () async {
+        await plugin.shutdown();
+        profiles.single['has_mcp_off'] = true;
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          runner: (argv, cwd, environment, input, lock, mayLaunch) async {
+            profiles.single['run_argv'] = [
+              '/fixture/agent',
+              '-c',
+              'mcp_servers.late.enabled=false',
+              'workspace-write',
+            ];
+            if (!mayLaunch()) {
+              throw ServiceError('project_launch_withdrawn');
+            }
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        var item = await save(plan: '1. Work.');
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        final after = await project(plugin, item['id'] as String);
+        expect(after['status'], 'failed');
+        expect(processes, isEmpty);
+      },
+    );
+
+    test(
+      'allow_push does not grant push creds to read-only or non-push members',
+      () async {
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          environment: {
+            'PATH': '/usr/bin',
+            'HOME': temporary.path,
+            'GH_TOKEN': 'ghp-secret',
+            'SSH_AUTH_SOCK': '/tmp/ssh.sock',
+          },
+          runner: (argv, cwd, environment, input, _, _) async {
+            environments.add(environment);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        var item =
+            (await plugin.call('save', {
+                  'title': 'A project',
+                  'brief': 'Build the requested change and verify it.',
+                  'path': workspace,
+                  'plan': '1. Edit only.',
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'allow_push': true,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect(environments.single['GH_TOKEN'], isNull);
+        expect(environments.single['SSH_AUTH_SOCK'], isNull);
+        await processes.single.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      },
+    );
+
+    test(
+      'managed runs allowlist environment and scope access_env and allow_push',
+      () async {
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          environment: {
+            'PATH': '/usr/bin',
+            'HOME': temporary.path,
+            'LANG': 'en_US.UTF-8',
+            'ANTHROPIC_API_KEY': 'sk-ant-test',
+            'AWS_SECRET_ACCESS_KEY': 'aws-secret',
+            'GH_TOKEN': 'ghp-secret',
+            'SSH_AUTH_SOCK': '/tmp/ssh.sock',
+          },
+          runner: (argv, cwd, environment, input, _, _) async {
+            commands.add([...argv, ?input]);
+            environments.add(environment);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        profiles.single['access_env'] = ['ANTHROPIC_API_KEY'];
+        profiles.single['access_modes'] = [
+          'read-only',
+          'project-edit',
+          'project-commands',
+        ];
+        profiles.single['run_commands_argv'] = [
+          '/fixture/agent',
+          'run-commands',
+        ];
+        profiles.single['run_commands_push_argv'] = [
+          '/fixture/agent',
+          'run-push',
+        ];
+        profiles.single['capabilities'] = {
+          'read-only': {'edit': false},
+          'project-edit': {'edit': true},
+          'project-commands': {'edit': true, 'shell': true},
+          'project-commands-push': {
+            'edit': true,
+            'shell': true,
+            'git_push': true,
+          },
+        };
+        var item =
+            (await plugin.call('save', {
+                  'title': 'A project',
+                  'brief': 'Build the requested change and verify it.',
+                  'path': workspace,
+                  'plan': '1. Do work.',
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-commands',
+                    },
+                    {'agent': 'fixture', 'role': 'reviewer'},
+                  ],
+                  'allow_push': false,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect(environments[0]['ANTHROPIC_API_KEY'], 'sk-ant-test');
+        expect(environments[0]['AWS_SECRET_ACCESS_KEY'], isNull);
+        expect(environments[0]['GH_TOKEN'], isNull);
+        expect(environments[0]['SSH_AUTH_SOCK'], isNull);
+        await processes[0].finish('Done.');
+        await waitUntil(() => processes.length == 2);
+        expect(environments[1]['ANTHROPIC_API_KEY'], 'sk-ant-test');
+        expect(environments[1]['SSH_AUTH_SOCK'], isNull);
+        await processes[1].finish('CLEAN');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        item = await project(plugin, item['id'] as String);
+        item =
+            (await plugin.call('save', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'title': 'A project',
+                  'brief': 'Build the requested change and verify it.',
+                  'path': workspace,
+                  'plan': '1. Push work.',
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-commands',
+                    },
+                    {'agent': 'fixture', 'role': 'reviewer'},
+                  ],
+                  'allow_push': true,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 3);
+        expect(environments[2]['GH_TOKEN'], 'ghp-secret');
+        expect(environments[2]['SSH_AUTH_SOCK'], '/tmp/ssh.sock');
+        expect(environments[2]['AWS_SECRET_ACCESS_KEY'], isNull);
+        await processes[2].finish('Pushed.');
+        await waitUntil(() => processes.length == 4);
+        // Reviewer never receives push credentials even when allow_push is true.
+        expect(environments[3]['GH_TOKEN'], isNull);
+        expect(environments[3]['SSH_AUTH_SOCK'], isNull);
+        await processes[3].finish('CLEAN');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+      },
+    );
+
+    test(
+      'Codex project profile injects mcp_off and fails closed on broken config',
+      () {
+        final home = Directory.systemTemp.createTempSync('maprisma-codex-mcp-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        Directory('${home.path}/.codex').createSync(recursive: true);
+        final config = File('${home.path}/.codex/config.toml')
+          ..writeAsStringSync('[mcp_servers.demo]\ncommand = "echo"\n');
+        final core = CoreService(
+          environment: {
+            'HOME': home.path,
+            'MAPRISMA_DESKTOP': 'generic',
+            'PATH': '${home.path}/bin',
+            'MAPRISMA_SCAN_PROC': '${home.path}/proc',
+          },
+          migrate: false,
+        );
+        final codex = core.projectAgentProfiles().firstWhere(
+          (p) => p['id'] == 'codex',
+        );
+        expect(codex['project_supported'], isNot(false));
+        for (final key in [
+          'plan_argv',
+          'run_argv',
+          'run_commands_argv',
+          'run_commands_push_argv',
+        ]) {
+          final argv = (codex[key] as List).cast<String>();
+          expect(argv.first, 'codex');
+          expect(argv.sublist(1, 3), ['-c', 'mcp_servers.demo.enabled=false']);
+        }
+        config.writeAsStringSync('[mcp_servers.broken');
+        final broken = core.projectAgentProfiles().firstWhere(
+          (p) => p['id'] == 'codex',
+        );
+        expect(broken['project_supported'], isFalse);
+      },
+    );
+  });
+
+  group('Track 3: reliability, verdicts, acceptance, logs, and git actions', () {
+    test(
+      'assignment wall-clock timeout stops process and marks interrupted',
+      () async {
+        await plugin.shutdown();
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          assignmentTimeout: const Duration(milliseconds: 80),
+          runner: (argv, cwd, environment, input, _, _) async {
+            commands.add([...argv, ?input]);
+            final process = FakeProjectProcess();
+            processes.add(process);
+            return process;
+          },
+        );
+        var item = await approve(await save(plan: 'Plan steps.'));
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(processes.single.stopped, isTrue);
+        expect(item['status'], 'interrupted');
+        expect(item['needs_reconciliation'], isTrue);
+        expect([
+          for (final e in item['events'] as List) e['type'],
+        ], contains('timed_out'));
+      },
+    );
+
+    test(
+      'budget_option and timeout_option pass flags and invalidate approval',
+      () async {
+        profiles.first.addAll({
+          'budget_option': '--max-budget-usd',
+          'timeout_option': '--print-timeout',
+        });
+        var item = await save(
+          plan: 'Plan.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+          ],
+        );
+        item = await plugin
+            .call('save', {
+              'id': item['id'],
+              'revision': item['revision'],
+              'title': item['title'],
+              'brief': item['brief'],
+              'path': item['path'],
+              'team': item['team'],
+              'plan': item['plan'],
+              'timeout_minutes': 15,
+              'max_budget_usd': 2.5,
+            })
+            .then((r) => r['project'] as Map<String, dynamic>);
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect(
+          commands.single,
+          containsAllInOrder([
+            '--max-budget-usd',
+            '2.50',
+            '--print-timeout',
+            '900s',
+          ]),
+        );
+        await processes.single.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        // Changing timeout_option invalidates existing approval.
+        profiles.first['timeout_option'] = '--other-timeout';
+        plugin.discoveryGeneration++;
+        item = await project(plugin, item['id'] as String);
+        expect(item['approval_valid'], isFalse);
+      },
+    );
+
+    test(
+      'reviewer verdict, awaiting_acceptance, accept, and rework loop',
+      () async {
+        var item = await save(
+          plan: 'Implement feature.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+            {'agent': 'fixture', 'role': 'reviewer', 'access': 'read-only'},
+          ],
+        );
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        await processes[0].finish('Implemented part A.');
+        await waitUntil(() => processes.length == 2);
+        await processes[1].finish(
+          'Found edge case.\n```verdict\nchanges_requested\nMissing null check in foo.dart\n```',
+        );
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'awaiting_acceptance');
+        expect(item['review_verdict'], 'changes_requested');
+        expect(
+          (item['review_verdicts'] as List).single['summary'],
+          'Missing null check in foo.dart',
+        );
+
+        // Rework restarts from member 0 with feedback preserved in prompt.
+        await plugin.call('rework', {
+          'id': item['id'],
+          'revision': item['revision'],
+          'feedback': 'Also check bar.dart',
+        });
+        await waitUntil(() => processes.length == 3);
+        expect(commands[2].last, contains('Missing null check in foo.dart'));
+        expect(commands[2].last, contains('Also check bar.dart'));
+        await processes[2].finish('Fixed both.');
+        await waitUntil(() => processes.length == 4);
+        await processes[3].finish('```verdict\npass\nLooks clean.\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'completed');
+        expect(item['review_verdict'], 'pass');
+        expect(item['rework_count'], 1);
+
+        // require_acceptance gates completion even when reviewer passes.
+        item = await plugin
+            .call('save', {
+              'id': item['id'],
+              'revision': item['revision'],
+              'title': item['title'],
+              'brief': item['brief'],
+              'path': item['path'],
+              'team': item['team'],
+              'plan': item['plan'],
+              'require_acceptance': true,
+            })
+            .then((r) => r['project'] as Map<String, dynamic>);
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 5);
+        await processes[4].finish('All done.');
+        await waitUntil(() => processes.length == 6);
+        await processes[5].finish('```verdict\npass\nVerified.\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'awaiting_acceptance');
+        final accepted = await plugin.call('accept', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        expect((accepted['project'] as Map)['status'], 'completed');
+      },
+    );
+
+    test(
+      'fair handoff entries preserve early lead context and save private logs',
+      () async {
+        var item = await save(
+          plan: 'Two steps.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+            {
+              'agent': 'fixture',
+              'role': 'implementer',
+              'access': 'project-edit',
+            },
+            {'agent': 'fixture', 'role': 'reviewer', 'access': 'read-only'},
+          ],
+        );
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        await processes[0].finish('EARLY_LEAD_ANCHOR: architecture summary');
+        await waitUntil(() => processes.length == 2);
+        await processes[1].finish('LATE_IMPL: ${'y' * 20000}');
+        await waitUntil(() => processes.length == 3);
+        // Both teammates' summaries remain in the prompt delivered to reviewer.
+        expect(commands[2].last, contains('EARLY_LEAD_ANCHOR'));
+        await processes[2].finish('Reviewed.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        final logs = await plugin.call('logs', {'id': item['id']});
+        final files = logs['files'] as List;
+        expect(files, hasLength(3));
+        final firstFile = files.first['name'] as String;
+        final logStat = File(
+          '${plugin.directory}/logs/${item['id']}/$firstFile',
+        ).statSync();
+        expect(logStat.mode & 0x1ff, 0x180);
+        final content = await plugin.call('logs', {
+          'id': item['id'],
+          'file': firstFile,
+        });
+        expect(content['content'], isNotEmpty);
+
+        // Traversal in logs filename is refused.
+        await expectLater(
+          plugin.call('logs', {'id': item['id'], 'file': '../projects.json'}),
+          throwsFormatException,
+        );
+
+        // Deleting project deletes its logs directory.
+        item = await project(plugin, item['id'] as String);
+        await plugin.call('delete', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        expect(
+          Directory('${plugin.directory}/logs/${item['id']}').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'changing folder clears git_snapshot and store survives oversized snapshot',
+      () async {
+        final otherDir = Directory('${temporary.path}/other-workspace')
+          ..createSync();
+        var item = await save(
+          plan: 'One step.',
+          team: [
+            {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
+          ],
+        );
+        item = await approve(item);
+
+        // Manually persist a valid snapshot + an oversized snapshot in store
+        // to test folder change invalidation and resilient store loading.
+        final storeDir = plugin.directory;
+        final storeFile = File('$storeDir/projects.json');
+        await plugin.shutdown();
+        final storeJson =
+            jsonDecode(storeFile.readAsStringSync()) as Map<String, dynamic>;
+        final projects = storeJson['projects'] as List;
+        (projects.single as Map)['git_snapshot'] = {
+          'is_git_repo': true,
+          'base_commit': '0123456789abcdef0123456789abcdef01234567',
+          'git_branch': 'b' * 300,
+          'base_dirty': false,
+        };
+        storeFile.writeAsStringSync(jsonEncode(storeJson));
+
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          runner: (argv, cwd, env, input, lock, mayLaunch) async {
+            final proc = FakeProjectProcess();
+            processes.add(proc);
+            return proc;
+          },
+        );
+        final loaded = await project(plugin, item['id'] as String);
+        expect(loaded['status'], 'ready');
+
+        // Re-inject a valid snapshot, then change folder: snapshot is cleared.
+        await plugin.shutdown();
+        final storeJson2 =
+            jsonDecode(storeFile.readAsStringSync()) as Map<String, dynamic>;
+        ((storeJson2['projects'] as List).single as Map)['git_snapshot'] = {
+          'is_git_repo': true,
+          'base_commit': '0123456789abcdef0123456789abcdef01234567',
+          'git_branch': 'main',
+          'base_dirty': false,
+        };
+        storeFile.writeAsStringSync(jsonEncode(storeJson2));
+
+        plugin = AiProjectCenterPlugin(
+          temporary.path,
+          agentProfiles: () => profiles,
+          filesystem: TestPosix(),
+          runner: (argv, cwd, env, input, lock, mayLaunch) async {
+            final proc = FakeProjectProcess();
+            processes.add(proc);
+            return proc;
+          },
+        );
+        await plugin.call('save', {
+          'id': loaded['id'],
+          'revision': loaded['revision'],
+          'title': loaded['title'],
+          'brief': loaded['brief'],
+          'path': otherDir.path,
+          'team': loaded['team'],
+        });
+        await plugin.shutdown();
+        final afterMove =
+            ((jsonDecode(storeFile.readAsStringSync()) as Map)['projects']
+                        as List)
+                    .single
+                as Map;
+        expect(afterMove.containsKey('git_snapshot'), isFalse);
+      },
+    );
+
+    test(
+      'use_worktree isolates runs and git_merge lands changes on acceptance',
+      () async {
+        final repoDir = '${temporary.path}/repo-wt';
+        Directory(repoDir).createSync();
+        final gitEnv = {
+          ...Platform.environment,
+          'GIT_AUTHOR_NAME': 'Test',
+          'GIT_AUTHOR_EMAIL': 'test@example.com',
+          'GIT_COMMITTER_NAME': 'Test',
+          'GIT_COMMITTER_EMAIL': 'test@example.com',
+        };
+        void runGit(List<String> args) {
+          final res = Process.runSync(
+            'git',
+            args,
+            workingDirectory: repoDir,
+            environment: gitEnv,
+          );
+          expect(res.exitCode, 0, reason: '${res.stderr}');
+        }
+
+        runGit(['init', '-b', 'main']);
+        File('$repoDir/app.txt').writeAsStringSync('base\n');
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'Initial']);
+
+        var item =
+            (await plugin.call('save', {
+                  'title': 'Worktree test',
+                  'brief': 'Modify safely in worktree.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit app.txt safely.',
+                  'use_worktree': true,
+                  'require_acceptance': true,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        final wtCwd = directories.single;
+        expect(wtCwd, isNot(repoDir));
+        expect(wtCwd, startsWith('${plugin.directory}/worktrees/'));
+        File('$wtCwd/app.txt').writeAsStringSync('updated in worktree\n');
+        expect(File('$repoDir/app.txt').readAsStringSync(), 'base\n');
+
+        await processes.single.finish('Updated in worktree.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'awaiting_acceptance');
+        expect(item['worktree_active'], isTrue);
+
+        final diff = await plugin.call('git_diff', {'id': item['id']});
+        expect(diff['worktree'], isTrue);
+        expect(diff['diff'], contains('+updated in worktree'));
+
+        // git_push refuses while unmerged worktree is active.
+        await expectLater(
+          plugin.call('git_push', {
+            'id': item['id'],
+            'revision': item['revision'],
+          }),
+          throwsA(errorCode('project_git_unavailable')),
+        );
+
+        final merged = await plugin.call('git_merge', {
+          'id': item['id'],
+          'revision': item['revision'],
+          'message': 'Apply worktree result',
+        });
+        final after = merged['project'] as Map<String, dynamic>;
+        expect(after['status'], 'completed');
+        expect(after['worktree_active'], isFalse);
+        expect(
+          File('$repoDir/app.txt').readAsStringSync(),
+          'updated in worktree\n',
+        );
+        expect(Directory(wtCwd).existsSync(), isFalse);
+
+        // Running with use_worktree on a non-git folder fails cleanly before launch.
+        var nonGit =
+            (await plugin.call('save', {
+                  'title': 'Non-git worktree test',
+                  'brief': 'Fails cleanly.',
+                  'path': workspace,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Do work.',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        nonGit = await approve(nonGit);
+        await plugin.call('run', {
+          'id': nonGit['id'],
+          'revision': nonGit['revision'],
+        });
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        nonGit = await project(plugin, nonGit['id'] as String);
+        expect(nonGit['status'], 'failed');
+        expect(
+          ((nonGit['events'] as List).last as Map)['text'],
+          'project_worktree_unavailable',
+        );
+
+        // git_discard on a worktree cleans up the temporary worktree directory.
+        var wtDiscard =
+            (await plugin.call('save', {
+                  'title': 'Worktree discard',
+                  'brief': 'Discard cleanly.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit temp.',
+                  'use_worktree': true,
+                  'require_acceptance': true,
+                }))['project']
+                as Map<String, dynamic>;
+        wtDiscard = await approve(wtDiscard);
+        await plugin.call('run', {
+          'id': wtDiscard['id'],
+          'revision': wtDiscard['revision'],
+        });
+        await waitUntil(() => processes.length == 2);
+        final wtDiscardDir = directories[1];
+        expect(Directory(wtDiscardDir).existsSync(), isTrue);
+        await processes[1].finish('Done in temp wt.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        wtDiscard = await project(plugin, wtDiscard['id'] as String);
+        final afterDiscard = await plugin.call('git_discard', {
+          'id': wtDiscard['id'],
+          'revision': wtDiscard['revision'],
+          'confirm': true,
+        });
+        expect((afterDiscard['project'] as Map)['worktree_active'], isFalse);
+        expect(Directory(wtDiscardDir).existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'cross-agent spent_usd accumulates and pauses run on budget_reached',
+      () async {
+        profiles.first['budget_option'] = '--max-budget-usd';
+        var item =
+            (await plugin.call('save', {
+                  'title': 'Budget cap test',
+                  'brief': 'Track total project spend.',
+                  'path': workspace,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'implementer',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'reviewer',
+                      'access': 'read-only',
+                    },
+                  ],
+                  'plan': 'Step 1 and 2.',
+                  'max_budget_usd': 1.00,
+                }))['project']
+                as Map<String, dynamic>;
+        item = await approve(item);
+        await plugin.call('run', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        expect(commands[0], containsAllInOrder(['--max-budget-usd', '1.00']));
+        await processes[0].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Part 1 done',
+            'total_cost_usd': 0.70,
+            'usage': {'input_tokens': 500, 'output_tokens': 200},
+          }),
+        );
+
+        await waitUntil(() => processes.length == 2);
+        // Second teammate receives remaining project budget (0.30), not 1.00.
+        expect(commands[1], containsAllInOrder(['--max-budget-usd', '0.30']));
+        await processes[1].finish(
+          jsonEncode({
+            'type': 'result',
+            'result': 'Part 2 done',
+            'total_cost_usd': 0.35,
+            'usage': {'input_tokens': 400, 'output_tokens': 150},
+          }),
+        );
+        await waitUntil(() => plugin.summary()['running'] == 0);
+
+        // Reviewer was NOT started because cumulative spend (1.05) reached cap (1.00).
+        expect(processes.length, 2);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'paused');
+        expect(item['spent_usd'], closeTo(1.05, 1e-6));
+        expect((item['usage_tokens'] as Map)['input'], 900);
+        expect((item['usage_tokens'] as Map)['output'], 350);
+        expect(item['usage_entries'], hasLength(2));
+        expect([
+          for (final e in item['events'] as List) (e as Map)['type'],
+        ], contains('budget_reached'));
+
+        // Raising budget after budget_reached keeps checkpoint and resumes at member 2.
+        item =
+            (await plugin.call('save', {
+                  'id': item['id'],
+                  'revision': item['revision'],
+                  'title': item['title'],
+                  'brief': item['brief'],
+                  'path': item['path'],
+                  'team': item['team'],
+                  'max_budget_usd': 2.00,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(item['status'], 'paused');
+        expect(item['next_member'], 2);
+        item = await approve(item);
+        expect(item['status'], 'paused');
+        await plugin.call('continue', {
+          'id': item['id'],
+          'revision': item['revision'],
+        });
+        await waitUntil(() => processes.length == 3);
+        // Only member 2 (reviewer) ran on continue with remaining budget 0.95.
+        expect(commands[2], containsAllInOrder(['--max-budget-usd', '0.95']));
+        await processes[2].finish('```verdict\npass\nLooks good.\n```');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        item = await project(plugin, item['id'] as String);
+        expect(item['status'], 'completed');
+      },
+    );
+
+    test(
+      'pending worktree blocks fresh run, missing worktree refuses fallback, and Codex loses git_commit in worktree mode',
+      () async {
+        final repoDir = '${temporary.path}/repo-wt-guard';
+        Directory(repoDir).createSync();
+        final gitEnv = {
+          ...Platform.environment,
+          'GIT_AUTHOR_NAME': 'Test',
+          'GIT_AUTHOR_EMAIL': 'test@example.com',
+          'GIT_COMMITTER_NAME': 'Test',
+          'GIT_COMMITTER_EMAIL': 'test@example.com',
+        };
+        void runGit(List<String> args) {
+          final res = Process.runSync(
+            'git',
+            args,
+            workingDirectory: repoDir,
+            environment: gitEnv,
+          );
+          expect(res.exitCode, 0, reason: '${res.stderr}');
+        }
+
+        runGit(['init', '-b', 'main']);
+        File('$repoDir/file.txt').writeAsStringSync('base\n');
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'Initial']);
+
+        profiles.add({
+          'id': 'codex',
+          'name': 'Codex',
+          'installed': true,
+          'stdin': true,
+          'access_modes': ['read-only', 'project-edit', 'project-commands'],
+          'plan_argv': ['codex', 'plan'],
+          'run_argv': ['codex', 'edit'],
+          'run_commands_argv': ['codex', 'cmd', '--add-dir', '.git'],
+          'capabilities': {
+            'project-commands': {
+              'edit': true,
+              'shell': true,
+              'git_commit': true,
+            },
+          },
+        });
+
+        var codexWt =
+            (await plugin.call('save', {
+                  'title': 'Codex worktree gap',
+                  'brief': 'Commit work.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'codex',
+                      'role': 'lead',
+                      'access': 'project-commands',
+                    },
+                  ],
+                  'plan': '1. Edit\n```needs\nedit\ncommit\n```',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        expect(
+          [for (final g in codexWt['access_gaps'] as List) g['need']],
+          ['commit'],
+        );
+
+        // Unmerged worktree in completed project blocks fresh run.
+        var wtProj =
+            (await plugin.call('save', {
+                  'title': 'Pending wt block',
+                  'brief': 'Edit.',
+                  'path': repoDir,
+                  'team': [
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                  ],
+                  'plan': 'Edit file.',
+                  'use_worktree': true,
+                }))['project']
+                as Map<String, dynamic>;
+        wtProj = await approve(wtProj);
+        await plugin.call('run', {
+          'id': wtProj['id'],
+          'revision': wtProj['revision'],
+        });
+        await waitUntil(() => processes.length == 1);
+        final wtCwd = directories.single;
+        await processes.single.finish('Done.');
+        await waitUntil(() => plugin.summary()['running'] == 0);
+        wtProj = await project(plugin, wtProj['id'] as String);
+        expect(wtProj['status'], 'completed');
+        expect(wtProj['worktree_active'], isTrue);
+
+        // Refuses re-approval + fresh run (and scheduled run) while worktree active.
+        wtProj = await approve(wtProj);
+        await expectLater(
+          plugin.call('run', {
+            'id': wtProj['id'],
+            'revision': wtProj['revision'],
+          }),
+          throwsA(errorCode('project_worktree_pending')),
+        );
+
+        // Deleting worktree externally refuses git_diff and git_commit instead of falling back.
+        Directory(wtCwd).deleteSync(recursive: true);
+        await expectLater(
+          plugin.call('git_diff', {'id': wtProj['id']}),
+          throwsA(errorCode('project_worktree_unavailable')),
+        );
+        await expectLater(
+          plugin.call('git_commit', {
+            'id': wtProj['id'],
+            'revision': wtProj['revision'],
+            'message': 'Should fail',
+          }),
+          throwsA(errorCode('project_worktree_unavailable')),
+        );
+      },
+    );
   });
 }

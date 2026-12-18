@@ -8,14 +8,14 @@ class AgentUsage extends StatelessWidget {
   final String Function(String) tr;
 
   /// Costs beyond the plan: what the agent says, or at least where to look.
-  Widget _extraUsage() {
+  Widget _extraUsage(BuildContext context) {
     final extra = info['extra_usage'] as Map? ?? const {};
     final on = extra['on'] as bool?;
     final url = '${extra['url'] ?? ''}';
     return ListTile(
       key: const ValueKey('agent-extra-usage'),
       leading: on == true
-          ? Icon(Icons.warning_amber, color: StatusColors.warn)
+          ? Icon(Icons.warning_amber, color: StatusColors.warnFor(context))
           : null,
       title: Text(tr('Additional usage')),
       subtitle: SelectableText(
@@ -47,7 +47,7 @@ class AgentUsage extends StatelessWidget {
           title: Text(tr('Subscription plan')),
           subtitle: Text(info['plan'] as String),
         ),
-      if ((info['plan'] as String).isNotEmpty) _extraUsage(),
+      if ((info['plan'] as String).isNotEmpty) _extraUsage(context),
       if ((info['providers'] as List).isNotEmpty)
         Card(
           child: Padding(

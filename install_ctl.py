@@ -19,8 +19,10 @@ progress(fraction, text) callback and a cancelled() check.
 
 import hashlib
 import json
+import math
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -94,9 +96,31 @@ class Gpu:
 
 # --- what is on this machine --------------------------------------------------------------
 
+def _nvidia_vram() -> dict:
+    """PCI slot (0000:01:00.0) → video memory in bytes, from nvidia-smi: the NVIDIA
+    driver has no mem_info_vram_total in sysfs."""
+    try:
+        out, ok = ai_core.read_bounded_output(["nvidia-smi", "--query-gpu=pci.bus_id,memory.total",
+                                               "--format=csv,noheader,nounits"], max_bytes=4096, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in out.decode("utf-8", "replace").splitlines() if ok else []:
+        bus, _sep, total = line.partition(",")
+        try:
+            mib = float(total.strip())
+            if not math.isfinite(mib) or mib < 0 or mib > 16 * 1024 * 1024:
+                continue
+            found[bus.strip().lower()[-12:]] = int(mib * 1024 ** 2)
+        except (ValueError, OverflowError):
+            continue
+    return found
+
+
 def detect_gpu() -> Gpu:
     """The graphics card a runtime should use: the one with the most video memory."""
     cards = []
+    nvidia = None
     for device in sorted(Path("/sys/class/drm").glob("card[0-9]*/device")):
         try:
             vendor = (device / "vendor").read_text().strip()
@@ -104,6 +128,9 @@ def detect_gpu() -> Gpu:
             slot = device.resolve().name
         except (OSError, ValueError):
             continue
+        if vendor == "0x10de" and not vram:
+            nvidia = _nvidia_vram() if nvidia is None else nvidia
+            vram = nvidia.get(slot.lower(), 0)
         if vendor in ("0x1002", "0x10de") and not any(c[2] == slot for c in cards):
             cards.append((vendor, vram, slot))
     if not cards:
@@ -114,9 +141,17 @@ def detect_gpu() -> Gpu:
     gpu = Gpu("amd" if vendor == "0x1002" else "nvidia", count=len(same), vram=vram)
     gpu.index = same.index((vendor, vram, _slot)) if len(same) > 1 else None
     try:
-        out = ai_core.read_bounded_output(["lspci"], max_bytes=256 * 1024, timeout=5)[0].decode("utf-8", "replace")
-        names = [l.split(": ", 1)[-1] for l in out.splitlines() if re.search(r"VGA|Display|3D", l)]
-        gpu.name = next((n for n in names if ("AMD" in n) == (gpu.vendor == "amd")), "")[:120]
+        out, ok = ai_core.read_bounded_output(["lspci", "-D"], max_bytes=256 * 1024, timeout=5)
+        if ok:
+            lines = [l for l in out.decode("utf-8", "replace").splitlines() if re.search(r"VGA|Display|3D", l)]
+            slot_prefix = _slot.lower() + " "
+            by_slot = next((l.split(": ", 1)[-1] for l in lines if l.lower().startswith(slot_prefix)), "")
+            if by_slot:
+                gpu.name = by_slot[:120]
+            else:
+                names = [l.split(": ", 1)[-1] for l in lines]
+                brand = ("AMD", "ATI") if gpu.vendor == "amd" else ("NVIDIA",)
+                gpu.name = next((n for n in names if any(b in n for b in brand)), "")[:120]
     except (OSError, subprocess.SubprocessError):
         pass
     return gpu
@@ -964,6 +999,42 @@ def flatten(folder: Path):
         temp.rmdir()
 
 
+def _verify_tree_links(root: Path):
+    """Ensure every symlink under `root` is relative and stays inside `root` after resolution."""
+    resolved_root = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            entry = base / name
+            if entry.is_symlink():
+                target = os.readlink(entry)
+                if os.path.isabs(target):
+                    raise RuntimeError("archive symlink points outside the install folder")
+                resolved = (base / target).resolve()
+                try:
+                    resolved.relative_to(resolved_root)
+                except ValueError:
+                    raise RuntimeError("archive symlink escapes the install folder") from None
+
+
+def _merge_tree(src: Path, dst: Path):
+    """Move entries from `src` into `dst`, merging real directories without following symlinks."""
+    for child in list(src.iterdir()):
+        target = dst / child.name
+        if child.is_dir() and not child.is_symlink():
+            if target.exists() or target.is_symlink():
+                if not target.is_dir() or target.is_symlink():
+                    raise RuntimeError(f"archive conflict at {child.name}")
+                _merge_tree(child, target)
+                child.rmdir()
+            else:
+                os.replace(child, target)
+        else:
+            if (target.exists() or target.is_symlink()) and target.is_dir() and not target.is_symlink():
+                raise RuntimeError(f"archive conflict at {child.name}")
+            os.replace(child, target)
+
+
 class Ollama(Installer):
     key, name, command, service = "ollama", "Ollama", "ollama", "ollama"
     bin_rel = "bin/ollama"
@@ -1055,6 +1126,19 @@ class LlamaCpp(Installer):
                     picked.append(runtime)
             return github_release(f"{version}-{build}", picked)
         raise RuntimeError(f"no {build} build for Linux found")
+
+    def unpack(self, archive: Path, folder: Path):
+        """Each archive has its own top folder (llama-b11706/, cudart-llama-b11706-…/):
+        flattened one at a time in a private staging dir outside `folder`, with
+        post-flatten symlink checks, so the CUDA runtime lands beside llama-server."""
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".unpack-") as tmp:
+            stage = Path(tmp)
+            extract(archive, stage)
+            flatten(stage)
+            _verify_tree_links(stage)
+            _merge_tree(stage, folder)
+        _verify_tree_links(folder)
 
     def models_folder(self) -> str:
         return read_env(self.env_file).get("LLAMA_ARG_MODELS_DIR", "")
@@ -1207,41 +1291,98 @@ def patch_llama_unit_text(text: str) -> str:
     return "\n".join(lines)
 
 
-def migrate_llama_unit(unit_path: Path | None = None, reload_fn=None) -> bool:
-    """Idempotently add missing models-dir ExecStartPre and StartLimit lines
-    to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
-    then run daemon-reload. Foreign units, symlinks and missing files stay untouched."""
-    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
+def _read_llama_unit_in_dir(dir_fd: int, name: str) -> tuple[bytes, str, os.stat_result] | None:
     try:
-        check_trusted(path.parent)
-    except (OSError, RuntimeError):
-        return False
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
     except OSError:
-        return False
+        return None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
-            return False
+            return None
         if st.st_size > 256 * 1024 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) != 0:
-            return False
-        raw = os.read(fd, 256 * 1024 + 1)
-    except OSError:
-        return False
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return None
+        return raw, raw.decode("utf-8"), st
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
     finally:
         os.close(fd)
-    if len(raw) > 256 * 1024:
-        return False
+
+
+def llama_unit_migration_plan(unit_path: Path | None = None) -> tuple[Path, str, str] | None:
+    """Read-only check: return (path, old, next) when an owned llama-server unit is missing guard
+    lines, else None. Never writes or reloads systemd."""
+    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
     try:
-        old = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
+        check_trusted(path.parent)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, RuntimeError):
+        return None
+    try:
+        found = _read_llama_unit_in_dir(parent, path.name)
+    finally:
+        os.close(parent)
+    if found is None:
+        return None
+    _raw, old, _st = found
     next_text = patch_llama_unit_text(old)
     if next_text == old:
+        return None
+    return path, old, next_text
+
+
+def migrate_llama_unit(unit_path: Path | None = None, reload_fn=None, *, expected_old: str | None = None) -> bool:
+    """Explicitly add missing models-dir ExecStartPre and StartLimit lines
+    to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
+    then run daemon-reload. Refuses to overwrite if the file changed since
+    `expected_old` or during migration. Foreign units, symlinks and missing files stay untouched."""
+    path = unit_path if unit_path is not None else UNIT_DIR / "llama-server.service"
+    try:
+        check_trusted(path.parent)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, RuntimeError):
+        if expected_old is not None:
+            raise RuntimeError("Service file changed in the meantime; review again")
         return False
-    mode = (st.st_mode & 0o777) or 0o644
-    _replace_text(path, next_text, mode)
+    try:
+        found = _read_llama_unit_in_dir(parent, path.name)
+        if found is None:
+            if expected_old is not None:
+                raise RuntimeError("Service file changed in the meantime; review again")
+            return False
+        raw1, old, st1 = found
+        if expected_old is not None and old != expected_old:
+            raise RuntimeError("Service file changed in the meantime; review again")
+        next_text = patch_llama_unit_text(old)
+        if next_text == old:
+            return False
+        mode = (st1.st_mode & 0o777) or 0o644
+        tmp = f".{path.name}-{secrets.token_hex(16)}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                os.fchmod(handle.fileno(), mode)
+                handle.write(next_text.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            current = _read_llama_unit_in_dir(parent, path.name)
+            if (current is None or current[0] != raw1
+                    or (current[2].st_dev, current[2].st_ino, current[2].st_size, current[2].st_mtime_ns)
+                    != (st1.st_dev, st1.st_ino, st1.st_size, st1.st_mtime_ns)):
+                raise RuntimeError("Service file changed during migration; review again")
+            os.replace(tmp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(parent)
     if reload_fn is not None:
         reload_fn()
     else:

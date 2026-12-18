@@ -28,6 +28,9 @@ Maprisma shows the AI setup on your computer as cards and a map:
   do without asking you (Claude Code, Codex, Copilot, Cursor CLI, Hermes, OpenCode, Pi), every
   choice explained with its risk and changeable with a preview and Undo, risk management with what
   lowers each risk, and the words (sandbox, approval, allow rules, prompt injection, …) explained;
+- **Agent Client Protocol (ACP) readiness & editor detection**: read-only detection of ACP-capable
+  agents (`claude-code-acp`, `codex-acp`, `gemini --acp`, `opencode acp`) and configured ACP editor
+  clients (Zed, Neovim, JetBrains IDEs, VS Code, Cursor) on the AI Map and Agent Details page;
 - **disk space** in Help: how much room agents, local LLMs and models take, where, and on which disk.
 
 Connect an agent to a local LLM, an MCP server or a skill folder by drawing a line on the map:
@@ -57,13 +60,27 @@ plan (or write your own), choose a lead, implementers and a read-only reviewer, 
 the plan, then run it. Every run is supervised: Maprisma stops what an agent started when you pause
 or close it, and a project that was interrupted is marked for review instead of being run again.
 
+**New in 2.3.0:**
+- **Isolated Git worktrees & project budgets**: run execution teams inside dedicated per-run Git
+  worktrees with atomic merge/discard workflows and enforce cross-agent USD spending caps.
+- **ACP client & live permission broker foundation**: interactive ACP JSON-RPC 2.0 session
+  handling, host-only live `permission_reply` brokering (**Allow once**, **Allow for run** scoped
+  to the exact operation, **Deny**), descriptor-pinned workspace file confinement, and read-only
+  ACP discovery (managed ACP execution remains policy-gated until an adapter enforces its sandbox
+  independently of permission prompts).
+- **Usability & accessibility**: true modal keyboard focus trapping and restoration, accessible
+  contrast & tab indicators, truncated diff previews with `Show more`, and explicit confirmations
+  before discarding jobs or halting agents.
+
 The AI Project Center is the **Projects** tab, next to the **AI Map** (Ctrl+1 / Ctrl+2). The tab
 shows, from either side, how many projects run, need you or need attention. Maprisma starts on the
 tab you used last, and leaving a project with unsaved changes always asks first.
 
-![The Projects tab: the projects with their state, and in the tab how many need you or need attention](docs/manual/images/projects-tab.jpg)
+![The Projects tab: the projects with their state, including live Needs permission indicators, and in the tab how many need you or need attention](docs/manual/images/projects-tab.jpg)
 
-![AI Project Center: a project's goal, its plan and its team of agents with their roles and access](docs/manual/images/project-center.jpg)
+![AI Project Center: live ACP permission brokering (Allow once, Allow for run, Deny) inside a project run](docs/manual/images/project-center.jpg)
+
+![Agent Details: ACP readiness badge, detected ACP editor clients (Zed, Neovim, VS Code), provider status and project folders](docs/manual/images/agent-details.jpg)
 
 Reports, Ask AI and AI Project Center run as their own feature backends next to the app, so one
 that fails is restarted on its own and the rest keeps working.

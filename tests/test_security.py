@@ -149,6 +149,61 @@ class ReportTest(unittest.TestCase):
         rt.address = "127.0.0.1:11434"
         self.assertEqual(agent_security.runtime_report(rt).risks[0].level, "ok")
 
+    def test_agy_boolean_settings_and_sandboxed(self):
+        self.write(
+            ".gemini/antigravity-cli/settings.json",
+            json.dumps({
+                "toolPermission": "proceed-in-sandbox",
+                "enableTerminalSandbox": True,
+                "allowNonWorkspaceAccess": False,
+            }),
+        )
+        report = agent_security.report_for("agy")
+        titles = [r.title for r in report.risks]
+        self.assertNotIn(_("Acts on its own without a sandbox"), titles)
+        self.assertNotIn(_("Works with your rights"), titles)
+        plan = agent_security.plan("agy", "allowNonWorkspaceAccess", True)
+        self.assertIs(json.loads(plan.changes[0].new)["allowNonWorkspaceAccess"], True)
+
+    def test_malformed_settings_file_warns_and_avoids_low(self):
+        self.write(".codex/config.toml", "approval_policy = [unterminated")
+        report = agent_security.report_for("codex")
+        self.assertEqual(report.level(), "medium")
+        self.assertIn(_("Settings file could not be read"), [r.title for r in report.risks])
+        self.write(".hermes/config.yaml", "approvals: [unterminated")
+        hermes = agent_security.report_for("hermes")
+        self.assertEqual(hermes.level(), "medium")
+        self.assertIn(_("Settings file could not be read"), [r.title for r in hermes.risks])
+
+    def test_agy_numeric_is_not_treated_as_boolean(self):
+        self.write(".gemini/antigravity-cli/settings.json", json.dumps({"enableTerminalSandbox": 1}))
+        report = agent_security.report_for("agy")
+        sandbox = next(s for s in report.settings if s.key == "enableTerminalSandbox")
+        self.assertTrue(sandbox.choice().label.startswith("Custom:"))
+
+    def test_pi_custom_bash_list_and_opencode_map_preserves_denies(self):
+        self.write(".pi/agent/settings.json", json.dumps({"defaultTools": ["read", "bash", "edit", "write"]}))
+        self.assertEqual(agent_security.report_for("pi").level(), "high")
+        self.write(".config/opencode/opencode.json", json.dumps({
+            "permission": {"bash": {"*": "allow", "git *": "allow", "rm *": "deny"}},
+        }))
+        oc = agent_security.report_for("opencode")
+        self.assertEqual(oc.level(), "high")
+        ask_plan = agent_security.plan("opencode", "permission.bash", "ask")
+        self.assertEqual(json.loads(ask_plan.changes[0].new)["permission"]["bash"], {"*": "ask", "rm *": "deny"})
+        deny_plan = agent_security.plan("opencode", "permission.bash", "deny")
+        self.assertEqual(json.loads(deny_plan.changes[0].new)["permission"]["bash"], {"*": "deny", "rm *": "deny"})
+
+    def test_allow_rules_command_star_interpreter_and_over_200(self):
+        self.write(".gemini/antigravity-cli/settings.json", json.dumps({"permissions": {"allow": ["command(*)"]}}))
+        self.assertEqual(agent_security.report_for("agy").level(), "high")
+        self.write(".claude/settings.json", json.dumps({
+            "permissions": {"allow": [f"Read(f{i})" for i in range(205)] + ["Bash(python3:*)"]},
+        }))
+        claude = agent_security.report_for("claude")
+        self.assertEqual(claude.level(), "medium")
+        self.assertIn(_("Broad script interpreter allowed"), [r.title for r in claude.risks])
+
 
 def _(text):
     return text

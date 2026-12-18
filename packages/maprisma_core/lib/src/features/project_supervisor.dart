@@ -180,9 +180,26 @@ Future<int> runProjectSupervisor() async {
   }
   // The agent's process exists: only now has it received its prompt.
   emit.add(jsonEncode({'started': true}));
+  final bool interactive = start['interactive'] == true;
+  final stopRequested = Completer<void>();
+  unawaited(
+    leader.stdin.done.catchError((Object _) {
+      if (interactive && !stopRequested.isCompleted) {
+        stopRequested.complete();
+      }
+    }),
+  );
   final input = start['input'] as String?;
-  if (input != null) leader.stdin.add(utf8.encode(input));
-  unawaited(leader.stdin.close().catchError((Object _) {}));
+  if (input != null) {
+    try {
+      leader.stdin.add(utf8.encode(input));
+    } on Object {
+      if (!stopRequested.isCompleted) stopRequested.complete();
+    }
+  }
+  if (!interactive) {
+    unawaited(leader.stdin.close().catchError((Object _) {}));
+  }
   final decoder = const Utf8Decoder(allowMalformed: true);
   final streams = [
     leader.stdout
@@ -191,13 +208,35 @@ Future<int> runProjectSupervisor() async {
         .asFuture<void>(),
     leader.stderr
         .transform(decoder)
-        .listen((text) => emit.add(jsonEncode({'out': text})))
+        .listen(
+          (text) =>
+              emit.add(jsonEncode({interactive ? 'err' : 'out': text})),
+        )
         .asFuture<void>(),
   ];
-  var stopRequested = Completer<void>();
   unawaited(() async {
     try {
       while (await control.moveNext()) {
+        if (interactive) {
+          Object? msg;
+          try {
+            msg = jsonDecode(control.current);
+          } on FormatException {
+            msg = null;
+          }
+          if (msg is Map && msg['in'] is String) {
+            try {
+              leader.stdin.add(utf8.encode(msg['in'] as String));
+            } on Object {
+              if (!stopRequested.isCompleted) stopRequested.complete();
+            }
+            continue;
+          }
+          if (msg is Map && msg['eof'] == true) {
+            unawaited(leader.stdin.close().catchError((Object _) {}));
+            continue;
+          }
+        }
         if (!stopRequested.isCompleted) stopRequested.complete();
       }
     } on Object {
@@ -442,9 +481,17 @@ List<String>? projectScheduleCommand() {
 }
 
 /// The controller's view of one supervised assignment. A stop that cannot be
+/// Process interface supporting interactive stdin writes and separate stderr
+/// frames (used by ACP JSON-RPC stdio sessions).
+abstract interface class InteractiveProjectProcess implements ProjectProcess {
+  void sendInput(String data);
+  void closeInput();
+  Stream<String> get stderr;
+}
+
 /// confirmed fails, and a later stop asks and waits again; nothing is cached
 /// except a confirmed empty tree.
-final class SupervisedProjectProcess implements ProjectProcess {
+final class SupervisedProjectProcess implements InteractiveProjectProcess {
   SupervisedProjectProcess._(this._process) {
     _process.stderr.drain<void>().ignore();
     _process.stdin.done.ignore();
@@ -464,6 +511,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
     String? input,
     String lock, {
     bool Function()? authorize,
+    bool interactive = false,
   }) async {
     final startup = Stopwatch()..start();
     final process = await Process.start(
@@ -479,6 +527,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
       'argv': argv,
       'cwd': cwd,
       'input': input,
+      if (interactive) 'interactive': true,
       'lock': lock,
       'controller': {'pid': pid, 'start': processIdentity(pid)?.$3},
     });
@@ -518,6 +567,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
   final Process _process;
   late final StreamSubscription<String> _events;
   final _output = StreamController<String>();
+  final _stderr = StreamController<String>.broadcast();
   int? _leader, _exit;
   final _settled = Completer<void>();
   final _confirmed = Completer<bool>();
@@ -583,6 +633,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
     // These frames are emitted only after the agent's spawn succeeded, even
     // when a supervisor omits the dedicated acknowledgement.
     if (data['out'] is String ||
+        data['err'] is String ||
         data['leader'] is int ||
         data['stuck'] is int ||
         data['exit'] is int) {
@@ -590,6 +641,8 @@ final class SupervisedProjectProcess implements ProjectProcess {
     }
     if (data['out'] is String) {
       if (!_output.isClosed) _output.add(data['out'] as String);
+    } else if (data['err'] is String) {
+      if (!_stderr.isClosed) _stderr.add(data['err'] as String);
     } else if (data['locked'] == true) {
       _startAck = data['start_ack'] == true;
       if (!_locked.isCompleted) _locked.complete();
@@ -615,6 +668,7 @@ final class SupervisedProjectProcess implements ProjectProcess {
       _confirmed.complete(true);
       _settle();
       if (!_output.isClosed) unawaited(_output.close());
+      if (!_stderr.isClosed) unawaited(_stderr.close());
     }
   }
 
@@ -626,7 +680,17 @@ final class SupervisedProjectProcess implements ProjectProcess {
     if (!_confirmed.isCompleted) _confirmed.complete(false);
     _settle();
     if (!_output.isClosed) unawaited(_output.close());
+    if (!_stderr.isClosed) unawaited(_stderr.close());
   }
+
+  @override
+  void sendInput(String data) => _send({'in': data});
+
+  @override
+  void closeInput() => _send({'eof': true});
+
+  @override
+  Stream<String> get stderr => _stderr.stream;
 
   @override
   Stream<String> get output => _output.stream;

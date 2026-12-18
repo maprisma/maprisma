@@ -981,6 +981,10 @@ void main() {
           'messages',
           'schedule',
           'access',
+          'acceptance',
+          'git',
+          'worktree',
+          'acp',
         ]);
         await host.shutdown();
       },

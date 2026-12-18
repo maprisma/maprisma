@@ -126,10 +126,12 @@ def models_plan(model, home):
 
 def security(report):
     """Its security settings (agent_security.report_for)."""
-    from agent_security import Choice, HOME, Setting, _json_file
+    from agent_security import Choice, HOME, Setting, _json_file_checked, _malformed_risk
     path = HOME / ".config/opencode/opencode.json"
-    data = _json_file(path)
+    data, malformed = _json_file_checked(path)
     report.files.append(path)
+    if malformed:
+        report.risks.append(_malformed_risk())
     permission = data.get("permission")
 
     def current(key: str):

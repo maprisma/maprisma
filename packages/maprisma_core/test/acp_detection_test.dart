@@ -1,0 +1,74 @@
+import 'dart:io';
+
+import 'package:maprisma_core/src/acp_detection.dart';
+import 'package:maprisma_core/src/adapters.dart';
+import 'package:maprisma_core/src/identity.dart';
+import 'package:maprisma_core/src/scan_files.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+void main() {
+  test('detectAgentAcp checks binary & companion read-only', () {
+    final temp = Directory.systemTemp.createTempSync('acp-detect-test-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final binDir = Directory(p.join(temp.path, 'bin'))..createSync();
+    final builtin = builtinAdapters();
+    final gemini = builtin.firstWhere((a) => a.command == 'gemini');
+    final claude = builtin.firstWhere((a) => a.command == 'claude');
+
+    expect(
+      detectAgentAcp(gemini, installed: false, environment: {'PATH': binDir.path}),
+      {
+        'supported': true,
+        'ready': false,
+        'project_enforced': false,
+        'argv': ['gemini', '--acp'],
+        'protocol_version': 1,
+        'capabilities': {
+          'file_read': true,
+          'file_write': true,
+          'terminal': true,
+          'mcp_pass_through': true,
+        },
+      },
+    );
+    expect(
+      detectAgentAcp(gemini, installed: true, environment: {'PATH': binDir.path})['ready'],
+      isTrue,
+    );
+
+    // Claude requires its companion ACP bridge on PATH.
+    expect(
+      detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
+      isFalse,
+    );
+    final companion = File(p.join(binDir.path, 'claude-code-acp'))
+      ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+    Process.runSync('chmod', ['755', companion.path]);
+    expect(
+      detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
+      isTrue,
+    );
+  });
+
+  test('detectAcpClients inspects Zed, Neovim, JetBrains, and VS Code configs', () {
+    final temp = Directory.systemTemp.createTempSync('acp-clients-test-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+
+    Directory(p.join(temp.path, '.config/zed')).createSync(recursive: true);
+    File(p.join(temp.path, '.config/zed/settings.json'))
+        .writeAsStringSync('{"agent_servers": {"claude": {"command": "claude-code-acp"}}}');
+    Directory(p.join(temp.path, '.local/share/nvim/lazy/avante.nvim'))
+        .createSync(recursive: true);
+    Directory(p.join(temp.path, '.vscode/extensions/vendor.acp-client-0.1.0'))
+        .createSync(recursive: true);
+
+    final identity = AppIdentity(environment: {'HOME': temp.path});
+    final clients = detectAcpClients(ScanFiles(identity));
+    expect(clients, [
+      {'id': 'zed', 'name': 'Zed', 'configured': true},
+      {'id': 'neovim', 'name': 'Neovim', 'configured': true},
+      {'id': 'vscode', 'name': 'VS Code', 'configured': true},
+    ]);
+  });
+}

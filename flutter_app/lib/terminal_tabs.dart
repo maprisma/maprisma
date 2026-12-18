@@ -22,7 +22,7 @@ class TerminalTabs extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   static Color colour(BuildContext context, String state) => switch (state) {
-    'working' => StatusColors.ok,
+    'working' => StatusColors.okFor(context),
     'running' => Theme.of(context).colorScheme.primary,
     _ => Theme.of(context).colorScheme.outline,
   };

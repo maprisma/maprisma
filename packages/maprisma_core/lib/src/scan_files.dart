@@ -52,6 +52,31 @@ final class ScanFiles {
     if (credential(path) || !p.isAbsolute(path) || path.contains('\x00')) {
       return null;
     }
+    if (!Platform.isLinux) {
+      final type = FileSystemEntity.typeSync(path, followLinks: follow);
+      if (type != FileSystemEntityType.file) return null;
+      try {
+        final f = File(path);
+        final len = f.lengthSync();
+        if (portion == 'whole') {
+          if (len > limit) return null;
+          return f.readAsBytesSync();
+        }
+        final raf = f.openSync();
+        try {
+          if (portion == 'head') {
+            return raf.readSync(limit.clamp(0, len));
+          }
+          final start = len > limit ? len - limit : 0;
+          raf.setPositionSync(start);
+          return raf.readSync(len - start);
+        } finally {
+          raf.closeSync();
+        }
+      } on FileSystemException {
+        return null;
+      }
+    }
     int? fd;
     try {
       // Reads match the reference: the kernel resolves the folders, the final
@@ -104,7 +129,7 @@ final class ScanFiles {
   }) {
     // Large indexes (e.g. LM Studio's model cache) are parsed again only when
     // the file changed (device, inode, size, mtime, ctime). Read-only callers.
-    if (limit > 1024 * 1024) {
+    if (limit > 1024 * 1024 && Platform.isLinux) {
       final signature = posix.lstatFull(expand(path))?.signature;
       final cached = _bigJson[path];
       if (signature != null &&
@@ -123,25 +148,48 @@ final class ScanFiles {
     return _json(path, limit, comments);
   }
 
-  Map<String, dynamic> _json(String path, int limit, bool comments) {
+  Map<String, dynamic> _json(String path, int limit, bool comments) =>
+      jsonChecked(path, limit: limit, comments: comments).data;
+
+  ({Map<String, dynamic> data, bool malformed}) jsonChecked(
+    String path, {
+    int limit = 512 * 1024,
+    bool comments = true,
+  }) {
+    final source = text(path, limit: limit);
+    if (source == null) {
+      return (data: const {}, malformed: exists(path));
+    }
+    if (source.trim().isEmpty) {
+      return (data: const {}, malformed: false);
+    }
     try {
-      final source = text(path, limit: limit);
-      final data = source == null
-          ? null
-          : jsonDecode(comments ? stripJsonComments(source) : source);
-      return data is Map<String, dynamic> ? data : {};
+      final data = jsonDecode(comments ? stripJsonComments(source) : source);
+      if (data is Map<String, dynamic>) {
+        return (data: data, malformed: false);
+      }
+      return (data: const {}, malformed: true);
     } on FormatException {
-      return {};
+      return (data: const {}, malformed: true);
     }
   }
 
-  Map<String, dynamic> toml(String path) {
+  Map<String, dynamic> toml(String path) => tomlChecked(path).data;
+
+  ({Map<String, dynamic> data, bool malformed}) tomlChecked(String path) {
+    final source = text(path);
+    if (source == null) {
+      return (data: const {}, malformed: exists(path));
+    }
+    if (source.trim().isEmpty) {
+      return (data: const {}, malformed: false);
+    }
     try {
-      return TomlDocument.parse(text(path) ?? '').toMap();
+      return (data: TomlDocument.parse(source).toMap(), malformed: false);
     } on TomlException {
-      return {};
+      return (data: const {}, malformed: true);
     } on FormatException {
-      return {};
+      return (data: const {}, malformed: true);
     }
   }
 
@@ -151,12 +199,23 @@ final class ScanFiles {
     String path, {
     int limit = 4000,
     bool allowRootOwned = false,
-  }) => listDirectory(
-    posix,
-    expand(path),
-    limit: limit,
-    allowRootOwned: allowRootOwned,
-  );
+  }) {
+    if (!Platform.isLinux) {
+      try {
+        return Directory(
+          expand(path),
+        ).listSync(followLinks: false).take(limit).map((e) => e.path).toList();
+      } on FileSystemException {
+        return const [];
+      }
+    }
+    return listDirectory(
+      posix,
+      expand(path),
+      limit: limit,
+      allowRootOwned: allowRootOwned,
+    );
+  }
 }
 
 /// ScanFiles.list for any caller with a Posix: at most [limit] entries of a
@@ -172,6 +231,16 @@ List<String> listDirectory(
   bool rethrowUnreadable = false,
 }) {
   if (!p.isAbsolute(path) || path.contains('\x00') || limit <= 0) return [];
+  if (!Platform.isLinux) {
+    try {
+      return Directory(
+        path,
+      ).listSync(followLinks: false).take(limit).map((e) => e.path).toList();
+    } on FileSystemException {
+      if (rethrowUnreadable) rethrow;
+      return [];
+    }
+  }
   int? fd;
   Pointer<Void> directory = nullptr;
   final result = <String>[];

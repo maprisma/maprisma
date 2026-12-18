@@ -510,6 +510,24 @@ final class DetailReaders {
             );
           }
         }
+        for (final e
+            in files.json('$root/models-store.json').entries.take(50)) {
+          if (e.value is Map &&
+              !info.providers.any((p) => p['name'] == e.key)) {
+            final count = modelCount((e.value as Map)['models']);
+            if (count > 0) {
+              info.providers.add(
+                provider(
+                  e.key,
+                  '',
+                  models: count,
+                  active: chosen.isEmpty || e.key == chosen,
+                  source: 'models-store.json',
+                ),
+              );
+            }
+          }
+        }
       case 'copilot':
         info.model = boundedText(files.json('~/.copilot/config.json')['model']);
       case 'cursor':

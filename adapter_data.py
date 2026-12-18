@@ -47,7 +47,7 @@ TOP = {"command": STR, "name": STR, "label": STR, "full_name": STR, "icon": STR,
        "access": TABLE, "security": TABLE, "login_status": TABLE, "installer": STR, "usage": STR,
        "local_llm": TABLE, "ask": TABLE, "configure": TABLES, "home": STR, "activity": STRS, "details": TABLE,
        "program_dir": STR, "start": STRS, "web_search": BOOL, "chat_app": BOOL, "herdr": STR, "research": TABLE, "rewrite": TABLE, "task": TABLE, "closed": TABLE, "advise": TABLE,
-       "models": TABLE, "tools": TABLE, "replies": TABLE, "subagents": TABLE, "plan_limits": TABLE, "project": TABLE}
+       "models": TABLE, "tools": TABLE, "replies": TABLE, "subagents": TABLE, "plan_limits": TABLE, "project": TABLE, "acp": TABLE}
 WAY = {"kind": STR, "spec": STR, "tool": STR, "argv": STRS, "sudo": BOOL, "url": STR, "note": STR,
        "update": STRS, "packages": "a list of [manager, name]"}
 UPDATE = {"self": STRS, "latest": STR}
@@ -80,7 +80,9 @@ TOOLS = {"file": STR, "key": STR}                       # the tools it is given 
 RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR, "stdin": BOOL}, {"argv": STRS}, {"argv": STRS, "verified": BOOL}
 # What closes it in when the map starts it (agent_guard): options right after the program for its
 # look-ups and rewrites, for its task tabs, and per MCP server in its [mcp] file ("{name}").
-PROJECT = {"plan": STRS, "run": STRS, "setup": STRS, "run_commands": STRS, "run_commands_push": STRS, "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS, "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR, "subagent_definitions": TABLE, "env": TABLE}
+ACP = {"argv": STRS, "companion": STR, "protocol_version": INT, "capabilities": TABLE, "project_enforced": BOOL}
+ACP_CAPABILITIES = ("file_read", "file_write", "terminal", "mcp_pass_through")
+PROJECT = {"plan": STRS, "run": STRS, "setup": STRS, "run_commands": STRS, "run_commands_push": STRS, "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS, "model_option": STR, "provider_option": STR, "budget_option": STR, "timeout_option": STR, "native_subagents": BOOL, "subagent_option": STR, "subagent_definitions": TABLE, "env": TABLE}
 CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
 # [advise] (an agent as the local helper) is retired since 2.2.8: the local helper is a model server the
 # app asks itself (local_helper.dart, local_server.dart). The table is still accepted in add-ons signed
@@ -300,6 +302,27 @@ def check(data: dict, name: str) -> None:
             raise AdapterError(f"{name}: project.run_commands_push needs project.run_commands")
         check_project_env(project.get("env", {}), name)
         check_project_capabilities(project, name)
+        for key in ("budget_option", "timeout_option"):
+            if key in project:
+                opt = project[key]
+                if not opt or not opt.startswith("--") or "\x00" in opt or any(c.isspace() for c in opt):
+                    raise AdapterError(f"{name}: invalid project.{key}")
+    if "acp" in data:
+        acp = data["acp"]
+        _check(acp, ACP, f"{name}: acp", ("argv",))
+        companion = acp.get("companion", "")
+        if "companion" in acp and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", companion):
+            raise AdapterError(f"{name}: invalid acp.companion")
+        allowed_bins = (data["command"], companion) if companion else (data["command"],)
+        argv = acp["argv"]
+        if not harnesses.configure_ok(argv, allowed_bins) or any(
+                ph in a for a in argv for ph in (PROMPT, *PROMPT_FILES)):
+            raise AdapterError(f"{name}: invalid acp.argv (must start with command or companion, no prompt placeholders)")
+        if acp.get("protocol_version", 1) < 1:
+            raise AdapterError(f"{name}: acp.protocol_version must be >= 1")
+        for cap_key, cap_val in acp.get("capabilities", {}).items():
+            if cap_key not in ACP_CAPABILITIES or not isinstance(cap_val, bool):
+                raise AdapterError(f"{name}: invalid acp.capabilities “{cap_key}”")
     if "ask" in data:
         _check(data["ask"], ASK, f"{name}: ask", REQUIRED["ask"])
         argv = data["ask"]["argv"]
@@ -499,22 +522,25 @@ def _security(facts: dict):
     """security(report) from the declared settings: the file is read as its format says, every
     setting's current value looked up by its dotted key."""
     def security(report):
-        from agent_security import HOME, Choice, Setting, _dig, _json_file, _read, _strs, _yaml_value
+        from agent_security import (
+            HOME, Choice, Setting, _allow_rule_risk, _dig, _json_file, _json_file_checked,
+            _malformed_risk, _strs, _toml_file_checked, _yaml_file_checked, _yaml_value,
+        )
         fmt = facts["format"]
         path = HOME / facts["file"].removeprefix("~/")
+        malformed = False
         if fmt == "json":
-            data = _json_file(path)
+            data, malformed = _json_file_checked(path)
             current = lambda key: _dig(data, key)
         elif fmt == "toml":
-            try:
-                data = tomllib.loads(_read(path) or "")
-            except tomllib.TOMLDecodeError:
-                data = {}
+            data, malformed = _toml_file_checked(path)
             current = lambda key: _dig(data, key)
         else:
-            text = _read(path) or ""
+            text, malformed = _yaml_file_checked(path)
             current = lambda key: _yaml_value(text, key)
         report.files.append(path)
+        if malformed:
+            report.risks.append(_malformed_risk())
         if facts.get("note"):
             report.note = _(facts["note"])
         kinds = {"list": list, "text": str, "bool": bool}
@@ -535,11 +561,18 @@ def _security(facts: dict):
                 wanted = rule["keys_where"]
                 value = [k for k, v in (value if isinstance(value, dict) else {}).items()
                          if isinstance(v, dict) and all(v.get(f) == x for f, x in wanted.items())]
+            raw_entries = [str(v)[:300] for v in value][:2000] if isinstance(value, list) else []
             entries = _strs(value)
             if not entries and "also" in rule:   # e.g. Copilot: a managed file holds the list instead
-                entries = _strs(_dig(_json_file(HOME / rule["also"].removeprefix("~/")), rule["key"]))
+                also_value = _dig(_json_file(HOME / rule["also"].removeprefix("~/")), rule["key"])
+                raw_entries = [str(v)[:300] for v in also_value][:2000] if isinstance(also_value, list) else []
+                entries = _strs(also_value)
             if entries:
                 report.rules.append((_(rule["title"]), rule["key"], entries))
+                if rule["key"].endswith("allow") and len(raw_entries) > 200:
+                    allow_risk = _allow_rule_risk(raw_entries)
+                    if allow_risk is not None:
+                        report.risks.append(allow_risk)
     return security
 
 
@@ -667,6 +700,14 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
                  tuple(sorted(data["replies"].get("contexts", {}).items()))) if "replies" in data else (),
         subagents=(data["subagents"]["format"], data["subagents"]["path"]) if "subagents" in data else (),
         plan_limits=_plan_limits(data["plan_limits"]) if "plan_limits" in data else (),
+        acp={
+            "argv": tuple(data["acp"]["argv"]),
+            **({"companion": data["acp"]["companion"]} if "companion" in data["acp"] else {}),
+            "protocol_version": data["acp"].get("protocol_version", 1),
+            "capabilities": {k: bool(v) for k, v in data["acp"].get("capabilities", {}).items()},
+            **({"project_enforced": bool(data["acp"]["project_enforced"])}
+               if "project_enforced" in data["acp"] else {}),
+        } if "acp" in data else {},
         session_files=data.get("sessions", {}).get("reader", ""),
         usage=ref(*USAGE[data["usage"]]) if "usage" in data else None,
         local_llm=llm, skills=skills, mcp=mcp,

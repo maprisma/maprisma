@@ -231,19 +231,30 @@ class _ProjectCounts extends StatelessWidget {
       );
     } else if (compact) {
       if (counts.anything) {
+        final (icon, color, label) = counts.attention > 0
+            ? (
+                Icons.error_outline,
+                colors.error,
+                tr('Attention'),
+              )
+            : counts.needsYou > 0
+            ? (
+                Icons.front_hand_outlined,
+                StatusColors.warnFor(context),
+                tr('Needs you'),
+              )
+            : (
+                Icons.play_arrow,
+                colors.primary,
+                tr('Running'),
+              );
         items.add(
-          Container(
+          Icon(
             key: const ValueKey('tab-projects-dot'),
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: counts.attention > 0
-                  ? colors.error
-                  : counts.needsYou > 0
-                  ? StatusColors.warn
-                  : colors.primary,
-            ),
+            icon,
+            size: 14,
+            color: color,
+            semanticLabel: label,
           ),
         );
       }
@@ -272,7 +283,7 @@ class _ProjectCounts extends StatelessWidget {
             'tab-projects-needs-you',
             Icons.front_hand_outlined,
             counts.needsYou,
-            StatusColors.warn,
+            StatusColors.warnFor(context),
           ),
         );
       }

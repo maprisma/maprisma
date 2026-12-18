@@ -108,9 +108,36 @@ final class Gpu {
   );
 }
 
+/// PCI slot (0000:01:00.0) → video memory in bytes, from nvidia-smi: the NVIDIA
+/// driver has no mem_info_vram_total in sysfs.
+Future<Map<String, int>> _nvidiaVram() async {
+  final (out, ok) = await boundedOutput([
+    'nvidia-smi',
+    '--query-gpu=pci.bus_id,memory.total',
+    '--format=csv,noheader,nounits',
+  ], maxBytes: 4096);
+  if (!ok) return const {};
+  final found = <String, int>{};
+  for (final line in utf8
+      .decode(out, allowMalformed: true)
+      .split(RegExp(r'\r\n|[\n\r]'))) {
+    final idx = line.indexOf(',');
+    if (idx < 0) continue;
+    final bus = line.substring(0, idx).trim().toLowerCase();
+    final total = double.tryParse(line.substring(idx + 1).trim());
+    if (total == null || !total.isFinite || total < 0 || total > 16 * 1024 * 1024) {
+      continue;
+    }
+    final key = bus.length > 12 ? bus.substring(bus.length - 12) : bus;
+    found[key] = (total * 1024 * 1024).toInt();
+  }
+  return found;
+}
+
 /// detect_gpu: the card with the most video memory (AMD or NVIDIA).
 Future<Gpu> detectGpu() async {
   final cards = <(String, int, String)>[];
+  Map<String, int>? nvidia;
   List<String> devices;
   try {
     devices = [
@@ -128,10 +155,14 @@ Future<Gpu> detectGpu() async {
     try {
       final vendor = File('$device/vendor').readAsStringSync().trim();
       final total = File('$device/mem_info_vram_total');
-      final vram = total.existsSync()
+      var vram = total.existsSync()
           ? int.parse(total.readAsStringSync().trim())
           : 0;
       final slot = p.basename(Directory(device).resolveSymbolicLinksSync());
+      if (vendor == '0x10de' && vram == 0) {
+        nvidia ??= await _nvidiaVram();
+        vram = nvidia[slot.toLowerCase()] ?? 0;
+      }
       if ((vendor == '0x1002' || vendor == '0x10de') &&
           !cards.any((c) => c.$3 == slot)) {
         cards.add((vendor, vram, slot));
@@ -156,19 +187,32 @@ Future<Gpu> detectGpu() async {
     count: same.length,
     vram: best.$2,
   )..index = same.length > 1 ? same.indexOf(best) : null;
-  final (out, _) = await boundedOutput(['lspci'], maxBytes: 256 * 1024);
-  final names = [
-    for (final line
-        in utf8.decode(out, allowMalformed: true).split(RegExp(r'\r\n|[\n\r]')))
-      if (RegExp('VGA|Display|3D').hasMatch(line))
-        line.contains(': ') ? line.substring(line.indexOf(': ') + 2) : line,
-  ];
-  final name =
-      names
-          .where((n) => n.contains('AMD') == (gpu.vendor == 'amd'))
-          .firstOrNull ??
-      '';
-  gpu.name = String.fromCharCodes(name.runes.take(120));
+  final (out, ok) = await boundedOutput(['lspci', '-D'], maxBytes: 256 * 1024);
+  if (ok) {
+    final lines = [
+      for (final line in utf8
+          .decode(out, allowMalformed: true)
+          .split(RegExp(r'\r\n|[\n\r]')))
+        if (RegExp('VGA|Display|3D').hasMatch(line)) line,
+    ];
+    final slotPrefix = '${best.$3.toLowerCase()} ';
+    final bySlot = lines
+        .where((l) => l.toLowerCase().startsWith(slotPrefix))
+        .map((l) => l.contains(': ') ? l.substring(l.indexOf(': ') + 2) : l)
+        .firstOrNull;
+    String name;
+    if (bySlot != null && bySlot.isNotEmpty) {
+      name = bySlot;
+    } else {
+      final names = [
+        for (final line in lines)
+          line.contains(': ') ? line.substring(line.indexOf(': ') + 2) : line,
+      ];
+      final brands = gpu.vendor == 'amd' ? const ['AMD', 'ATI'] : const ['NVIDIA'];
+      name = names.where((n) => brands.any(n.contains)).firstOrNull ?? '';
+    }
+    gpu.name = String.fromCharCodes(name.runes.take(120));
+  }
   return gpu;
 }
 
@@ -927,6 +971,69 @@ void flatten(String folder) {
   }
 }
 
+/// Ensure every symlink under [root] is relative and stays inside [root] after resolution.
+void _verifyTreeLinks(String root) {
+  final resolvedRoot = Directory(root).resolveSymbolicLinksSync();
+  void walk(Directory dir) {
+    for (final entry in dir.listSync(followLinks: false)) {
+      if (entry is Link) {
+        final target = entry.targetSync();
+        if (p.isAbsolute(target)) {
+          throw StateError('archive symlink points outside the install folder');
+        }
+        final resolved = p.normalize(p.join(p.dirname(entry.path), target));
+        String canonical;
+        try {
+          canonical = FileSystemEntity.typeSync(resolved) != FileSystemEntityType.notFound
+              ? Directory(p.dirname(resolved)).resolveSymbolicLinksSync()
+              : p.dirname(resolved);
+          canonical = p.normalize(p.join(canonical, p.basename(resolved)));
+        } on FileSystemException {
+          canonical = resolved;
+        }
+        if (canonical != resolvedRoot && !p.isWithin(resolvedRoot, canonical)) {
+          throw StateError('archive symlink escapes the install folder');
+        }
+      } else if (entry is Directory) {
+        walk(entry);
+      }
+    }
+  }
+  walk(Directory(root));
+}
+
+/// Move entries from [src] into [dst], merging real directories without following symlinks.
+void _mergeTree(String src, String dst) {
+  for (final child in Directory(src).listSync(followLinks: false)) {
+    final name = p.basename(child.path);
+    final target = '$dst/$name';
+    final targetType = FileSystemEntity.typeSync(target, followLinks: false);
+    if (child is Directory) {
+      if (targetType != FileSystemEntityType.notFound) {
+        if (targetType != FileSystemEntityType.directory) {
+          throw StateError('archive conflict at $name');
+        }
+        _mergeTree(child.path, target);
+        child.deleteSync();
+      } else {
+        child.renameSync(target);
+      }
+    } else {
+      if (targetType == FileSystemEntityType.directory) {
+        throw StateError('archive conflict at $name');
+      }
+      if (targetType != FileSystemEntityType.notFound) {
+        if (targetType == FileSystemEntityType.link) {
+          Link(target).deleteSync();
+        } else {
+          File(target).deleteSync();
+        }
+      }
+      child.renameSync(target);
+    }
+  }
+}
+
 final class OllamaInstaller extends Installer {
   OllamaInstaller(super.host);
   @override
@@ -1077,6 +1184,21 @@ final class LlamaCppInstaller extends Installer {
       return githubRelease('$version-$build', picked);
     }
     throw StateError('no $build build for Linux found');
+  }
+
+  @override
+  Future<void> unpack(String archive, String folder, {String? name}) async {
+    Directory(folder).createSync(recursive: true);
+    final stage = Directory(p.dirname(folder)).createTempSync('.unpack-');
+    try {
+      await extract(archive, stage.path, name: name);
+      flatten(stage.path);
+      _verifyTreeLinks(stage.path);
+      _mergeTree(stage.path, folder);
+    } finally {
+      if (stage.existsSync()) stage.deleteSync(recursive: true);
+    }
+    _verifyTreeLinks(folder);
   }
 
   @override
@@ -1267,20 +1389,34 @@ String patchLlamaUnitText(String text) {
   return lines.join('\n');
 }
 
-(String, int)? _readAndPatchLlamaUnit(String path, Posix posix) {
-  try {
-    checkTrusted(p.dirname(path), posix);
-  } on Object {
-    return null;
+typedef _LlamaUnitSnapshot = ({
+  String old,
+  String next,
+  int mode,
+  List<int> raw,
+  int size,
+  List<int> identity,
+});
+
+bool _bytesEqual(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
   }
+  return true;
+}
+
+({List<int> raw, int mode, int size, List<int> identity})? _readLlamaUnitInDir(
+  int dirFd,
+  String name,
+  Posix posix,
+) {
   final int fd;
   try {
-    fd = posix.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
+    fd = posix.openAt(dirFd, name, Posix.noFollow | Posix.nonBlock);
   } on FileSystemException {
     return null;
   }
-  final String old;
-  final int mode;
   try {
     final st = posix.statFull(fd);
     if (st.mode & 0xf000 != 0x8000 || st.uid != posix.uid || st.nlink != 1) {
@@ -1289,30 +1425,109 @@ String patchLlamaUnitText(String text) {
     if (st.size > 256 * 1024 || st.mode & 0x12 != 0) return null;
     final raw = posix.readDescriptor(fd, 256 * 1024);
     if (raw.length > 256 * 1024) return null;
-    old = utf8.decode(raw);
-    mode = (st.mode & 0x1ff) == 0 ? 0x1a4 : (st.mode & 0x1ff);
+    final mode = (st.mode & 0x1ff) == 0 ? 0x1a4 : (st.mode & 0x1ff);
+    return (raw: raw, mode: mode, size: st.size, identity: st.identity);
   } on Object {
     return null;
   } finally {
     posix.close(fd);
   }
-  final next = patchLlamaUnitText(old);
-  if (next == old) return null;
-  return (next, mode);
 }
 
-/// Idempotently add missing models-dir ExecStartPre and StartLimit lines
-/// to an existing Maprisma / Asterism / AI Agents Map llama-server.service,
-/// then run daemon-reload. Foreign units, symlinks and missing files stay untouched.
+_LlamaUnitSnapshot? _readAndPatchLlamaUnit(
+  String path,
+  Posix posix, {
+  String? expectedOld,
+}) {
+  try {
+    checkTrusted(p.dirname(path), posix);
+  } on Object {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  final read = _readLlamaUnitInDir(-100, path, posix);
+  if (read == null) {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  final String old;
+  try {
+    old = utf8.decode(read.raw);
+  } on Object {
+    if (expectedOld != null) {
+      throw StateError('Service file changed in the meantime; review again');
+    }
+    return null;
+  }
+  if (expectedOld != null && old != expectedOld) {
+    throw StateError('Service file changed in the meantime; review again');
+  }
+  final next = patchLlamaUnitText(old);
+  if (next == old) return null;
+  return (
+    old: old,
+    next: next,
+    mode: read.mode,
+    raw: read.raw,
+    size: read.size,
+    identity: read.identity,
+  );
+}
+
+void _replaceLlamaUnitChecked(
+  String path,
+  _LlamaUnitSnapshot snap,
+  Posix posix,
+) {
+  posix.replaceFile(
+    path,
+    utf8.encode(snap.next),
+    snap.mode,
+    beforeRename: (dirFd, baseName) {
+      final current = _readLlamaUnitInDir(dirFd, baseName, posix);
+      if (current == null ||
+          current.size != snap.size ||
+          !_bytesEqual(current.identity, snap.identity) ||
+          !_bytesEqual(current.raw, snap.raw)) {
+        throw StateError('Service file changed during migration; review again');
+      }
+    },
+  );
+}
+
+/// Read-only check: returns the proposed diff when an owned llama-server unit is
+/// missing guard lines, or null when nothing needs updating. Never writes or reloads systemd.
+({String path, String oldText, String newText, int mode})?
+planLlamaUnitMigration(String home, {Posix? posix, String? unitPath}) {
+  final px = posix ?? _posix;
+  final path = unitPath ?? '$home/.config/systemd/user/llama-server.service';
+  final snap = _readAndPatchLlamaUnit(path, px);
+  if (snap == null) return null;
+  return (path: path, oldText: snap.old, newText: snap.next, mode: snap.mode);
+}
+
+/// Explicitly add missing models-dir ExecStartPre and StartLimit lines to an
+/// existing Maprisma / Asterism / AI Agents Map llama-server.service, then run
+/// daemon-reload. Refuses to overwrite if the file changed since [expectedOld]
+/// or during migration. Foreign units, symlinks and missing files stay untouched.
 Future<bool> migrateLlamaUnit(
   InstallHost host, {
   String? unitPath,
+  String? expectedOld,
   Future<void> Function()? daemonReload,
 }) async {
   final path = unitPath ?? '${host.unitDir}/llama-server.service';
-  final patched = _readAndPatchLlamaUnit(path, host.posix);
-  if (patched == null) return false;
-  host.posix.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  final snap = _readAndPatchLlamaUnit(
+    path,
+    host.posix,
+    expectedOld: expectedOld,
+  );
+  if (snap == null) return false;
+  _replaceLlamaUnitChecked(path, snap, host.posix);
   if (daemonReload != null) {
     await daemonReload();
   } else {
@@ -1321,18 +1536,19 @@ Future<bool> migrateLlamaUnit(
   return true;
 }
 
-/// Synchronous twin of [migrateLlamaUnit] for startup migration in CoreService.
+/// Synchronous twin of [migrateLlamaUnit] for explicit migration calls.
 bool migrateLlamaUnitSync(
   String home, {
   Posix? posix,
   String? unitPath,
+  String? expectedOld,
   void Function()? daemonReload,
 }) {
   final px = posix ?? _posix;
   final path = unitPath ?? '$home/.config/systemd/user/llama-server.service';
-  final patched = _readAndPatchLlamaUnit(path, px);
-  if (patched == null) return false;
-  px.replaceFile(path, utf8.encode(patched.$1), patched.$2);
+  final snap = _readAndPatchLlamaUnit(path, px, expectedOld: expectedOld);
+  if (snap == null) return false;
+  _replaceLlamaUnitChecked(path, snap, px);
   if (daemonReload != null) {
     daemonReload();
   } else {

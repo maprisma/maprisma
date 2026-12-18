@@ -4,6 +4,7 @@ import 'provider_config_files.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'acp_detection.dart';
 import 'desktop.dart';
 import 'identity.dart';
 import 'posix_ffi.dart';
@@ -41,7 +42,7 @@ import 'agent_activity_report.dart';
 import 'live_session_activity.dart';
 import 'agent_start.dart';
 import 'core_tasks.dart';
-import 'installers.dart' show InstallerPlans, maxPlan, migrateLlamaUnitSync;
+import 'installers.dart' show InstallerPlans, maxPlan;
 import 'first_agent.dart' show loadRoutes;
 import 'model_removals.dart';
 import 'existing_ai.dart' as existing_ai;
@@ -91,6 +92,7 @@ import 'reports_library.dart';
 import 'history_import.dart';
 import 'feature_plugins.dart';
 import 'features/ai_project_center.dart';
+import 'features/project_usage.dart';
 
 part 'provider_config_routes.dart';
 part 'feature_routes.dart';
@@ -270,17 +272,6 @@ final class CoreService {
     if (migrate) migrationError = moveFromAsterism(identity);
     settings = SettingsStore(identity);
     if (migrate) settings.migrate();
-    if (migrate) {
-      try {
-        migrateLlamaUnitSync(
-          identity.home,
-          posix: Posix(),
-          daemonReload: daemonReload,
-        );
-      } on Object {
-        // Best-effort unit migration at startup.
-      }
-    }
     desktop = detectDesktop(identity, Posix());
     i18n = ServiceI18n(identity, settings);
     // The add-ons first (initialize): their agents and providers replace the
@@ -343,6 +334,32 @@ final class CoreService {
         scheduler: _projectSchedules ? desktop.projectScheduler : null,
         requestPoll: _projectSchedules ? const Duration(seconds: 2) : null,
         translate: i18n.text,
+        ipc: true,
+        onRefresh: growDiscovery,
+        usageSnapshot: (agent, cwd) {
+          final adapter = reads.catalog.adapters
+              .where((a) => a.command == agent)
+              .firstOrNull;
+          if (adapter == null) return null;
+          try {
+            return snapshotSessionUsage(reads.files, adapter, cwd);
+          } on Object {
+            return null;
+          }
+        },
+        usageDelta: (agent, cwd, before) {
+          if (before is! SessionUsageSnapshot) return null;
+          final adapter = reads.catalog.adapters
+              .where((a) => a.command == agent)
+              .firstOrNull;
+          if (adapter == null) return null;
+          try {
+            final after = snapshotSessionUsage(reads.files, adapter, cwd);
+            return diffSessionUsage(before, after);
+          } on Object {
+            return null;
+          }
+        },
       );
 
   late final reads = ReadService(identity, settings, desktop, i18n)
@@ -396,7 +413,10 @@ final class CoreService {
     if (item.kind != 'provider') return [];
     final commands = {
       for (final x in (providerFacts['online_providers'] as List).cast<Map>())
-        if (item.provides.contains(x['key'])) ...(x['agents'] as List),
+        if (item.provides.contains(x['key']) &&
+            (!hiddenProviders.contains(x['key']) ||
+                addedProviders.contains(x['key'])))
+          ...(x['agents'] as List),
     };
     return [
       for (final a in reads.catalog.scan())

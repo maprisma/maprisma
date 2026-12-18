@@ -381,8 +381,8 @@ class AgentBadge extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final colour = switch ('${badge['colour']}') {
       'red' => scheme.error,
-      'yellow' => StatusColors.warn,
-      _ => StatusColors.ok,
+      'yellow' => StatusColors.warnFor(context),
+      _ => StatusColors.okFor(context),
     };
     Widget battery(num value) {
       final left = value.toDouble().clamp(0.0, 1.0);
@@ -535,7 +535,7 @@ class UpdateBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.upgrade, size: 14, color: StatusColors.warn),
+            Icon(Icons.upgrade, size: 14, color: StatusColors.warnFor(context)),
             Flexible(
               child: Text(
                 version,
@@ -608,7 +608,7 @@ class UsageBoxLabel extends StatelessWidget {
                   style: TextStyle(
                     color: switch ('${parts[i][1]}') {
                       'red' => scheme.error,
-                      'yellow' => StatusColors.warn,
+                      'yellow' => StatusColors.warnFor(context),
                       _ => scheme.onSurfaceVariant,
                     },
                   ),
