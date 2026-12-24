@@ -373,7 +373,7 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                 label: Text(tr('Refresh')),
               ),
             ),
-          if (addons) ...[
+          if (addons && !widget.welcome) ...[
             Text(
               tr(
                 'Only add-ons signed by Uwe Bruckhaus are offered and loaded.',

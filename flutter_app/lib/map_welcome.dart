@@ -198,3 +198,80 @@ class MapWelcome extends StatelessWidget {
     );
   }
 }
+
+class SetupProgress extends StatelessWidget {
+  const SetupProgress({
+    super.key,
+    required this.tr,
+    required this.enabling,
+    required this.onClose,
+  });
+  final String Function(String) tr;
+  final bool enabling;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget step(String label, {required bool active, bool done = false}) =>
+        ListTile(
+          leading: active
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  done
+                      ? Icons.check_circle_outline
+                      : Icons.radio_button_unchecked,
+                ),
+          title: Text(label),
+        );
+    return Stack(
+      children: [
+        ModalBarrier(
+          color: Colors.black38,
+          onDismiss: onClose,
+          semanticsLabel: tr('Close'),
+        ),
+        Center(
+          child: Card(
+            margin: const EdgeInsets.all(20),
+            child: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    ListTile(
+                      title: Text(
+                        'Maprisma',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      trailing: IconButton(
+                        icon: Icon(Icons.close, semanticLabel: tr('Close')),
+                        onPressed: onClose,
+                      ),
+                    ),
+                    step(
+                      [
+                        tr('Agents'),
+                        tr('Local LLMs'),
+                        tr('Online providers'),
+                      ].join(' ? '),
+                      active: !enabling,
+                      done: enabling,
+                    ),
+                    step(
+                      '${tr('Add-ons')} ? ${tr('Switch on')}',
+                      active: enabling,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

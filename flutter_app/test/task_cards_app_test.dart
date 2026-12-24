@@ -10,7 +10,7 @@ import 'package:maprisma/agent_map.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/main.dart';
-import 'package:maprisma/map_welcome.dart' show UseCaseCards;
+import 'package:maprisma/map_welcome.dart' show SetupProgress, UseCaseCards;
 import 'package:maprisma/connections_view.dart';
 import 'package:maprisma/test_shots.dart';
 import 'package:maprisma/map_addons_focus.dart';
@@ -280,7 +280,13 @@ Future<Directory> mountApp(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  addTearDown(() => dir.deleteSync(recursive: true));
+  addTearDown(() async {
+    backend?.dispose();
+    if (Platform.isWindows) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    dir.deleteSync(recursive: true);
+  });
   final app = MaprismaApp(
     key: UniqueKey(),
     connectBackend: () async => backend!,
@@ -423,7 +429,12 @@ void main() {
       tester,
       beforeStart: (dir) => File('${dir.path}/enable_found').createSync(),
     );
-    await settleService(tester);
+    for (var i = 0; i < 10; i++) {
+      await settleService(tester);
+      if (requests(dir).where((q) => q['method'] == 'addons.list').length > 1) {
+        break;
+      }
+    }
     final asked = requests(
       dir,
     ).where((q) => q['method'] == 'addons.enable_found').toList();
@@ -530,14 +541,33 @@ void main() {
     await unmountApp(tester);
   });
 
-  testWidgets('first-run setup: nothing switched on before it is done', (
+  testWidgets('first-run setup enables discoveries before confirmation', (
     tester,
   ) async {
-    final dir = await mountApp(tester, welcome: true);
-    await settleService(tester);
+    final dir = await mountApp(
+      tester,
+      welcome: true,
+      beforeStart: (dir) {
+        File('${dir.path}/enable_found').createSync();
+        File('${dir.path}/slow_setup.detect').createSync();
+      },
+    );
+    expect(find.byType(SetupProgress), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(SetupProgress), findsOneWidget);
+    File('${dir.path}/release_setup.detect').createSync();
+    for (
+      var i = 0;
+      i < 10 && find.byType(SetupProgress).evaluate().isNotEmpty;
+      i++
+    ) {
+      await settleService(tester);
+    }
+    expect(find.byType(SetupProgress), findsNothing);
+    expect(find.textContaining('Uwe Bruckhaus'), findsNothing);
     expect(
       requests(dir).where((q) => q['method'] == 'addons.enable_found'),
-      isEmpty,
+      hasLength(1),
     );
     await unmountApp(tester);
   });

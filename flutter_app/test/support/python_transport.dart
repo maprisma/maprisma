@@ -34,7 +34,7 @@ class PythonTransport implements ServiceTransport {
     }
     return PythonTransport._(
       await Process.start(
-        '/usr/bin/python3',
+        Platform.isWindows ? 'python.exe' : '/usr/bin/python3',
         ['-u', '$root/flutter_backend.py'],
         workingDirectory: root,
         environment: const {'MAPRISMA_FLUTTER_DEVEL': '1'},
