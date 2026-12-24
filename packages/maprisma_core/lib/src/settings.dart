@@ -1,6 +1,7 @@
 import 'action_rules.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:maprisma_core_kit/skin.dart' show followSkin, perAppSkins;
 import 'package:path/path.dart' as p;
 import 'identity.dart';
 import 'posix_ffi.dart';
@@ -56,7 +57,6 @@ const uiSettings = {
   'skin',
   'ask_prompts',
 };
-const appSkins = ['native', 'synthwave', 'cozy', 'terminal', 'disco', 'zen'];
 const languages = {'en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl'};
 const mapLayers = ['agents', 'online', 'local', 'models', 'mcp', 'skills'];
 const systemMapColumns = ['pc', 'disks', 'programs', 'tools', 'folders'];
@@ -270,7 +270,7 @@ final class SettingsStore {
       case 'look':
         return ['omarchy', 'adwaita'].contains(v);
       case 'skin':
-        return appSkins.contains(v);
+        return perAppSkins.contains(v);
       case 'main_tab':
         return v == null || v == 'projects' || v == 'map';
       case 'window_mode':
@@ -405,7 +405,7 @@ final class SettingsStore {
       }
       values['agent_folder'] = Directory(folder).resolveSymbolicLinksSync();
     }
-    if (values.containsKey('skin') && values['skin'] == 'native') {
+    if (values.containsKey('skin') && values['skin'] == followSkin) {
       values['skin'] = null;
     }
     _saveChanges(values);

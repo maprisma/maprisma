@@ -239,6 +239,8 @@ final class Adapter {
     'read-only',
     'project-edit',
     'project-commands',
+    'project-autonomous',
+    'full-unrestricted',
   ];
   static const projectCapabilityLevels = {
     ...projectAccess,

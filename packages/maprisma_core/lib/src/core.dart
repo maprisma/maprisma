@@ -11,6 +11,7 @@ import 'posix_ffi.dart';
 import 'protocol.dart';
 import 'traffic.dart';
 import 'provider_scans.dart' show ProviderScans, RuntimeRecord;
+import 'features/project_access.dart' show fullAccessArgvFor;
 import 'features/project_inventory.dart';
 import 'provider_watch.dart';
 import 'read_service.dart';

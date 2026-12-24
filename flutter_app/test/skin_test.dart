@@ -24,6 +24,18 @@ void main() {
     expect(normalizeSkin('unknown'), 'native');
   });
 
+  test('normalizeAppSkin and resolveAppSkin follow global skin when set to follow', () {
+    expect(normalizeAppSkin(null), followSkin);
+    expect(normalizeAppSkin(''), followSkin);
+    expect(normalizeAppSkin('follow'), followSkin);
+    expect(normalizeAppSkin('unknown'), 'native');
+    expect(resolveAppSkin(null, globalSkin: 'cozy'), 'cozy');
+    expect(resolveAppSkin('follow', globalSkin: 'synthwave'), 'synthwave');
+    expect(resolveAppSkin('follow', globalSkin: 'follow'), 'native');
+    expect(resolveAppSkin('native', globalSkin: 'cozy'), 'native');
+    expect(resolveAppSkin('terminal', globalSkin: 'cozy'), 'terminal');
+  });
+
   test('applySkinToTheme is the kit applySkin with the rebuild recipe', () {
     final bases = {
       'light': appTheme(

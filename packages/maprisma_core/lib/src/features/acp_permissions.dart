@@ -136,6 +136,10 @@ final class AcpPermissionBroker {
     required this.allowPush,
     required this.effectiveCwd,
     required this.headless,
+    this.extraPaths = const [],
+    this.escalationPolicy = 'ask',
+    this.terminalSandboxEnforced = false,
+    this.fullAccessConfirmed = false,
     this.onAskUser,
   });
 
@@ -144,6 +148,10 @@ final class AcpPermissionBroker {
   final String phase;
   final bool allowPush;
   final String effectiveCwd;
+  final List<String> extraPaths;
+  final String escalationPolicy;
+  final bool terminalSandboxEnforced;
+  final bool fullAccessConfirmed;
   final bool headless;
   final AcpPermissionEscalation? onAskUser;
 
@@ -151,10 +159,33 @@ final class AcpPermissionBroker {
   /// single assignment only.
   final _allowedKeys = <String>{};
 
+  bool get isFullUnrestricted =>
+      access == 'full-unrestricted' &&
+      fullAccessConfirmed &&
+      phase != 'planning' &&
+      role != 'reviewer';
+
   bool get canEditInProject =>
       phase != 'planning' &&
       role != 'reviewer' &&
-      (access == 'project-edit' || access == 'project-commands');
+      (access == 'project-edit' ||
+          access == 'project-commands' ||
+          access == 'project-autonomous' ||
+          isFullUnrestricted);
+
+  bool _pathAllowed(String candidate, {required bool write}) {
+    if (isFullUnrestricted) return true;
+    for (final root in [effectiveCwd, ...extraPaths]) {
+      if (root.isEmpty) continue;
+      try {
+        resolveConfinedPath(root, candidate, write: write);
+        return true;
+      } on ServiceError {
+        continue;
+      }
+    }
+    return false;
+  }
 
   static String normalizedKind(Map<String, dynamic> toolCall) {
     final raw = '${toolCall['kind'] ?? ''}'.trim().toLowerCase();
@@ -197,6 +228,52 @@ final class AcpPermissionBroker {
     caseSensitive: false,
   ).hasMatch(cmd);
 
+  static const _unsafeArgFlags = {
+    '-f',
+    '--file',
+    '--makefile',
+    '-c',
+    '-C',
+    '--config',
+    '--config-env',
+    '--exec-path',
+    '--git-dir',
+    '--work-tree',
+    '--output',
+    '--ext-diff',
+    '--textconv',
+    '-e',
+    '--eval',
+  };
+
+  static const _autonomousExtraPrefixes = [
+    'rg',
+    'fd',
+    'ls',
+    'find',
+    'cat',
+    'head',
+    'tail',
+    'wc',
+    'diff',
+    'mkdir',
+    'touch',
+    'tools/test-changed',
+    './tools/test-changed',
+    './build.sh',
+    './install.sh',
+  ];
+
+  static const _sensitiveParts = [
+    '.ssh',
+    '.gnupg',
+    '.aws',
+    '.kube',
+    'auth.json',
+    '.credentials.json',
+    'credentials.json',
+  ];
+
   static bool _isKnownSafeCommand(String cmd) {
     final trimmed = cmd.trim();
     if (trimmed.isEmpty ||
@@ -206,12 +283,75 @@ final class AcpPermissionBroker {
         trimmed.contains(';') ||
         trimmed.contains('|') ||
         trimmed.contains('`') ||
-        trimmed.contains(r'$(')) {
+        trimmed.contains(r'$(') ||
+        trimmed.contains('>') ||
+        trimmed.contains('<')) {
       return false;
     }
-    return _safeCommandPrefixes.any(
-      (prefix) => trimmed == prefix || trimmed.startsWith('$prefix '),
-    );
+    final tokens = trimmed.split(RegExp(r'\s+'));
+    var matchedLen = 0;
+    for (final prefix in _safeCommandPrefixes) {
+      final parts = prefix.split(' ');
+      if (tokens.length >= parts.length &&
+          List.generate(parts.length, (i) => tokens[i]).join(' ') == prefix &&
+          parts.length > matchedLen) {
+        matchedLen = parts.length;
+      }
+    }
+    if (matchedLen == 0) return false;
+    for (final arg in tokens.skip(matchedLen)) {
+      final flag = arg.split('=').first;
+      if (_unsafeArgFlags.contains(flag)) return false;
+      if (arg.length > 2 &&
+          arg.startsWith('-') &&
+          !arg.startsWith('--') &&
+          const {'-f', '-c', '-C', '-e'}.contains(arg.substring(0, 2))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _isProjectConfinedCommand(String cmd) {
+    final trimmed = cmd.trim();
+    if (trimmed.isEmpty ||
+        trimmed.contains('://') ||
+        trimmed.contains('\n') ||
+        trimmed.contains('&&') ||
+        trimmed.contains('||') ||
+        trimmed.contains(';') ||
+        trimmed.contains('|') ||
+        trimmed.contains('`') ||
+        trimmed.contains(r'$(') ||
+        trimmed.contains('>') ||
+        trimmed.contains('<')) {
+      return false;
+    }
+    final tokens = trimmed.split(RegExp(r'\s+'));
+    final allPrefixes = [..._safeCommandPrefixes, ..._autonomousExtraPrefixes];
+    final allowed = allPrefixes.any((prefix) {
+      final parts = prefix.split(' ');
+      return tokens.length >= parts.length &&
+          List.generate(parts.length, (i) => tokens[i]).join(' ') == prefix;
+    });
+    if (!allowed) return false;
+    for (final tok in tokens.skip(1)) {
+      final flag = tok.split('=').first;
+      if (_unsafeArgFlags.contains(flag)) return false;
+      if (tok.startsWith('~') || _sensitiveParts.any(tok.contains)) {
+        return false;
+      }
+      final candidate = tok.startsWith('-') && tok.contains('=')
+          ? tok.substring(tok.indexOf('=') + 1)
+          : (tok.startsWith('-') ? '' : tok);
+      if (candidate.isNotEmpty &&
+          (candidate.startsWith('/') ||
+              candidate.startsWith('..') ||
+              candidate.contains('/'))) {
+        if (!_pathAllowed(candidate, write: false)) return false;
+      }
+    }
+    return true;
   }
 
   List<String> _referencedPaths(Map<String, dynamic> toolCall) {
@@ -306,9 +446,7 @@ final class AcpPermissionBroker {
     final isWrite = _editKinds.contains(kind);
 
     for (final candidate in _referencedPaths(toolCall)) {
-      try {
-        resolveConfinedPath(effectiveCwd, candidate, write: isWrite);
-      } on ServiceError {
+      if (!_pathAllowed(candidate, write: isWrite)) {
         return (
           response: _wireOutcome(AcpDecision.deny, options),
           decision: AcpDecision.deny,
@@ -348,8 +486,24 @@ final class AcpPermissionBroker {
 
     if (kind == 'execute') {
       final cmd = commandText(toolCall) ?? '';
+      if (RegExp(r'rm\s+-rf\s+/(\s|$)').hasMatch(cmd)) {
+        return (
+          response: _wireOutcome(AcpDecision.deny, options),
+          decision: AcpDecision.deny,
+          reason: 'command_forbidden',
+        );
+      }
+      if (isFullUnrestricted) {
+        return (
+          response: _wireOutcome(AcpDecision.allowOnce, options),
+          decision: AcpDecision.allowOnce,
+          reason: 'full_unrestricted_allowed',
+        );
+      }
       if (_containsGitPush(cmd)) {
-        final decision = access == 'project-commands' && allowPush
+        final decision =
+            (access == 'project-commands' || access == 'project-autonomous') &&
+                allowPush
             ? AcpDecision.allowOnce
             : AcpDecision.deny;
         return (
@@ -367,11 +521,29 @@ final class AcpPermissionBroker {
           reason: 'command_forbidden',
         );
       }
-      if (access == 'project-commands' && _isKnownSafeCommand(cmd)) {
+      if ((access == 'project-commands' || access == 'project-autonomous') &&
+          _isKnownSafeCommand(cmd)) {
         return (
           response: _wireOutcome(AcpDecision.allowOnce, options),
           decision: AcpDecision.allowOnce,
           reason: 'safe_command_allowed',
+        );
+      }
+      if (access == 'project-autonomous' &&
+          escalationPolicy == 'auto_in_project' &&
+          terminalSandboxEnforced &&
+          _isProjectConfinedCommand(cmd)) {
+        return (
+          response: _wireOutcome(AcpDecision.allowOnce, options),
+          decision: AcpDecision.allowOnce,
+          reason: 'autonomous_project_allowed',
+        );
+      }
+      if (escalationPolicy == 'skip_and_report') {
+        return (
+          response: _wireOutcome(AcpDecision.deny, options),
+          decision: AcpDecision.deny,
+          reason: 'skipped_unattended',
         );
       }
     }

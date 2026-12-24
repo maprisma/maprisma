@@ -5,10 +5,12 @@ import 'app_look.dart';
 /// Task 104: the three access levels of a team member, what a plan needs
 /// that the team can't do, and the steps a run left to the user.
 
-/// The label of an access level.
+/// The label of an access level (Option B: Levels 0-4 in Maprisma Desktop).
 String accessLabel(String mode) => switch (mode) {
   'read-only' => 'Read-only',
   'project-commands' => 'Edit + commands',
+  'project-autonomous' => 'Work independently in project',
+  'full-unrestricted' => 'Full machine access (highest permissions)',
   _ => 'Edit project files',
 };
 
@@ -34,7 +36,7 @@ Map<String, bool>? capabilitiesAt(
   final all = effectiveCapabilities ?? profile?['capabilities'];
   if (all is! Map) return null;
   final level =
-      access == 'project-commands' &&
+      (access == 'project-commands' || access == 'project-autonomous') &&
           allowPush &&
           all['project-commands-push'] is Map
       ? 'project-commands-push'
@@ -86,7 +88,13 @@ String capabilityLine(Map<String, bool> facts, String Function(String) tr) {
 /// The label of the button that changes the team as the gaps suggest, from
 /// what it would really change; null when it would change nothing.
 String? suggestLabel(List<Map> gaps, List<Map<String, dynamic>> team) {
-  const rank = {'read-only': 0, 'project-edit': 1, 'project-commands': 2};
+  const rank = {
+    'read-only': 0,
+    'project-edit': 1,
+    'project-commands': 2,
+    'project-autonomous': 3,
+    'full-unrestricted': 4,
+  };
   var edit = false, commands = false, push = false;
   for (final gap in gaps) {
     final level = gap['suggest_access'];

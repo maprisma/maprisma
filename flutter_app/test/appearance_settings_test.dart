@@ -181,13 +181,14 @@ void main() {
           ),
         ),
       );
-      final picker = find.byKey(const ValueKey('skin-native'));
+      final picker = find.byKey(const ValueKey('skin-follow'));
       await tester.scrollUntilVisible(picker, 200, scrollable: settingsList);
       await tester.ensureVisible(picker);
       await tester.pumpAndSettle();
       await tester.tap(picker);
       await tester.pumpAndSettle();
-      expect(find.text('Native'), findsWidgets);
+      expect(find.text('Follow Maprisma'), findsWidgets);
+      expect(find.text('Native'), findsOneWidget);
       expect(find.text('Synthwave'), findsOneWidget);
       expect(find.text('Cozy (tr)'), findsOneWidget); // labels go through tr
       expect(find.text('Terminal'), findsOneWidget);

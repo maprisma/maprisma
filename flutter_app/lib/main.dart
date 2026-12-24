@@ -1276,7 +1276,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _refreshLive();
       unawaited(_refreshProjectSummary());
     });
-    if (widget.followWindowStyle) _windowStyle = WindowStyleWatcher();
+    if (widget.followWindowStyle) {
+      _windowStyle = WindowStyleWatcher();
+      _globalSkin = GlobalSkinWatcher();
+    }
     _connect();
   }
 
@@ -6721,8 +6724,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   String get _themePreference =>
       _snapshot?['settings']['flutter_theme_mode'] as String? ?? 'system';
-  String get _skinPreference =>
-      normalizeSkin((_snapshot?['settings'] as Map?)?[skinKey] as String?);
+  String get _skinPreference => resolveAppSkin(
+    (_snapshot?['settings'] as Map?)?[skinKey] as String?,
+    globalSkin: _globalSkin?.value,
+  );
   Map get _desktopTheme => _snapshot?['theme'] as Map? ?? const {};
   ThemeData _theme(Brightness brightness, double alpha) {
     final radius = cornerRadius(
@@ -6748,6 +6753,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// App windows (window_style.dart): the window's background alpha; the
   /// app rebuilds only when it changes.
   WindowStyleWatcher? _windowStyle;
+  /// Settings › All Maprisma apps: global App Skin for apps set to Follow Maprisma.
+  GlobalSkinWatcher? _globalSkin;
 
   /// The window's title bar is GTK's, not Flutter's: it takes the app's
   /// light or dark (COSMIC gives GTK apps no dark theme of their own).
@@ -6806,6 +6813,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     windowManager.removeListener(this);
     _liveTimer?.cancel();
     _windowStyle?.dispose();
+    _globalSkin?.dispose();
     _mapLayoutTimer?.cancel();
     _startMenu.dispose();
     _aiTransform.dispose();
@@ -6833,11 +6841,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         if (mounted) unawaited(_refresh(refreshMap: true));
       });
     }
-    final style = _windowStyle;
-    if (style == null) return _app(1);
-    return ValueListenableBuilder<double>(
-      valueListenable: style,
-      builder: (context, alpha, _) => _app(alpha),
+    final listenables = <Listenable>[?_windowStyle, ?_globalSkin];
+    if (listenables.isEmpty) return _app(1);
+    return ListenableBuilder(
+      listenable: Listenable.merge(listenables),
+      builder: (context, _) => _app(_windowStyle?.value ?? 1),
     );
   }
 

@@ -683,6 +683,22 @@ final class AiProjectCenterPlugin {
         if (item.containsKey('use_worktree') && item['use_worktree'] is! bool) {
           throw const FormatException();
         }
+        if (item.containsKey('full_access_confirmed') &&
+            item['full_access_confirmed'] is! bool) {
+          throw const FormatException();
+        }
+        if (item.containsKey('escalation_policy') &&
+            !escalationPolicies.contains(item['escalation_policy'])) {
+          throw const FormatException();
+        }
+        if (item.containsKey('extra_paths')) {
+          final ep = item['extra_paths'];
+          if (ep is! List ||
+              ep.length > 8 ||
+              ep.any((e) => e is! String || e.trim().isEmpty)) {
+            throw const FormatException();
+          }
+        }
         final worktree = item['worktree'];
         if (worktree != null) {
           try {
@@ -1177,6 +1193,11 @@ final class AiProjectCenterPlugin {
     view['next_run'] = _nextRun(item);
     view['require_acceptance'] = item['require_acceptance'] == true;
     view['use_worktree'] = item['use_worktree'] == true;
+    view['full_access_confirmed'] = item['full_access_confirmed'] == true;
+    view['escalation_policy'] = '${item['escalation_policy'] ?? 'ask'}';
+    view['extra_paths'] = [
+      for (final p in (item['extra_paths'] as List? ?? const [])) '$p',
+    ];
     final wt = item['worktree'];
     view['worktree_active'] = wt is Map;
     view['worktree_branch'] = wt is Map ? wt['branch'] : null;
@@ -1687,7 +1708,15 @@ final class AiProjectCenterPlugin {
         member['access'] == 'read-only') {
       return 'plan_argv';
     }
-    if (member['access'] == 'project-commands') {
+    if (member['access'] == 'full-unrestricted') {
+      if (profile?['run_full_argv'] != null) return 'run_full_argv';
+      if (profile?['run_commands_push_argv'] != null) {
+        return 'run_commands_push_argv';
+      }
+      return 'run_commands_argv';
+    }
+    if (member['access'] == 'project-commands' ||
+        member['access'] == 'project-autonomous') {
       return allowPush && profile?['run_commands_push_argv'] != null
           ? 'run_commands_push_argv'
           : 'run_commands_argv';
@@ -1782,8 +1811,11 @@ final class AiProjectCenterPlugin {
     Map<String, dynamic>? profile,
   ) => switch (_argvKey(member, 'running', allowPush, profile)) {
     'plan_argv' => 'read-only',
+    'run_full_argv' => 'full-unrestricted',
     'run_commands_push_argv' => 'project-commands-push',
-    'run_commands_argv' => 'project-commands',
+    'run_commands_argv' => member['access'] == 'project-autonomous'
+        ? 'project-autonomous'
+        : 'project-commands',
     _ => 'project-edit',
   };
 
@@ -2028,6 +2060,15 @@ final class AiProjectCenterPlugin {
               // Task 104, only when set: approvals from before stay valid.
               if (item['allow_push'] == true) 'allow_push': true,
               if (item['use_worktree'] == true) 'use_worktree': true,
+              if (item['full_access_confirmed'] == true)
+                'full_access_confirmed': true,
+              if (item['escalation_policy'] != null &&
+                  item['escalation_policy'] != 'ask')
+                'escalation_policy': item['escalation_policy'],
+              if ((item['extra_paths'] as List?)?.isNotEmpty == true)
+                'extra_paths': [
+                  for (final p in item['extra_paths'] as List) '$p',
+                ],
               if (item['timeout_minutes'] != null)
                 'timeout_minutes': item['timeout_minutes'],
               if (item['max_budget_usd'] != null)
@@ -2060,9 +2101,26 @@ final class AiProjectCenterPlugin {
         'require_acceptance',
         'use_worktree',
         'detach_worktree',
+        'full_access_confirmed',
+        'escalation_policy',
+        'extra_paths',
       }.contains(key),
     )) {
       throw const FormatException('Invalid project fields');
+    }
+    if (params.containsKey('full_access_confirmed') &&
+        params['full_access_confirmed'] is! bool) {
+      throw const FormatException('Invalid full_access_confirmed');
+    }
+    if (params.containsKey('escalation_policy') &&
+        !escalationPolicies.contains(params['escalation_policy'])) {
+      throw const FormatException('Invalid escalation_policy');
+    }
+    if (params.containsKey('extra_paths') && params['extra_paths'] != null) {
+      final ep = params['extra_paths'];
+      if (ep is! List || ep.length > 8 || ep.any((e) => e is! String)) {
+        throw const FormatException('Invalid extra_paths');
+      }
     }
     if (params.containsKey('detach_worktree') &&
         params['detach_worktree'] is! bool) {
@@ -2137,6 +2195,9 @@ final class AiProjectCenterPlugin {
       item['plan'],
       item['allow_push'] == true,
       item['use_worktree'] == true,
+      item['full_access_confirmed'] == true,
+      item['escalation_policy'] ?? 'ask',
+      item['extra_paths'] ?? const [],
     ]);
     final limitsBefore = jsonEncode([
       item['timeout_minutes'],
@@ -2168,6 +2229,38 @@ final class AiProjectCenterPlugin {
       item['require_acceptance'] = true;
     } else if (params['require_acceptance'] == false) {
       item.remove('require_acceptance');
+    }
+    if (params['full_access_confirmed'] == true) {
+      item['full_access_confirmed'] = true;
+    } else if (params['full_access_confirmed'] == false) {
+      item.remove('full_access_confirmed');
+    }
+    if (params.containsKey('escalation_policy')) {
+      final pol = params['escalation_policy'];
+      if (pol == null || pol == 'ask') {
+        item.remove('escalation_policy');
+      } else {
+        item['escalation_policy'] = pol;
+      }
+    }
+    if (params.containsKey('extra_paths')) {
+      final rawEp = params['extra_paths'] as List?;
+      if (rawEp == null || rawEp.isEmpty) {
+        item.remove('extra_paths');
+      } else {
+        final cleaned = <String>[];
+        for (final raw in rawEp) {
+          final resolved = _folder(raw);
+          if (resolved != item['path'] && !cleaned.contains(resolved)) {
+            cleaned.add(resolved);
+          }
+        }
+        if (cleaned.isEmpty) {
+          item.remove('extra_paths');
+        } else {
+          item['extra_paths'] = cleaned;
+        }
+      }
     }
     if (params.containsKey('timeout_minutes')) {
       if (params['timeout_minutes'] == null) {
@@ -2930,6 +3023,15 @@ final class AiProjectCenterPlugin {
         if (phase != 'setup' && _folder(item['path']) != item['path']) {
           throw ServiceError('project_folder_changed');
         }
+        if (phase == 'running' &&
+            member['role'] != 'reviewer' &&
+            member['access'] == 'full-unrestricted' &&
+            item['full_access_confirmed'] != true) {
+          throw ServiceError(
+            'project_full_access_unconfirmed',
+            'Confirm Full Machine Access in project settings before starting.',
+          );
+        }
         final budgetLimit = phase != 'setup'
             ? (item['max_budget_usd'] as num?)?.toDouble()
             : null;
@@ -3309,12 +3411,28 @@ final class AiProjectCenterPlugin {
                       (item['timeout_minutes'] as int?) ??
                       defaultTimeoutMinutes,
                 );
+            if (phase == 'running' &&
+                member['access'] == 'full-unrestricted' &&
+                item['full_access_confirmed'] != true) {
+              throw ServiceError(
+                'project_full_access_unconfirmed',
+                'Confirm Full Machine Access in project settings before starting.',
+              );
+            }
             final broker = AcpPermissionBroker(
               access: '${member['access'] ?? 'project-edit'}',
               role: '${member['role']}',
               phase: phase,
               allowPush: item['allow_push'] == true,
               effectiveCwd: cwd,
+              extraPaths: [
+                for (final p in (item['extra_paths'] as List? ?? const []))
+                  '$p',
+              ],
+              escalationPolicy: '${item['escalation_policy'] ?? 'ask'}',
+              terminalSandboxEnforced:
+                  profile['acp_terminal_sandbox_enforced'] == true,
+              fullAccessConfirmed: item['full_access_confirmed'] == true,
               headless: active.headless,
               onAskUser: (req) async {
                 if (!_ownsStore() || active.cancelled || active.headless) {

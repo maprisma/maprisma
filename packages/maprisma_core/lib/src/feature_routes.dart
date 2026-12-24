@@ -20,11 +20,16 @@ Map<String, Map<String, bool>> projectCapabilities(Map project) {
     'project-edit': level('project-edit'),
     if (project['run_commands'] != null)
       'project-commands': level('project-commands'),
+    if (project['run_commands'] != null)
+      'project-autonomous': level('project-autonomous', 'project-commands'),
     if (project['run_commands_push'] != null)
       'project-commands-push': level(
         'project-commands-push',
         'project-commands',
       ),
+    'full-unrestricted': {
+      for (final fact in Adapter.projectCapabilities) fact: true,
+    },
   };
 }
 
@@ -46,12 +51,21 @@ Map<String, Map<String, bool>> acpProjectCapabilities() {
     'read-only': caps(),
     'project-edit': caps(edit: true),
     'project-commands': caps(edit: true, shell: true, gitCommit: true),
+    'project-autonomous': caps(edit: true, shell: true, gitCommit: true),
     'project-commands-push': caps(
       edit: true,
       shell: true,
       gitCommit: true,
       gitPush: true,
     ),
+    'full-unrestricted': {
+      'edit': true,
+      'shell': true,
+      'network': true,
+      'outside_project': true,
+      'git_commit': true,
+      'git_push': true,
+    },
   };
 }
 
@@ -146,6 +160,8 @@ extension FeatureRoutes on CoreService {
                 'read-only',
                 'project-edit',
                 'project-commands',
+                'project-autonomous',
+                'full-unrestricted',
               ],
               'models': models,
               'local_providers': localProviders,
@@ -214,6 +230,8 @@ extension FeatureRoutes on CoreService {
               project['run_commands_push'],
               mcpOff,
             ),
+            if (fullAccessArgvFor(agent.command) != null)
+              'run_full_argv': fullAccessArgvFor(agent.command),
             'capabilities': projectCapabilities(project),
             'denied_marker': project['denied_marker'],
             // Fixed variables per phase (goose's GOOSE_MODE): validated
@@ -230,6 +248,9 @@ extension FeatureRoutes on CoreService {
                   'read-only',
                   'project-edit',
                   if (project['run_commands'] != null) 'project-commands',
+                  if (project['run_commands'] != null) 'project-autonomous',
+                  if (fullAccessArgvFor(agent.command) != null)
+                    'full-unrestricted',
                 ],
             'models': models,
             'local_providers': localProviders,

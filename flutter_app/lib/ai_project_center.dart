@@ -104,7 +104,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   bool _allowPush = false,
       _leaveGaps = false,
       _requireAcceptance = false,
-      _useWorktree = false;
+      _useWorktree = false,
+      _fullAccessConfirmed = false;
+  String _escalationPolicy = 'ask';
   String? _error;
   int _tab = 0;
   bool _acceptanceOn = false, _gitOn = false, _worktreeOn = false;
@@ -782,6 +784,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
         : '';
     _requireAcceptance = project?['require_acceptance'] == true;
     _useWorktree = project?['use_worktree'] == true;
+    _fullAccessConfirmed = project?['full_access_confirmed'] == true;
+    _escalationPolicy = '${project?['escalation_policy'] ?? 'ask'}';
     if (project?['id'] != prevId) {
       _gitDiff = null;
     }
@@ -1119,6 +1123,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           'require_acceptance': _requireAcceptance,
         if (_worktreeOn || _useWorktree || _project?['use_worktree'] == true)
           'use_worktree': _useWorktree,
+        if (_fullAccessConfirmed || _project?['full_access_confirmed'] == true)
+          'full_access_confirmed': _fullAccessConfirmed,
+        if (_escalationPolicy != 'ask' ||
+            (_project?['escalation_policy'] != null &&
+                _project?['escalation_policy'] != 'ask'))
+          'escalation_policy': _escalationPolicy,
         if (timeoutMinutes != null || _project?['timeout_minutes'] != null)
           'timeout_minutes': timeoutMinutes,
         if (maxBudgetUsd != null || _project?['max_budget_usd'] != null)
@@ -2517,7 +2527,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                                     member['role'] == 'reviewer' ||
                                     member['access'] == 'read-only'
                                 ? profile['plan_argv']
-                                : member['access'] == 'project-commands'
+                                : member['access'] == 'full-unrestricted'
+                                ? (profile['run_full_argv'] ??
+                                      profile['run_commands_push_argv'] ??
+                                      profile['run_commands_argv'])
+                                : (member['access'] == 'project-commands' ||
+                                      member['access'] == 'project-autonomous')
                                 ? (_allowPush &&
                                           profile['run_commands_push_argv']
                                               is List
@@ -3289,6 +3304,75 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                       _dirty = true;
                     }),
             ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(tr('When an unexpected command is needed')),
+                    Text(
+                      tr(
+                        'Controls how long or unattended runs handle commands outside the curated safe list.',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              DropdownButton<String>(
+                key: const ValueKey('goal-escalation-policy'),
+                value: const ['ask', 'auto_in_project', 'skip_and_report']
+                        .contains(_escalationPolicy)
+                    ? _escalationPolicy
+                    : 'ask',
+                onChanged: _busy || _running
+                    ? null
+                    : (value) {
+                        if (value == null || value == _escalationPolicy) return;
+                        setState(() {
+                          _escalationPolicy = value;
+                          _dirty = true;
+                        });
+                      },
+                items: [
+                  DropdownMenuItem(
+                    value: 'ask',
+                    child: Text(tr('Ask me (pause & wait)')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'auto_in_project',
+                    child: Text(tr('Auto-approve inside project')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'skip_and_report',
+                    child: Text(tr('Skip & list in Left Undone')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          SwitchListTile(
+            key: const ValueKey('goal-full-access-confirmed'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              tr('Confirm Level 4: Full machine access (highest permissions)'),
+            ),
+            subtitle: Text(
+              tr(
+                'Danger opt-in for long unattended jobs: allows agents set to Full machine access to run with native bypass/YOLO flags without prompts. Always pair with a timeout, spend cap, and Git backup.',
+              ),
+            ),
+            value: _fullAccessConfirmed,
+            onChanged: _busy || _running
+                ? null
+                : (value) => setState(() {
+                    _fullAccessConfirmed = value;
+                    _dirty = true;
+                  }),
+          ),
         ],
       ],
     ),

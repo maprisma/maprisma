@@ -876,14 +876,14 @@ class SettingsView extends StatelessWidget {
         ),
         const SizedBox(height: AppSpace.md),
         DropdownButtonFormField<String>(
-          key: ValueKey('skin-${normalizeSkin(settings[skinKey] as String?)}'),
+          key: ValueKey('skin-${normalizeAppSkin(settings[skinKey] as String?)}'),
           isDense: dense,
           itemHeight: null,
-          initialValue: normalizeSkin(settings[skinKey] as String?),
+          initialValue: normalizeAppSkin(settings[skinKey] as String?),
           isExpanded: true,
           decoration: InputDecoration(labelText: _t('App skin')),
           items: [
-            for (final id in appSkins)
+            for (final id in perAppSkins)
               DropdownMenuItem(
                 value: id,
                 child: Row(

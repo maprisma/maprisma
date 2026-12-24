@@ -130,9 +130,9 @@ void main() {
     expect(core.settings.snapshot()['ask_prompts'], isEmpty);
   });
   test(
-    'skin persists non-native values, omits native, and rejects unknown',
+    'skin defaults to follow, persists non-follow values, omits follow, and rejects unknown',
     () {
-      expect(core.settings.snapshot()['skin'], 'native');
+      expect(core.settings.snapshot()['skin'], 'follow');
       core.dispatch('settings.update', {
         'values': {'skin': 'synthwave'},
       });
@@ -142,6 +142,11 @@ void main() {
         'values': {'skin': 'native'},
       });
       expect(core.settings.snapshot()['skin'], 'native');
+      expect(core.settings.load()['skin'], 'native');
+      core.dispatch('settings.update', {
+        'values': {'skin': 'follow'},
+      });
+      expect(core.settings.snapshot()['skin'], 'follow');
       expect(core.settings.load().containsKey('skin'), isFalse);
       expect(
         () => core.dispatch('settings.update', {
