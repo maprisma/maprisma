@@ -402,7 +402,7 @@ final class CoreService {
     identity.home,
     ContextReader(reads.files, config),
   );
-  late final addons = AddonRegistry(AddonVerifier(Posix()), [
+  late final addons = AddonRegistry(AddonVerifier.native(), [
     addonUserDir,
     p.join(appFolder(), 'addons'),
   ]);
@@ -3637,7 +3637,7 @@ final class CoreService {
         Posix(),
         addonUserDir,
         identity.home,
-        AddonVerifier(Posix()),
+        AddonVerifier.native(),
       );
       try {
         final shown = addonFiles.preview(

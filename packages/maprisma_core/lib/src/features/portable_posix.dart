@@ -214,6 +214,13 @@ class PortablePosix implements Posix {
   }
 
   @override
+  void lockExclusive(int fd) {
+    final file = _handles[fd]?.file;
+    if (file == null) throw const FileSystemException('Invalid lock file');
+    file.lockSync(FileLock.blockingExclusive);
+  }
+
+  @override
   bool tryFlock(int fd, {required bool shared}) {
     final h = _handles[fd];
     if (h == null) return false;

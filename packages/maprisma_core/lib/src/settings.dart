@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:maprisma_core_kit/skin.dart' show followSkin, perAppSkins;
 import 'package:path/path.dart' as p;
 import 'identity.dart';
+import 'features/portable_posix.dart';
 import 'posix_ffi.dart';
 import 'core_assets.g.dart';
 import 'settings_json.dart';
@@ -239,7 +240,8 @@ String pythonJson(dynamic value, {bool ascii = false, bool pretty = false}) {
 }
 
 final class SettingsStore {
-  SettingsStore(this.identity, {Posix? posix}) : posix = posix ?? Posix();
+  SettingsStore(this.identity, {Posix? posix})
+    : posix = posix ?? (Platform.isWindows ? PortablePosix() : Posix());
   final AppIdentity identity;
   final Posix posix;
   Map<String, dynamic> load() {

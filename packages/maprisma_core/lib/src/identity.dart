@@ -53,7 +53,9 @@ String appFolder([String? executable]) {
   }
   final exe = executable ?? Platform.resolvedExecutable;
   final dir = p.dirname(exe);
-  return p.basename(exe) == 'maprisma-core' && p.basename(dir) == 'lib'
+  return p.basename(exe) ==
+              (Platform.isWindows ? 'maprisma-core.exe' : 'maprisma-core') &&
+          p.basename(dir) == 'lib'
       ? p.dirname(dir)
       : dir;
 }
