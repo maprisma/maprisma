@@ -53,8 +53,7 @@ String appFolder([String? executable]) {
   }
   final exe = executable ?? Platform.resolvedExecutable;
   final dir = p.dirname(exe);
-  return p.basename(exe) ==
-              (Platform.isWindows ? 'maprisma-core.exe' : 'maprisma-core') &&
+  return const {'maprisma-core', 'maprisma-core.exe'}.contains(p.basename(exe)) &&
           p.basename(dir) == 'lib'
       ? p.dirname(dir)
       : dir;
