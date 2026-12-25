@@ -1,3 +1,5 @@
+import 'features/portable_posix.dart';
+import 'windows_scan_files.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -58,7 +60,7 @@ final class ReportsLibrary {
     : directory = p.join(dataDirectory, 'reports');
 
   final String directory;
-  final _io = Posix();
+  final _io = Platform.isWindows ? PortablePosix() : Posix();
   static const _files = [
     'reports.db',
     'reports.db-wal',
@@ -120,6 +122,18 @@ final class ReportsLibrary {
   }
 
   bool _exists(int dir, String name) {
+    if (Platform.isWindows) {
+      final path = p.join(directory, name);
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        return false;
+      }
+      final stat = WindowsScanFiles().lstatFull(path);
+      if (stat == null || stat.mode != 0x8000 || stat.signature[6] != 1) {
+        throw ServiceError('reports_db_unavailable');
+      }
+      return true;
+    }
     final info = _io.statAt(dir, name);
     if (info == null) return false;
     if (info.uid != _io.uid ||
@@ -150,7 +164,9 @@ final class ReportsLibrary {
   }
 
   String _path(int dir) => p.join(
-    Directory('/proc/self/fd/$dir').resolveSymbolicLinksSync(),
+    Platform.isWindows
+        ? directory
+        : Directory('/proc/self/fd/$dir').resolveSymbolicLinksSync(),
     _files.first,
   );
 
@@ -351,11 +367,14 @@ ORDER BY id DESC LIMIT 51
     } on ServiceError catch (e) {
       if (e.code != 'reports_db_corrupt') rethrow;
     }
-    final suffix = '.broken-${DateTime.now().toUtc().toIso8601String()}';
+    final suffix =
+        '.broken-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}';
     final moved = <(String, String)>[];
     try {
       for (final name in _files.reversed) {
-        final path = '/proc/self/fd/$dir/$name';
+        final path = Platform.isWindows
+            ? p.join(directory, name)
+            : '/proc/self/fd/$dir/$name';
         if (FileSystemEntity.typeSync(path, followLinks: false) ==
             FileSystemEntityType.notFound) {
           continue;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'windows_project_scheduler.dart';
 import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'desktop_palette.dart';
@@ -45,14 +46,17 @@ String? whichIn(String program, String? path, {bool absoluteOnly = false}) {
       ? const ['.exe', '.cmd', '.bat', '.com', '']
       : const [''];
   for (final rawFolder in (path ?? '').split(sep)) {
-    final folder = Platform.isWindows ? rawFolder.trim().replaceAll('"', '') : rawFolder;
+    final folder = Platform.isWindows
+        ? rawFolder.trim().replaceAll('"', '')
+        : rawFolder;
     if (folder.isEmpty) continue;
     if (absoluteOnly && !p.isAbsolute(folder)) continue;
     for (final ext in exts) {
       final candidate = p.join(folder, '$program$ext');
       try {
         final st = File(candidate).statSync();
-        if (st.type == FileSystemEntityType.file && (Platform.isWindows || st.mode & 0x49 != 0)) {
+        if (st.type == FileSystemEntityType.file &&
+            (Platform.isWindows || st.mode & 0x49 != 0)) {
           return candidate;
         }
       } on FileSystemException {
@@ -156,7 +160,11 @@ String installCommand(String desktop, String package, String? searchPath) {
 /// is no xdg-open.
 bool openDocument(String path, String? searchPath) {
   if (Platform.isWindows) {
-    return _detached(['rundll32.exe', 'url.dll,FileProtocolHandler', path], p.dirname(path));
+    return _detached([
+      'rundll32.exe',
+      'url.dll,FileProtocolHandler',
+      path,
+    ], p.dirname(path));
   }
   final opener = whichIn('xdg-open', searchPath);
   return opener != null && _detached([opener, path], p.dirname(path));
@@ -165,7 +173,11 @@ bool openDocument(String path, String? searchPath) {
 /// A web page (an https link already checked) in the default browser.
 bool openWebPage(String url, String? searchPath, String home) {
   if (Platform.isWindows) {
-    return _detached(['rundll32.exe', 'url.dll,FileProtocolHandler', url], home);
+    return _detached([
+      'rundll32.exe',
+      'url.dll,FileProtocolHandler',
+      url,
+    ], home);
   }
   final opener = whichIn('xdg-open', searchPath);
   return opener != null && _detached([opener, url], home);
@@ -288,8 +300,9 @@ final class GenericDesktop implements Desktop {
   @override
   Map<String, String> fonts() => desktopFonts(environment, gtk: _gtkFonts.read);
   @override
-  late final ProjectScheduler projectScheduler =
-      SystemdUserScheduler.forEnvironment(environment);
+  late final ProjectScheduler projectScheduler = Platform.isWindows
+      ? WindowsProjectScheduler(environment)
+      : SystemdUserScheduler.forEnvironment(environment);
 }
 
 final class OmarchyDesktop implements Desktop {
@@ -329,8 +342,9 @@ final class OmarchyDesktop implements Desktop {
   Map<String, String> fonts() =>
       desktopFonts(identity.environment, gtk: _gtkFonts.read);
   @override
-  late final ProjectScheduler projectScheduler =
-      SystemdUserScheduler.forEnvironment(identity.environment);
+  late final ProjectScheduler projectScheduler = Platform.isWindows
+      ? WindowsProjectScheduler(identity.environment)
+      : SystemdUserScheduler.forEnvironment(identity.environment);
 
   @override
   String get themeDir =>

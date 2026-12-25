@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'windows_scan_files.dart';
 import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 import 'activity_readers.dart' show metaText;
@@ -72,6 +73,7 @@ final class SubagentReaders {
   SubagentReaders(this.files, this.proc) : sqlite = SqliteNumbers(files);
   final ScanFiles files;
   final String proc;
+  late final _io = Platform.isWindows ? WindowsScanFiles() : files.posix;
   final SqliteNumbers sqlite;
   final _cache = <(String, String), (List<int>, List<_Row>)>{};
 
@@ -83,20 +85,16 @@ final class SubagentReaders {
 
   ({int sec, int nsec, int mode, int uid, List<int> signature})? _lstat(
     String path,
-  ) => files.posix.lstatFull(path);
+  ) => _io.lstatFull(path);
 
   bool _ownDir(String path) {
     final info = _lstat(path);
-    return info != null &&
-        info.mode & 0xf000 == 0x4000 &&
-        info.uid == files.posix.uid;
+    return info != null && info.mode & 0xf000 == 0x4000 && info.uid == _io.uid;
   }
 
   double? _written(String path) {
     final info = _lstat(path);
-    return info != null &&
-            info.mode & 0xf000 == 0x8000 &&
-            info.uid == files.posix.uid
+    return info != null && info.mode & 0xf000 == 0x8000 && info.uid == _io.uid
         ? pyTimestamp(info.sec, info.nsec)
         : null;
   }
@@ -160,8 +158,9 @@ final class SubagentReaders {
   }
 
   String? _ownCwd(int pid) {
-    final info = files.posix.lstatFull('$proc/$pid', follow: true);
-    if (info == null || info.uid != files.posix.uid) return null;
+    if (Platform.isWindows) return null;
+    final info = _io.lstatFull('$proc/$pid', follow: true);
+    if (info == null || info.uid != _io.uid) return null;
     try {
       return Link('$proc/$pid/cwd').targetSync();
     } on FileSystemException {
@@ -301,9 +300,7 @@ final class SubagentReaders {
     double recent,
   ) {
     final info = _lstat(db);
-    if (info == null ||
-        info.mode & 0xf000 != 0x8000 ||
-        info.uid != files.posix.uid) {
+    if (info == null || info.mode & 0xf000 != 0x8000 || info.uid != _io.uid) {
       return [];
     }
     final since = ((now - recent) * 1000).truncate();
@@ -383,7 +380,7 @@ final class SubagentReaders {
     )
   >
   _files(String root, String suffix, int depth, double now, double recent) {
-    if (!root.startsWith('/') || !linkFree(root)) return [];
+    if (!p.isAbsolute(root) || !linkFree(root)) return [];
     final pending = [(root, 0)],
         found =
             <
@@ -406,9 +403,9 @@ final class SubagentReaders {
           pending.add((child, level + 1));
         } else if (p.basename(child).endsWith(suffix) &&
             info.mode & 0xf000 == 0x8000 &&
-            info.uid == files.posix.uid &&
+            info.uid == _io.uid &&
             now - pyTimestamp(info.sec, info.nsec) <= recent) {
-          found.add((child, info, files.posix.signature(child) ?? const []));
+          found.add((child, info, _io.signature(child) ?? const []));
         }
       }
     }
@@ -484,25 +481,25 @@ final class SubagentReaders {
   /// subagent_readers.read: the opened file checked again (same device and
   /// inode); the metadata line and the lifecycle tail, or bounded events.
   (List<int>, List<int>) _read(String path, List<int> signature, bool whole) =>
-      files.posix.readChecked(path, (fd, size) {
+      _io.readChecked(path, (fd, size) {
         if (whole) {
           if (size <= _maxEvents) {
-            return (files.posix.readAt(fd, 0, _maxEvents + 1), const <int>[]);
+            return (_io.readAt(fd, 0, _maxEvents + 1), const <int>[]);
           }
-          final head = files.posix.readAt(fd, 0, _maxHead);
+          final head = _io.readAt(fd, 0, _maxHead);
           final from = size - _maxEvents > head.length
               ? size - _maxEvents
               : head.length;
-          return (head, files.posix.readAt(fd, from, _maxEvents));
+          return (head, _io.readAt(fd, from, _maxEvents));
         }
-        final first = files.posix.readAt(fd, 0, _maxHead + 1);
+        final first = _io.readAt(fd, 0, _maxHead + 1);
         final newline = first.indexOf(10);
         final head = newline < 0 ? first : first.sublist(0, newline + 1);
         if (head.length > _maxHead) return (const <int>[], const <int>[]);
         final from = size - _maxTail > head.length
             ? size - _maxTail
             : head.length;
-        return (head, files.posix.readAt(fd, from, _maxTail));
+        return (head, _io.readAt(fd, from, _maxTail));
       }, expected: signature) ??
       (const <int>[], const <int>[]);
 

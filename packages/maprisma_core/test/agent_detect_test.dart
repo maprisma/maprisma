@@ -207,7 +207,7 @@ void main() {
       final own = builtinAdapters().firstWhere((a) => a.command == 'claude');
       final source = File(
         p.join('..', '..', 'adapters', 'claude.toml'),
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       final before = source.substring(0, source.indexOf('\n[project]\n') + 1);
       final old = Adapter.parse(before);
       expect(old.table('project'), isEmpty);

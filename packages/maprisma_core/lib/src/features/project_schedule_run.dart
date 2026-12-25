@@ -8,6 +8,7 @@
 /// waits until the running owner claimed its request.
 library;
 
+import 'portable_posix.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -40,7 +41,7 @@ String writeScheduleRequest(
   Posix? posix,
 }) {
   if (!_projectId.hasMatch(id)) throw ArgumentError.value(id);
-  final io = posix ?? Posix();
+  final io = posix ?? (Platform.isWindows ? PortablePosix() : Posix());
   final spool = p.join(dataDirectory, 'ai-project-center', 'schedule');
   final dir = io.privateDirectory(spool);
   final name = '$id.${_random()}.request';
@@ -134,7 +135,7 @@ Future<String> scheduleTrigger({
 }) async {
   // "Gone" only when the file system says so: typeSync calls a file in a
   // folder it cannot search "not found" (agy 103 r3 #1).
-  final io = posix ?? Posix();
+  final io = posix ?? (Platform.isWindows ? PortablePosix() : Posix());
   final String request;
   try {
     request = writeScheduleRequest(
@@ -210,7 +211,9 @@ Future<int> runScheduledProject(List<String> args) async {
     if (!stop.isCompleted) stop.complete();
   }
 
-  final term = ProcessSignal.sigterm.watch().listen(onSignal);
+  final term = Platform.isWindows
+      ? null
+      : ProcessSignal.sigterm.watch().listen(onSignal);
   final interrupt = ProcessSignal.sigint.watch().listen(onSignal);
   try {
     final result = await scheduleTrigger(
@@ -227,7 +230,7 @@ Future<int> runScheduledProject(List<String> args) async {
     stderr.writeln('Maprisma schedule-run $id: $error');
     return 1;
   } finally {
-    await term.cancel();
+    await term?.cancel();
     await interrupt.cancel();
     service.dispose();
   }

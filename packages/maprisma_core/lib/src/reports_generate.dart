@@ -1,3 +1,4 @@
+import 'windows_scan_files.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,12 +24,29 @@ const _budget = 200 * 1024;
   );
   int? fd;
   try {
-    fd = io.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
-    final info = io.stat(fd);
-    if (info.mode & 0xf000 != 0x8000 || info.uid != io.uid) {
-      return (allowed: false, broken: true);
+    late final List<int> bytes;
+    if (Platform.isWindows) {
+      final win = WindowsScanFiles();
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        return (allowed: false, broken: false);
+      }
+      final data = win.readChecked<List<int>?>(
+        path,
+        (handle, size) =>
+            size <= 64 * 1024 ? win.readAt(handle, 0, size) : null,
+      );
+      if (data == null) return (allowed: false, broken: true);
+      bytes = data;
+    } else {
+      fd = io.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
+      final info = io.stat(fd);
+      if (info.mode & 0xf000 != 0x8000 || info.uid != io.uid) {
+        return (allowed: false, broken: true);
+      }
+      bytes = io.readDescriptor(fd, 64 * 1024);
     }
-    final root = jsonDecode(utf8.decode(io.readDescriptor(fd, 64 * 1024)));
+    final root = jsonDecode(utf8.decode(bytes));
     if (root is! Map) return (allowed: false, broken: true);
     if (!root.containsKey('ask_ai')) return (allowed: false, broken: false);
     final rules = root['ask_ai'];

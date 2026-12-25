@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'windows_activity.dart';
 import 'dart:convert';
+import 'package:path/path.dart' as p;
+import 'windows_terminal.dart';
 import 'agent_catalog.dart';
 import 'agent_halt.dart' show agentInstancePids;
 import 'agent_projects.dart';
@@ -62,17 +65,18 @@ final class AgentStart {
   /// of PATH (what is already on it still wins).
   Map<String, String> withUserPrograms(Map<String, String> env) {
     var mise = env['MISE_DATA_DIR'] ?? '';
-    if (mise.isEmpty || !mise.startsWith('/')) {
+    if (mise.isEmpty || !p.isAbsolute(mise)) {
       mise = '${identity.home}/.local/share/mise';
     }
     final current = env['PATH'] ?? '';
-    final path = current.split(':');
+    final separator = Platform.isWindows ? ';' : ':';
+    final path = current.split(separator);
     final added = [
       for (final dir in ['$mise/shims', '${identity.home}/.local/bin'])
         if (!path.contains(dir) && _isDir(dir)) dir,
     ];
     if (added.isNotEmpty) {
-      env['PATH'] = [if (current.isNotEmpty) current, ...added].join(':');
+      env['PATH'] = [if (current.isNotEmpty) current, ...added].join(separator);
     }
     return env;
   }
@@ -122,7 +126,9 @@ final class AgentStart {
       for (final a in facts['start'] as List? ?? const []) '$a',
     ];
     String? ident;
-    if (params['outside'] == true) {
+    if (params['outside'] == true && Platform.isWindows) {
+      openWindowsConsole(argv, folder, env);
+    } else if (params['outside'] == true) {
       // env removes inherited session markers without a shell command.
       final unset = [
         for (final name in identity.environment.keys)
@@ -219,6 +225,12 @@ final class AgentStart {
   }
 
   String? _activityInstance(PtySession terminal) {
+    if (Platform.isWindows) {
+      final live = windowsAgents({
+        terminal.command,
+      }, pid).where((a) => a.pid == terminal.pid).firstOrNull;
+      return live == null ? null : '${live.pid}:${live.birth}';
+    }
     final leader = processIdentity(terminal.pid);
     if (leader == null ||
         leader.$3 != terminal.birth ||

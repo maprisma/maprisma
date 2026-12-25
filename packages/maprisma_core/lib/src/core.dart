@@ -332,10 +332,12 @@ final class CoreService {
         // Task 101: the timers of scheduled projects, and the requests of
         // timers that fired while this process owns the store. Disabled for
         // isolated --data-dir MCP sessions so tests never touch user timers.
-        scheduler: (_projectSchedules && Platform.isLinux)
+        scheduler:
+            (_projectSchedules && (Platform.isLinux || Platform.isWindows))
             ? desktop.projectScheduler
             : null,
-        requestPoll: (_projectSchedules && Platform.isLinux)
+        requestPoll:
+            (_projectSchedules && (Platform.isLinux || Platform.isWindows))
             ? const Duration(seconds: 2)
             : null,
         translate: i18n.text,

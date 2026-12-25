@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:typed_data';
@@ -55,7 +56,9 @@ final class ReportsSqlite {
   Pointer<Void> _db = nullptr;
   Pointer<Uint8> _image = nullptr;
   NativeCallable<Int Function(Pointer<Void>)>? _readBudget;
-  static final _lib = DynamicLibrary.open('libsqlite3.so.0');
+  static final _lib = DynamicLibrary.open(
+    Platform.isWindows ? 'winsqlite3.dll' : 'libsqlite3.so.0',
+  );
   static final _transient = Pointer<Void>.fromAddress(-1);
 
   void close() {

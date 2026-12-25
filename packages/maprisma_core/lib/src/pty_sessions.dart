@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'windows_terminal.dart';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math' as math;
@@ -253,7 +254,8 @@ final class _Utf8Stream {
 
 final class PtySession {
   PtySession(this.pid, this.pidfd, this.master, this.command, this.cwd)
-    : birth = processIdentity(pid)?.$3;
+    : birth = Platform.isWindows ? null : processIdentity(pid)?.$3;
+  Pointer<Void>? windows;
   final String? birth;
   DateTime? activityChecked;
   String? activityInstance;
@@ -282,6 +284,12 @@ final class PtySessions {
   }) {
     if (items.length >= 32) {
       throw const FormatException('Too many terminal sessions');
+    }
+    if (Platform.isWindows) {
+      final (handle, pid) = startWindowsTerminal(argv, cwd, env, stdinPath);
+      final ident = newHandle();
+      items[ident] = PtySession(pid, -1, -1, command, cwd)..windows = handle;
+      return ident;
     }
     final master = _openpt(_oRdwr | _oNoctty | _oNonblock | _oCloexec);
     if (master < 0) throw const FileSystemException('No terminal available');
@@ -403,6 +411,10 @@ final class PtySessions {
   /// another waiter already (Dart's own process thread): -1, its code unknown.
   int? poll(PtySession session) {
     if (session.code != null) return session.code;
+    if (session.windows case final handle?) {
+      final code = windowsPoll(handle);
+      return code < 0 ? null : session.code = code;
+    }
     if (session.pidfd < 0) return session.code = -1;
     if (!_exited(session.pidfd)) return null;
     final info = calloc<Uint8>(128);
@@ -435,9 +447,13 @@ final class PtySessions {
     if (!session.eof) {
       final buffer = calloc<Uint8>(64 * 1024);
       try {
-        final count = _read(session.master, buffer, 64 * 1024);
+        final count = session.windows == null
+            ? _read(session.master, buffer, 64 * 1024)
+            : windowsRead(session.windows!, buffer, 64 * 1024);
         if (count > 0) {
           data = Uint8List.fromList(buffer.asTypedList(count));
+        } else if (session.windows != null) {
+          session.eof = count < 0 || poll(session) != null;
         } else if (count == 0) {
           session.eof = true;
         } else {
@@ -460,7 +476,8 @@ final class PtySessions {
     // its group cannot be scanned safely any more: while the leader runs,
     // its group is remembered (at most once a second).
     final now = DateTime.now();
-    if (session.code == null &&
+    if (session.windows == null &&
+        session.code == null &&
         (session.groupSeen == null ||
             now.difference(session.groupSeen!).inMilliseconds >= 1000)) {
       session.groupSeen = now;
@@ -482,6 +499,13 @@ final class PtySessions {
     if (poll(session) != null) return {'accepted': 0, 'ended': true};
     if (data.length > 16 * 1024) {
       throw const FormatException('Terminal input unavailable');
+    }
+    if (session.windows case final handle?) {
+      return using((arena) {
+        final buffer = arena<Uint8>(math.max(1, data.length));
+        buffer.asTypedList(data.length).setAll(0, data);
+        return {'accepted': windowsWrite(handle, buffer, data.length)};
+      });
     }
     final entry = calloc<Int32>(2);
     try {
@@ -512,7 +536,12 @@ final class PtySessions {
         rows > 1000) {
       throw const FormatException('Invalid terminal dimensions');
     }
-    _setSize(items[ident]!.master, rows, cols);
+    final session = items[ident]!;
+    if (session.windows case final handle?) {
+      windowsResize(handle, cols, rows);
+    } else {
+      _setSize(session.master, rows, cols);
+    }
     return {};
   }
 
@@ -567,6 +596,10 @@ final class PtySessions {
 
   Map<String, dynamic> stop(String ident) {
     final session = items.remove(ident)!;
+    if (session.windows case final handle?) {
+      windowsStop(handle);
+      return {};
+    }
     try {
       // A completed tab may stay open for hours: its group is only reached
       // through members still known by their start time.

@@ -10,6 +10,7 @@ import 'session_readers.dart';
 import 'sqlite_numbers.dart';
 import 'subagent_readers.dart';
 import 'usage_box.dart';
+import 'windows_activity.dart';
 
 String metaText(dynamic value, [int most = 200]) => value is String
     ? String.fromCharCodes(
@@ -140,7 +141,7 @@ final class ActivityReaders {
       for (final e in entries) {
         seen++;
         if (seen >= maxEntries) break;
-        final st = posix.lstatFull(e.path);
+        final st = posix.lstatTime(e.path);
         if (st == null) continue;
         final type = st.mode & 0xf000;
         final mtime = st.sec + st.nsec / 1e9;
@@ -182,6 +183,7 @@ final class ActivityReaders {
     double now,
     double clock, {
     double activityMtime = 0,
+    double? processStart,
     double window = 90,
   }) {
     final replies = agent.adapter.table('replies');
@@ -209,7 +211,7 @@ final class ActivityReaders {
       );
     }
     if (candidates.isEmpty) return false;
-    final earliestStart = _earliestProcStart(owned);
+    final earliestStart = processStart ?? _earliestProcStart(owned);
     for (final (path, _) in candidates) {
       final stamp = written(path);
       if (stamp == null || now - stamp > window) continue;
@@ -233,7 +235,19 @@ final class ActivityReaders {
     String bare(String value) => value.replaceFirst(RegExp(r'\.exe$'), '');
     bool interpreter(String value) =>
         ['node', 'bun', 'deno', 'python', 'python3'].any(value.startsWith);
-    for (final process in provider.processes()) {
+    final nativeWindows =
+        Platform.isWindows &&
+        !files.identity.environment.containsKey('MAPRISMA_SCAN_PROC');
+    final windows = nativeWindows
+        ? windowsAgents(names.keys.toSet(), pid)
+        : const <WindowsAgent>[];
+    final samples = {for (final sample in windows) sample.pid: sample};
+    for (final sample in windows) {
+      running.putIfAbsent(sample.name, () => []).add('');
+      pids.putIfAbsent(sample.name, () => []).add(sample.pid);
+    }
+    for (final process
+        in nativeWindows ? const <ProcessRecord>[] : provider.processes()) {
       final comm = bare(process.comm), argv = process.argv;
       if (!names.containsKey(comm) && !interpreter(comm) && comm.length < 15 ||
           argv.isEmpty) {
@@ -277,6 +291,7 @@ final class ActivityReaders {
     // subagents.agents_using_agents: an agent that started another one (directly
     // or through a shell, a script, a tool) and uses it: the map's arrows.
     final using = agentsUsingAgents(pids, (pid) {
+      if (nativeWindows) return windowsParent(pid);
       final stat = files.text('${provider.proc}/$pid/stat', limit: 1024);
       if (stat == null || !stat.contains(')')) return 0;
       final fields = stat
@@ -293,6 +308,15 @@ final class ActivityReaders {
       final owned = pids[agent.command] ?? [];
       var cpu = 0.0;
       for (final pid in owned.take(32)) {
+        final sample = samples[pid];
+        if (sample != null) {
+          seen[pid] = (sample.cpu, clock);
+          final before = previous[pid];
+          if (before != null && sample.cpu >= before.$1 && clock > before.$2) {
+            cpu += (sample.cpu - before.$1) / 1e7 / (clock - before.$2);
+          }
+          continue;
+        }
         final stat = files.text('${provider.proc}/$pid/stat', limit: 4096);
         if (stat == null || !stat.contains(')')) continue;
         final parts = stat
@@ -323,7 +347,7 @@ final class ActivityReaders {
       final busy =
           cpu >= 0.02 ||
           justWritten ||
-          owned.take(8).any((pid) => inTurn(pid, now)) ||
+          !nativeWindows && owned.take(8).any((pid) => inTurn(pid, now)) ||
           (owned.isNotEmpty &&
               inSessionTurn(
                 agent,
@@ -331,6 +355,10 @@ final class ActivityReaders {
                 now,
                 clock,
                 activityMtime: activityMtime,
+                processStart: nativeWindows
+                    ? (owned.map((id) => samples[id]!.started).toList()..sort())
+                          .first
+                    : null,
               ));
       final spec = agent.adapter.table('subagents');
       final supported =

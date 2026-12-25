@@ -80,11 +80,13 @@ class PortablePosix implements Posix {
       throw FileSystemException('Unable to parse Windows user SID', path);
     }
     final sid = sidMatch.group(0)!;
-    final acl = Process.runSync(
-      'icacls',
-      [path, '/inheritance:r', '/grant:r', '*$sid:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F'],
-      runInShell: false,
-    );
+    final acl = Process.runSync('icacls', [
+      path,
+      '/inheritance:r',
+      '/grant:r',
+      '*$sid:(OI)(CI)F',
+      '*S-1-5-18:(OI)(CI)F',
+    ], runInShell: false);
     if (acl.exitCode != 0) {
       throw FileSystemException('Unable to restrict Windows folder ACL', path);
     }
@@ -123,7 +125,10 @@ class PortablePosix implements Posix {
     final writeOnly = (flags & 0x03) == 1;
     final readWrite = (flags & 0x03) == 2;
     if (noFollow) _rejectLink(target);
-    final entityType = FileSystemEntity.typeSync(target, followLinks: !noFollow);
+    final entityType = FileSystemEntity.typeSync(
+      target,
+      followLinks: !noFollow,
+    );
     if (wantDir || entityType == FileSystemEntityType.directory) {
       if (entityType != FileSystemEntityType.directory) {
         throw FileSystemException('Not a directory', target);
@@ -265,8 +270,8 @@ class PortablePosix implements Posix {
         ? Directory(path).statSync().modified.microsecondsSinceEpoch
         : File(path).statSync().modified.microsecondsSinceEpoch;
     return (
-      mode: (isDir ? 0x4000 : 0x8000) |
-          _nativeMode(path, isDir ? 0x1c0 : 0x180),
+      mode:
+          (isDir ? 0x4000 : 0x8000) | _nativeMode(path, isDir ? 0x1c0 : 0x180),
       uid: 0,
       size: size,
       nlink: 1,
@@ -318,7 +323,8 @@ class PortablePosix implements Posix {
     return (
       dev: 0,
       ino: target.hashCode,
-      mode: (isDir ? 0x4000 : 0x8000) |
+      mode:
+          (isDir ? 0x4000 : 0x8000) |
           _nativeMode(target, isDir ? 0x1c0 : 0x180),
       uid: 0,
       size: isDir ? 0 : st.size,
@@ -334,6 +340,15 @@ class PortablePosix implements Posix {
     if (h?.file == null) throw FileSystemException('Bad file descriptor');
     h!.file!.setPositionSync(offset);
     return h.file!.readSync(length);
+  }
+
+  @override
+  Uint8List readDescriptor(int fd, int limit) {
+    final size = stat(fd).size;
+    if (size > limit) {
+      throw const FileSystemException('File exceeds size limit');
+    }
+    return readAt(fd, 0, size);
   }
 
   @override
@@ -407,6 +422,7 @@ class PortablePosix implements Posix {
   }
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnsupportedError('PortablePosix does not support ${invocation.memberName}');
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'PortablePosix does not support ${invocation.memberName}',
+  );
 }

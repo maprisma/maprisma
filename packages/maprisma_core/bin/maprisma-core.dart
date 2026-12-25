@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:maprisma_core/src/features/project_schedule_run.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/plan_worker.dart';
 import 'package:maprisma_core/src/agent_progress.dart';
@@ -15,6 +16,10 @@ import 'package:maprisma_core/src/provider_watch.dart';
 // `worker`: one private plan or provider operation; `provider-watch`: the
 // service that starts local LLMs with their agents.
 Future<void> main(List<String> args) async {
+  if (Platform.isWindows && args.firstOrNull == 'schedule-run') {
+    exitCode = await runScheduledProject(args.sublist(1));
+    return;
+  }
   if (args.isNotEmpty && args.first == 'worker') {
     exitCode = await runWorker(args.sublist(1));
     return;

@@ -1,4 +1,6 @@
 import 'protocol.dart';
+import 'windows_activity.dart';
+import 'features/portable_posix.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -12,9 +14,14 @@ import 'pty_sessions.dart' show processIdentity;
 final class AgentProgress {
   AgentProgress(this.scans);
   final ProviderScans scans;
+  int get pidOfThisProcess => pid;
 
   String? _file(int pid, String start) {
-    final runtime = scans.files.identity.environment['XDG_RUNTIME_DIR'];
+    final runtime =
+        scans.files.identity.environment['XDG_RUNTIME_DIR'] ??
+        (Platform.isWindows
+            ? scans.files.identity.environment['LOCALAPPDATA']
+            : null);
     if (runtime == null || !p.isAbsolute(runtime)) return null;
     return p.join(runtime, 'maprisma', 'progress', '$pid-$start.json');
   }
@@ -27,6 +34,13 @@ final class AgentProgress {
     final pid = int.parse(match[1]!);
     final start = match[2]!;
     final file = _file(pid, start);
+    if (Platform.isWindows) {
+      final matches = windowsAgents({command}, pidOfThisProcess);
+      return file != null &&
+              matches.any((a) => a.pid == pid && a.birth.toString() == start)
+          ? _readReport(file)
+          : null;
+    }
     if (file == null ||
         !aliveSince(pid, 0, scans.files.posix) ||
         processIdentity(pid)?.$3 != start ||
@@ -40,6 +54,17 @@ final class AgentProgress {
 
   Map<String, List<Map<String, dynamic>>> snapshot(Set<String> commands) {
     final result = <String, List<Map<String, dynamic>>>{};
+    if (Platform.isWindows) {
+      for (final a in windowsAgents(commands, pid)) {
+        final file = _file(a.pid, a.birth.toString());
+        (result[a.name] ??= []).add({
+          'id': '${a.pid}:${a.birth}',
+          'pid': a.pid,
+          'progress': file == null ? null : _readReport(file),
+        });
+      }
+      return result;
+    }
     for (final entry in agentInstancePids(scans, commands).entries) {
       for (final pid in entry.value) {
         final start = processIdentity(pid)?.$3;
@@ -95,19 +120,39 @@ final class AgentProgress {
         (note != null && (note is! String || note.length > 1000))) {
       throw const FormatException('Invalid progress arguments');
     }
-    final owner = ancestors(pid, scans.files.posix);
-    final instances = agentInstancePids(
-      scans,
-      commands,
-    ).values.expand((v) => v).toSet();
-    final process = owner.where(instances.contains).firstOrNull;
-    if (process == null) return false;
-    final start = processIdentity(process)?.$3;
-    if (start == null ||
-        !aliveSince(process, 0, scans.files.posix) ||
-        !ancestors(pid, scans.files.posix).contains(process) ||
-        processIdentity(process)?.$3 != start) {
-      return false;
+    int? process;
+    String? start;
+    if (Platform.isWindows) {
+      final candidates = {
+        for (final a in windowsAgents(commands, pid)) a.pid: a,
+      };
+      var parent = pid;
+      for (var i = 0; i < 32; i++) {
+        parent = windowsParent(parent);
+        if (parent == 0) break;
+        final a = candidates[parent];
+        if (a != null) {
+          process = a.pid;
+          start = a.birth.toString();
+          break;
+        }
+      }
+      if (process == null || start == null) return false;
+    } else {
+      final owner = ancestors(pid, scans.files.posix);
+      final instances = agentInstancePids(
+        scans,
+        commands,
+      ).values.expand((v) => v).toSet();
+      process = owner.where(instances.contains).firstOrNull;
+      if (process == null) return false;
+      start = processIdentity(process)?.$3;
+      if (start == null ||
+          !aliveSince(process, 0, scans.files.posix) ||
+          !ancestors(pid, scans.files.posix).contains(process) ||
+          processIdentity(process)?.$3 != start) {
+        return false;
+      }
     }
     final path = _file(process, start);
     if (path == null) return false;
@@ -120,7 +165,7 @@ final class AgentProgress {
     final label = clean(step);
     if (label.isEmpty) throw const FormatException('Invalid progress step');
     try {
-      scans.files.posix.atomicWrite(
+      (Platform.isWindows ? PortablePosix() : scans.files.posix).atomicWrite(
         path,
         utf8.encode(
           jsonEncode({
@@ -132,7 +177,12 @@ final class AgentProgress {
           }),
         ),
       );
-      return processIdentity(process)?.$3 == start;
+      return Platform.isWindows
+          ? windowsAgents(
+              commands,
+              pid,
+            ).any((a) => a.pid == process && a.birth.toString() == start)
+          : processIdentity(process)?.$3 == start;
     } on FileSystemException {
       return false;
     }

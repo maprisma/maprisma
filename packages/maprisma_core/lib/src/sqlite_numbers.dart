@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'posix_ffi.dart';
 import 'scan_files.dart';
+import 'windows_scan_files.dart';
 
 const maxDatabaseBytes = 512 * 1024 * 1024;
 
@@ -91,7 +92,9 @@ Uint8List committedImage(Uint8List base, Uint8List? wal) {
 final class SqliteNumbers {
   SqliteNumbers(this.files);
   final ScanFiles files;
-  static final _lib = DynamicLibrary.open('libsqlite3.so.0');
+  static final _lib = DynamicLibrary.open(
+    Platform.isWindows ? 'winsqlite3.dll' : 'libsqlite3.so.0',
+  );
   static final _open = _lib
       .lookupFunction<
         Int Function(Pointer<Utf8>, Pointer<Pointer<Void>>, Int, Pointer<Utf8>),
@@ -227,6 +230,44 @@ final class SqliteNumbers {
   Uint8List? snapshot(String path) {
     path = files.expand(path);
     if (files.credential(path)) return null;
+    if (Platform.isWindows) {
+      final io = WindowsScanFiles();
+      Uint8List? bounded(String name, int limit) => io.readChecked<Uint8List?>(
+        name,
+        (fd, size) => size <= limit ? io.readAt(fd, 0, size) : null,
+      );
+      String? stamp(String name) => io.signature(name)?.join(',');
+      final walPath = '$path-wal', journalPath = '$path-journal';
+      try {
+        if (File(journalPath).existsSync()) {
+          final header = io.readChecked(
+            journalPath,
+            (fd, size) => io.readAt(fd, 0, 8),
+          );
+          if (header == null ||
+              header.join(',') == '217,213,5,249,32,161,99,215') {
+            return null;
+          }
+        }
+        final first = stamp(path), last = stamp(walPath);
+        if (first == null || last == null && File(walPath).existsSync()) {
+          return null;
+        }
+        final base = bounded(path, maxDatabaseBytes);
+        final wal = last == null ? null : bounded(walPath, maxDatabaseBytes);
+        if (base == null ||
+            last != null && wal == null ||
+            first != stamp(path) ||
+            last != stamp(walPath)) {
+          return null;
+        }
+        return committedImage(base, wal);
+      } on FormatException {
+        return null;
+      } on FileSystemException {
+        return null;
+      }
+    }
     final io = files.posix;
     int? parent, fd, walFd;
     try {

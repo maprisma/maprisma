@@ -269,6 +269,9 @@ void main() {
         link.deleteSync();
       }
     }
+    if (Platform.isWindows) {
+      File('${library.directory}/.dir.lock').deleteSync();
+    }
     Directory(library.directory).deleteSync();
     Link(library.directory).createSync(home.path);
     expect(() => library.list('', null), _code('reports_db_unavailable'));
