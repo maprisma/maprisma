@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'agent_catalog.dart';
 import 'agent_start.dart' show isAgentSessionVar;
 import 'core_tasks.dart' show newHandle, coreHandle, HandleMap;
@@ -295,19 +296,20 @@ final class AgentActions {
   Map<String, String> get userEnv => _env;
 
   Map<String, String> get _env {
-    final env = Map<String, String>.from(identity.environment);
+    final env = identity.childEnvironment();
     var mise = env['MISE_DATA_DIR'] ?? '';
-    if (mise.isEmpty || !mise.startsWith('/')) {
+    if (mise.isEmpty || !p.isAbsolute(mise)) {
       mise = '${identity.home}/.local/share/mise';
     }
     final current = env['PATH'] ?? '';
+    final separator = Platform.isWindows ? ';' : ':';
     final added = [
       for (final dir in ['$mise/shims', '${identity.home}/.local/bin'])
-        if (!current.split(':').contains(dir) && Directory(dir).existsSync())
+        if (!current.split(separator).contains(dir) && Directory(dir).existsSync())
           dir,
     ];
     if (added.isNotEmpty) {
-      env['PATH'] = [if (current.isNotEmpty) current, ...added].join(':');
+      env['PATH'] = [if (current.isNotEmpty) current, ...added].join(separator);
     }
     return env;
   }

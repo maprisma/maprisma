@@ -1,4 +1,8 @@
 import 'dart:ffi';
+import 'dart:convert';
+import 'dart:io';
+import 'windows_scan_files.dart';
+import 'package:path/path.dart' as p;
 import 'windows_terminal.dart' show windowsBridge;
 import 'package:ffi/ffi.dart';
 
@@ -59,6 +63,97 @@ final _times = _kernel
       )
     >('GetProcessTimes');
 
+final _openProbes = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<_Process>, Uint32, Uint32),
+      Pointer<Void> Function(Pointer<_Process>, int, int)
+    >('open_probe_jobs');
+final _closeProbes = windowsBridge
+    .lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
+      'close_probe_jobs',
+    );
+final _args = windowsBridge
+    .lookupFunction<
+      Pointer<Pointer<Utf16>> Function(IntPtr, Pointer<Int32>, Pointer<Void>),
+      Pointer<Pointer<Utf16>> Function(int, Pointer<Int32>, Pointer<Void>)
+    >('process_args');
+final _freeArgs = windowsBridge
+    .lookupFunction<
+      Void Function(Pointer<Pointer<Utf16>>),
+      void Function(Pointer<Pointer<Utf16>>)
+    >('process_args_free');
+
+// npm declares the command name and its actual entry point in package.json.
+String? _npmCommand(String script, Set<String> names) {
+  if (!RegExp(r'^[A-Za-z]:[\\/]').hasMatch(script)) return null;
+  final parts = p.windows.split(p.windows.normalize(script));
+  final index = parts.lastIndexWhere(
+    (part) => part.toLowerCase() == 'node_modules',
+  );
+  if (index < 0 || index + 2 >= parts.length) return null;
+  final end = index + (parts[index + 1].startsWith('@') ? 3 : 2);
+  if (end >= parts.length) return null;
+  final root = p.windows.joinAll(parts.take(end));
+  final io = WindowsScanFiles();
+  try {
+    final raw = io.readChecked(
+      p.windows.join(root, 'package.json'),
+      (fd, size) => size <= 256 * 1024 ? io.readAt(fd, 0, size) : null,
+    );
+    if (raw == null) return null;
+    final manifest = jsonDecode(utf8.decode(raw));
+    if (manifest is! Map) return null;
+    final bin = manifest['bin'];
+    final bins = bin is String ? {parts[end - 1]: bin} : bin;
+    if (bins is! Map) return null;
+    for (final entry in bins.entries) {
+      final path = entry.value;
+      if (names.contains(entry.key) &&
+          path is String &&
+          p.windows.equals(p.windows.join(root, path), script)) {
+        return entry.key as String;
+      }
+    }
+  } on FormatException {
+    return null;
+  } on FileSystemException {
+    return null;
+  }
+  return null;
+}
+
+const _interpreters = {'node', 'python', 'python3', 'bun', 'deno'};
+String? _agentName(String image, List<String> argv, Set<String> names) {
+  var name = image;
+  var args = argv.skip(1);
+  if (_interpreters.contains(image)) {
+    if (args.isEmpty) return null;
+    final script = args.first;
+    name = p.windows.basenameWithoutExtension(script).toLowerCase();
+    if (!names.contains(name)) {
+      name = _npmCommand(script, names) ?? '';
+    }
+    args = args.skip(1);
+  }
+  if (!names.contains(name) ||
+      args.contains('--chrome-native-host') ||
+      args.contains('app-server') ||
+      args
+          .take(3)
+          .any(
+            const {
+              'serve',
+              'server',
+              'daemon',
+              '--service',
+              '--daemon',
+            }.contains,
+          )) {
+    return null;
+  }
+  return name;
+}
+
 typedef WindowsAgent = ({
   String name,
   int pid,
@@ -79,6 +174,8 @@ List<WindowsAgent> windowsAgents(Set<String> names, int currentPid) => using((
     return result;
   }
   final times = arena<Uint64>(4);
+  final argc = arena<Int32>();
+  final probes = _openProbes(list.value, count.value, session.value);
   try {
     for (var i = 0; i < count.value; i++) {
       final process = (list.value + i).ref;
@@ -90,13 +187,24 @@ List<WindowsAgent> windowsAgents(Set<String> names, int currentPid) => using((
             '',
           )
           .replaceFirst(RegExp(r'\.exe$'), '');
-      if (!names.contains(name)) continue;
+      if (!names.contains(name) && !_interpreters.contains(name)) continue;
       final handle = _open(0x1000, 0, process.pid);
       if (handle == 0) continue;
       try {
+        final words = _args(handle, argc, probes);
+        if (words == nullptr) continue;
+        String? agent;
+        try {
+          agent = _agentName(name, [
+            for (var j = 0; j < argc.value; j++) words[j].toDartString(),
+          ], names);
+        } finally {
+          _freeArgs(words);
+        }
+        if (agent == null) continue;
         if (_times(handle, times, times + 1, times + 2, times + 3) != 0) {
           result.add((
-            name: name,
+            name: agent,
             pid: process.pid,
             cpu: times[2] + times[3],
             birth: times[0],
@@ -108,6 +216,7 @@ List<WindowsAgent> windowsAgents(Set<String> names, int currentPid) => using((
       }
     }
   } finally {
+    _closeProbes(probes);
     _free(list.value.cast());
   }
   return result;

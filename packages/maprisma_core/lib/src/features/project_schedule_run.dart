@@ -195,14 +195,17 @@ Future<String> scheduleTrigger({
 }
 
 /// `schedule-run <id>`: the program a project's systemd timer starts.
-Future<int> runScheduledProject(List<String> args) async {
+Future<int> runScheduledProject(
+  List<String> args, {
+  Map<String, String>? environment,
+}) async {
   if (args.length != 1 || !_projectId.hasMatch(args.single)) {
     stderr.writeln('usage: schedule-run <project id>');
     return 2;
   }
   final id = args.single;
   final service = CoreService(
-    environment: Platform.environment,
+    environment: environment ?? Platform.environment,
     migrate: false,
     featureWorker: true,
   );

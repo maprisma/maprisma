@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:maprisma_core/src/windows_project_scheduler.dart';
 import 'package:maprisma_core/src/features/project_schedule_run.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/plan_worker.dart';
@@ -17,7 +18,17 @@ import 'package:maprisma_core/src/provider_watch.dart';
 // service that starts local LLMs with their agents.
 Future<void> main(List<String> args) async {
   if (Platform.isWindows && args.firstOrNull == 'schedule-run') {
-    exitCode = await runScheduledProject(args.sublist(1));
+    if (args.length == 3) {
+      try {
+        final env = AppIdentity().childEnvironment()
+          ..addAll(decodeWindowsScheduleEnvironment(args[2]));
+        exitCode = await runScheduledProject([args[1]], environment: env);
+      } on FormatException {
+        exitCode = 2;
+      }
+    } else {
+      exitCode = await runScheduledProject(args.sublist(1));
+    }
     return;
   }
   if (args.isNotEmpty && args.first == 'worker') {

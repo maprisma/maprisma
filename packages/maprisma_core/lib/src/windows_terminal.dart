@@ -5,13 +5,33 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'identity.dart';
 
-final windowsBridge = DynamicLibrary.open(_bridgePath());
+final _getSystemDirectory = DynamicLibrary.open('kernel32.dll')
+    .lookupFunction<
+      Uint32 Function(Pointer<Utf16>, Uint32),
+      int Function(Pointer<Utf16>, int)
+    >('GetSystemDirectoryW');
+final String windowsSystemDirectory = using((arena) {
+  final length = _getSystemDirectory(nullptr, 0);
+  if (length == 0) {
+    throw const FileSystemException('Cannot locate Windows system directory');
+  }
+  final buffer = arena<Uint16>(length).cast<Utf16>();
+  final written = _getSystemDirectory(buffer, length);
+  if (written == 0 || written >= length) {
+    throw const FileSystemException('Cannot locate Windows system directory');
+  }
+  return buffer.toDartString(length: written);
+});
 
-String _bridgePath() {
-  const name = 'maprisma_windows.dll';
+final windowsBridge = DynamicLibrary.open(
+  windowsLibraryPath('maprisma_windows.dll'),
+);
+
+String windowsLibraryPath(String name) {
   final bundled = p.join(appFolder(), name);
   if (!{
         'dart.exe',
+        'flutter_tester.exe',
         'dartvm.exe',
         'dartaotruntime.exe',
       }.contains(p.basename(Platform.resolvedExecutable).toLowerCase()) ||
@@ -23,9 +43,13 @@ String _bridgePath() {
     Uri.parse('package:maprisma_core/maprisma_core.dart'),
   );
   if (library == null || library.scheme != 'file') return bundled;
-  return library
-      .resolve('../../../flutter_app/build/windows/x64/runner/Release/$name')
-      .toFilePath();
+  for (final mode in ['Release', 'Debug', 'Profile']) {
+    final path = library
+        .resolve('../../../flutter_app/build/windows/x64/runner/$mode/$name')
+        .toFilePath();
+    if (File(path).existsSync()) return path;
+  }
+  return bundled;
 }
 
 typedef _String = Pointer<Utf16>;
@@ -62,6 +86,11 @@ final windowsWrite = windowsBridge
       Int32 Function(Pointer<Void>, Pointer<Uint8>, Uint32),
       int Function(Pointer<Void>, Pointer<Uint8>, int)
     >('terminal_write');
+final windowsTerminalContains = windowsBridge
+    .lookupFunction<
+      Int32 Function(Pointer<Void>, Uint32, Uint64),
+      int Function(Pointer<Void>, int, int)
+    >('terminal_contains');
 final windowsResize = windowsBridge
     .lookupFunction<
       Void Function(Pointer<Void>, Int16, Int16),
@@ -84,6 +113,20 @@ String _quote(String arg) {
   return '"$tail"';
 }
 
+(String, String) _windowsCommand(List<String> argv) {
+  if (!const {'.cmd', '.bat'}.contains(p.extension(argv.first).toLowerCase())) {
+    return (argv.first, argv.map(_quote).join(' '));
+  }
+  // Batch wrappers receive parsed command text. Refuse quotes, expansion
+  // markers and control characters that cannot travel literally through cmd.
+  if (argv.any((arg) => RegExp(r'["%!\x00-\x1f]').hasMatch(arg))) {
+    throw const FormatException('Unsupported character in batch command');
+  }
+  final cmd = p.join(windowsSystemDirectory, 'cmd.exe');
+  final words = argv.map((arg) => '"$arg"').join(' ');
+  return (cmd, '"$cmd" /d /v:off /s /c "$words"');
+}
+
 (Pointer<Void>, int) startWindowsTerminal(
   List<String> argv,
   String cwd,
@@ -95,9 +138,10 @@ String _quote(String arg) {
   final block = [for (final key in keys) '$key=${env[key]}'].join('\x00');
   final id = arena<Uint32>();
   _String native(String s) => s.toNativeUtf16(allocator: arena);
+  final (program, command) = _windowsCommand(argv);
   final handle = _start(
-    native(argv.first),
-    native(argv.map(_quote).join(' ')),
+    native(program),
+    native(command),
     native(cwd),
     native('$block\x00'),
     stdinFile == null ? nullptr : native(stdinFile),
@@ -123,9 +167,10 @@ void openWindowsConsole(
     ..sort((a, b) => a.toUpperCase().compareTo(b.toUpperCase()));
   final block = [for (final key in keys) '$key=${env[key]}'].join('\x00');
   _String native(String s) => s.toNativeUtf16(allocator: arena);
+  final (program, command) = _windowsCommand(argv);
   if (_external(
-        native(argv.first),
-        native(argv.map(_quote).join(' ')),
+        native(program),
+        native(command),
         native(cwd),
         native('$block\x00'),
       ) ==

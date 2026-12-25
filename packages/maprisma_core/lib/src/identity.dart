@@ -7,6 +7,11 @@ final class AppIdentity {
   AppIdentity({Map<String, String>? environment})
     : environment = Map.unmodifiable(environment ?? Platform.environment);
   final Map<String, String> environment;
+  Map<String, String> childEnvironment() => {
+    for (final entry in environment.entries)
+      (Platform.isWindows ? entry.key.toUpperCase() : entry.key): entry.value,
+  };
+
   String get home => userHome(environment);
 
   /// Maprisma, called Asterism until 2026-10-30 (legacy_move.dart copies
@@ -53,7 +58,10 @@ String appFolder([String? executable]) {
   }
   final exe = executable ?? Platform.resolvedExecutable;
   final dir = p.dirname(exe);
-  return const {'maprisma-core', 'maprisma-core.exe'}.contains(p.basename(exe)) &&
+  return const {
+            'maprisma-core',
+            'maprisma-core.exe',
+          }.contains(p.basename(exe)) &&
           p.basename(dir) == 'lib'
       ? p.dirname(dir)
       : dir;

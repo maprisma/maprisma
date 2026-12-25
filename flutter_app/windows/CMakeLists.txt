@@ -140,8 +140,21 @@ if(NOT unpack EQUAL 0)
 endif()
 install(DIRECTORY "${PACK_DIR}/" DESTINATION "${CMAKE_INSTALL_PREFIX}/addons" COMPONENT Runtime)
 
+# Reports and the read-only agent database reader require deserialize, JSON
+# and progress callbacks on every supported Windows build.
+enable_language(C)
+include(FetchContent)
+FetchContent_Declare(maprisma_sqlite_source
+  URL "https://sqlite.org/2026/sqlite-autoconf-3520000.tar.gz"
+  URL_HASH SHA256=f6b50b0c103392af32a8be15b2b9d25959de9a00a70c3979128aafeaa5338b3f)
+FetchContent_MakeAvailable(maprisma_sqlite_source)
+add_library(maprisma_sqlite SHARED "${maprisma_sqlite_source_SOURCE_DIR}/sqlite3.c")
+set_target_properties(maprisma_sqlite PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+add_dependencies(${BINARY_NAME} maprisma_sqlite)
+install(TARGETS maprisma_sqlite RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+
 add_library(maprisma_windows SHARED runner/windows_terminal.cpp)
 target_compile_definitions(maprisma_windows PRIVATE _WIN32_WINNT=0x0A00)
 add_dependencies(${BINARY_NAME} maprisma_windows)
 install(TARGETS maprisma_windows RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-target_link_libraries(maprisma_windows PRIVATE advapi32)
+target_link_libraries(maprisma_windows PRIVATE advapi32 shell32)

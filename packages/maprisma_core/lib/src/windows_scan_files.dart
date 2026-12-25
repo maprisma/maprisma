@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'features/portable_posix.dart';
@@ -89,10 +90,16 @@ class WindowsScanFiles extends PortablePosix {
     if (h == null) return super.readAt(fd, offset, length);
     return using((arena) {
       final buffer = arena<Uint8>(length + 1);
-      final count = _read(h, offset, buffer, length);
-      return count < 0
-          ? Uint8List(0)
-          : Uint8List.fromList(buffer.asTypedList(count));
+      var total = 0;
+      while (total < length) {
+        final count = _read(h, offset + total, buffer + total, length - total);
+        if (count < 0) {
+          throw const FileSystemException('Cannot read checked file');
+        }
+        if (count == 0) break;
+        total += count;
+      }
+      return Uint8List.fromList(buffer.asTypedList(total));
     });
   }
 }

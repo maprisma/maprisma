@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'windows_terminal.dart' show windowsLibraryPath;
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
@@ -93,7 +94,9 @@ final class SqliteNumbers {
   SqliteNumbers(this.files);
   final ScanFiles files;
   static final _lib = DynamicLibrary.open(
-    Platform.isWindows ? 'winsqlite3.dll' : 'libsqlite3.so.0',
+    Platform.isWindows
+        ? windowsLibraryPath('maprisma_sqlite.dll')
+        : 'libsqlite3.so.0',
   );
   static final _open = _lib
       .lookupFunction<
@@ -232,14 +235,19 @@ final class SqliteNumbers {
     if (files.credential(path)) return null;
     if (Platform.isWindows) {
       final io = WindowsScanFiles();
-      Uint8List? bounded(String name, int limit) => io.readChecked<Uint8List?>(
-        name,
-        (fd, size) => size <= limit ? io.readAt(fd, 0, size) : null,
-      );
+      Uint8List? bounded(String name, int limit) =>
+          io.readChecked<Uint8List?>(name, (fd, size) {
+            if (size > limit) return null;
+            final bytes = io.readAt(fd, 0, size);
+            return bytes.length == size ? bytes : null;
+          });
       String? stamp(String name) => io.signature(name)?.join(',');
       final walPath = '$path-wal', journalPath = '$path-journal';
       try {
-        if (File(journalPath).existsSync()) {
+        bool present(String name) =>
+            FileSystemEntity.typeSync(name, followLinks: false) !=
+            FileSystemEntityType.notFound;
+        if (present(journalPath)) {
           final header = io.readChecked(
             journalPath,
             (fd, size) => io.readAt(fd, 0, 8),
@@ -250,8 +258,14 @@ final class SqliteNumbers {
           }
         }
         final first = stamp(path), last = stamp(walPath);
-        if (first == null || last == null && File(walPath).existsSync()) {
+        if (first == null || last == null && present(walPath)) {
           return null;
+        }
+        final key = '$path\x00$first\x00$last';
+        final cached = _images.remove(path);
+        if (cached != null && cached.$1 == key) {
+          _images[path] = cached;
+          return cached.$2;
         }
         final base = bounded(path, maxDatabaseBytes);
         final wal = last == null ? null : bounded(walPath, maxDatabaseBytes);
@@ -261,7 +275,7 @@ final class SqliteNumbers {
             last != stamp(walPath)) {
           return null;
         }
-        return committedImage(base, wal);
+        return _cacheImage(path, key, committedImage(base, wal));
       } on FormatException {
         return null;
       } on FileSystemException {
@@ -320,14 +334,7 @@ final class SqliteNumbers {
           walFd != null && io.stamp(walFd) != walStamp) {
         return null;
       }
-      final image = committedImage(base, wal);
-      if (image.length <= _cacheBytes) {
-        _images[path] = (key, image);
-        while (_images.length > 4) {
-          _images.remove(_images.keys.first);
-        }
-      }
-      return image;
+      return _cacheImage(path, key, committedImage(base, wal));
     } on FileSystemException {
       return null;
     } on FormatException {
@@ -337,6 +344,16 @@ final class SqliteNumbers {
       if (fd != null) io.close(fd);
       if (parent != null) io.close(parent);
     }
+  }
+
+  Uint8List _cacheImage(String path, String key, Uint8List image) {
+    if (image.length <= _cacheBytes) {
+      _images[path] = (key, image);
+      while (_images.length > 4) {
+        _images.remove(_images.keys.first);
+      }
+    }
+    return image;
   }
 
   /// Called only with built-in SELECTs naming numeric/identity columns. No SQL

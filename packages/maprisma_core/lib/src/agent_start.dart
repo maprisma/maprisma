@@ -112,7 +112,7 @@ final class AgentStart {
     if (folder == null) {
       throw const FormatException('Project folder unavailable');
     }
-    final env = Map<String, String>.from(identity.environment)
+    final env = identity.childEnvironment()
       ..removeWhere((k, _) => isAgentSessionVar(k));
     withUserPrograms(env);
     env['TERM'] = 'xterm-256color';
@@ -226,9 +226,15 @@ final class AgentStart {
 
   String? _activityInstance(PtySession terminal) {
     if (Platform.isWindows) {
-      final live = windowsAgents({
-        terminal.command,
-      }, pid).where((a) => a.pid == terminal.pid).firstOrNull;
+      final sample = windowsAgents({terminal.command}, pid)
+          .where(
+            (a) =>
+                windowsTerminalContains(terminal.windows!, a.pid, a.birth) != 0,
+          )
+          .toList();
+      final live =
+          sample.where((a) => a.pid == terminal.pid).firstOrNull ??
+          (sample.length == 1 ? sample.single : null);
       return live == null ? null : '${live.pid}:${live.birth}';
     }
     final leader = processIdentity(terminal.pid);

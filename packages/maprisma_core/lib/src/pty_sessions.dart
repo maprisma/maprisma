@@ -453,7 +453,11 @@ final class PtySessions {
         if (count > 0) {
           data = Uint8List.fromList(buffer.asTypedList(count));
         } else if (session.windows != null) {
-          session.eof = count < 0 || poll(session) != null;
+          session.eof =
+              count < 0 ||
+              session.exitedAt != null &&
+                  DateTime.now().difference(session.exitedAt!).inMilliseconds >=
+                      1000;
         } else if (count == 0) {
           session.eof = true;
         } else {
@@ -491,7 +495,12 @@ final class PtySessions {
         session.eof ||
         session.exitedAt != null &&
             DateTime.now().difference(session.exitedAt!).inMilliseconds >= 1000;
-    return {'text': text, 'exit_code': code, 'ended': drained && code != null};
+    return {
+      'text': text,
+      'exit_code': code,
+      'ended':
+          (session.windows != null ? session.eof : drained) && code != null,
+    };
   }
 
   Map<String, dynamic> write(String ident, List<int> data) {

@@ -362,6 +362,7 @@ final class ActivityReaders {
               ));
       final spec = agent.adapter.table('subagents');
       final supported =
+          !(nativeWindows && spec['format'] == 'claude-projects') &&
           [
             'claude-projects',
             'opencode-db',

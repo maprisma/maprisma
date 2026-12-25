@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'dart:ffi';
+import 'windows_terminal.dart' show windowsLibraryPath;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -57,7 +58,9 @@ final class ReportsSqlite {
   Pointer<Uint8> _image = nullptr;
   NativeCallable<Int Function(Pointer<Void>)>? _readBudget;
   static final _lib = DynamicLibrary.open(
-    Platform.isWindows ? 'winsqlite3.dll' : 'libsqlite3.so.0',
+    Platform.isWindows
+        ? windowsLibraryPath('maprisma_sqlite.dll')
+        : 'libsqlite3.so.0',
   );
   static final _transient = Pointer<Void>.fromAddress(-1);
 

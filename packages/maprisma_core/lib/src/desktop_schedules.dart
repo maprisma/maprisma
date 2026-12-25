@@ -64,7 +64,7 @@ final _unitName = RegExp(r'^maprisma-project-([0-9a-f]{32})\.(timer|service)$');
 
 /// Variables the scheduled run gets as the app had them, so it finds the
 /// same agents (PATH), the same store (XDG) and the same bundle.
-const _pinned = [
+const scheduleEnvironmentKeys = [
   'PATH',
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
@@ -116,7 +116,7 @@ String scheduleServiceText(
     throw ServiceError('project_schedule_unavailable');
   }
   final pins = <String>[
-    for (final name in _pinned)
+    for (final name in scheduleEnvironmentKeys)
       if ((environment[name] ?? '').isNotEmpty &&
           !_hasControl(environment[name]!))
         'Environment=${systemdAssignment(name, name == 'PATH' ? _absolutePath(environment[name]!) : environment[name]!)}',

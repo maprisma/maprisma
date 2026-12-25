@@ -454,9 +454,14 @@ final class SubagentReaders {
         if (amount > budget) continue;
         budget -= amount;
         final written = pyTimestamp(info.sec, info.nsec);
-        rows = whole
-            ? _copilot(path, signature, written)
-            : _rollout(path, signature, written);
+        try {
+          rows = whole
+              ? _copilot(path, signature, written)
+              : _rollout(path, signature, written);
+        } on FileSystemException {
+          // A transient read failure must not cache an empty result.
+          continue;
+        }
         mergeSort(
           rows,
           compare: (a, b) => saEpoch(b.$5).compareTo(saEpoch(a.$5)),

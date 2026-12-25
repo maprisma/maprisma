@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'desktop_schedules.dart';
 import 'identity.dart';
 import 'protocol.dart';
+import 'windows_terminal.dart' show windowsSystemDirectory;
 
 // All variable values travel as JSON data, never as PowerShell source.
 const _manager = r'''
@@ -50,11 +51,12 @@ foreach($trigger in $request.triggers){
 }
 $action=$task.Actions.Create(0)
 $action.Path=$request.exe
-$action.Arguments='schedule-run '+$request.id
+$action.Arguments='schedule-run '+$request.id+' '+$request.pins
 $null=$folder.RegisterTaskDefinition($name,$task,6,$sid,$null,3)
 ''';
 
 List<Map<String, dynamic>> windowsTriggers(List<String> calendar) {
+  if (calendar.isEmpty) throw ServiceError('project_schedule_invalid');
   const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   final result = <Map<String, dynamic>>[];
   for (final line in calendar) {
@@ -119,10 +121,40 @@ List<Map<String, dynamic>> windowsTriggers(List<String> calendar) {
   return result;
 }
 
+const _windowsPinKeys = {
+  ...scheduleEnvironmentKeys,
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'HOME',
+};
+String encodeWindowsScheduleEnvironment(Map<String, String> environment) =>
+    base64Url.encode(
+      utf8.encode(
+        jsonEncode({
+          for (final key in _windowsPinKeys)
+            if (environment[key] != null) key: environment[key],
+        }),
+      ),
+    );
+
+Map<String, String> decodeWindowsScheduleEnvironment(String encoded) {
+  final values = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+  if (values is! Map<String, dynamic> ||
+      values.entries.any(
+        (e) => !_windowsPinKeys.contains(e.key) || e.value is! String,
+      )) {
+    throw const FormatException('Invalid scheduled environment');
+  }
+  return values.cast<String, String>();
+}
+
 final class WindowsProjectScheduler implements ProjectScheduler {
   WindowsProjectScheduler(Map<String, String> environment)
-    : store = scheduleStoreTag(AppIdentity(environment: environment).dataDir);
-  final String store;
+    : identity = AppIdentity(environment: environment);
+  final AppIdentity identity;
+  String get store => scheduleStoreTag(identity.dataDir);
+
   Future<String> _request(
     String op, {
     String? id,
@@ -139,8 +171,7 @@ final class WindowsProjectScheduler implements ProjectScheduler {
       );
     }
     final shell = p.join(
-      Platform.environment['SystemRoot']!,
-      'System32',
+      windowsSystemDirectory,
       'WindowsPowerShell',
       'v1.0',
       'powershell.exe',
@@ -154,6 +185,10 @@ final class WindowsProjectScheduler implements ProjectScheduler {
           'id': id,
           'store': store,
           'exe': program,
+          if (op == 'install')
+            'pins': encodeWindowsScheduleEnvironment(
+              identity.childEnvironment(),
+            ),
           if (calendar != null) 'triggers': windowsTriggers(calendar),
         }),
       },
