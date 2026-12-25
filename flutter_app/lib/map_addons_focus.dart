@@ -88,6 +88,7 @@ class MapAddonsFocus extends StatefulWidget {
 
 class _MapAddonsFocusState extends State<MapAddonsFocus> {
   final selected = <String>{}, touched = <String>{};
+  final _toggledOff = <String>{};
   bool eligible(Map<String, dynamic> i) =>
       i['supported'] == true &&
       i['verified'] == true &&
@@ -102,6 +103,7 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
       (i) => i['kind'] == 'agent' && eligible(i),
     )) {
       if (!touched.contains(item['id']) &&
+          !_toggledOff.contains(item['id']) &&
           (widget.detected.contains(item['id']) || item['enabled'] == true)) {
         selected.add(item['id'] as String);
       }
@@ -117,6 +119,24 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
   @override
   void didUpdateWidget(MapAddonsFocus oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldEnabled = <String, bool>{
+      for (final i in oldWidget.items)
+        if (i['id'] is String) i['id'] as String: i['enabled'] == true,
+    };
+    for (final item in widget.items) {
+      final id = item['id'];
+      if (id is! String || item['kind'] != 'agent') continue;
+      final wasEnabled = oldEnabled[id];
+      final isEnabled = item['enabled'] == true;
+      if (wasEnabled != null && wasEnabled != isEnabled) {
+        if (!isEnabled) {
+          if (selected.remove(id)) _toggledOff.add(id);
+        } else if ((_toggledOff.remove(id) || !touched.contains(id)) &&
+            eligible(item)) {
+          selected.add(id);
+        }
+      }
+    }
     recommend();
   }
 
@@ -212,10 +232,12 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                                 lock != null && selected.contains(item['id'])
                             ? null
                             : (on) => setState(() {
-                                touched.add(item['id'] as String);
+                                final id = item['id'] as String;
+                                touched.add(id);
+                                _toggledOff.remove(id);
                                 on == true
-                                    ? selected.add(item['id'] as String)
-                                    : selected.remove(item['id']);
+                                    ? selected.add(id)
+                                    : selected.remove(id);
                               }),
                       ),
                       lock != null && selected.contains(item['id'])
@@ -373,7 +395,7 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                 label: Text(tr('Refresh')),
               ),
             ),
-          if (addons) ...[
+          if (addons && !widget.welcome) ...[
             Text(
               tr(
                 'Only add-ons signed by Uwe Bruckhaus are offered and loaded.',

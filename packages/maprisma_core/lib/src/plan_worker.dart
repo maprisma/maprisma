@@ -1875,7 +1875,7 @@ AddonRegistry _reloadAddons(String? settingsPath) {
 }
 
 AddonRegistry _registryFor(Set<String> enabled) =>
-    AddonRegistry(AddonVerifier(Posix()), _addonStore().$2)..reload(enabled);
+    AddonRegistry(AddonVerifier.native(), _addonStore().$2)..reload(enabled);
 
 /// settings_schema.value(..., 'addons_enabled') of the chosen settings.
 Set<String> _enabledIn(String path) {

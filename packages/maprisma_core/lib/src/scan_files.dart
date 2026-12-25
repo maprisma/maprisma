@@ -206,7 +206,7 @@ final class ScanFiles {
           expand(path),
         ).listSync(followLinks: false).take(limit).map((e) => e.path).toList();
       } on FileSystemException {
-        return const [];
+        return [];
       }
     }
     return listDirectory(

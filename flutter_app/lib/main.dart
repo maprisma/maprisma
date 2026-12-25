@@ -377,6 +377,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     },
   );
   bool _setupDetecting = false;
+  bool _showSetupProgress = false;
+  bool _enablingDetected = false;
   bool _setupDetectionFailed = false;
   int _setupRevision = 0;
   Set<String> _setupDetected = {};
@@ -6421,6 +6423,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   Future<void> _detectSetup({bool enableFound = false}) async {
     if (_setupDetecting) return;
     final revision = _setupRevision;
+    final progress = _welcome
+        ? Timer(const Duration(milliseconds: 700), () {
+            if (mounted && revision == _setupRevision && _welcome) {
+              setState(() => _showSetupProgress = true);
+            }
+          })
+        : null;
     setState(() {
       _setupDetecting = true;
       _setupDetectionFailed = false;
@@ -6439,7 +6448,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                 .cast<String>()
                 .toSet(),
           );
-          if (enableFound) unawaited(_enableFound());
+          if (enableFound || _welcome) {
+            setState(() => _enablingDetected = true);
+            await _enableFound();
+          }
           return;
         }
         if (status['state'] != 'running') throw StateError('Detection failed');
@@ -6450,17 +6462,22 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         setState(() => _setupDetectionFailed = true);
       }
     } finally {
+      progress?.cancel();
       if (mounted && revision == _setupRevision) {
-        setState(() => _setupDetecting = false);
+        setState(() {
+          _setupDetecting = false;
+          _showSetupProgress = false;
+          _enablingDetected = false;
+        });
       }
     }
   }
 
-  /// At the start, once setup is done: every agent, local LLM and online
+  /// At startup, including first setup: every agent, local LLM and online
   /// provider found on this PC is put on the map, its add-on switched on;
   /// the core leaves the ones the user switched off alone.
   Future<void> _enableFound() async {
-    if (_welcome || _setupDetected.isEmpty || !mounted) return;
+    if (_setupDetected.isEmpty || !mounted) return;
     final off = {
       for (final i in _addons)
         if (i['enabled'] != true) i['id'] as String,
@@ -6470,7 +6487,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     while (mounted && _busy) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    if (!mounted || _welcome) return;
+    if (!mounted) return;
     try {
       final result = await _client.addonsEnableFound(ids: ids);
       if (!mounted || (result['switched_on'] as List? ?? const []).isEmpty) {
@@ -6479,6 +6496,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _mapStale = true;
       await _refresh();
     } catch (_) {
+      if (_welcome) rethrow;
       // A rule that refuses it, or an installation running: the found ones
       // stay in the column's "found on this PC", as before.
     }
@@ -6519,8 +6537,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         // on again at the start (addons.enable_found).
         await _client.setupApply(
           enabled: enabled,
-          declined: _setupDetected.difference(selected!.toSet()).toList()
-            ..sort(),
+          declined: _setupDetected.difference(enabled.toSet()).toList()..sort(),
         );
       }
       if (!mounted) return;
@@ -7083,7 +7100,21 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           : appThemeMode(_themePreference, _desktopTheme),
       builder: (context, child) {
         _followTitleBar(Theme.of(context));
-        return RepaintBoundary(key: _shotArea, child: child);
+        return RepaintBoundary(
+          key: _shotArea,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (child != null) child,
+              if (_welcome && _showSetupProgress)
+                SetupProgress(
+                  tr: tr,
+                  enabling: _enablingDetected,
+                  onClose: () => setState(() => _showSetupProgress = false),
+                ),
+            ],
+          ),
+        );
       },
       // Esc on the window's page: back from a page (the route's own dismiss
       // action would take it first); dialogs are routes of their own and keep

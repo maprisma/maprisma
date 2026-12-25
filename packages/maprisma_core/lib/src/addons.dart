@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart' show maprismaAppVersion;
 import 'adapters.dart';
+import 'features/portable_posix.dart';
 import 'posix_ffi.dart';
 import 'provider_facts.dart';
 import 'sshsig.dart';
@@ -193,6 +194,7 @@ bool safeSvg(List<int> data) {
 
 final class AddonVerifier {
   AddonVerifier(this.posix);
+  AddonVerifier.native() : this(Platform.isWindows ? PortablePosix() : Posix());
   final Posix posix;
   int get uid => posix.uid;
 

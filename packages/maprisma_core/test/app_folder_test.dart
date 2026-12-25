@@ -10,6 +10,10 @@ void main() {
       appFolder('/usr/lib/maprisma/lib/maprisma-core'),
       '/usr/lib/maprisma',
     );
+    expect(
+      appFolder('/usr/lib/maprisma/lib/maprisma-core.exe'),
+      '/usr/lib/maprisma',
+    );
     expect(appFolder('/home/u/bin/maprisma-core'), '/home/u/bin'); // not in lib
     expect(appFolder('/opt/x/lib/other'), '/opt/x/lib');
   });

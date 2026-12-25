@@ -222,8 +222,9 @@ List<String> defaultWorkerCommand(Map<String, String> environment) {
       'worker',
     ];
   }
-  if (p.basename(executable) == 'maprisma-core') return [executable, 'worker'];
-  return [p.join(p.dirname(executable), 'lib', 'maprisma-core'), 'worker'];
+  final worker = Platform.isWindows ? 'maprisma-core.exe' : 'maprisma-core';
+  if (p.basename(executable) == worker) return [executable, 'worker'];
+  return [p.join(p.dirname(executable), 'lib', worker), 'worker'];
 }
 
 final class CoreTask {

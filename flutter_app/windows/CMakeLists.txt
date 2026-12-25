@@ -106,3 +106,36 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# The setup worker and the GUI both resolve addons/ from the bundle root.
+get_directory_property(FLUTTER_ROOT DIRECTORY flutter DEFINITION FLUTTER_ROOT)
+set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/maprisma_core")
+set(WORKER "${CMAKE_CURRENT_BINARY_DIR}/maprisma-core.exe")
+file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS "${CORE_DIR}/lib/*.dart")
+add_custom_command(OUTPUT "${WORKER}"
+  COMMAND "${FLUTTER_ROOT}/bin/cache/dart-sdk/bin/dart.exe" compile exe
+    "--packages=${CMAKE_CURRENT_SOURCE_DIR}/../.dart_tool/package_config.json"
+    "${CORE_DIR}/bin/maprisma-core.dart" -o "${WORKER}"
+  DEPENDS ${CORE_SOURCES} "${CORE_DIR}/bin/maprisma-core.dart"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../pubspec.lock"
+  VERBATIM)
+add_custom_target(maprisma_worker ALL DEPENDS "${WORKER}")
+add_dependencies(${BINARY_NAME} maprisma_worker)
+install(PROGRAMS "${WORKER}" DESTINATION "${CMAKE_INSTALL_PREFIX}/lib" COMPONENT Runtime)
+
+# Pin the signed data pack independently of the app. Each manifest is also
+# verified by the core before any adapter can be loaded.
+set(PACK "adapters-2.2.14")
+set(ARCHIVE "${CMAKE_CURRENT_BINARY_DIR}/${PACK}.zip")
+file(DOWNLOAD
+  "https://github.com/maprisma/maprisma-addons/releases/download/${PACK}/${PACK}.zip"
+  "${ARCHIVE}" TLS_VERIFY ON TIMEOUT 90
+  EXPECTED_HASH SHA256=79d5856e5bc75d2b8ab1959e4d3c24167d7527c6fdbe93ac5bdef3909d5b7741)
+set(PACK_DIR "${CMAKE_CURRENT_BINARY_DIR}/${PACK}")
+file(MAKE_DIRECTORY "${PACK_DIR}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf "${ARCHIVE}"
+  WORKING_DIRECTORY "${PACK_DIR}" RESULT_VARIABLE unpack)
+if(NOT unpack EQUAL 0)
+  message(FATAL_ERROR "Could not extract signed adapters")
+endif()
+install(DIRECTORY "${PACK_DIR}/" DESTINATION "${CMAKE_INSTALL_PREFIX}/addons" COMPONENT Runtime)
