@@ -101,6 +101,13 @@ install(CODE "
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+# Flutter's Windows build does not emit version.json in flutter_assets; write it
+# from pubspec metadata so the in-app updater and Settings read the true version.
+set(_VERSION_JSON "${CMAKE_CURRENT_BINARY_DIR}/version.json")
+file(WRITE "${_VERSION_JSON}"
+  "{\"app_name\":\"maprisma\",\"version\":\"${FLUTTER_VERSION_MAJOR}.${FLUTTER_VERSION_MINOR}.${FLUTTER_VERSION_PATCH}\",\"build_number\":\"${FLUTTER_VERSION_BUILD}\",\"package_name\":\"maprisma\"}")
+install(FILES "${_VERSION_JSON}"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}" COMPONENT Runtime)
 
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
