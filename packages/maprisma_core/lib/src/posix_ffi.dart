@@ -268,6 +268,23 @@ class Posix {
   /// lstat's modification time and type bits, without following a final link
   /// (statx AT_SYMLINK_NOFOLLOW); null when the path cannot be examined.
   ({int sec, int nsec, int mode})? lstatTime(String path) {
+    if (Platform.isWindows) {
+      // Only timestamps and file type are needed for agent activity.
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.directory) {
+        return null;
+      }
+      final stat = FileStat.statSync(path);
+      if (stat.type != type) return null;
+      final micros = stat.modified.microsecondsSinceEpoch;
+      final fraction = micros % Duration.microsecondsPerSecond;
+      return (
+        sec: (micros - fraction) ~/ Duration.microsecondsPerSecond,
+        nsec: fraction * 1000,
+        mode: type == FileSystemEntityType.directory ? 0x4000 : 0x8000,
+      );
+    }
     final buffer = calloc<Uint8>(256);
     try {
       var ok = false;

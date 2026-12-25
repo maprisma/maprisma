@@ -870,6 +870,9 @@ final class WatchService {
       _runtimes.any((rt) => rt.agents.isNotEmpty && ops.canControl(rt));
 
   void sync(InventorySnapshot inventory, List<AgentRecord> agents) {
+    // The provider watcher writes a private systemd configuration using libc.
+    // On Windows a failed chmod would discard the entire inventory scan.
+    if (Platform.isWindows) return;
     _runtimes = inventory.runtimes;
     bool changed;
     try {

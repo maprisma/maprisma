@@ -313,7 +313,9 @@ final class McpPlans {
     Map<String, List<String>> serverAgents,
     bool remember,
   ) {
-    if (remember) {
+    // The private library requires POSIX owner checks and atomic writes.
+    // Keep live MCP entries in the inventory on Windows without caching them.
+    if (remember && !Platform.isWindows) {
       try {
         final servers = library();
         final merged = {...servers};
