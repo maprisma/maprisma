@@ -18,6 +18,7 @@ import 'package:maprisma_core/maprisma_core.dart'
         takeInstanceLock,
         writeLaunchRecord;
 import 'package:maprisma_ui/errors.dart' show installMaprismaErrorHandlers;
+import 'package:maprisma_ui/settings.dart' show TrayStrings, WindowsTrayClient;
 import 'package:maprisma_ui/update.dart';
 
 import 'backend.dart';
@@ -1322,6 +1323,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   @override
   void onWindowClose() async {
+    final hideToTray =
+        Platform.isWindows &&
+        await WindowsTrayClient.defaultClient.shouldHideOnClose();
+    if (!_closing && hideToTray) {
+      await windowManager.hide();
+      return;
+    }
     if (_closing) {
       if (_projectCenterKey.currentState?.busy ?? false) _waitForStep();
       return;
@@ -6685,6 +6693,15 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         _busy = false;
         _failed = false;
       });
+      if (Platform.isWindows) {
+        final ts = TrayStrings(language);
+        unawaited(
+          WindowsTrayClient.defaultClient.setLabels(
+            open: '${ts.tr('Open')} – Maprisma',
+            quit: ts.tr('Quit'),
+          ),
+        );
+      }
       if (firstSnapshot) {
         unawaited(_historyImport.collect(_client, auto: true));
         unawaited(_detectSetup(enableFound: true));

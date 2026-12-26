@@ -4,6 +4,7 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "windows_tray.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -17,10 +18,25 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
-
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+
+  bool skip_single_instance = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg.rfind("--map-benchmark", 0) == 0) {
+      skip_single_instance = true;
+      break;
+    }
+  }
+
+  if (!skip_single_instance &&
+      WindowsTrayHost::ActivateExistingInstance(
+          L"maprisma", WindowsTrayHost::HasTrayArg())) {
+    ::CoUninitialize();
+    return EXIT_SUCCESS;
+  }
+
+  flutter::DartProject project(L"data");
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

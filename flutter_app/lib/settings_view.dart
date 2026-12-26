@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'folder_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:maprisma_ui/settings.dart';
 import 'package:maprisma_ui/update.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
@@ -771,6 +773,28 @@ class SettingsView extends StatelessWidget {
                 },
         ),
         const SizedBox(height: AppSpace.md),
+        if (Platform.isWindows) ...[
+          () {
+            final trayStrings = TrayStrings.of(context, language: language);
+            final heading = _Heading('general', trayStrings.tr('Tray icon'));
+            for (final key in const [
+              'Tray icon',
+              'Permanent tray icon',
+              'Keep the app icon in the system tray when the window is closed.',
+              'Autostart as tray icon',
+              'Start silently in the system tray when signing in to Windows.',
+            ]) {
+              _log!.add(trayStrings.tr(key));
+            }
+            return heading;
+          }(),
+          WindowsTraySettingsItems(
+            language: language,
+            appTitle: 'Maprisma',
+            useListTile: true,
+          ),
+          const SizedBox(height: AppSpace.md),
+        ],
         _Heading('appearance', _t('Theme')),
         const SizedBox(height: 12),
         ThemeChoices(
