@@ -252,6 +252,7 @@ class KeyringCtl {
     }
     final out = await stdoutFuture;
     final stderrText = await stderrFuture;
+    final entries = parseSearchOutput('$stderrText\n$out');
     if (code != 0 && code != 1) {
       final lines = stderrText.trim().split('\n');
       final detail = lines.isNotEmpty && lines.last.isNotEmpty
@@ -259,7 +260,13 @@ class KeyringCtl {
           : 'exit code $code';
       throw KeyringException('Keyring search failed: $detail');
     }
-    return parseSearchOutput(out);
+    if (code == 1 &&
+        entries.isEmpty &&
+        stderrText.split('\n').any((l) => l.startsWith('secret-tool:'))) {
+      final lines = stderrText.trim().split('\n');
+      throw KeyringException('Keyring search failed: ${lines.last}');
+    }
+    return entries;
   }
 
   static List<KeyringEntry> parseSearchOutput(String text) {
