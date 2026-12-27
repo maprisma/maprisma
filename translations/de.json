@@ -4169,5 +4169,12 @@
   "Needs permission": "Braucht Berechtigung",
   "Permission requested": "Berechtigung angefordert",
   "Supports live ACP tool permission control": "Unterstützt Live-ACP-Werkzeugberechtigungen",
-  "configured": "konfiguriert"
+  "configured": "konfiguriert",
+  "Save to keyring": "Im Schlüsselbund speichern",
+  "Keyring": "Schlüsselbund",
+  "Select keyring entry": "Schlüsselbund-Eintrag wählen",
+  "Enter a secret first before saving to the keyring.": "Bitte zuerst einen Schlüssel eingeben, bevor er im Schlüsselbund gespeichert wird.",
+  "Already using keyring reference: {0}": "Schlüsselbund-Referenz wird bereits verwendet: {0}",
+  "Saved to keyring: {0}": "Im Schlüsselbund gespeichert: {0}",
+  "No Maprisma keyring entries found yet.": "Noch keine Maprisma-Schlüsselbund-Einträge gefunden."
 }

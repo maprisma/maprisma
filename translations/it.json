@@ -4169,5 +4169,12 @@
   "Needs permission": "Richiede permesso",
   "Permission requested": "Permesso richiesto",
   "Supports live ACP tool permission control": "Supporta il controllo permessi ACP dal vivo",
-  "configured": "configurato"
+  "configured": "configurato",
+  "Save to keyring": "Salva nel portachiavi",
+  "Keyring": "Portachiavi",
+  "Select keyring entry": "Seleziona voce del portachiavi",
+  "Enter a secret first before saving to the keyring.": "Inserisci prima un segreto prima di salvarlo nel portachiavi.",
+  "Already using keyring reference: {0}": "Riferimento al portachiavi già in uso: {0}",
+  "Saved to keyring: {0}": "Salvato nel portachiavi: {0}",
+  "No Maprisma keyring entries found yet.": "Nessuna voce Maprisma trovata nel portachiavi."
 }

@@ -4169,5 +4169,12 @@
   "Needs permission": "Permission requise",
   "Permission requested": "Permission demandée",
   "Supports live ACP tool permission control": "Prend en charge le contrôle ACP en direct",
-  "configured": "configuré"
+  "configured": "configuré",
+  "Save to keyring": "Enregistrer dans le trousseau",
+  "Keyring": "Trousseau",
+  "Select keyring entry": "Sélectionner une entrée du trousseau",
+  "Enter a secret first before saving to the keyring.": "Saisissez d'abord un secret avant de l'enregistrer dans le trousseau.",
+  "Already using keyring reference: {0}": "Référence du trousseau déjà utilisée : {0}",
+  "Saved to keyring: {0}": "Enregistré dans le trousseau : {0}",
+  "No Maprisma keyring entries found yet.": "Aucune entrée Maprisma trouvée dans le trousseau pour l'instant."
 }

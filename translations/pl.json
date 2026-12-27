@@ -4250,5 +4250,12 @@
   "Needs permission": "Wymaga uprawnienia",
   "Permission requested": "Żądanie uprawnienia",
   "Supports live ACP tool permission control": "Obsługuje kontrolę uprawnień ACP na żywo",
-  "configured": "skonfigurowane"
+  "configured": "skonfigurowane",
+  "Save to keyring": "Zapisz w pęku kluczy",
+  "Keyring": "Pęk kluczy",
+  "Select keyring entry": "Wybierz wpis z pęku kluczy",
+  "Enter a secret first before saving to the keyring.": "Najpierw wpisz klucz, zanim zapiszesz go w pęku kluczy.",
+  "Already using keyring reference: {0}": "Odwołanie do pęku kluczy jest już używane: {0}",
+  "Saved to keyring: {0}": "Zapisano w pęku kluczy: {0}",
+  "No Maprisma keyring entries found yet.": "Nie znaleziono jeszcze wpisów Maprisma w pęku kluczy."
 }

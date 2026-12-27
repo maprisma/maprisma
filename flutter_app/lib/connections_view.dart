@@ -401,6 +401,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                 busy: widget.busy,
                 tr: widget.tr,
                 run: widget.onCatalogTask!,
+                callDirect: widget.onCall,
                 onPreview: widget.onCatalogPreview!,
                 onClose: () => setState(() => _catalog = false),
               ),

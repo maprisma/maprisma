@@ -7,6 +7,7 @@ import 'agent_catalog.dart';
 import 'connect_apply.dart';
 import 'core_tasks.dart';
 import 'inventory.dart' show chatModels;
+import 'keyring.dart';
 import 'llm_plans.dart';
 import 'map_graph.dart' show splitModel;
 import 'mcp_plans.dart';
@@ -780,6 +781,31 @@ final class MapEdits {
       }
       if (commands.any((c) => !mcp.supported(c))) {
         throw const FormatException('MCP configuration unavailable');
+      }
+      if (KeyringCtl.hasRefs(clean)) {
+        final tiers = <String, List<String>>{
+          'native': [],
+          'wrapper': [],
+          'unsupported': [],
+        };
+        for (final c in commands) {
+          tiers[mcp.keyringTier(c, clean)]!.add(catalog[c]!.name);
+        }
+        if (tiers['native']!.isNotEmpty) {
+          notes.add(
+            'Keyring (native reference): ${tiers['native']!.join(', ')} — stores only the keyring URI.',
+          );
+        }
+        if (tiers['wrapper']!.isNotEmpty) {
+          notes.add(
+            'Keyring (runtime lookup wrapper): ${tiers['wrapper']!.join(', ')} — runs maprisma-core --keyring-exec (secret-tool lookup, 5s timeout) and injects env vars into the child process only.',
+          );
+        }
+        if (tiers['unsupported']!.isNotEmpty) {
+          throw FormatException(
+            'Keyring (unsupported): ${tiers['unsupported']!.join(', ')} — cannot resolve keyring references for ${clean['transport']} servers; plaintext will not be written.',
+          );
+        }
       }
       if (commands.any((c) => mcp.rawEntries(c).containsKey(name))) {
         notes.add(

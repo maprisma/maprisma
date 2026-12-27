@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'mcp_tools_view.dart';
 
@@ -36,6 +37,7 @@ class McpCatalogView extends StatefulWidget {
     required this.busy,
     required this.tr,
     required this.run,
+    this.callDirect,
     required this.onPreview,
     required this.onClose,
   });
@@ -49,6 +51,13 @@ class McpCatalogView extends StatefulWidget {
     Map<String, dynamic> params,
   )
   run;
+
+  /// Direct backend call for synchronous/async non-task routes.
+  final Future<Map<String, dynamic>> Function(
+    String method,
+    Map<String, dynamic> params,
+  )?
+  callDirect;
   final Future<void> Function(Map<String, dynamic> params) onPreview;
   final VoidCallback onClose;
 
@@ -74,6 +83,116 @@ class _McpCatalogViewState extends State<McpCatalogView> {
   final _chosen = <String>{};
   Map<String, dynamic>? _tested;
   bool _testing = false;
+  String? _keyringNote;
+
+  static final _keyringUriRe = RegExp(
+    r'^keyring://maprisma/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}$',
+  );
+
+  bool _isKeyringRef(String value) => _keyringUriRe.hasMatch(value.trim());
+
+  Future<Map<String, dynamic>> _callKeyring(
+    String method,
+    Map<String, dynamic> params,
+  ) => (widget.callDirect ?? widget.run)(method, params);
+
+  String _keyringSlug(String raw, String fallback) {
+    final slug = raw
+        .trim()
+        .replaceAll(RegExp(r'[^A-Za-z0-9_.-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (slug.isEmpty) return fallback;
+    return slug.length > 64 ? slug.substring(0, 64) : slug;
+  }
+
+  Future<void> _storeInKeyring(Map<String, dynamic> need) async {
+    final name = need['name'] as String;
+    final ctrl = _fields[name];
+    if (ctrl == null) return;
+    final secret = ctrl.text.trim();
+    if (secret.isEmpty) {
+      setState(() {
+        _keyringNote = tr('Enter a secret first before saving to the keyring.');
+      });
+      return;
+    }
+    if (_isKeyringRef(secret)) {
+      setState(() {
+        _keyringNote = tr(
+          'Already using keyring reference: {0}',
+        ).replaceAll('{0}', secret);
+      });
+      return;
+    }
+    final provider = _keyringSlug(_name.text, 'mcp');
+    final entry = _keyringSlug(name, 'secret');
+    try {
+      final result = await _callKeyring('mcp.keyring_store', {
+        'provider': provider,
+        'entry': entry,
+        'secret': secret,
+      });
+      final ref = '${result['ref'] ?? ''}';
+      if (mounted && ref.isNotEmpty) {
+        setState(() {
+          ctrl.text = ref;
+          _keyringNote = tr(
+            'Saved to keyring: {0}',
+          ).replaceAll('{0}', ref);
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _keyringNote = '$e');
+    }
+  }
+
+  Future<void> _pickFromKeyring(Map<String, dynamic> need) async {
+    final name = need['name'] as String;
+    final ctrl = _fields[name];
+    if (ctrl == null) return;
+    try {
+      final result = await _callKeyring('mcp.keyring_list', {});
+      final entries = (result['entries'] as List? ?? const [])
+          .cast<Map<String, dynamic>>();
+      if (!mounted) return;
+      if (entries.isEmpty) {
+        setState(() {
+          _keyringNote = tr('No Maprisma keyring entries found yet.');
+        });
+        return;
+      }
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text(tr('Select keyring entry')),
+          children: [
+            for (final item in entries)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(ctx).pop('${item['ref']}'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${item['provider']} / ${item['entry']}'),
+                    Text(
+                      '${item['ref']}',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+      if (picked != null && mounted) {
+        setState(() {
+          ctrl.text = picked;
+          _keyringNote = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _keyringNote = '$e');
+    }
+  }
 
   String tr(String key) => widget.tr(key);
 
@@ -509,26 +628,64 @@ class _McpCatalogViewState extends State<McpCatalogView> {
             ],
           ),
         ),
-        for (final need in _needs)
-          TextField(
-            key: ValueKey('mcp-need-${need['name']}'),
-            controller: _fields[need['name']],
-            obscureText: need['secret'] == true,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: '${need['name']}'.startsWith('arg:')
-                  ? '${need['description']}'
-                  : '${need['name']}',
-              helperText: [
-                if (!'${need['name']}'.startsWith('arg:') &&
-                    '${need['description']}'.isNotEmpty)
-                  '${need['description']}',
-                tr(need['required'] == true ? 'needed' : 'optional'),
-              ].join(' · '),
-              hintText: '${need['hint']}',
-            ),
-            onChanged: (_) => setState(() {}),
+        for (final need in _needs) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  key: ValueKey('mcp-need-${need['name']}'),
+                  controller: _fields[need['name']],
+                  obscureText:
+                      need['secret'] == true &&
+                      !_isKeyringRef(_fields[need['name']]?.text ?? ''),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: '${need['name']}'.startsWith('arg:')
+                        ? '${need['description']}'
+                        : '${need['name']}',
+                    helperText: [
+                      if (!'${need['name']}'.startsWith('arg:') &&
+                          '${need['description']}'.isNotEmpty)
+                        '${need['description']}',
+                      tr(need['required'] == true ? 'needed' : 'optional'),
+                    ].join(' · '),
+                    hintText: '${need['hint']}',
+                  ),
+                  onChanged: (_) => setState(() => _keyringNote = null),
+                ),
+              ),
+              if (need['secret'] == true && Platform.isLinux) ...[
+                const SizedBox(width: 6),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: TextButton(
+                    key: ValueKey('mcp-need-save-keyring-${need['name']}'),
+                    onPressed: widget.busy
+                        ? null
+                        : () => _storeInKeyring(need),
+                    child: Text(tr('Save to keyring')),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: TextButton(
+                    key: ValueKey('mcp-need-pick-keyring-${need['name']}'),
+                    onPressed: widget.busy
+                        ? null
+                        : () => _pickFromKeyring(need),
+                    child: Text(tr('Keyring')),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+        if (_keyringNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(_keyringNote!),
           ),
         if (pick != null && '${pick['key_url']}'.isNotEmpty)
           SelectableText('${tr('Where do I get it?')} ${pick['key_url']}'),

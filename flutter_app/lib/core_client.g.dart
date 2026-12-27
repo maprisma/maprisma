@@ -501,6 +501,20 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('mcp.catalog', params);
 
+  Future<Map<String, dynamic>> mcpKeyringList([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('mcp.keyring_list', params);
+
+  Future<Map<String, dynamic>> mcpKeyringStore({
+    required Object? entry,
+    required Object? provider,
+    required Object? secret,
+  }) => transport.call('mcp.keyring_store', {
+    'entry': entry,
+    'provider': provider,
+    'secret': secret,
+  });
+
   Future<Map<String, dynamic>> mcpOptionPreview([
     Map<String, dynamic> params = const {},
   ]) => transport.call('mcp.option_preview', params);

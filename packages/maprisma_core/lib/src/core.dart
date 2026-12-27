@@ -7,6 +7,7 @@ import 'dart:io';
 import 'acp_detection.dart';
 import 'desktop.dart';
 import 'identity.dart';
+import 'keyring.dart';
 import 'posix_ffi.dart';
 import 'protocol.dart';
 import 'traffic.dart';
@@ -185,6 +186,8 @@ const portedRoutes = {
   'agents.security',
   'agents.security_preview',
   'mcp.catalog',
+  'mcp.keyring_list',
+  'mcp.keyring_store',
   'mcp.search',
   'mcp.option_preview',
   'mcp.option_test',
@@ -5098,6 +5101,44 @@ final class CoreService {
     }
     if (method == 'activitylog.report') {
       return _activityReportWithTopics(params);
+    }
+    if (method == 'mcp.keyring_list') {
+      if (params.isNotEmpty) {
+        throw const FormatException('Unexpected keyring parameters');
+      }
+      final entries = await KeyringCtl.listEntries();
+      return {
+        'entries': [for (final e in entries) e.toJson()],
+      };
+    }
+    if (method == 'mcp.keyring_store') {
+      if (params.length != 3 ||
+          !const {'provider', 'entry', 'secret'}.every(params.containsKey)) {
+        throw const FormatException('Invalid keyring store parameters');
+      }
+      final provider = params['provider'];
+      final entry = params['entry'];
+      final secret = params['secret'];
+      if (provider is! String || entry is! String || secret is! String) {
+        throw const FormatException('Invalid keyring store parameters');
+      }
+      final ref = await KeyringCtl.store(provider, entry, secret);
+      return {'ref': ref};
+    }
+    if (method == 'mcp.option_test') {
+      if (params.length != 2 ||
+          !const {'option', 'values'}.every(params.containsKey)) {
+        throw const FormatException('Invalid server choice');
+      }
+      var entry = mcpOptions.entryFor(
+        params['option'],
+        params['values'],
+        identity.home,
+      );
+      if (KeyringCtl.hasRefs(entry)) {
+        entry = await KeyringCtl.resolveEntry(entry);
+      }
+      return _askTools({'entry': entry}, 'mcp.tools_test');
     }
     if (method == 'dictation.start') return dictation.startAsync(params);
     if (method == 'dictation.stop') return dictation.stopAsync(params);

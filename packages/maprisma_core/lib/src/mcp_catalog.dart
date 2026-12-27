@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'desktop.dart' show whichIn;
+import 'keyring.dart';
 import 'model_hub.dart' show netFetch, FetchError;
 import 'py_values.dart';
 import 'core_tasks.dart' show HandleMap;
@@ -110,6 +111,11 @@ String shortName(String name) {
 
 List<String> _unique(Iterable<String> items) => {...items}.toList();
 
+String _safeDefault(dynamic raw, [int limit = 500]) {
+  final value = _s(raw, limit);
+  return KeyringCtl.containsRef(value) ? '' : value;
+}
+
 List<Map<String, dynamic>> _innerNeeds(Map item, String value) {
   final variables = _dict(item['variables']);
   return [
@@ -129,7 +135,7 @@ List<Map<String, dynamic>> _innerNeeds(Map item, String value) {
               : name,
           required: info['isRequired'] == true || item['isRequired'] == true,
           secret: info['isSecret'] == true || item['isSecret'] == true,
-          value: _s(pyTruthy(info['default']) ? info['default'] : '', 500),
+          value: _safeDefault(pyTruthy(info['default']) ? info['default'] : '', 500),
         );
       }(),
   ];
@@ -145,7 +151,7 @@ List<Map<String, dynamic>> _needsEnv(dynamic items) {
         RegExp(
           r'^[A-Za-z_][A-Za-z0-9_-]{0,127}$',
         ).hasMatch(item['name'] as String)) {
-      final value = _s(_or(_or(item['default'], item['value']), ''), 500);
+      final value = _safeDefault(_or(_or(item['default'], item['value']), ''), 500);
       needs.add(
         need(
           item['name'] as String,

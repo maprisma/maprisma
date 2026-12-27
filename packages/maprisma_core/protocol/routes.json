@@ -1689,6 +1689,30 @@
    "result": null,
    "source": null
   },
+  "mcp.keyring_list": {
+   "area": "mcp",
+   "kind": "read",
+   "note": "",
+   "params": {},
+   "result": {
+    "entries": "list"
+   },
+   "source": "manual"
+  },
+  "mcp.keyring_store": {
+   "area": "mcp",
+   "kind": "change",
+   "note": "",
+   "params": {
+    "provider": "str",
+    "entry": "str",
+    "secret": "str"
+   },
+   "result": {
+    "ref": "str"
+   },
+   "source": "manual"
+  },
   "mcp.option_preview": {
    "area": "mcp",
    "kind": "preview",

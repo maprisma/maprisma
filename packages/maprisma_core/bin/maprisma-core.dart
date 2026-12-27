@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:maprisma_core/src/windows_project_scheduler.dart';
 import 'package:maprisma_core/src/features/project_schedule_run.dart';
 import 'package:maprisma_core/maprisma_core.dart';
+import 'package:maprisma_core/src/keyring.dart';
 import 'package:maprisma_core/src/plan_worker.dart';
 import 'package:maprisma_core/src/agent_progress.dart';
 import 'package:maprisma_core/src/ai_activity_log.dart';
@@ -29,6 +30,10 @@ Future<void> main(List<String> args) async {
     } else {
       exitCode = await runScheduledProject(args.sublist(1));
     }
+    return;
+  }
+  if (args.isNotEmpty && args.first == '--keyring-exec') {
+    exitCode = await KeyringCtl.exec(args.sublist(1));
     return;
   }
   if (args.isNotEmpty && args.first == 'worker') {

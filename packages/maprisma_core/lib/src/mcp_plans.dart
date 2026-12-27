@@ -9,6 +9,7 @@ import 'agent_catalog.dart';
 import 'agent_details.dart' show dig;
 import 'connect_apply.dart';
 import 'dsh_profile.dart';
+import 'keyring.dart';
 import 'local_llm.dart';
 import 'py_values.dart';
 import 'scan_files.dart';
@@ -756,6 +757,51 @@ final class McpPlans {
     return next == text ? [] : [Change(path, text, next)];
   }
 
+  String keyringTier(String agent, Map<String, dynamic> entry, {bool? isLinux}) {
+    if (!KeyringCtl.hasRefs(entry)) return 'none';
+    if (!supported(agent)) return 'unsupported';
+    if (!(isLinux ?? Platform.isLinux)) return 'unsupported';
+    final s = spec(agent);
+    if (s != null && s['keyring_native'] == true) return 'native';
+    final refs = KeyringCtl.entryRefs(entry);
+    final args = entry['args'] is List ? entry['args'] as List : const [];
+    if (entry['transport'] == 'stdio' &&
+        refs['headers']!.isEmpty &&
+        !args.any(KeyringCtl.containsRef) &&
+        refs['env']!.every((pair) => KeyringCtl.isRef(pair.$2))) {
+      return 'wrapper';
+    }
+    return 'unsupported';
+  }
+
+  Map<String, dynamic> wrapKeyringEntry(
+    Map<String, dynamic> entry, {
+    String? runner,
+  }) {
+    if (entry['transport'] != 'stdio') return entry;
+    final refs = KeyringCtl.entryRefs(entry)['env']!;
+    if (refs.isEmpty) return entry;
+    final env = Map<String, dynamic>.from(entry['env'] as Map);
+    final refArgs = <String>[];
+    final sorted = [...refs]..sort((a, b) => a.$1.compareTo(b.$1));
+    for (final (key, uri) in sorted) {
+      env.remove(key);
+      refArgs.addAll(['--ref', '$key=$uri']);
+    }
+    return {
+      ...entry,
+      'command': runner ?? KeyringCtl.runnerCommand(),
+      'args': [
+        '--keyring-exec',
+        ...refArgs,
+        '--',
+        entry['command'],
+        ...entry['args'] as List,
+      ],
+      'env': env,
+    };
+  }
+
   /// mcp_ctl.plan: add server [name] (copied from the first of [sources] that
   /// has it, else from the app's list under [libraryKey], the name by
   /// default), or remove it.
@@ -766,6 +812,7 @@ final class McpPlans {
     required bool remove,
     Map<String, dynamic>? entry,
     String? libraryKey,
+    bool? isLinux,
   }) {
     if (!supported(agent) || !_name.hasMatch(name)) {
       throw FormatException(agent);
@@ -775,6 +822,15 @@ final class McpPlans {
       entry = null;
     } else if (entry != null) {
       entry = checkEntry(entry); // a new server's definition
+      final tier = keyringTier(agent, entry, isLinux: isLinux);
+      if (tier == 'unsupported') {
+        throw FormatException(
+          '$agent: keyring references are unsupported for ${entry['transport']} servers',
+        );
+      }
+      if (tier == 'wrapper') {
+        entry = wrapKeyringEntry(entry);
+      }
     } else {
       entry = entryFrom([
         for (final s in sources)

@@ -232,6 +232,8 @@ A parameter written `name?` may be left out.
 | Route | Kind | Params | Result |
 |---|---|---|---|
 | `mcp.catalog` | read | — | ? |
+| `mcp.keyring_list` | read | — | `entries` |
+| `mcp.keyring_store` | change | `entry`: str, `provider`: str, `secret`: str | `ref` |
 | `mcp.option_preview` | preview | — | ? |
 | `mcp.option_test` | read | — | ? |
 | `mcp.search` | read | — | ? |

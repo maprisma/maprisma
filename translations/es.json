@@ -4169,5 +4169,12 @@
   "Needs permission": "Necesita permiso",
   "Permission requested": "Permiso solicitado",
   "Supports live ACP tool permission control": "Admite control de permisos ACP en vivo",
-  "configured": "configurado"
+  "configured": "configurado",
+  "Save to keyring": "Guardar en el llavero",
+  "Keyring": "Llavero",
+  "Select keyring entry": "Seleccionar entrada del llavero",
+  "Enter a secret first before saving to the keyring.": "Introduce un secreto antes de guardarlo en el llavero.",
+  "Already using keyring reference: {0}": "Ya se usa la referencia del llavero: {0}",
+  "Saved to keyring: {0}": "Guardado en el llavero: {0}",
+  "No Maprisma keyring entries found yet.": "Aún no se encontraron entradas de Maprisma en el llavero."
 }

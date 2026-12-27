@@ -4169,5 +4169,12 @@
   "Needs permission": "Toestemming nodig",
   "Permission requested": "Toestemming gevraagd",
   "Supports live ACP tool permission control": "Ondersteunt live ACP-toolrechtenbeheer",
-  "configured": "geconfigureerd"
+  "configured": "geconfigureerd",
+  "Save to keyring": "Opslaan in sleutelbos",
+  "Keyring": "Sleutelbos",
+  "Select keyring entry": "Sleutelbos-item kiezen",
+  "Enter a secret first before saving to the keyring.": "Vul eerst een geheim in voordat je het opslaat in de sleutelbos.",
+  "Already using keyring reference: {0}": "Sleutelbos-verwijzing al in gebruik: {0}",
+  "Saved to keyring: {0}": "Opgeslagen in sleutelbos: {0}",
+  "No Maprisma keyring entries found yet.": "Nog geen Maprisma-sleutelbositems gevonden."
 }
