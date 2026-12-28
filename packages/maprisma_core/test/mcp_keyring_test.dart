@@ -197,4 +197,38 @@ attribute.entry = FIRECRAWL_API_KEY
     final needs = ((shown['options'] as List).single as Map)['needs'] as List;
     expect((needs.first as Map)['value'], '');
   });
+
+  test('maprisma-core --keyring-exec forwards SIGTERM to child process', () async {
+    if (!Platform.isLinux) return;
+    final tmp = Directory.systemTemp.createTempSync('maprisma-keyring-sig-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final readyFile = File('${tmp.path}/ready');
+    final caughtFile = File('${tmp.path}/caught');
+    final wrapper = await Process.start(
+      Platform.resolvedExecutable,
+      [
+        'run',
+        'bin/maprisma-core.dart',
+        '--keyring-exec',
+        '--',
+        '/bin/sh',
+        '-c',
+        'trap "touch ${caughtFile.path}; exit 0" TERM; touch ${readyFile.path}; i=0; while [ \$i -lt 150 ]; do i=\$((i+1)); sleep 0.1; done',
+      ],
+      workingDirectory: Directory.current.path,
+    );
+    addTearDown(() => wrapper.kill(ProcessSignal.sigkill));
+
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!readyFile.existsSync() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(readyFile.existsSync(), isTrue);
+
+    wrapper.kill(ProcessSignal.sigterm);
+    final code = await wrapper.exitCode.timeout(const Duration(seconds: 5));
+    expect(code, 0);
+    expect(caughtFile.existsSync(), isTrue);
+  });
 }

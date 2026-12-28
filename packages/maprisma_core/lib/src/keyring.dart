@@ -451,17 +451,46 @@ class KeyringCtl {
         return 1;
       }
     }
+    Process? proc;
+    ProcessSignal? pendingSignal;
+    final sigSubs = <StreamSubscription<ProcessSignal>>[];
+    void forwardSignal(ProcessSignal signal) {
+      try {
+        sigSubs.add(
+          signal.watch().listen((sig) {
+            if (proc != null) {
+              proc.kill(sig);
+            } else {
+              pendingSignal ??= sig;
+            }
+          }),
+        );
+      } catch (_) {
+        // Signal watching may be unsupported on this platform.
+      }
+    }
+    if (!Platform.isWindows) {
+      forwardSignal(ProcessSignal.sigterm);
+    }
+    forwardSignal(ProcessSignal.sigint);
     try {
-      final proc = await Process.start(
+      proc = await Process.start(
         cmd.first,
         cmd.sublist(1),
         environment: childEnv,
         mode: ProcessStartMode.inheritStdio,
       );
+      if (pendingSignal != null) {
+        proc.kill(pendingSignal!);
+      }
       return await proc.exitCode;
     } on ProcessException catch (e) {
       stderr.writeln('maprisma-core --keyring-exec: failed to start ${cmd.first}: ${e.message}');
       return 1;
+    } finally {
+      for (final sub in sigSubs) {
+        await sub.cancel();
+      }
     }
   }
 }
