@@ -491,6 +491,14 @@ class CoreClient {
     'proposal': proposal,
   });
 
+  Future<Map<String, dynamic>> mapSmartSetupNext({
+    required String candidate,
+    required String proposal,
+  }) => transport.call('map.smart_setup_next', {
+    'candidate': candidate,
+    'proposal': proposal,
+  });
+
   Future<Map<String, dynamic>> mapSnapshot({bool? force, bool? poll}) =>
       transport.call('map.snapshot', {'force': ?force, 'poll': ?poll});
 

@@ -1613,6 +1613,33 @@
    },
    "source": "manual"
   },
+  "map.smart_setup_next": {
+   "area": "map",
+   "kind": "read",
+   "note": "Reconciles a setup_connect Ask AI proposal against fresh local add-on, agent, runtime, model, and connection state and returns the updated checklist plus the next permitted reviewed step (or done: true when connected). Never executes anything itself and never trusts client completion flags.",
+   "params": {
+    "candidate": "string",
+    "proposal": "string"
+   },
+   "result": {
+    "agent": "string",
+    "agent_name": "string",
+    "done": "bool",
+    "next": "object?",
+    "provider": "string",
+    "provider_name": "string",
+    "steps": [
+     {
+      "id": "string",
+      "kind": "string",
+      "status": "string",
+      "title": "string"
+     }
+    ],
+    "summary": "string"
+   },
+   "source": "manual"
+  },
   "map.snapshot": {
    "area": "map",
    "kind": "read",
