@@ -728,8 +728,8 @@ extension AskAiFeatureRoutes on CoreService {
         'installed': rt.installed,
         'installable':
             !rt.installed &&
-            engine['can_install'] == true &&
-            Installers.canInstallRuntime(rt.key),
+            (Platform.isWindows || engine['can_install'] == true) &&
+            Installers.canInstallRuntime(rt.key, identity.environment),
         'has_chat_model': allModels.isNotEmpty,
         'models': models,
       });

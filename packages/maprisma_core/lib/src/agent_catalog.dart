@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
 import 'package:maprisma_core_kit/ai.dart' show effectiveHelperEnvironment;
 import 'package:path/path.dart' as p;
 import 'adapters.dart';
@@ -14,6 +15,12 @@ import 'scan_files.dart';
 Map<String, String> helperEnvironment(Map<String, String> env, String home) =>
     Platform.isLinux
     ? effectiveHelperEnvironment(env, home: home)
+    : Platform.isWindows
+    ? {
+        for (final e in env.entries)
+          if (e.key.toUpperCase() != 'PATH') e.key: e.value,
+        'PATH': windowsProgramPath(env),
+      }
     : Map<String, String>.from(env);
 
 /// Returns the `PATH` value from [env], handling Windows' case-insensitive
@@ -551,6 +558,9 @@ final class AgentCatalog {
 
   /// Python agents.detect(): (installed, version, source) for one agent.
   (bool, String, String) detect(String command, Adapter? a) {
+    if (Platform.isWindows && a != null) {
+      return resolveProgram(a) != null ? (true, '', 'system') : (false, '', '');
+    }
     if (a != null &&
         (a.facts.containsKey('installer') || a.facts.containsKey('download'))) {
       final version = installedVersion(command);

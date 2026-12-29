@@ -1,0 +1,27 @@
+{
+  "agent": {
+    "agy": "Google.AntigravityCLI",
+    "claude": "Anthropic.ClaudeCode",
+    "codex": "OpenAI.Codex",
+    "copilot": "GitHub.Copilot",
+    "crush": "charmbracelet.crush",
+    "goose": "AgenticAIFoundation.gooseCLI",
+    "grok": "xAI.GrokBuild",
+    "opencode": "Anomaly.OpenCode"
+  },
+  "npm": {
+    "dsh": "@deepseek-ai/dsh",
+    "gemini": "@google/gemini-cli",
+    "openclaw": "openclaw",
+    "pi": "@mariozechner/pi-coding-agent"
+  },
+  "tool": {
+    "node": "OpenJS.NodeJS.LTS"
+  },
+  "runtime": {
+    "jan": "Jan.Jan",
+    "llamacpp": "ggml.llamacpp",
+    "lmstudio": "ElementLabs.LMStudio",
+    "ollama": "Ollama.Ollama"
+  }
+}

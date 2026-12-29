@@ -101,6 +101,7 @@ Future<String?> claudeChannelLatest(
 
 /// agent_updates.mise_outdated: tool → (current, latest).
 Future<Map<String, (String, String)>> miseOutdated(String? path) async {
+  if (Platform.isWindows) return {};
   final mise = whichIn('mise', path);
   if (mise == null) return {};
   final (out, ok) = await boundedOutput(
@@ -166,6 +167,7 @@ List<String>? _plain(List<String> words) {
 
 /// agent_updates._allowed: mise's upgrade, or an agent's own updater.
 bool allowedUpdate(List<String> argv, List<Adapter> adapters) {
+  if (Platform.isWindows && argv.firstOrNull == 'mise') return false;
   if (argv.length >= 2 && argv[0] == 'mise' && argv[1] == 'upgrade') {
     return true;
   }
@@ -304,7 +306,7 @@ final class AgentUpdates {
       for (final a in installed.values)
         if (a['source'] == 'mise') '${a['command']}',
     };
-    if (miseAgents.isNotEmpty) {
+    if (!Platform.isWindows && miseAgents.isNotEmpty) {
       for (final e in (await (mise ?? () => miseOutdated(path))()).entries) {
         final agent = installed[miseCommandOf(e.key)];
         if (agent != null && miseAgents.contains(agent['command'])) {
@@ -331,7 +333,7 @@ final class AgentUpdates {
       final List<String>? command =
           agent['source'] == 'own' && whichIn(self.first, path) != null
           ? self
-          : agent['source'] == 'mise'
+          : !Platform.isWindows && agent['source'] == 'mise'
           ? ['mise', 'upgrade', a.command]
           : null;
       if (command != null && !found.any((u) => u['key'] == a.command)) {

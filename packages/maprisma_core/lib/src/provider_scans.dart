@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'windows_install.dart';
 import 'package:path/path.dart' as p;
 import 'agent_details.dart';
+import 'desktop.dart' show whichIn;
 import 'scan_files.dart';
 import 'strata.dart';
 import 'provider_facts.dart';
@@ -270,6 +272,10 @@ final class ProviderScans {
   }
 
   bool which(String binary) {
+    if (Platform.isWindows) {
+      return whichIn(binary, windowsProgramPath(files.identity.environment)) !=
+          null;
+    }
     for (final folder in (files.identity.environment['PATH'] ?? '').split(
       ':',
     )) {
@@ -648,7 +654,10 @@ final class ProviderScans {
           rt.installed = rt.installed || rt.service.isNotEmpty;
         case 'lmstudio':
           final root = files.expand('~/.lmstudio');
-          rt.installed = Directory(root).existsSync() || which('lms');
+          rt.installed =
+              Directory(root).existsSync() ||
+              which('lms') ||
+              (Platform.isWindows && which('LM Studio'));
           // Its server's port, when set in the app (Developer › Settings).
           final server = files.json('$root/.internal/http-server-config.json');
           final port = server['port'] is int && server['port'] > 0

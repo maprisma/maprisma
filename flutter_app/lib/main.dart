@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:maprisma_core/maprisma_core.dart'
     show
         InstanceLockState,
+        windowsInstallAvailable,
         maprismaVersion,
         takeInstanceLock,
         writeLaunchRecord;
@@ -1955,6 +1956,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           for (final command in (addon['provides'] as List? ?? const []))
             if (known[command] case final agent?
                 when agent['installed'] != true &&
+                    (!Platform.isWindows ||
+                        windowsInstallAvailable('agent', command as String)) &&
                     !onMap.contains('agent:$command') &&
                     seen.add(command as String))
               {
@@ -1972,6 +1975,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             (addon['capabilities'] as List? ?? const []).contains('installer'))
           for (final key in (addon['provides'] as List? ?? const []))
             if (key is String &&
+                (!Platform.isWindows ||
+                    windowsInstallAvailable('runtime', key)) &&
                 !onMap.contains('runtime:$key') &&
                 seen.add('runtime:$key'))
               {

@@ -4,6 +4,7 @@ import 'model_guard.dart' show GpuUsage;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
 import 'package:path/path.dart' as p;
 import 'acp_detection.dart';
 import 'activity_readers.dart';
@@ -352,7 +353,15 @@ final class ReadService {
         'key': rt.key,
         'name': rt.name,
         'installed': rt.installed,
-        'installable': !rt.installed && engine['can_install'] == true,
+        'installable':
+            !rt.installed &&
+            (Platform.isWindows
+                ? windowsInstallAvailable(
+                    'runtime',
+                    rt.key,
+                    files.identity.environment,
+                  )
+                : engine['can_install'] == true),
         'running': rt.running,
         'server_off': rt.serverOff,
         'address': rt.address,

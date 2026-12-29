@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'windows_install.dart';
 import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'context.dart' show bestContext;
@@ -2320,11 +2321,20 @@ final class Installers {
   );
 
   /// Local runtimes with a real checksummed installer (never RefusedInstaller).
-  static bool canInstallRuntime(String key) =>
-      const {'ollama', 'llamacpp', 'koboldcpp', 'jan', 'strata'}.contains(key);
+  static bool canInstallRuntime(String key, [Map<String, String>? env]) =>
+      Platform.isWindows
+      ? windowsInstallAvailable('runtime', key, env)
+      : const {
+          'ollama',
+          'llamacpp',
+          'koboldcpp',
+          'jan',
+          'strata',
+        }.contains(key);
 
   /// INSTALLERS / AGENT_INSTALLERS / TOOL_INSTALLERS for the visible providers.
   Installer? find(String kind, String key) {
+    if (Platform.isWindows) return null;
     if (kind == 'runtime') {
       final visible = {
         for (final f in visibleProviderFacts['local'] as List)
@@ -2416,6 +2426,37 @@ final class Installers {
 
   /// prepare: the release to install, checked, as the preview's record.
   Future<Map<String, dynamic>> prepare(Map selection) async {
+    if (Platform.isWindows) {
+      final key = selection['key'];
+      if (selection.length != 2 ||
+          selection['kind'] != 'runtime' ||
+          key is! String) {
+        throw const FormatException('Invalid installer selection');
+      }
+      final command = windowsInstall(
+        'runtime',
+        key,
+        files.identity.environment,
+      );
+      if (command == null) {
+        throw const FormatException('Unknown registered installer');
+      }
+      final rt = ProviderScans(
+        files,
+      ).scan().where((r) => r.key == key).firstOrNull;
+      if (rt == null || rt.installed) {
+        throw const FormatException(
+          'Provider unavailable or already installed',
+        );
+      }
+      return {
+        'version': 1,
+        'settings_path': settingsPath.isEmpty ? null : settingsPath,
+        'selection': {'kind': 'runtime', 'key': key},
+        'name': rt.name,
+        'source': {'has_service': false, 'argv': command},
+      };
+    }
     final inst = installer(selection);
     final gpu = inst.usesModels ? await detectGpu() : Gpu();
     final build = (selection['build'] ?? inst.defaultBuild(gpu)) as String;
@@ -2492,6 +2533,25 @@ final class Installers {
         'Release, hardware or installer changed; preview again',
       );
     }
+    if (Platform.isWindows) {
+      if (plan['start_now'] == true || plan['start_at_login'] == true) {
+        throw const FormatException('No managed service');
+      }
+      final argv = (current['source']['argv'] as List).cast<String>();
+      progress(0, windowsInstallText(argv));
+      final result = await Process.run(
+        argv.first,
+        argv.skip(1).toList(),
+        stdoutEncoding: null,
+        stderrEncoding: null,
+      );
+      if (result.exitCode != 0) throw StateError('WinGet: ${result.exitCode}');
+      return {
+        'ok': true,
+        'kind': 'runtime',
+        'key': current['selection']['key'],
+      };
+    }
     final inst = installer(record['selection'] as Map);
     if (!inst.hasService &&
         (plan['start_now'] == true || plan['start_at_login'] == true)) {
@@ -2533,6 +2593,19 @@ final class InstallerPlans {
     }
     final token = newToken();
     items[token] = (now, record);
+    if (Platform.isWindows && record['source']['argv'] is List) {
+      return {
+        'installer': token,
+        'kind': 'runtime',
+        'key': record['selection']['key'],
+        'name': record['name'],
+        'build': '',
+        'has_service': false,
+        'command': windowsInstallText(
+          (record['source']['argv'] as List).cast<String>(),
+        ),
+      };
+    }
     final release = Release.fromJson(record['release'] as Map);
     final selection = record['selection'] as Map,
         source = record['source'] as Map;

@@ -4,8 +4,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/backend.dart' show BackendError;
 import 'package:maprisma/core_client.g.dart';
 import 'package:maprisma/map_smart_card.dart';
+import 'package:maprisma/installer_review.dart';
 
 void main() {
+  testWidgets('Windows provider review shows the exact package before install', (
+    tester,
+  ) async {
+    const command =
+        'winget.exe install --id Ollama.Ollama --exact --source winget --no-upgrade --disable-interactivity';
+    var confirmed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InstallerReview(
+            preview: const {'name': 'Ollama', 'command': command, 'build': ''},
+            choice: InstallerChoice(''),
+            tr: (s) => s,
+            onConfirm: () => confirmed = true,
+            onCancel: () => fail('unexpected cancellation'),
+          ),
+        ),
+      ),
+    );
+    expect(find.text(command), findsOneWidget);
+    expect(find.text('Start at login'), findsNothing);
+    expect(find.text('Program folder'), findsNothing);
+    expect(confirmed, isFalse);
+    await tester.tap(find.text('Install'));
+    expect(confirmed, isTrue);
+  });
+
   testWidgets(
     'setup_connect checklist runs reviewed steps and reconciles until done',
     (tester) async {

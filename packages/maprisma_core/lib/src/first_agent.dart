@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
 import 'adapters.dart';
 import 'addons.dart';
 import 'agent_catalog.dart';
@@ -236,6 +237,7 @@ bool hasTool(String name, String home, String? path) {
 
 /// first_agent.node_ready: Node on PATH, or mise's own.
 bool nodeReady(String home, String? path) {
+  if (Platform.isWindows) return whichIn('node', path) != null;
   if (hasTool('node', home, path)) return true;
   final installs = Directory('$home/.local/share/mise/installs/node');
   try {
@@ -274,7 +276,10 @@ Map<String, dynamic> guideSnapshot(
   String Function(String) translate, {
   int vram = 0,
 }) {
-  final home = files.identity.home, path = files.identity.environment['PATH'];
+  final home = files.identity.home,
+      path = Platform.isWindows
+          ? windowsProgramPath(files.identity.environment)
+          : files.identity.environment['PATH'];
   final routes = loadRoutes(registry.items);
   final starters = loadModels(registry.items);
   final verifiedAgents = firstAgent['verified'] is List
@@ -321,25 +326,39 @@ Map<String, dynamic> guideSnapshot(
     if (adapter == null) {
       step(translate('Switch on its add-on'), false, action: 'addons');
     }
+    final needs = Platform.isWindows
+        ? [if (!present && windowsPackage('npm', route.agent) != null) 'node']
+        : route.needs;
     final missing = [
-      for (final need in route.needs)
+      for (final need in needs)
         if (need == 'mise' && !hasTool('mise', home, path) ||
             need == 'node' && !nodeReady(home, path))
           need,
     ];
-    for (final tool in route.needs) {
+    for (final tool in needs) {
       var action = '';
       if (missing.contains(tool)) {
         if (tool == 'mise') {
           action = 'install-tool';
-        } else if (tool == 'node' && hasTool('mise', home, path)) {
+        } else if (tool == 'node' &&
+            (Platform.isWindows
+                ? windowsInstall('tool', 'node', files.identity.environment) !=
+                      null
+                : hasTool('mise', home, path))) {
           action = 'install-node';
         }
       }
       step(tool, !missing.contains(tool), action: action, target: tool);
     }
     final agentAction =
-        adapter != null && adapter.facts.containsKey('installer')
+        Platform.isWindows &&
+            !windowsInstallAvailable(
+              'agent',
+              route.agent,
+              files.identity.environment,
+            )
+        ? ''
+        : adapter != null && adapter.facts.containsKey('installer')
         ? 'install-agent'
         : 'install';
     step(
@@ -375,7 +394,15 @@ Map<String, dynamic> guideSnapshot(
       step(
         provider != null ? '${provider['name']}' : route.runtime,
         haveRuntime,
-        action: !haveRuntime && inst != null && inst.canInstall
+        action:
+            !haveRuntime &&
+                (Platform.isWindows
+                    ? windowsInstallAvailable(
+                        'runtime',
+                        route.runtime,
+                        files.identity.environment,
+                      )
+                    : inst != null && inst.canInstall)
             ? 'install-runtime'
             : 'providers',
         target: route.runtime,

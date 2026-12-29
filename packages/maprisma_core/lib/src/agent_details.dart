@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
@@ -1199,9 +1200,20 @@ final class DetailReaders {
 
   Map<String, dynamic> actions(AgentRecord agent) {
     final a = agent.adapter;
-    final ways = a.facts['install'] as List? ?? [];
+    final ways = (a.facts['install'] as List? ?? [])
+        .whereType<Map>()
+        .where((way) => !Platform.isWindows || way['kind'] != 'mise')
+        .toList();
     final tools = ProviderScans(files);
     bool choice(String action) {
+      if (Platform.isWindows && action == 'install') {
+        return !agent.installed &&
+            windowsInstallAvailable(
+              'agent',
+              agent.command,
+              files.identity.environment,
+            );
+      }
       final prefer =
           {
             'mise': ['mise'],
@@ -1269,7 +1281,10 @@ final class DetailReaders {
       'install': choice('install'),
       'update': agent.installed && choice('update'),
       'uninstall': agent.installed && choice('uninstall'),
-      'managed_install': !agent.installed && a.facts.containsKey('installer'),
+      'managed_install':
+          !Platform.isWindows &&
+          !agent.installed &&
+          a.facts.containsKey('installer'),
       'login':
           agent.installed &&
           (a.table('access')['logins'] as List? ?? []).isNotEmpty,
