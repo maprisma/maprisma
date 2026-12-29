@@ -284,7 +284,7 @@ final class AgentCatalog {
 
   String get _miseData {
     final data = files.identity.environment['MISE_DATA_DIR'] ?? '';
-    return data.startsWith('/') ? data : files.expand('~/.local/share/mise');
+    return p.isAbsolute(data) ? data : files.expand('~/.local/share/mise');
   }
 
   /// In mise's folder but not in a version it installed: its shims and
@@ -309,7 +309,7 @@ final class AgentCatalog {
     } on FileSystemException {
       return true;
     }
-    if (p.basename(real) == 'mise' || _miseLauncherFolder(p.dirname(real))) {
+    if ((p.basename(real) == 'mise' || Platform.isWindows && p.basename(real).toLowerCase() == 'mise.exe') || _miseLauncherFolder(p.dirname(real))) {
       return true;
     }
     final head = files.text(
@@ -319,11 +319,6 @@ final class AgentCatalog {
       allowRootOwned: true,
     );
     return head == null || _runsMise.hasMatch(head);
-  }
-
-  static bool _runnable(String path) {
-    final stat = File(path).statSync(); // links followed
-    return stat.type == FileSystemEntityType.file && stat.mode & 0x49 != 0;
   }
 
   /// Python agents.real_program (omarchy-agent-usage-codex's
@@ -337,25 +332,23 @@ final class AgentCatalog {
       return null;
     }
     final folders = <String>{
-      for (final f in (files.identity.environment['PATH'] ?? '').split(':'))
+      for (final f in (files.identity.environment['PATH'] ?? '').split(Platform.isWindows ? ';' : ':'))
         if (p.isAbsolute(f)) p.normalize(f),
       files.expand('~/.local/bin'),
       files.expand('~/.npm-global/bin'),
     };
     for (final folder in folders) {
       if (_miseLauncherFolder(folder)) continue;
-      final path = p.join(folder, command);
-      if (_runnable(path) && !lazyLauncher(path)) return path;
+      final path = whichIn(command, folder);
+      if (path != null && !lazyLauncher(path)) return path;
     }
     for (final spec in {...specs, command}) {
       final folder = miseInstall(spec);
       final version = folder == null ? '' : miseVersion(folder);
       if (version.isEmpty) continue;
-      for (final path in [
-        p.join(folder!, version, 'bin', command),
-        p.join(folder, version, command),
-      ]) {
-        if (_runnable(path) && !lazyLauncher(path)) return path;
+      for (final bin in [p.join(folder!, version, 'bin'), p.join(folder, version)]) {
+        final path = whichIn(command, bin);
+        if (path != null && !lazyLauncher(path)) return path;
       }
     }
     return null;

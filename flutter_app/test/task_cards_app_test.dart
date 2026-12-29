@@ -233,12 +233,21 @@ for line in sys.stdin:
  with out:print(json.dumps({'id':q['id'],'result':r}),flush=True)
 ''';
 
+final _fixtureTransport = Expando<PythonTransport>();
+
 Future<void> settleService(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
+  final transport = _fixtureTransport[tester];
+  var lastSent = -1;
+  var quiet = 0;
+  for (var i = 0; i < 60; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 15)),
     );
     await tester.pump(const Duration(milliseconds: 50));
+    final sent = transport?.requestsSent ?? 0;
+    quiet = transport?.awaitingReply != true && sent == lastSent ? quiet + 1 : 0;
+    lastSent = sent;
+    if (i >= 11 && quiet >= 3) break;
   }
 }
 
@@ -273,23 +282,21 @@ Future<Directory> mountApp(
           'interrupted=${interrupted ? 'True' : 'False'}',
         ),
   );
-  final backend = await tester.runAsync(
-    () => PythonTransport.start(dir.path).then(Backend.fromTransport),
-  );
+  final transport = (await tester.runAsync(() => PythonTransport.start(dir.path)))!;
+  _fixtureTransport[tester] = transport;
+  final backend = Backend.fromTransport(transport);
   tester.view.physicalSize = const Size(1600, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(() async {
-    backend?.dispose();
-    if (Platform.isWindows) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
+    _fixtureTransport[tester] = null;
+    await backend.shutdown();
     dir.deleteSync(recursive: true);
   });
   final app = MaprismaApp(
     key: UniqueKey(),
-    connectBackend: () async => backend!,
+    connectBackend: () async => backend,
     windowShots: WindowShots('${dir.path}/shots'),
   );
   await tester.pumpWidget(
@@ -338,9 +345,20 @@ void expectGuideStopped(Directory dir) {
 }
 
 Future<void> openFromHelp(WidgetTester tester, String tab) async {
-  await tester.tap(find.byKey(const ValueKey('help-open')));
-  await settleService(tester);
-  await tester.tap(find.byKey(ValueKey('help-tab-$tab')));
+  Future<void> waitUntil(bool Function() ready) async {
+    final limit = Stopwatch()..start();
+    while (!ready() && limit.elapsed < const Duration(seconds: 5)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(ready(), isTrue, reason: 'Help did not become ready for $tab');
+  }
+  final help = find.byKey(const ValueKey('help-open'));
+  await waitUntil(() => help.evaluate().isNotEmpty && tester.widget<IconButton>(help).onPressed != null);
+  await tester.tap(help);
+  final target = find.byKey(ValueKey('help-tab-$tab'));
+  await waitUntil(() => target.evaluate().isNotEmpty);
+  await tester.tap(target);
   await settleService(tester);
 }
 

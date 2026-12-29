@@ -18,7 +18,7 @@ final class StrataFacts {
 
   String _xdg(String name, String fallback) {
     final value = files.identity.environment[name] ?? '';
-    return value.startsWith('/')
+    return p.isAbsolute(value)
         ? value
         : p.join(files.identity.home, fallback);
   }
@@ -148,7 +148,7 @@ final class StrataFacts {
   /// provider_strata._inside: `path` (absolute) is a file inside `folder`,
   /// both resolved as real paths (links followed, both must exist).
   static bool _inside(String path, String folder) {
-    if (!path.startsWith('/')) return false;
+    if (!p.isAbsolute(path)) return false;
     try {
       final real = File(path).resolveSymbolicLinksSync();
       final root = Directory(folder).resolveSymbolicLinksSync();
@@ -183,7 +183,7 @@ final class StrataFacts {
       if (value != null && portNumber(value) != 0) return portNumber(value);
     }
     for (var i = 0; i + 1 < argv.length; i++) {
-      if (argv[i] == '--config' && argv[i + 1].startsWith('/')) {
+      if (argv[i] == '--config' && p.isAbsolute(argv[i + 1])) {
         final port = _port(_json(argv[i + 1])['port']);
         return port == 0 ? defaultPort : port;
       }

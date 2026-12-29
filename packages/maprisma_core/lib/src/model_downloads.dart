@@ -1,3 +1,4 @@
+import 'desktop.dart' show whichIn;
 import 'dart:async';
 import 'package:crypto/crypto.dart' hide sha256;
 import 'package:crypto/crypto.dart' as hashes show sha256;
@@ -832,21 +833,7 @@ final class ModelFiles {
     return name;
   }
 
-  static String? _which(String binary) {
-    for (final folder in (Platform.environment['PATH'] ?? '').split(':')) {
-      if (folder.isEmpty) continue;
-      final path = p.join(folder, binary);
-      try {
-        final st = File(path).statSync();
-        if (st.type == FileSystemEntityType.file && st.mode & 0x49 != 0) {
-          return path;
-        }
-      } on FileSystemException {
-        continue;
-      }
-    }
-    return null;
-  }
+  static String? _which(String binary) => whichIn(binary, Platform.environment['PATH']);
 
   /// models_ctl.ollama_name_for: `hf.co/<repo>:<quant>`.
   static String ollamaNameFor(String repo, Map<String, dynamic> entry) =>

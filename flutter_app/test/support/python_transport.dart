@@ -22,6 +22,8 @@ class PythonTransport implements ServiceTransport {
   final Process _process;
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   var _next = 0;
+  int get requestsSent => _next;
+  bool get awaitingReply => _pending.isNotEmpty;
   bool _closed = false;
   bool _disposed = false;
 

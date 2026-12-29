@@ -62,7 +62,7 @@ void main() {
 
   test('the development checkout resolves its own supervisor entry point', () {
     expect(supervisor, isNotNull);
-    expect(supervisor!.last, 'supervise');
+    expect(supervisor!.last, Platform.isWindows ? DirectWindowsProjectProcess.sentinel : 'supervise');
   });
 
   test(

@@ -93,7 +93,7 @@ Future<void> serveFeaturePlugin(String id) async {
     await end();
   }
 
-  final term = ProcessSignal.sigterm.watch().listen(
+  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen(
     (_) => unawaited(stopForSignal()),
   );
   final interrupt = ProcessSignal.sigint.watch().listen(
@@ -261,7 +261,7 @@ Future<void> serveFeaturePlugin(String id) async {
     // EOF (or an accepted @shutdown) means the controller is gone or done.
     // The watchdog and signal handlers end here too; one bounded cleanup.
     watchdog.cancel();
-    await term.cancel();
+    await term?.cancel();
     await interrupt.cancel();
     await end();
   }

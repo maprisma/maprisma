@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'dsh_profile.dart';
+import 'identity.dart';
 import 'py_time.dart';
 import 'adapters.dart';
 import 'session_readers.dart';
@@ -95,9 +96,7 @@ DateTime? usageTime(dynamic value) {
 /// Where Omarchy's usage records are (desktop_omarchy.USAGE_DIR); another
 /// desktop reads them from there too when Omarchy's collector is installed.
 String usageDir(Map<String, String> env) {
-  final state = (env['XDG_STATE_HOME'] ?? '').startsWith('/')
-      ? env['XDG_STATE_HOME']!
-      : '${env['HOME'] ?? ''}/.local/state';
+  final state = AppIdentity(environment: env).root('XDG_STATE_HOME', '.local/state');
   return '$state/omarchy/agents/usage';
 }
 
@@ -115,7 +114,7 @@ String? usageCollector(String command, Map<String, String> env) {
   for (final dir in [
     '$root/bin',
     '/usr/bin',
-    if (home.startsWith('/')) '$home/.local/bin',
+    if (p.isAbsolute(home)) '$home/.local/bin',
   ]) {
     final path = '$dir/omarchy-agent-usage-$command';
     if (FileSystemEntity.typeSync(path) == FileSystemEntityType.file) {
@@ -132,9 +131,7 @@ bool usageCollectorExists(String command, Map<String, String> env) =>
 /// (`[plan_limits]`, agent_details.native_usage_path): only where no Omarchy
 /// collector of that agent is.
 String nativeUsagePath(String command, Map<String, String> env) {
-  final state = (env['XDG_STATE_HOME'] ?? '').startsWith('/')
-      ? env['XDG_STATE_HOME']!
-      : '${env['HOME'] ?? ''}/.local/state';
+  final state = AppIdentity(environment: env).root('XDG_STATE_HOME', '.local/state');
   return '$state/maprisma/usage/$command.json';
 }
 
@@ -891,7 +888,7 @@ final class DetailReaders {
       return true;
     }
     for (final name in accessFiles) {
-      final path = name.startsWith('/') ? name : '${files.identity.home}/$name';
+      final path = p.isAbsolute(name) ? name : '${files.identity.home}/$name';
       if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
         continue;
       }
@@ -1006,7 +1003,7 @@ final class DetailReaders {
         .whereType<String>()
         .map(
           (f) => p.dirname(
-            f.startsWith('~') || f.startsWith('/')
+            f.startsWith('~') || p.isAbsolute(f)
                 ? files.expand(f)
                 : p.join(files.identity.home, f),
           ),
@@ -1020,7 +1017,7 @@ final class DetailReaders {
     final moved = name is String && name.isNotEmpty
         ? files.identity.environment[name] ?? ''
         : '';
-    return moved.startsWith('/') ? moved : null;
+    return p.isAbsolute(moved) ? moved : null;
   }
 
   /// agent_details.access_paths: the agent's access files where it keeps

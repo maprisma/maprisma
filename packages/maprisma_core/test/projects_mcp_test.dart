@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
 import 'package:maprisma_core/src/features/projects_mcp.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
+import 'package:maprisma_core/src/features/portable_posix.dart';
+import 'package:path/path.dart' as p;
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:test/test.dart';
 
@@ -71,11 +73,11 @@ void main() {
       expect(parseProjectsMcpArgs(['projects-mcp']), isNull);
       expect(
         parseProjectsMcpArgs(['projects-mcp', '--data-dir', '/tmp/a/..']),
-        '/tmp',
+        p.normalize(p.absolute('/tmp')),
       );
       expect(
         parseProjectsMcpArgs(['projects-mcp', '--data-dir=/tmp/store']),
-        '/tmp/store',
+        p.normalize(p.absolute('/tmp/store')),
       );
       expect(
         () => parseProjectsMcpArgs(['projects-mcp', '--data-dir']),
@@ -346,7 +348,6 @@ void main() {
       plugin = AiProjectCenterPlugin(
         '${temp.path}/data',
         agentProfiles: () => profiles,
-        filesystem: Posix(),
         runner: (argv, cwd, env, input, lock, mayLaunch) async {
           if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
           final proc = _FakeProcess();
@@ -791,7 +792,7 @@ void main() {
 
         // If the directory flock is held WITHOUT IPC, projects-mcp returns project_center_busy.
         final lockedDir = Directory('${home.path}/locked-data')..createSync();
-        final io = Posix();
+        final io = Platform.isLinux ? Posix() : PortablePosix();
         final centerFd = io.privateDirectory(
           '${lockedDir.path}/ai-project-center',
         );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'features/windows_history_io.dart';
 import 'dart:math' show Random;
 import 'process_group.dart' show ProcessGroup;
 import 'package:crypto/crypto.dart' show Hmac, sha256;
@@ -329,10 +330,13 @@ void recordRun(
       entry['cost'] = (usage.cost! * 10000).roundToDouble() / 10000;
     }
   }
-  final posix = Posix();
+  final posix = Platform.isWindows ? WindowsHistoryIo() : Posix();
+  int? directory;
   try {
     final dir = p.dirname(logPath);
-    if (!Directory(dir).existsSync()) {
+    if (Platform.isWindows) {
+      directory = posix.privateDirectory(dir);
+    } else if (!Directory(dir).existsSync()) {
       Directory(dir).createSync(recursive: true);
       posix.chmodPath(dir, 0x1c0);
     }
@@ -351,12 +355,18 @@ void recordRun(
             ? kept.sublist(kept.length - _maxRuns)
             : kept,
       }, indent: 1);
-      posix.replaceFile(logPath, utf8.encode(body), 0x180);
+      if (Platform.isWindows) {
+        posix.atomicWrite(logPath, utf8.encode(body));
+      } else {
+        posix.replaceFile(logPath, utf8.encode(body), 0x180);
+      }
     } finally {
       posix.close(lock);
     }
   } on FileSystemException {
     /* the log is a convenience: a run is never lost over it */
+  } finally {
+    if (directory != null) posix.close(directory);
   }
 }
 
@@ -791,7 +801,7 @@ Future<(List<int>, bool, bool)> runLookUp(
   );
   final group = ProcessGroup(process.pid)..watch(); // never by number
   var cancelled = false;
-  final sigterm = ProcessSignal.sigterm.watch().listen((_) {
+  final sigterm = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) {
     cancelled = true;
     group.signal(9);
   });
@@ -816,7 +826,7 @@ Future<(List<int>, bool, bool)> runLookUp(
     await reading.timeout(const Duration(seconds: 5), onTimeout: () {});
     return (out, code == 0, cancelled);
   } finally {
-    await sigterm.cancel();
+    await sigterm?.cancel();
     group.signal(9);
     group.close();
   }

@@ -772,7 +772,7 @@ Future<int> runProviderWatch(List<String> args) async {
 
   final first = stamp();
   var stopping = false;
-  final term = ProcessSignal.sigterm.watch().listen((_) => stopping = true);
+  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => stopping = true);
   watchLog('watching agents and their local LLMs');
   var code = 0;
   try {
@@ -792,7 +792,7 @@ Future<int> runProviderWatch(List<String> args) async {
   } finally {
     await watcher.shutdown();
     // An open signal subscription would keep the process alive.
-    await term.cancel();
+    await term?.cancel();
   }
   return code;
 }
