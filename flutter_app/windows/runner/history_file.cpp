@@ -185,3 +185,98 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   CloseHandle(file);
   return error;
 }
+
+namespace {
+// The Windows equivalents of the user and root may administer this path.
+bool TrustedPrincipal(PSID sid, PSID user) {
+  static const auto installer = [] {
+    DWORD bytes = 0, chars = 0;
+    SID_NAME_USE kind{};
+    const auto account = L"NT SERVICE\\TrustedInstaller";
+    LookupAccountNameW(nullptr, account, nullptr, &bytes, nullptr, &chars, &kind);
+    std::vector<BYTE> result(bytes);
+    std::vector<wchar_t> domain(chars);
+    if (!bytes || !LookupAccountNameW(nullptr, account, result.data(), &bytes,
+                                      domain.data(), &chars, &kind)) result.clear();
+    return result;
+  }();
+  return EqualSid(sid, user) || (!installer.empty() &&
+         EqualSid(sid, const_cast<BYTE*>(installer.data()))) ||
+         IsWellKnownSid(sid, WinLocalSystemSid) ||
+         IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
+}
+
+bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
+  PSID owner = nullptr;
+  PACL acl = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (GetSecurityInfo(handle, SE_FILE_OBJECT,
+                      OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                      &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
+    return false;
+  bool safe = acl && owner && TrustedPrincipal(owner, user);
+  GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+                          FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+  DWORD unsafe = DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD |
+                 FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
+  if (!allow_child_creation) unsafe |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+  for (DWORD i = 0; safe && i < acl->AceCount; ++i) {
+    void* raw = nullptr;
+    if (!GetAce(acl, i, &raw)) { safe = false; break; }
+    const auto header = static_cast<ACE_HEADER*>(raw);
+    if ((header->AceFlags & INHERIT_ONLY_ACE) ||
+        header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { safe = false; break; }
+    const auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
+    DWORD mask = ace->Mask;
+    MapGenericMask(&mask, &mapping);
+    PSID trustee = &ace->SidStart;
+    if ((mask & unsafe) && !TrustedPrincipal(trustee, user) &&
+        !IsWellKnownSid(trustee, WinCreatorOwnerRightsSid)) safe = false;
+  }
+  LocalFree(descriptor);
+  return safe;
+}
+}
+
+// Hold all existing components through the caller's checked read. Never
+// create a directory while inspecting a provider configuration.
+extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
+    const wchar_t* path, BOOL* exists) {
+  if (!LocalPath(path) || !exists) return nullptr;
+  *exists = FALSE;
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return nullptr;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> data(size);
+  const bool got_user = size && GetTokenInformation(token, TokenUser, data.data(), size, &size);
+  CloseHandle(token);
+  if (!got_user) return nullptr;
+  PSID user = reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid;
+  auto pinned = std::make_unique<PinnedDirectories>();
+  const std::wstring name(path);
+  const auto parent_end = name.rfind(L'\\');
+  size_t end = 2;
+  for (;;) {
+    const bool leaf = end == std::wstring::npos;
+    const auto part = name.substr(0, end == 2 ? 3 : end);
+    HANDLE h = CreateFileW(part.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+      const auto error = GetLastError();
+      if (error == ERROR_FILE_NOT_FOUND && !pinned->handles.empty() &&
+          SafeConfigAcl(pinned->handles.back(), user, false)) return pinned.release();
+      return nullptr;
+    }
+    pinned->handles.push_back(h);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (leaf == !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
+        !SafeConfigAcl(h, user, !leaf && end != parent_end)) return nullptr;
+    if (leaf) { *exists = TRUE; return pinned.release(); }
+    end = name.find(L'\\', end + 1);
+  }
+}

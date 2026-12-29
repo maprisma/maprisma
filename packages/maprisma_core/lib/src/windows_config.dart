@@ -61,3 +61,38 @@ void createWindowsConfig(
     }
   });
 }
+
+final _pinRead = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf16>, Pointer<Int32>),
+      Pointer<Void> Function(Pointer<Utf16>, Pointer<Int32>)
+    >('maprisma_config_pin_read');
+final _unpinRead = windowsBridge
+    .lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
+      'maprisma_history_unpin_directory',
+    );
+
+T withTrustedWindowsConfig<T>(String path, T Function(bool exists) read) {
+  if (path.contains('\x00') ||
+      !p.isAbsolute(path) ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid provider configuration path', path);
+  }
+  return using((arena) {
+    final exists = arena<Int32>();
+    final pin = _pinRead(
+      p.normalize(path).toNativeUtf16(allocator: arena),
+      exists,
+    );
+    if (pin == nullptr)
+      throw FileSystemException(
+        'Unsafe or unavailable provider configuration',
+        path,
+      );
+    try {
+      return read(exists.value != 0);
+    } finally {
+      _unpinRead(pin);
+    }
+  });
+}
