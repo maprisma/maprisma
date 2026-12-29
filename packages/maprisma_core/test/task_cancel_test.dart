@@ -11,7 +11,8 @@ void main() {
   setUp(() async {
     home = Directory.systemTemp.createTempSync('task-cancel');
     listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final script = File('${home.path}/worker.dart')..writeAsStringSync('''
+    final script = File('${home.path}/worker.dart')
+      ..writeAsStringSync('''
 import 'dart:io';
 Future<void> main() async {
   final socket = await Socket.connect(InternetAddress.loopbackIPv4, ${listener.port});

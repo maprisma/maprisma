@@ -17,7 +17,11 @@ void main() {
     final claude = builtin.firstWhere((a) => a.command == 'claude');
 
     expect(
-      detectAgentAcp(gemini, installed: false, environment: {'PATH': binDir.path}),
+      detectAgentAcp(
+        gemini,
+        installed: false,
+        environment: {'PATH': binDir.path},
+      ),
       {
         'supported': true,
         'ready': false,
@@ -33,13 +37,21 @@ void main() {
       },
     );
     expect(
-      detectAgentAcp(gemini, installed: true, environment: {'PATH': binDir.path})['ready'],
+      detectAgentAcp(
+        gemini,
+        installed: true,
+        environment: {'PATH': binDir.path},
+      )['ready'],
       isTrue,
     );
 
     // Claude requires its companion ACP bridge on PATH.
     expect(
-      detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
+      detectAgentAcp(
+        claude,
+        installed: true,
+        environment: {'PATH': binDir.path},
+      )['ready'],
       isFalse,
     );
     final companionName = Platform.isWindows
@@ -51,31 +63,41 @@ void main() {
       Process.runSync('chmod', ['755', companion.path]);
     }
     expect(
-      detectAgentAcp(claude, installed: true, environment: {'PATH': binDir.path})['ready'],
+      detectAgentAcp(
+        claude,
+        installed: true,
+        environment: {'PATH': binDir.path},
+      )['ready'],
       isTrue,
     );
   });
 
-  test('detectAcpClients inspects Zed, Neovim, JetBrains, and VS Code configs', () {
-    final temp = Directory.systemTemp.createTempSync('acp-clients-test-');
-    addTearDown(() => temp.deleteSync(recursive: true));
+  test(
+    'detectAcpClients inspects Zed, Neovim, JetBrains, and VS Code configs',
+    () {
+      final temp = Directory.systemTemp.createTempSync('acp-clients-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
 
-    Directory(p.join(temp.path, '.config/zed')).createSync(recursive: true);
-    File(p.join(temp.path, '.config/zed/settings.json'))
-        .writeAsStringSync('{"agent_servers": {"claude": {"command": "claude-code-acp"}}}');
-    Directory(p.join(temp.path, '.local/share/nvim/lazy/avante.nvim'))
-        .createSync(recursive: true);
-    Directory(p.join(temp.path, '.vscode/extensions/vendor.acp-client-0.1.0'))
-        .createSync(recursive: true);
+      Directory(p.join(temp.path, '.config/zed')).createSync(recursive: true);
+      File(p.join(temp.path, '.config/zed/settings.json')).writeAsStringSync(
+        '{"agent_servers": {"claude": {"command": "claude-code-acp"}}}',
+      );
+      Directory(
+        p.join(temp.path, '.local/share/nvim/lazy/avante.nvim'),
+      ).createSync(recursive: true);
+      Directory(
+        p.join(temp.path, '.vscode/extensions/vendor.acp-client-0.1.0'),
+      ).createSync(recursive: true);
 
-    final identity = AppIdentity(environment: {'HOME': temp.path});
-    final clients = detectAcpClients(ScanFiles(identity));
-    expect(clients, [
-      {'id': 'zed', 'name': 'Zed', 'configured': true},
-      {'id': 'neovim', 'name': 'Neovim', 'configured': true},
-      {'id': 'vscode', 'name': 'VS Code', 'configured': true},
-    ]);
-  });
+      final identity = AppIdentity(environment: {'HOME': temp.path});
+      final clients = detectAcpClients(ScanFiles(identity));
+      expect(clients, [
+        {'id': 'zed', 'name': 'Zed', 'configured': true},
+        {'id': 'neovim', 'name': 'Neovim', 'configured': true},
+        {'id': 'vscode', 'name': 'VS Code', 'configured': true},
+      ]);
+    },
+  );
 
   test('detectAgentAcp and detectAcpClients accept mixed-case Path env', () {
     final temp = Directory.systemTemp.createTempSync('acp-win-env-test-');
@@ -104,10 +126,7 @@ void main() {
       environment: {'HOME': temp.path, 'Path': binDir.path},
     );
     expect(
-      detectAcpClients(
-        ScanFiles(identity),
-        environment: identity.environment,
-      ),
+      detectAcpClients(ScanFiles(identity), environment: identity.environment),
       isEmpty,
     );
   });

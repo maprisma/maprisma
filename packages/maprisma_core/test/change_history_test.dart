@@ -84,7 +84,9 @@ void main() {
     apply(file.path, '', '{"new":true}', DateTime(2026, 10, 30, 12));
     final entry = changeHistory(files, backups).single;
     expect(entry['undoable'], ['~/nested/new.json']);
-    expect(undoChange(files, backups, entry['id'] as String), ['~/nested/new.json']);
+    expect(undoChange(files, backups, entry['id'] as String), [
+      '~/nested/new.json',
+    ]);
     expect(file.existsSync(), isFalse);
   });
 

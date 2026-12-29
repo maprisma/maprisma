@@ -22,7 +22,9 @@ const escalationPolicies = ['ask', 'auto_in_project', 'skip_and_report'];
 
 /// Native highest-permission CLI argv for Maprisma Desktop Level 4 (`full-unrestricted`).
 /// Only ever launched when the user explicitly confirms `full_access_confirmed = true`.
-List<String>? fullAccessArgvFor(String agentId) => switch (agentId.trim().toLowerCase()) {
+List<String>? fullAccessArgvFor(String agentId) => switch (agentId
+    .trim()
+    .toLowerCase()) {
   'claude' => const [
     'claude',
     '-p',
@@ -63,36 +65,50 @@ List<String>? fullAccessArgvFor(String agentId) => switch (agentId.trim().toLowe
     '--tools',
     'read,bash,edit,write,grep,find,ls',
   ],
-  'goose' => const ['goose', 'run', '--no-session', '-q', '-i', '{prompt_file}'],
+  'goose' => const [
+    'goose',
+    'run',
+    '--no-session',
+    '-q',
+    '-i',
+    '{prompt_file}',
+  ],
   _ => null,
 };
 
 /// Honest enforcement classification for each coding agent.
-Map<String, String> agentEnforcement(String command) => switch (command.trim().toLowerCase()) {
+Map<String, String> agentEnforcement(String command) => switch (command
+    .trim()
+    .toLowerCase()) {
   'codex' => const {
     'kind': 'os-sandbox',
     'label': 'OS sandbox',
-    'detail': 'Kernel-enforced workspace-write sandbox (or danger-full-access at Level 4).',
+    'detail':
+        'Kernel-enforced workspace-write sandbox (or danger-full-access at Level 4).',
   },
   'claude' => const {
     'kind': 'tool-allowlist',
     'label': 'Tool allowlist',
-    'detail': 'CLI tool allowlist at Levels 0-3; --dangerously-skip-permissions at Level 4.',
+    'detail':
+        'CLI tool allowlist at Levels 0-3; --dangerously-skip-permissions at Level 4.',
   },
   'agy' => const {
     'kind': 'os-sandbox',
     'label': 'OS sandbox',
-    'detail': 'Terminal sandbox with workspace confinement at Levels 0-3; always-proceed at Level 4.',
+    'detail':
+        'Terminal sandbox with workspace confinement at Levels 0-3; always-proceed at Level 4.',
   },
   'gemini' => const {
     'kind': 'os-sandbox',
     'label': 'OS sandbox',
-    'detail': 'Sandboxed policy modes at Levels 0-3; --approval-mode yolo at Level 4.',
+    'detail':
+        'Sandboxed policy modes at Levels 0-3; --approval-mode yolo at Level 4.',
   },
   'copilot' => const {
     'kind': 'tool-allowlist',
     'label': 'Tool allowlist',
-    'detail': 'Tool allow/deny rules (heuristic path checks); --allow-all-tools at Level 4.',
+    'detail':
+        'Tool allow/deny rules (heuristic path checks); --allow-all-tools at Level 4.',
   },
   'opencode' => const {
     'kind': 'tool-allowlist',
@@ -102,17 +118,20 @@ Map<String, String> agentEnforcement(String command) => switch (command.trim().t
   'pi' => const {
     'kind': 'unfenced-host',
     'label': 'Tool list only',
-    'detail': 'No built-in sandbox or approval prompts; enabled tools are its permissions.',
+    'detail':
+        'No built-in sandbox or approval prompts; enabled tools are its permissions.',
   },
   'goose' => const {
     'kind': 'unfenced-host',
     'label': 'Unfenced host',
-    'detail': 'Developer extension runs with your user rights; pair with a Git worktree.',
+    'detail':
+        'Developer extension runs with your user rights; pair with a Git worktree.',
   },
   _ => const {
     'kind': 'unfenced-host',
     'label': 'Host rights',
-    'detail': 'Runs with your normal user permissions; use an isolated Git worktree and guardrails.',
+    'detail':
+        'Runs with your normal user permissions; use an isolated Git worktree and guardrails.',
   },
 };
 
@@ -131,22 +150,26 @@ Map<String, dynamic> recommendProjectSetup(
   final String localTip;
   if (vramGb >= 48 || (vramGb == 0 && ramGb >= 64)) {
     hwTier = 'local_workstation';
-    hwVerdict = 'Workstation-class memory — great for fully local multi-agent teams.';
+    hwVerdict =
+        'Workstation-class memory — great for fully local multi-agent teams.';
     localTip =
         'Use llama.cpp (flash attention + q8_0 KV-cache + prompt caching) or Ollama with a 30B–70B+ model for planning and a fast 14B–30B model for edits.';
   } else if (vramGb >= 20) {
     hwTier = 'local_sweet_spot';
-    hwVerdict = 'Sweet spot for local AI — strong enough for fully local coding & writing.';
+    hwVerdict =
+        'Sweet spot for local AI — strong enough for fully local coding & writing.';
     localTip =
         'Run a 4-bit 30B-class model (e.g. Qwen-Coder 30B or Devstral Small) on llama.cpp with KV-cache quantization and prompt caching so repeated agent steps stay fast.';
   } else if (vramGb >= 8) {
     hwTier = 'hybrid';
-    hwVerdict = 'Great for hybrid AI — local models for fast work, cloud agents for big plans.';
+    hwVerdict =
+        'Great for hybrid AI — local models for fast work, cloud agents for big plans.';
     localTip =
         'Run a 7B–14B 4-bit model locally via llama.cpp or Ollama (prompt caching on) for quick edits, paired with a cloud agent for architecture and review.';
   } else {
     hwTier = 'cloud_first';
-    hwVerdict = 'Best with cloud agents (or tiny 3B–7B local models for short offline notes).';
+    hwVerdict =
+        'Best with cloud agents (or tiny 3B–7B local models for short offline notes).';
     localTip =
         'With under 8 GB VRAM, use a cloud coding agent (Claude, Codex, Antigravity, Gemini) for multi-step projects and keep small local models for quick private Q&A.';
   }
@@ -168,7 +191,8 @@ Map<String, dynamic> recommendProjectSetup(
       budget: 1.0 as double?,
       escalation: 'ask',
       title: 'Understand & summarize this folder',
-      plain: 'Reads files and answers questions or drafts a plan — changes nothing.',
+      plain:
+          'Reads files and answers questions or drafts a plan — changes nothing.',
     ),
     'edit_files' => (
       access: 'project-edit',
@@ -177,7 +201,8 @@ Map<String, dynamic> recommendProjectSetup(
       budget: 2.0 as double?,
       escalation: 'ask',
       title: 'Edit documents or project files',
-      plain: 'Edits files safely inside your folder (no terminal commands, no internet).',
+      plain:
+          'Edits files safely inside your folder (no terminal commands, no internet).',
     ),
     'long_job' => (
       access: 'project-autonomous',
@@ -186,7 +211,8 @@ Map<String, dynamic> recommendProjectSetup(
       budget: 10.0 as double?,
       escalation: 'auto_in_project',
       title: 'Long independent build or refactor',
-      plain: 'Works independently in an isolated Git copy with time & spend caps (or unlock Level 4 Full Machine Access with explicit confirmation).',
+      plain:
+          'Works independently in an isolated Git copy with time & spend caps (or unlock Level 4 Full Machine Access with explicit confirmation).',
     ),
     'private_local' => (
       access: (hwTier == 'local_sweet_spot' || hwTier == 'local_workstation')
@@ -197,7 +223,8 @@ Map<String, dynamic> recommendProjectSetup(
       budget: null as double?,
       escalation: 'skip_and_report',
       title: '100% private offline project',
-      plain: 'Stays completely on your PC using $preferredRuntime — nothing is sent to the cloud.',
+      plain:
+          'Stays completely on your PC using $preferredRuntime — nothing is sent to the cloud.',
     ),
     _ => (
       access: 'project-commands',
@@ -206,7 +233,8 @@ Map<String, dynamic> recommendProjectSetup(
       budget: 4.0 as double?,
       escalation: 'ask',
       title: 'Fix a bug or add a feature',
-      plain: 'Plans, edits in an isolated Git copy, and runs tests before you review & merge.',
+      plain:
+          'Plans, edits in an isolated Git copy, and runs tests before you review & merge.',
     ),
   };
 
@@ -225,12 +253,9 @@ Map<String, dynamic> recommendProjectSetup(
   final team = <Map<String, String>>[];
   if (pool.isNotEmpty) {
     final builder = pool.first;
-    team.add({
-      'agent': builder,
-      'role': 'lead',
-      'access': chosen.access,
-    });
-    if (pool.length > 1 && (goalKind == 'code_feature' || goalKind == 'long_job')) {
+    team.add({'agent': builder, 'role': 'lead', 'access': chosen.access});
+    if (pool.length > 1 &&
+        (goalKind == 'code_feature' || goalKind == 'long_job')) {
       team.add({'agent': pool[1], 'role': 'reviewer', 'access': 'read-only'});
     }
   }
@@ -254,6 +279,7 @@ Map<String, dynamic> recommendProjectSetup(
     'title_hint': chosen.title,
   };
 }
+
 const needCapability = {
   'edit': 'edit',
   'build': 'shell',

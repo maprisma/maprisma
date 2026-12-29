@@ -309,7 +309,10 @@ final class AgentCatalog {
     } on FileSystemException {
       return true;
     }
-    if ((p.basename(real) == 'mise' || Platform.isWindows && p.basename(real).toLowerCase() == 'mise.exe') || _miseLauncherFolder(p.dirname(real))) {
+    if ((p.basename(real) == 'mise' ||
+            Platform.isWindows &&
+                p.basename(real).toLowerCase() == 'mise.exe') ||
+        _miseLauncherFolder(p.dirname(real))) {
       return true;
     }
     final head = files.text(
@@ -332,7 +335,9 @@ final class AgentCatalog {
       return null;
     }
     final folders = <String>{
-      for (final f in (files.identity.environment['PATH'] ?? '').split(Platform.isWindows ? ';' : ':'))
+      for (final f in (files.identity.environment['PATH'] ?? '').split(
+        Platform.isWindows ? ';' : ':',
+      ))
         if (p.isAbsolute(f)) p.normalize(f),
       files.expand('~/.local/bin'),
       files.expand('~/.npm-global/bin'),
@@ -346,7 +351,10 @@ final class AgentCatalog {
       final folder = miseInstall(spec);
       final version = folder == null ? '' : miseVersion(folder);
       if (version.isEmpty) continue;
-      for (final bin in [p.join(folder!, version, 'bin'), p.join(folder, version)]) {
+      for (final bin in [
+        p.join(folder!, version, 'bin'),
+        p.join(folder, version),
+      ]) {
         final path = whichIn(command, bin);
         if (path != null && !lazyLauncher(path)) return path;
       }

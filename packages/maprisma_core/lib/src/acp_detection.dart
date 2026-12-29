@@ -78,7 +78,8 @@ List<Map<String, dynamic>> detectAcpClients(
       p.join(appData, 'Zed', 'settings.json'),
   ];
   Map<String, dynamic> zedJson = const {};
-  var zedExists = files.exists('~/.config/zed') ||
+  var zedExists =
+      files.exists('~/.config/zed') ||
       (Platform.isWindows && files.exists('~/AppData/Roaming/Zed')) ||
       (appData != null &&
           appData.isNotEmpty &&
@@ -112,7 +113,8 @@ List<Map<String, dynamic>> detectAcpClients(
         name.contains('codecompanion') ||
         name.contains('acp');
   });
-  final nvimExists = nvimAcp ||
+  final nvimExists =
+      nvimAcp ||
       files.exists('~/.config/nvim') ||
       (Platform.isWindows && files.exists('~/AppData/Local/nvim')) ||
       (localAppData != null &&
@@ -160,7 +162,8 @@ List<Map<String, dynamic>> detectAcpClients(
     ),
   ]) {
     final exts = files.list(dir, limit: 300);
-    final winFound = winSettings != null && files.exists(p.dirname(winSettings));
+    final winFound =
+        winSettings != null && files.exists(p.dirname(winSettings));
     if (exts.isNotEmpty || winFound) {
       final configured = exts.any(
         (entry) => p.basename(entry).toLowerCase().contains('acp'),

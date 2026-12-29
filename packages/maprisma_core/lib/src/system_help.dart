@@ -801,10 +801,12 @@ Future<(List<int>, bool, bool)> runLookUp(
   );
   final group = ProcessGroup(process.pid)..watch(); // never by number
   var cancelled = false;
-  final sigterm = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) {
-    cancelled = true;
-    group.signal(9);
-  });
+  final sigterm = Platform.isWindows
+      ? null
+      : ProcessSignal.sigterm.watch().listen((_) {
+          cancelled = true;
+          group.signal(9);
+        });
   try {
     if (stdin != null) process.stdin.add(stdin);
     await process.stdin.close();

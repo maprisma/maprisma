@@ -31,8 +31,8 @@ typedef ActivityUsage = ({
 final class AiActivityLog {
   AiActivityLog(ScanFiles input, this.settings)
     : files = Platform.isWindows && input.posix is! WindowsHistoryIo
-        ? ScanFiles(input.identity, posix: WindowsHistoryIo())
-        : input;
+          ? ScanFiles(input.identity, posix: WindowsHistoryIo())
+          : input;
   final ScanFiles files;
   final SettingsStore settings;
   final _pending = <Map<String, dynamic>>[];

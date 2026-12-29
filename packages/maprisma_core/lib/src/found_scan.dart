@@ -452,7 +452,9 @@ final class FoundScan {
 
   List<String> pathPrograms() {
     final found = <String>[];
-    for (final folder in (searchPath ?? '').split(Platform.isWindows ? ';' : ':')) {
+    for (final folder in (searchPath ?? '').split(
+      Platform.isWindows ? ';' : ':',
+    )) {
       try {
         found.addAll(
           [

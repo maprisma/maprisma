@@ -757,7 +757,11 @@ final class McpPlans {
     return next == text ? [] : [Change(path, text, next)];
   }
 
-  String keyringTier(String agent, Map<String, dynamic> entry, {bool? isLinux}) {
+  String keyringTier(
+    String agent,
+    Map<String, dynamic> entry, {
+    bool? isLinux,
+  }) {
     if (!KeyringCtl.hasRefs(entry)) return 'none';
     if (!supported(agent)) return 'unsupported';
     if (!(isLinux ?? Platform.isLinux)) return 'unsupported';

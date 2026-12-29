@@ -93,9 +93,9 @@ Future<void> serveFeaturePlugin(String id) async {
     await end();
   }
 
-  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen(
-    (_) => unawaited(stopForSignal()),
-  );
+  final term = Platform.isWindows
+      ? null
+      : ProcessSignal.sigterm.watch().listen((_) => unawaited(stopForSignal()));
   final interrupt = ProcessSignal.sigint.watch().listen(
     (_) => unawaited(stopForSignal()),
   );

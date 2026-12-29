@@ -96,7 +96,9 @@ DateTime? usageTime(dynamic value) {
 /// Where Omarchy's usage records are (desktop_omarchy.USAGE_DIR); another
 /// desktop reads them from there too when Omarchy's collector is installed.
 String usageDir(Map<String, String> env) {
-  final state = AppIdentity(environment: env).root('XDG_STATE_HOME', '.local/state');
+  final state = AppIdentity(
+    environment: env,
+  ).root('XDG_STATE_HOME', '.local/state');
   return '$state/omarchy/agents/usage';
 }
 
@@ -131,7 +133,9 @@ bool usageCollectorExists(String command, Map<String, String> env) =>
 /// (`[plan_limits]`, agent_details.native_usage_path): only where no Omarchy
 /// collector of that agent is.
 String nativeUsagePath(String command, Map<String, String> env) {
-  final state = AppIdentity(environment: env).root('XDG_STATE_HOME', '.local/state');
+  final state = AppIdentity(
+    environment: env,
+  ).root('XDG_STATE_HOME', '.local/state');
   return '$state/maprisma/usage/$command.json';
 }
 

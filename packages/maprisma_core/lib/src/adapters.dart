@@ -137,11 +137,9 @@ final class Adapter {
     }
   }
   factory Adapter.load(String path, {Posix? posix}) {
-    if ([
-      'auth.json',
-      '.credentials.json',
-      'credentials.json',
-    ].contains(Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path))) {
+    if (['auth.json', '.credentials.json', 'credentials.json'].contains(
+      Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path),
+    )) {
       throw const AdapterError('Credential files are not adapters');
     }
     final io = posix ?? (Platform.isWindows ? WindowsHistoryIo() : Posix());

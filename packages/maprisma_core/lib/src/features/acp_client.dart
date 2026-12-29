@@ -23,7 +23,9 @@ const _credentialBasenames = {
 String? _extractUpdateText(Map<String, dynamic> update) {
   final content = update['content'];
   if (content is String) return content;
-  if (content is Map && content['type'] == 'text' && content['text'] is String) {
+  if (content is Map &&
+      content['type'] == 'text' &&
+      content['text'] is String) {
     return content['text'] as String;
   }
   if (content is List) {
@@ -70,9 +72,7 @@ List<String> _confinedRelativeSegments(
       requested.contains('\x00')) {
     throw ServiceError('acp_path_forbidden');
   }
-  final canonicalRoot = p.normalize(
-    Directory(root).resolveSymbolicLinksSync(),
-  );
+  final canonicalRoot = p.normalize(Directory(root).resolveSymbolicLinksSync());
   final candidate = p.isAbsolute(requested)
       ? p.normalize(requested)
       : p.normalize(p.join(canonicalRoot, requested));
@@ -104,9 +104,7 @@ T _withPinnedParent<T>(
   required T Function(int parentFd, String leaf) action,
 }) {
   final segments = _confinedRelativeSegments(root, requested, write: write);
-  final canonicalRoot = p.normalize(
-    Directory(root).resolveSymbolicLinksSync(),
-  );
+  final canonicalRoot = p.normalize(Directory(root).resolveSymbolicLinksSync());
   var currentFd = posix.openAt(
     -100,
     canonicalRoot,
@@ -117,11 +115,7 @@ T _withPinnedParent<T>(
       final seg = segments[i];
       int nextFd;
       try {
-        nextFd = posix.openAt(
-          currentFd,
-          seg,
-          Posix.directory | Posix.noFollow,
-        );
+        nextFd = posix.openAt(currentFd, seg, Posix.directory | Posix.noFollow);
       } on FileSystemException catch (e) {
         final code = _errnoOf(e);
         if (write && code == 2 /* ENOENT */ ) {
@@ -204,12 +198,7 @@ final class AcpClientSession {
     if (isPrompt) _promptRequestId = id;
     final completer = Completer<Object?>();
     _pending[id] = completer;
-    _sendRaw({
-      'jsonrpc': '2.0',
-      'id': id,
-      'method': method,
-      'params': ?params,
-    });
+    _sendRaw({'jsonrpc': '2.0', 'id': id, 'method': method, 'params': ?params});
     return Future.any([
       completer.future,
       _readError.future.then((_) => completer.future),
@@ -269,11 +258,7 @@ final class AcpClientSession {
         int? fd;
         try {
           try {
-            fd = posix.openAt(
-              parentFd,
-              leaf,
-              Posix.noFollow | Posix.nonBlock,
-            );
+            fd = posix.openAt(parentFd, leaf, Posix.noFollow | Posix.nonBlock);
           } on FileSystemException catch (e) {
             final code = _errnoOf(e);
             if (code == 2 /* ENOENT */ ) {
@@ -314,9 +299,7 @@ final class AcpClientSession {
       _assertNotHardlinkedNonLinux(resolved);
       final file = File(resolved);
       file.parent.createSync(recursive: true);
-      final tmp = File(
-        '${file.path}.tmp-${Random.secure().nextInt(1 << 32)}',
-      );
+      final tmp = File('${file.path}.tmp-${Random.secure().nextInt(1 << 32)}');
       try {
         tmp.writeAsBytesSync(bytes, flush: true);
         _assertNotHardlinkedNonLinux(resolved);
@@ -469,7 +452,11 @@ final class AcpClientSession {
       }
       if (method == 'session/request_permission') {
         if (_permBusy) {
-          _replyError(id, -32000, 'Another permission request is already active');
+          _replyError(
+            id,
+            -32000,
+            'Another permission request is already active',
+          );
           return;
         }
         _permBusy = true;
@@ -632,13 +619,14 @@ final class AcpClientSession {
         'ACP handshake timed out',
         cap: handshakeTimeout,
       );
-      if (initResult is! Map || initResult['protocolVersion'] != protocolVersion) {
+      if (initResult is! Map ||
+          initResult['protocolVersion'] != protocolVersion) {
         process.closeInput();
         await process.stop();
         throw ServiceError(
           'acp_unsupported_protocol',
           'Incompatible ACP protocol version: '
-          '${initResult is Map ? initResult['protocolVersion'] : null}',
+              '${initResult is Map ? initResult['protocolVersion'] : null}',
         );
       }
 
@@ -659,16 +647,12 @@ final class AcpClientSession {
       _sessionId = created['sessionId'] as String;
       _sessionReady = true;
 
-      final promptFuture = _request(
-        'session/prompt',
-        {
-          'sessionId': _sessionId,
-          'prompt': [
-            {'type': 'text', 'text': prompt},
-          ],
-        },
-        true,
-      );
+      final promptFuture = _request('session/prompt', {
+        'sessionId': _sessionId,
+        'prompt': [
+          {'type': 'text', 'text': prompt},
+        ],
+      }, true);
       onPromptSent?.call();
       final promptResult = await _awaitWithBudget(
         promptFuture,

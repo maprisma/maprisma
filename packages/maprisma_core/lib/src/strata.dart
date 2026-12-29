@@ -18,9 +18,7 @@ final class StrataFacts {
 
   String _xdg(String name, String fallback) {
     final value = files.identity.environment[name] ?? '';
-    return p.isAbsolute(value)
-        ? value
-        : p.join(files.identity.home, fallback);
+    return p.isAbsolute(value) ? value : p.join(files.identity.home, fallback);
   }
 
   String get dataDir => p.join(_xdg('XDG_DATA_HOME', '.local/share'), 'strata');

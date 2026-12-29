@@ -283,7 +283,13 @@ class ProjectGit {
     Duration timeout = const Duration(seconds: 15),
     int maxBytes = 256 * 1024,
   }) async {
-    final res = await _runRaw(cwd, args, env, timeout: timeout, maxBytes: maxBytes);
+    final res = await _runRaw(
+      cwd,
+      args,
+      env,
+      timeout: timeout,
+      maxBytes: maxBytes,
+    );
     return (
       exitCode: res.exitCode,
       stdout: _utf8Head(res.stdout, maxBytes),
@@ -349,7 +355,8 @@ class ProjectGit {
     final localCandidates = <String>{p.join(attrRoot, '.gitattributes')};
     final externalCandidates = <String>{};
     final xdgCfg = env['XDG_CONFIG_HOME'];
-    final homeDir = env['HOME'] ?? (Platform.isWindows ? env['USERPROFILE'] : null);
+    final homeDir =
+        env['HOME'] ?? (Platform.isWindows ? env['USERPROFILE'] : null);
     if (xdgCfg != null && xdgCfg.isNotEmpty) {
       externalCandidates.add(p.join(xdgCfg, 'git', 'attributes'));
     } else if (homeDir != null && homeDir.isNotEmpty) {
@@ -368,7 +375,9 @@ class ProjectGit {
       final infoPath = '${infoRes.stdout}'.trim();
       if (infoPath.isNotEmpty) {
         externalCandidates.add(
-          p.isAbsolute(infoPath) ? infoPath : p.normalize(p.join(attrRoot, infoPath)),
+          p.isAbsolute(infoPath)
+              ? infoPath
+              : p.normalize(p.join(attrRoot, infoPath)),
         );
       }
 
@@ -381,10 +390,14 @@ class ProjectGit {
         runInShell: false,
       );
       if (attrCfgRes.exitCode != 0 && attrCfgRes.exitCode != 1) return true;
-      final extAttr = attrCfgRes.exitCode == 0 ? '${attrCfgRes.stdout}'.trim() : '';
+      final extAttr = attrCfgRes.exitCode == 0
+          ? '${attrCfgRes.stdout}'.trim()
+          : '';
       if (extAttr.isNotEmpty) {
         externalCandidates.add(
-          p.isAbsolute(extAttr) ? extAttr : p.normalize(p.join(attrRoot, extAttr)),
+          p.isAbsolute(extAttr)
+              ? extAttr
+              : p.normalize(p.join(attrRoot, extAttr)),
         );
       }
 
@@ -484,7 +497,10 @@ class ProjectGit {
     }
     for (final candidate in externalCandidates) {
       try {
-        final rawType = FileSystemEntity.typeSync(candidate, followLinks: false);
+        final rawType = FileSystemEntity.typeSync(
+          candidate,
+          followLinks: false,
+        );
         if (rawType == FileSystemEntityType.notFound) continue;
         final stat = FileStat.statSync(candidate);
         if (rawType == FileSystemEntityType.link &&
@@ -948,9 +964,17 @@ class ProjectGit {
         (await _readSingleConfig(repoPath, 'push.default', env) ?? 'simple')
             .toLowerCase();
     if (pushMode == 'nothing') {
-      throw ServiceError('project_git_failed', 'push.default is set to nothing.');
+      throw ServiceError(
+        'project_git_failed',
+        'push.default is set to nothing.',
+      );
     }
-    if (!const {'simple', 'upstream', 'tracking', 'current'}.contains(pushMode)) {
+    if (!const {
+      'simple',
+      'upstream',
+      'tracking',
+      'current',
+    }.contains(pushMode)) {
       throw ServiceError(
         'project_git_failed',
         'push.default=$pushMode is not supported automatically.',
@@ -1059,7 +1083,9 @@ class ProjectGit {
       }
       if (mergeRef == null ||
           !mergeRef.startsWith('refs/heads/') ||
-          _worktreeBranchRe.hasMatch(mergeRef.substring('refs/heads/'.length))) {
+          _worktreeBranchRe.hasMatch(
+            mergeRef.substring('refs/heads/'.length),
+          )) {
         throw ServiceError(
           'project_git_failed',
           'Branch has no valid upstream branch under push.default=upstream.',
@@ -1214,7 +1240,15 @@ class ProjectGit {
     }
     final addRes = await _run(
       repoPath,
-      ['worktree', 'add', '--no-checkout', '-b', branchName, worktreePath, 'HEAD'],
+      [
+        'worktree',
+        'add',
+        '--no-checkout',
+        '-b',
+        branchName,
+        worktreePath,
+        'HEAD',
+      ],
       env,
       timeout: const Duration(seconds: 30),
     );
@@ -1277,13 +1311,15 @@ class ProjectGit {
           ? (Platform.isWindows ? regCanon.toLowerCase() : regCanon)
           : null;
       if (regCmp == wtCmp) {
-        if (expectedBranch == null || curBranch == 'refs/heads/$expectedBranch') {
+        if (expectedBranch == null ||
+            curBranch == 'refs/heads/$expectedBranch') {
           foundMatch = true;
         }
       }
       curPath = null;
       curBranch = null;
     }
+
     for (final token in listRes.stdout.split('\u0000')) {
       if (token.isEmpty) {
         flush();
@@ -1303,8 +1339,14 @@ class ProjectGit {
     String branchName,
     Map<String, String> env,
   ) async {
-    final mainCommonRes = await _run(repoPath, ['rev-parse', '--git-common-dir'], env);
-    final wtCommonRes = await _run(worktreePath, ['rev-parse', '--git-common-dir'], env);
+    final mainCommonRes = await _run(repoPath, [
+      'rev-parse',
+      '--git-common-dir',
+    ], env);
+    final wtCommonRes = await _run(worktreePath, [
+      'rev-parse',
+      '--git-common-dir',
+    ], env);
     if (mainCommonRes.exitCode != 0 || wtCommonRes.exitCode != 0) {
       throw ServiceError('project_git_unavailable');
     }
@@ -1323,7 +1365,8 @@ class ProjectGit {
     if (mainCmp == null || wtCmp == null || mainCmp != wtCmp) {
       throw ServiceError('project_git_unavailable');
     }
-    if (await _lookupWorktreeRegistration(repoPath, worktreePath, env) != true) {
+    if (await _lookupWorktreeRegistration(repoPath, worktreePath, env) !=
+        true) {
       throw ServiceError('project_git_unavailable');
     }
   }
@@ -1516,7 +1559,11 @@ class ProjectGit {
     }
 
     if (strict) {
-      final regAny = await _lookupWorktreeRegistration(repoPath, worktreePath, env);
+      final regAny = await _lookupWorktreeRegistration(
+        repoPath,
+        worktreePath,
+        env,
+      );
       if (regAny == null) {
         throw ServiceError(
           'project_git_failed',
@@ -1564,11 +1611,12 @@ class ProjectGit {
         }
       }
       if (branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
-        final hasBranch = await _run(
-          repoPath,
-          ['show-ref', '--verify', '--quiet', 'refs/heads/$branchName'],
-          env,
-        );
+        final hasBranch = await _run(repoPath, [
+          'show-ref',
+          '--verify',
+          '--quiet',
+          'refs/heads/$branchName',
+        ], env);
         if (hasBranch.exitCode == 0) {
           final brDel = await _run(
             repoPath,
@@ -1579,11 +1627,16 @@ class ProjectGit {
           if (brDel.exitCode != 0) {
             throw ServiceError(
               'project_git_failed',
-              _cleanReason(brDel.stderr.isNotEmpty ? brDel.stderr : brDel.stdout),
+              _cleanReason(
+                brDel.stderr.isNotEmpty ? brDel.stderr : brDel.stdout,
+              ),
             );
           }
         } else if (hasBranch.exitCode != 1) {
-          throw ServiceError('project_git_failed', _cleanReason(hasBranch.stderr));
+          throw ServiceError(
+            'project_git_failed',
+            _cleanReason(hasBranch.stderr),
+          );
         }
       }
       return;
@@ -1623,7 +1676,9 @@ class ProjectGit {
         _deleteDirBestEffort(adminDir);
       }
     }
-    if (removedOk && branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+    if (removedOk &&
+        branchName != null &&
+        _worktreeBranchRe.hasMatch(branchName)) {
       try {
         await _run(
           repoPath,
@@ -1757,7 +1812,9 @@ class ProjectGit {
         _deleteDirBestEffort(adminDir);
       }
     }
-    if (removedOk && branchName != null && _worktreeBranchRe.hasMatch(branchName)) {
+    if (removedOk &&
+        branchName != null &&
+        _worktreeBranchRe.hasMatch(branchName)) {
       runQuiet(['branch', '-D', branchName]);
     }
   }
@@ -1802,7 +1859,10 @@ class ProjectGit {
         baseStatus.truncated ||
         baseStatus.stdout.trim().isNotEmpty) {
       if (baseStatus.exitCode != 0 || baseStatus.truncated) {
-        throw ServiceError('project_git_failed', 'Base repository status check failed.');
+        throw ServiceError(
+          'project_git_failed',
+          'Base repository status check failed.',
+        );
       }
       throw ServiceError('project_git_dirty_base');
     }
@@ -1885,7 +1945,8 @@ class ProjectGit {
       '--quiet',
       'refs/heads/$branchName',
     ], env);
-    final cleaned = !Directory(worktreePath).existsSync() && brLeft.exitCode == 1;
+    final cleaned =
+        !Directory(worktreePath).existsSync() && brLeft.exitCode == 1;
     return {'commit': ?newHead, 'merged': true, 'worktree_cleaned': cleaned};
   }
 
@@ -1919,7 +1980,10 @@ class ProjectGit {
     try {
       ref = utf8.decode(raw, allowMalformed: false);
     } on FormatException {
-      throw ServiceError('project_git_failed', 'Unsupported branch name encoding');
+      throw ServiceError(
+        'project_git_failed',
+        'Unsupported branch name encoding',
+      );
     }
     const prefix = 'refs/heads/';
     return ref.startsWith(prefix) ? ref.substring(prefix.length) : null;
@@ -1934,7 +1998,12 @@ class ProjectGit {
       return (const <String>[], const <String>[], const <String>[]);
     }
     final cfgKey = 'branch.$base.mergeOptions';
-    final res = await _run(repoPath, ['config', '--get', '--null', cfgKey], env);
+    final res = await _run(repoPath, [
+      'config',
+      '--get',
+      '--null',
+      cfgKey,
+    ], env);
     if (res.exitCode == 1) {
       return (const <String>[], const <String>[], const <String>[]);
     }
@@ -2065,21 +2134,11 @@ class ProjectGit {
       final batch = querySpecs.sublist(start, end);
       for (final baseArgs in const [
         ['ls-files', '-z', '--others', '--exclude-standard', '--'],
-        [
-          'ls-files',
-          '-z',
-          '--others',
-          '--ignored',
-          '--exclude-standard',
-          '--',
-        ],
+        ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--'],
       ]) {
         final obsRes = await _runRaw(repoPath, [...baseArgs, ...batch], env);
         if (obsRes.exitCode != 0) {
-          throw ServiceError(
-            'project_git_failed',
-            _cleanReason(obsRes.stderr),
-          );
+          throw ServiceError('project_git_failed', _cleanReason(obsRes.stderr));
         }
         if (obsRes.truncated) {
           throw ServiceError(

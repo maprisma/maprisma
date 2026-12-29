@@ -270,7 +270,8 @@ final class ProviderScans {
     return found;
   }
 
-  bool which(String binary) => whichIn(binary, files.identity.environment['PATH']) != null;
+  bool which(String binary) =>
+      whichIn(binary, files.identity.environment['PATH']) != null;
 
   String arg(List<String> argv, List<String> flags) {
     for (var i = 0; i < argv.length; i++) {

@@ -90,8 +90,7 @@ extension FeatureRoutes on CoreService {
           );
           final acpReady = acp['ready'] == true;
           final acpSupported = acp['supported'] == true;
-          final acpProjectReady =
-              acpReady && acp['project_enforced'] == true;
+          final acpProjectReady = acpReady && acp['project_enforced'] == true;
           final acpVersion = acp['protocol_version'] as int?;
           final project = agent.adapter.table('project');
           final localProviders = agent.installed
@@ -132,7 +131,10 @@ extension FeatureRoutes on CoreService {
                   'acp_capabilities': acp['capabilities'],
               };
             }
-            final binary = whichIn(agent.command, identity.environment['PATH'] ?? '');
+            final binary = whichIn(
+              agent.command,
+              identity.environment['PATH'] ?? '',
+            );
             return <String, dynamic>{
               'id': agent.command,
               'name': agent.name,
@@ -179,34 +181,34 @@ extension FeatureRoutes on CoreService {
               identity.home,
             );
           } on Refused {
-              return <String, dynamic>{
-                'id': agent.command,
-                'name': agent.name,
-                'aliases': [agent.adapter.label],
-                'installed': agent.installed,
-                'project_supported': false,
-                'acp_supported': acpSupported,
-                'acp_ready': acpReady,
-                'acp_project_ready': false,
-                'acp_protocol_version': ?acpVersion,
-              };
-            }
-            final hasMcpOff =
-                (agent.adapter.table('closed')['mcp_off'] as List? ?? const [])
-                    .isNotEmpty;
-            final binary = agent.installed
-                ? whichIn(agent.command, identity.environment['PATH'] ?? '')
-                : null;
             return <String, dynamic>{
               'id': agent.command,
               'name': agent.name,
               'aliases': [agent.adapter.label],
               'installed': agent.installed,
+              'project_supported': false,
               'acp_supported': acpSupported,
               'acp_ready': acpReady,
-              'acp_project_ready': acpProjectReady,
+              'acp_project_ready': false,
               'acp_protocol_version': ?acpVersion,
-              if (acp['argv'] != null) 'acp_argv': acp['argv'],
+            };
+          }
+          final hasMcpOff =
+              (agent.adapter.table('closed')['mcp_off'] as List? ?? const [])
+                  .isNotEmpty;
+          final binary = agent.installed
+              ? whichIn(agent.command, identity.environment['PATH'] ?? '')
+              : null;
+          return <String, dynamic>{
+            'id': agent.command,
+            'name': agent.name,
+            'aliases': [agent.adapter.label],
+            'installed': agent.installed,
+            'acp_supported': acpSupported,
+            'acp_ready': acpReady,
+            'acp_project_ready': acpProjectReady,
+            'acp_protocol_version': ?acpVersion,
+            if (acp['argv'] != null) 'acp_argv': acp['argv'],
             if (acp['companion'] != null) 'acp_companion': acp['companion'],
             if (acp['capabilities'] != null)
               'acp_capabilities': acp['capabilities'],

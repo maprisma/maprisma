@@ -91,9 +91,7 @@ String resolveConfinedPath(
       requested.contains('\x00')) {
     throw ServiceError('acp_path_forbidden');
   }
-  final canonicalRoot = p.normalize(
-    Directory(root).resolveSymbolicLinksSync(),
-  );
+  final canonicalRoot = p.normalize(Directory(root).resolveSymbolicLinksSync());
   final rootCmp = _normalizeComparisonPath(canonicalRoot);
   final candidate = p.isAbsolute(requested)
       ? p.normalize(requested)
@@ -384,8 +382,9 @@ final class AcpPermissionBroker {
   };
 
   String _scopeKey(Map<String, dynamic> toolCall, String kind) {
-    final paths = [for (final pth in _referencedPaths(toolCall)) p.normalize(pth)]
-      ..sort();
+    final paths = [
+      for (final pth in _referencedPaths(toolCall)) p.normalize(pth),
+    ]..sort();
     final payload = {
       'kind': kind,
       'name': '${toolCall['name'] ?? ''}'.trim(),

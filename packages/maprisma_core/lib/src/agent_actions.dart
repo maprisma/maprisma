@@ -305,7 +305,8 @@ final class AgentActions {
     final separator = Platform.isWindows ? ';' : ':';
     final added = [
       for (final dir in ['$mise/shims', '${identity.home}/.local/bin'])
-        if (!current.split(separator).contains(dir) && Directory(dir).existsSync())
+        if (!current.split(separator).contains(dir) &&
+            Directory(dir).existsSync())
           dir,
     ];
     if (added.isNotEmpty) {

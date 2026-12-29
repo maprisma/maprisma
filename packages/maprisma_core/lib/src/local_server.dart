@@ -479,9 +479,11 @@ Future<T> withSigtermCancel<T>(
   Future<T> Function(Future<void> cancel) body,
 ) async {
   final stop = Completer<void>();
-  final watch = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) {
-    if (!stop.isCompleted) stop.complete();
-  });
+  final watch = Platform.isWindows
+      ? null
+      : ProcessSignal.sigterm.watch().listen((_) {
+          if (!stop.isCompleted) stop.complete();
+        });
   try {
     return await body(stop.future);
   } finally {
