@@ -1414,5 +1414,7 @@
   "Permission requested": "Permission requested",
   "Supports live ACP tool permission control": "Supports live ACP tool permission control",
   "configured": "configured",
-  "Blocked": "Blocked"
+  "Blocked": "Blocked",
+  "Why are there two agent boxes?": "Why are there two agent boxes?",
+  "Setup helper chooses the AI that writes the team proposal when you click Propose AI setup. Agent profile chooses which agent works on each team role.": "Setup helper chooses the AI that writes the team proposal when you click Propose AI setup. Agent profile chooses which agent works on each team role."
 }

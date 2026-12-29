@@ -1414,5 +1414,7 @@
   "Permission requested": "Toestemming gevraagd",
   "Supports live ACP tool permission control": "Ondersteunt live ACP-toolrechtenbeheer",
   "configured": "geconfigureerd",
-  "Blocked": "Geblokkeerd"
+  "Blocked": "Geblokkeerd",
+  "Why are there two agent boxes?": "Waarom zijn er twee agent-keuzevakken?",
+  "Setup helper chooses the AI that writes the team proposal when you click Propose AI setup. Agent profile chooses which agent works on each team role.": "De instellingshelper kiest de AI die het teamvoorstel schrijft wanneer je op AI-instelling voorstellen klikt. Het agentprofiel kiest welke agent aan elke teamrol werkt."
 }

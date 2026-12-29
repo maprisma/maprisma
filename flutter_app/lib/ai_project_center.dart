@@ -1943,6 +1943,32 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                 ? null
                 : (value) => setState(() => _setupAgent = value),
           ),
+        const SizedBox(height: AppSpace.sm),
+        ExpansionTile(
+          key: const ValueKey('setup-agent-boxes-hint'),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: AppSpace.sm),
+          visualDensity: VisualDensity.compact,
+          dense: true,
+          leading: const Icon(Icons.help_outline, size: 18),
+          title: Text(
+            tr('Why are there two agent boxes?'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr(
+                  'Setup helper chooses the AI that writes the team proposal when you click Propose AI setup. Agent profile chooses which agent works on each team role.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: AppSpace.md),
         Align(
           alignment: Alignment.centerLeft,

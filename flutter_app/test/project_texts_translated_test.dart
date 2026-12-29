@@ -149,6 +149,8 @@ void main() {
       'Contributor',
       'Reviewer',
       'Setup helper',
+      'Why are there two agent boxes?',
+      'Setup helper chooses the AI that writes the team proposal when you click Propose AI setup. Agent profile chooses which agent works on each team role.',
       'Agent default',
       'Check the changes first',
       'Approve again',
