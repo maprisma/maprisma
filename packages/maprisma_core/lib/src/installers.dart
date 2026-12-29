@@ -8,6 +8,7 @@ import 'desktop.dart' show whichIn;
 import 'model_downloads.dart';
 import 'model_hub.dart' show boundedOutput, netFetch;
 import 'posix_ffi.dart';
+import 'windows_download_io.dart';
 import 'provider_facts.dart';
 import 'provider_scans.dart' show ProviderScans;
 import 'py_values.dart' show pyJsonDumps;
@@ -118,14 +119,16 @@ Future<Map<String, int>> _nvidiaVram() async {
   ], maxBytes: 4096);
   if (!ok) return const {};
   final found = <String, int>{};
-  for (final line in utf8
-      .decode(out, allowMalformed: true)
-      .split(RegExp(r'\r\n|[\n\r]'))) {
+  for (final line
+      in utf8.decode(out, allowMalformed: true).split(RegExp(r'\r\n|[\n\r]'))) {
     final idx = line.indexOf(',');
     if (idx < 0) continue;
     final bus = line.substring(0, idx).trim().toLowerCase();
     final total = double.tryParse(line.substring(idx + 1).trim());
-    if (total == null || !total.isFinite || total < 0 || total > 16 * 1024 * 1024) {
+    if (total == null ||
+        !total.isFinite ||
+        total < 0 ||
+        total > 16 * 1024 * 1024) {
       continue;
     }
     final key = bus.length > 12 ? bus.substring(bus.length - 12) : bus;
@@ -190,9 +193,10 @@ Future<Gpu> detectGpu() async {
   final (out, ok) = await boundedOutput(['lspci', '-D'], maxBytes: 256 * 1024);
   if (ok) {
     final lines = [
-      for (final line in utf8
-          .decode(out, allowMalformed: true)
-          .split(RegExp(r'\r\n|[\n\r]')))
+      for (final line
+          in utf8
+              .decode(out, allowMalformed: true)
+              .split(RegExp(r'\r\n|[\n\r]')))
         if (RegExp('VGA|Display|3D').hasMatch(line)) line,
     ];
     final slotPrefix = '${best.$3.toLowerCase()} ';
@@ -208,7 +212,9 @@ Future<Gpu> detectGpu() async {
         for (final line in lines)
           line.contains(': ') ? line.substring(line.indexOf(': ') + 2) : line,
       ];
-      final brands = gpu.vendor == 'amd' ? const ['AMD', 'ATI'] : const ['NVIDIA'];
+      final brands = gpu.vendor == 'amd'
+          ? const ['AMD', 'ATI']
+          : const ['NVIDIA'];
       name = names.where((n) => brands.any(n.contains)).firstOrNull ?? '';
     }
     gpu.name = String.fromCharCodes(name.runes.take(120));
@@ -400,6 +406,10 @@ Future<bool> runWithDiskBudget(
 /// by this account and not be a link. Parts not there yet are created by
 /// claim() inside the last checked folder, which checks again afterwards.
 void checkTrusted(String path, [Posix? posix]) {
+  if (Platform.isWindows) {
+    trustedWindowsDirectory(path);
+    return;
+  }
   final px = posix ?? _posix;
   if (!p.isAbsolute(path)) {
     throw StateError('$path: the program folder must be an absolute path');
@@ -984,7 +994,9 @@ void _verifyTreeLinks(String root) {
         final resolved = p.normalize(p.join(p.dirname(entry.path), target));
         String canonical;
         try {
-          canonical = FileSystemEntity.typeSync(resolved) != FileSystemEntityType.notFound
+          canonical =
+              FileSystemEntity.typeSync(resolved) !=
+                  FileSystemEntityType.notFound
               ? Directory(p.dirname(resolved)).resolveSymbolicLinksSync()
               : p.dirname(resolved);
           canonical = p.normalize(p.join(canonical, p.basename(resolved)));
@@ -999,6 +1011,7 @@ void _verifyTreeLinks(String root) {
       }
     }
   }
+
   walk(Directory(root));
 }
 

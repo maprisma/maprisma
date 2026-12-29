@@ -239,10 +239,31 @@ bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
 }
 }
 
-// Hold all existing components through the caller's checked read. Never
-// create a directory while inspecting a provider configuration.
-extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
-    const wchar_t* path, BOOL* exists) {
+// Elevated Windows tokens may create files owned by their default owner
+// (Administrators) rather than the individual user. Still require a safe ACL.
+static bool DownloadOwner(HANDLE file) {
+  if (OwnedByUser(file)) return true;
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenOwner, nullptr, 0, &size);
+  std::vector<BYTE> data(size);
+  const bool ok = size && GetTokenInformation(token, TokenOwner, data.data(), size, &size);
+  CloseHandle(token);
+  if (!ok) return false;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                      &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS) return false;
+  const bool same = owner && EqualSid(owner, reinterpret_cast<TOKEN_OWNER*>(data.data())->Owner);
+  LocalFree(sd);
+  return same;
+}
+
+// Hold all existing components through the caller's checked read. Only
+// model directory creation can request missing path components.
+static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,
+                                          bool directory, bool create) {
   if (!LocalPath(path) || !exists) return nullptr;
   *exists = FALSE;
   HANDLE token = nullptr;
@@ -261,6 +282,11 @@ extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
   for (;;) {
     const bool leaf = end == std::wstring::npos;
     const auto part = name.substr(0, end == 2 ? 3 : end);
+    if (create && directory && end != 2 &&
+        GetFileAttributesW(part.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      if (pinned->handles.empty() || !SafeConfigAcl(pinned->handles.back(), user, false) ||
+          !CreateDirectoryW(part.c_str(), nullptr)) return nullptr;
+    }
     HANDLE h = CreateFileW(part.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -274,9 +300,97 @@ extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
     BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-        (leaf == !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
-        !SafeConfigAcl(h, user, !leaf && end != parent_end)) return nullptr;
+        ((!leaf || directory) != !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
+        (directory && leaf && !DownloadOwner(h)) ||
+        !SafeConfigAcl(h, user, !leaf && (directory || end != parent_end))) return nullptr;
     if (leaf) { *exists = TRUE; return pinned.release(); }
     end = name.find(L'\\', end + 1);
   }
+}
+
+extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
+    const wchar_t* path, BOOL* exists) {
+  return PinTrustedPath(path, exists, false, false);
+}
+
+extern "C" __declspec(dllexport) void* maprisma_model_directory(
+    const wchar_t* path, BOOL create, BOOL* exists) {
+  return PinTrustedPath(path, exists, true, create != FALSE);
+}
+
+// The parent chain stays pinned until the download closes. A writer opens
+// exclusively for changes, including rename, before any bytes are consumed.
+extern "C" __declspec(dllexport) HANDLE maprisma_model_open(
+    const wchar_t* path, int mode, void** pin) {
+  if (!LocalPath(path) || !pin) return nullptr;
+  const std::wstring name(path);
+  const auto separator = name.rfind(L'\\');
+  if (separator <= 2 || separator + 1 == name.size()) return nullptr;
+  BOOL exists = FALSE;
+  std::unique_ptr<PinnedDirectories> dirs(PinTrustedPath(
+      name.substr(0, separator).c_str(), &exists, true, false));
+  if (!dirs || !exists) return nullptr;
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return nullptr;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> data(size);
+  const bool ok = size && GetTokenInformation(token, TokenUser, data.data(), size, &size);
+  CloseHandle(token);
+  if (!ok) return nullptr;
+  HANDLE file = CreateFileW(path, GENERIC_READ | (mode ? GENERIC_WRITE | DELETE : 0),
+      FILE_SHARE_READ, nullptr, mode == 2 ? CREATE_NEW : OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return nullptr;
+  dirs->handles.push_back(file);
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
+      info.nNumberOfLinks != 1 || !DownloadOwner(file) ||
+      (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+      !SafeConfigAcl(file, reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, false))
+    return nullptr;
+  *pin = dirs.release();
+  return file;
+}
+
+extern "C" __declspec(dllexport) BOOL maprisma_model_stat(HANDLE file, int64_t* meta) {
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!GetFileInformationByHandle(file, &info) || info.nNumberOfLinks != 1) return FALSE;
+  meta[0] = info.dwVolumeSerialNumber;
+  meta[1] = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+  meta[2] = (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+  return TRUE;
+}
+
+extern "C" __declspec(dllexport) BOOL maprisma_model_append(
+    HANDLE file, BYTE* bytes, DWORD size) {
+  LARGE_INTEGER end{};
+  DWORD written = 0;
+  return SetFilePointerEx(file, end, nullptr, FILE_END) &&
+         WriteFile(file, bytes, size, &written, nullptr) && written == size;
+}
+
+extern "C" __declspec(dllexport) BOOL maprisma_model_reset(HANDLE file) {
+  LARGE_INTEGER start{};
+  return SetFilePointerEx(file, start, nullptr, FILE_BEGIN) && SetEndOfFile(file);
+}
+
+// Rename the checked handle, not a path looked up again. Dart restricts
+// targets to the same pinned parent. Null discards this staging file.
+extern "C" __declspec(dllexport) DWORD maprisma_model_publish(
+    HANDLE file, const wchar_t* target, BOOL replace) {
+  if (!target) {
+    FILE_DISPOSITION_INFO discard{TRUE};
+    return SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard))
+        ? ERROR_SUCCESS : GetLastError();
+  }
+  if (!LocalPath(target)) return ERROR_INVALID_NAME;
+  const DWORD bytes = static_cast<DWORD>(wcslen(target) * sizeof(wchar_t));
+  std::vector<BYTE> buffer(sizeof(FILE_RENAME_INFO) + bytes);
+  auto rename = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+  rename->ReplaceIfExists = replace;
+  rename->FileNameLength = bytes;
+  memcpy(rename->FileName, target, bytes);
+  return SetFileInformationByHandle(file, FileRenameInfo, rename,
+      static_cast<DWORD>(buffer.size())) ? ERROR_SUCCESS : GetLastError();
 }

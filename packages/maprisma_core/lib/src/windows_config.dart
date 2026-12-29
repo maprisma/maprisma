@@ -84,11 +84,12 @@ T withTrustedWindowsConfig<T>(String path, T Function(bool exists) read) {
       p.normalize(path).toNativeUtf16(allocator: arena),
       exists,
     );
-    if (pin == nullptr)
+    if (pin == nullptr) {
       throw FileSystemException(
         'Unsafe or unavailable provider configuration',
         path,
       );
+    }
     try {
       return read(exists.value != 0);
     } finally {
