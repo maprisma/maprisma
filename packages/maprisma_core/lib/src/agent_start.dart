@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'windows_install.dart';
 import 'windows_activity.dart';
 import 'dart:convert';
 import 'package:path/path.dart' as p;
@@ -61,9 +62,12 @@ final class AgentStart {
   void Function(String ident, Map<String, dynamic> result)? onRead;
   void Function(String ident)? onStop;
 
-  /// ai_core.add_user_program_dirs: mise's shims and ~/.local/bin at the end
-  /// of PATH (what is already on it still wins).
+  /// Append the platform's user program directories to PATH.
   Map<String, String> withUserPrograms(Map<String, String> env) {
+    if (Platform.isWindows) {
+      env['PATH'] = windowsProgramPath(env);
+      return env;
+    }
     var mise = env['MISE_DATA_DIR'] ?? '';
     if (mise.isEmpty || !p.isAbsolute(mise)) {
       mise = '${identity.home}/.local/share/mise';

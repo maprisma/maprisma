@@ -13,18 +13,26 @@ extension AskAiFeatureRoutes on CoreService {
   SmartProposals get smartProposals => _askAiFeature.proposals;
 
   /// The agents that can answer a smart card (docs/plan-smart-helpers.md): the
-  /// confirmed local helper first, then the agent for AI checks, then the
-  /// others, each with a guarded start that has no tools.
+  /// confirmed local helper first, then the agent for AI checks, then every
+  /// other installed, enabled agent that can answer a one-shot request.
   List<Map<String, dynamic>> smartHelpers() {
     final local = localHelpers().$3;
-    final (checkers, _) = _aiHelpers();
+    final catalog = AgentCatalog(
+      reads.files,
+      desktop,
+      adapters: addons.adapters,
+    );
     final chosen = '${settings.load()['ai_checks_agent'] ?? ''}';
-    bool ready(String command) {
-      final a = addons.adapters.where((a) => a.command == command).firstOrNull;
-      return a != null &&
-          a.facts.containsKey('closed') &&
-          a.table('rewrite').containsKey('argv');
-    }
+    final ready = [
+      for (final agent in catalog.scan())
+        if (smartCanAsk(agent.adapter) &&
+            catalog.resolveProgram(agent.adapter) != null)
+          agent,
+    ];
+    final ordered = [
+      ...ready.where((a) => a.command == chosen),
+      ...ready.where((a) => a.command != chosen),
+    ];
 
     return [
       // The chosen local helper first. 'local' names its tier (an agent on
@@ -32,19 +40,13 @@ extension AskAiFeatureRoutes on CoreService {
       // goes, and the app warns that it may be passed on (local_helper).
       if (local != null)
         {'command': 'local-helper', 'name': helperName(local), 'local': true},
-      for (final c in [
-        if (checkers.contains(chosen)) chosen,
-        ...checkers.where((c) => c != chosen),
-      ])
-        if (ready(c))
-          {
-            'command': c,
-            'name': _nameOf(c),
-            'local': false,
-            'web_search': addons.adapters.any(
-              (a) => a.command == c && smartHasResearch(a),
-            ),
-          },
+      for (final agent in ordered)
+        {
+          'command': agent.command,
+          'name': _nameOf(agent.command),
+          'local': false,
+          'web_search': smartHasResearch(agent.adapter),
+        },
     ];
   }
 
@@ -335,6 +337,14 @@ extension AskAiFeatureRoutes on CoreService {
                   },
             ];
           }(),
+          if (auto || column == 'agents' || column == 'providers')
+            ...() {
+              final setup = _setupInventory(maxModels: 40);
+              return {
+                'setup_agents': setup.agents,
+                'setup_providers': setup.providers,
+              };
+            }(),
           if (helper != null) 'helper': helperJson(helper),
         }),
       );
@@ -344,6 +354,48 @@ extension AskAiFeatureRoutes on CoreService {
       return tasks.startPrivate('map.smart_ask', body, finalizeSmartAsk);
     }
     if (method == 'map.smart_plan') return _smartPlan(params);
+    if (method == 'map.smart_setup_next') {
+      if (params.length != 2 ||
+          params['proposal'] is! String ||
+          params['candidate'] is! String) {
+        throw const FormatException('Invalid request');
+      }
+      final candidate = smartProposals.candidate(params);
+      final action = candidate['action'];
+      if (action is! Map || action['kind'] != 'setup_connect') {
+        throw const FormatException('Invalid setup proposal');
+      }
+      final setup = _setupInventory();
+      final mapGraph = reads.buildMap(const {'agents', 'inventory'}, true);
+      final edges = [
+        for (final edge in (mapGraph['edges'] as List).cast<Map>())
+          if (edge['kind'] != 'serves' && edge['kind'] != 'skills')
+            {
+              'source': edge['source'],
+              'target': edge['target'],
+              'kind': edge['kind'],
+            },
+      ];
+      final reconciled = smartReconcileSetup(
+        agentKey: '${action['agent']}',
+        providerKey: '${action['provider']}',
+        requestedModel: action['model'] as String?,
+        setupAgents: setup.agents,
+        setupProviders: setup.providers,
+        edges: edges,
+        tr: i18n.text,
+      );
+      if (reconciled['done'] != true && reconciled['next'] is Map) {
+        final remaining = [
+          for (final s in (reconciled['steps'] as List).cast<Map>())
+            if (s['status'] != 'done') s,
+        ];
+        _enforce(
+          smartSetupChecks({'kind': 'setup_connect', 'steps': remaining}),
+        );
+      }
+      return reconciled;
+    }
     final fields = {
       'proposal',
       'candidate',
@@ -488,6 +540,285 @@ extension AskAiFeatureRoutes on CoreService {
     });
   }
 
+  /// Unified setup inventory for Ask AI `setup_connect`: includes enabled
+  /// items, disabled verified add-ons (parsed read-only without activating
+  /// them), and catalog-only add-on offers (only when online add-on access is
+  /// enabled). [maxModels] bounds model lists serialized to the worker while
+  /// live reconciliation keeps the full set.
+  ({List<Map<String, dynamic>> agents, List<Map<String, dynamic>> providers})
+  _setupInventory({int? maxModels}) {
+    final onlineCatalog =
+        settings.value(settings.load(), 'addons_online') == true;
+    final clouds = visibleProviderFacts['cloud'] as Map? ?? const {};
+    final allClouds = providerFacts['cloud'] as Map? ?? const {};
+    final loadedAgentAddons = <String, String>{};
+    final disabledAgentAddons = <Addon>[];
+    final providerAddons = <String, Addon>{};
+    final knownAddonIds = <String>{};
+    for (final item in addons.items) {
+      knownAddonIds.add(item.id);
+      if (item.kind == 'agent') {
+        if (item.state == 'loaded') {
+          for (final key in item.provides) {
+            loadedAgentAddons[key] = item.id;
+          }
+        } else if (item.state == 'verified' &&
+            item.files.containsKey('agent.toml')) {
+          disabledAgentAddons.add(item);
+        }
+      } else if (item.kind == 'provider' &&
+          (item.state == 'loaded' || item.state == 'verified')) {
+        for (final key in item.provides) {
+          providerAddons[key] = item;
+        }
+      }
+    }
+
+    final agentsOut = <Map<String, dynamic>>[];
+    final seenAgents = <String>{};
+    final builtIn = builtinAdapters();
+    final parsedDisabled = <(Addon, Adapter)>[];
+    final disabledCommands = <String>{};
+    for (final item in disabledAgentAddons) {
+      try {
+        final source = utf8.decode(item.files['agent.toml']!);
+        final parsed = Adapter.parse(source);
+        final own = builtIn
+            .where((a) => a.command == parsed.command)
+            .firstOrNull;
+        final merged = {...withNewerFacts(parsed.facts, own?.facts)}
+          ..removeWhere((k, _) => parsed.refused.contains(k));
+        final adapter = Adapter(merged);
+        parsedDisabled.add((item, adapter));
+        disabledCommands.add(adapter.command);
+      } on FormatException {
+        continue;
+      }
+    }
+
+    final catalogAgentCommands = <String>{};
+    if (onlineCatalog) {
+      for (final row in catalogRows) {
+        if (row['kind'] != 'agent' ||
+            row['action'] != 'install' ||
+            row['preview'] == null ||
+            knownAddonIds.contains(row['id'])) {
+          continue;
+        }
+        final id = '${row['id'] ?? ''}';
+        final commands = (row['commands'] as List? ?? const [])
+            .whereType<String>()
+            .toList();
+        final key = commands.isNotEmpty
+            ? commands.first
+            : (id.startsWith('agent-') ? id.substring('agent-'.length) : id);
+        if (key.isNotEmpty) catalogAgentCommands.add(key);
+      }
+    }
+
+    for (final a in reads.catalog.scan()) {
+      // On Omarchy, the desktop menu can emit an Adapter.unknown placeholder
+      // when its verified add-on is disabled or only offered in the catalog.
+      if (reads.catalog.adapter(a.command) == null &&
+          (disabledCommands.contains(a.command) ||
+              catalogAgentCommands.contains(a.command))) {
+        continue;
+      }
+      seenAgents.add(a.command);
+      final can = reads.details.actions(a);
+      final cloud = clouds[a.command] ?? allClouds[a.command];
+      agentsOut.add({
+        'key': a.command,
+        'name': a.name,
+        'addon': loadedAgentAddons[a.command],
+        'addon_state': 'enabled',
+        'installed': a.installed,
+        'installable': !a.installed && can['install'] == true,
+        'login': (a.adapter.table('access')['logins'] as List? ?? const [])
+            .isNotEmpty,
+        'local_llm': a.adapter.facts.containsKey('local_llm'),
+        'own_cloud': cloud is String ? 'cloud:${cloud.toLowerCase()}' : null,
+      });
+    }
+
+    for (final (item, adapter) in parsedDisabled) {
+      if (seenAgents.contains(adapter.command)) continue;
+      seenAgents.add(adapter.command);
+      final probe = AgentCatalog(reads.files, desktop, adapters: [adapter]);
+      final (installed, version, sourceKind) = probe.detect(
+        adapter.command,
+        adapter,
+      );
+      final record = AgentRecord(
+        adapter,
+        name: adapter.fullName.isNotEmpty ? adapter.fullName : adapter.name,
+        icon: adapter.icon,
+        installed: installed,
+        version: version,
+        source: sourceKind,
+      );
+      final can = reads.details.actions(record);
+      final cloud = allClouds[adapter.command];
+      agentsOut.add({
+        'key': adapter.command,
+        'name': record.name,
+        'addon': item.id,
+        'addon_state': 'disabled',
+        'installed': installed,
+        'installable': !installed && can['install'] == true,
+        'login':
+            (adapter.table('access')['logins'] as List? ?? const []).isNotEmpty,
+        'local_llm': adapter.facts.containsKey('local_llm'),
+        'own_cloud': cloud is String ? 'cloud:${cloud.toLowerCase()}' : null,
+      });
+    }
+
+    if (onlineCatalog) {
+      for (final row in catalogRows) {
+        if (row['kind'] != 'agent' ||
+            row['action'] != 'install' ||
+            row['preview'] == null ||
+            knownAddonIds.contains(row['id'])) {
+          continue;
+        }
+        final id = '${row['id'] ?? ''}';
+        final commands = (row['commands'] as List? ?? const [])
+            .whereType<String>()
+            .toList();
+        final key = commands.isNotEmpty
+            ? commands.first
+            : (id.startsWith('agent-') ? id.substring('agent-'.length) : id);
+        if (key.isEmpty || seenAgents.contains(key)) continue;
+        seenAgents.add(key);
+        agentsOut.add({
+          'key': key,
+          'name': '${row['name'] ?? key}',
+          'addon': id,
+          'addon_state': 'catalog',
+          'installed': null,
+          'installable': null,
+          'login': null,
+          'local_llm': null,
+          'own_cloud': null,
+        });
+      }
+    }
+
+    final providersOut = <Map<String, dynamic>>[];
+    final seenProviders = <String>{};
+    final engines = providerFacts['engines'] as Map? ?? const {};
+    final localFacts = providerFacts['local'] as List? ?? const [];
+    for (final rt in ProviderScans(reads.files).scan(facts: localFacts)) {
+      seenProviders.add(rt.key);
+      final addon = providerAddons[rt.key];
+      final addonState = addon == null
+          ? 'enabled'
+          : (addon.state == 'loaded' ? 'enabled' : 'disabled');
+      final allModels = chatModels(rt.models);
+      final models = maxModels == null
+          ? allModels
+          : allModels.take(maxModels).toList();
+      final engine = engines[rt.key] as Map? ?? const {};
+      providersOut.add({
+        'key': rt.key,
+        'name': rt.name,
+        'kind': 'runtime',
+        'addon': addon?.id,
+        'addon_state': addonState,
+        'installed': rt.installed,
+        'installable':
+            !rt.installed &&
+            (Platform.isWindows || engine['can_install'] == true) &&
+            Installers.canInstallRuntime(rt.key, identity.environment),
+        'has_chat_model': allModels.isNotEmpty,
+        'models': models,
+      });
+    }
+
+    String canonicalCatalogProviderKey(Map row) {
+      final id = '${row['id'] ?? ''}';
+      final stripped = id.replaceFirst(RegExp(r'^(llm|provider)-'), '');
+      final rowName = '${row['name'] ?? ''}'.trim().toLowerCase();
+      final commands = (row['commands'] as List? ?? const [])
+          .whereType<String>()
+          .toList();
+      for (final p in localFacts.cast<Map>()) {
+        final pKey = '${p['key'] ?? ''}';
+        final pName = '${p['name'] ?? ''}'.trim().toLowerCase();
+        if (pKey == stripped ||
+            (rowName.isNotEmpty && pName == rowName) ||
+            commands.contains(pKey)) {
+          return pKey;
+        }
+      }
+      for (final op
+          in (providerFacts['online_providers'] as List? ?? const [])
+              .cast<Map>()) {
+        final opKey = '${op['key'] ?? ''}';
+        final opName = '${op['name'] ?? ''}'.trim().toLowerCase();
+        if (opKey == stripped || (rowName.isNotEmpty && opName == rowName)) {
+          return 'cloud:$opName';
+        }
+      }
+      return stripped;
+    }
+
+    for (final op
+        in (providerFacts['online_providers'] as List? ?? const [])
+            .cast<Map>()) {
+      final rawKey = '${op['key'] ?? ''}';
+      if (rawKey.isEmpty) continue;
+      final name = '${op['name'] ?? rawKey}';
+      final key = 'cloud:${name.toLowerCase()}';
+      if (seenProviders.contains(key)) continue;
+      seenProviders.add(key);
+      final addon = providerAddons[rawKey];
+      final addonState = addon == null
+          ? 'enabled'
+          : (addon.state == 'loaded' ? 'enabled' : 'disabled');
+      providersOut.add({
+        'key': key,
+        'name': name,
+        'kind': 'cloud',
+        'addon': addon?.id,
+        'addon_state': addonState,
+        'installed': null,
+        'installable': null,
+        'has_chat_model': null,
+        'models': const <String>[],
+      });
+    }
+
+    if (onlineCatalog) {
+      for (final row in catalogRows) {
+        if (row['kind'] != 'provider' ||
+            row['action'] != 'install' ||
+            row['preview'] == null ||
+            knownAddonIds.contains(row['id'])) {
+          continue;
+        }
+        final id = '${row['id'] ?? ''}';
+        final key = canonicalCatalogProviderKey(row);
+        if (key.isEmpty || seenProviders.contains(key)) continue;
+        seenProviders.add(key);
+        final isCloud = key.startsWith('cloud:');
+        providersOut.add({
+          'key': key,
+          'name': '${row['name'] ?? key}',
+          'kind': isCloud ? 'cloud' : 'runtime',
+          'addon': id,
+          'addon_state': 'catalog',
+          'installed': null,
+          'installable': null,
+          'has_chat_model': null,
+          'models': const <String>[],
+        });
+      }
+    }
+
+    return (agents: agentsOut, providers: providersOut);
+  }
+
   /// The add-ons Ask AI may name in the Agents (agent add-ons) or Providers
   /// column, with the steps their menus offer now: the add-on sheet's (details,
   /// on, off, remove) and the catalog's (install, update) when it was read.
@@ -555,6 +886,11 @@ extension AskAiFeatureRoutes on CoreService {
             {
               for (final key in const ['id', 'name', 'kind', 'action'])
                 key: text(row[key]),
+              if (row['commands'] is List)
+                'commands': [
+                  for (final c in (row['commands'] as List).take(8))
+                    if (text(c) case final String s) s,
+                ],
               'offered': true,
             },
       ],
@@ -598,6 +934,11 @@ extension AskAiFeatureRoutes on CoreService {
             {
               for (final key in const ['id', 'name', 'kind', 'action'])
                 key: row[key] is String ? row[key] : null,
+              if (row['commands'] is List)
+                'commands': [
+                  for (final c in (row['commands'] as List).take(8))
+                    if (c is String && c.length <= 200) c,
+                ],
               // Only "offered" matters here; the real token is the host's.
               'preview': row['offered'] == true ? 'host' : null,
             },

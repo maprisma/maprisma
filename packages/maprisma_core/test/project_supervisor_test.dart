@@ -62,8 +62,129 @@ void main() {
 
   test('the development checkout resolves its own supervisor entry point', () {
     expect(supervisor, isNotNull);
-    expect(supervisor!.last, 'supervise');
+    expect(
+      supervisor!.last,
+      Platform.isWindows ? DirectWindowsProjectProcess.sentinel : 'supervise',
+    );
   });
+
+  test('agents do not inherit Maprisma process variables', () {
+    final environment = AiProjectCenterPlugin.agentEnvironment({
+      'PATH': '/usr/bin',
+      'HOME': '/home/someone',
+      'MAPRISMA_FEATURE_PROCESS': 'ai-project-center',
+      'MAPRISMA_FEATURE_BUNDLE_ROOT': '/opt/maprisma',
+      'MAPRISMA_FEATURE_PARENT_PID': '1',
+      'MAPRISMA_FEATURE_PARENT_START': '2',
+      'MAPRISMA_CORE_WORKER': '/opt/maprisma/plugin',
+      'MAPRISMA_PAGE': 'x',
+    });
+    expect(environment.keys, unorderedEquals(['PATH', 'HOME']));
+  });
+
+  if (Platform.isWindows) {
+    Future<DirectWindowsProjectProcess> start(
+      String script, {
+      bool Function()? authorize,
+    }) {
+      final fixture = File('${temporary.path}/worker.dart')
+        ..writeAsStringSync(
+          "import 'dart:io'; import 'dart:async'; Future<void> main() async { $script }",
+        );
+      return DirectWindowsProjectProcess.start(
+        [Platform.resolvedExecutable, fixture.path],
+        temporary.path,
+        Platform.environment,
+        null,
+        lock: lock,
+        interactive: true,
+        authorize: authorize,
+      );
+    }
+
+    void expectUnlocked() {
+      final file = File(lock).openSync(mode: FileMode.append);
+      try {
+        file.lockSync(FileLock.exclusive);
+        file.unlockSync();
+      } finally {
+        file.closeSync();
+      }
+    }
+
+    test('Windows withdrawal releases the run lock before spawning', () async {
+      await expectLater(
+        start('exit(42);', authorize: () => false),
+        throwsA(errorCode('project_launch_withdrawn')),
+      );
+      expectUnlocked();
+    });
+    for (final detach in [false, true]) {
+      test(
+        'Windows ${detach ? "detach" : "stop"} ends the job tree and releases its exclusive lock',
+        () async {
+          final proc = await start('''
+          final child=await Process.start("ping.exe",["-n","45","127.0.0.1"]);
+          File("pids").writeAsStringSync(child.pid.toString());
+          await child.exitCode;
+        ''');
+          addTearDown(proc.stop);
+          final id = (await pids(
+            File('${temporary.path}/pids'),
+            single: true,
+          )).single;
+          Future<bool> running() async {
+            final result = await Process.run('tasklist.exe', [
+              '/FI',
+              'PID eq $id',
+              '/FO',
+              'CSV',
+              '/NH',
+            ]);
+            expect(result.exitCode, 0);
+            return result.stdout.toString().contains('"$id"');
+          }
+
+          expect(await running(), isTrue);
+          await expectLater(
+            start('exit(1);'),
+            throwsA(errorCode('project_agent_unavailable')),
+          );
+          if (detach) {
+            await proc.detach();
+          } else {
+            await proc.stop();
+          }
+          expect(await running(), isFalse);
+          expectUnlocked();
+        },
+      );
+    }
+    test('Windows interactive streams are separate', () async {
+      final proc = await start(
+        "final line=stdin.readLineSync();stderr.write('err');stdout.write(line);",
+      );
+      addTearDown(proc.stop);
+      final output = proc.output.join(), errors = proc.stderr.join();
+      proc.sendInput('hello\n');
+      proc.closeInput();
+      expect(await proc.exitCode, 0);
+      expect(await output, 'hello');
+      expect(await errors, 'err');
+      await proc.stop();
+      expectUnlocked();
+    });
+    test('Windows interactive process can close stdin early', () async {
+      final proc = await start("stdout.writeln('done');");
+      addTearDown(proc.stop);
+      expect(await proc.exitCode, 0);
+      proc.sendInput('late\n');
+      proc.closeInput();
+      await proc.stop();
+      expectUnlocked();
+    });
+    return;
+  }
 
   test(
     'a fast leader exit still ends descendants that left its session and group',
@@ -187,20 +308,6 @@ void main() {
       );
     },
   );
-
-  test('agents do not inherit Maprisma process variables', () {
-    final environment = AiProjectCenterPlugin.agentEnvironment({
-      'PATH': '/usr/bin',
-      'HOME': '/home/someone',
-      'MAPRISMA_FEATURE_PROCESS': 'ai-project-center',
-      'MAPRISMA_FEATURE_BUNDLE_ROOT': '/opt/maprisma',
-      'MAPRISMA_FEATURE_PARENT_PID': '1',
-      'MAPRISMA_FEATURE_PARENT_START': '2',
-      'MAPRISMA_CORE_WORKER': '/opt/maprisma/plugin',
-      'MAPRISMA_PAGE': 'x',
-    });
-    expect(environment.keys, unorderedEquals(['PATH', 'HOME']));
-  });
 
   test(
     'a vanished controller (EPIPE) does not end the supervisor before its tree',
@@ -569,59 +676,67 @@ void main() {
     expect(await output, contains('done'));
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('interactive mode keeps stdin open and separates stderr from stdout', () async {
-    final script = File('${temporary.path}/echo_acp.sh')
-      ..writeAsStringSync(
-        '#!/bin/sh\n'
-        'read line\n'
-        'echo "ERR_LINE" >&2\n'
-        'echo "OUT:\$line"\n',
+  test(
+    'interactive mode keeps stdin open and separates stderr from stdout',
+    () async {
+      final script = File('${temporary.path}/echo_acp.sh')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'read line\n'
+          'echo "ERR_LINE" >&2\n'
+          'echo "OUT:\$line"\n',
+        );
+      Process.runSync('chmod', ['755', script.path]);
+      final proc = await SupervisedProjectProcess.start(
+        supervisor!,
+        [script.path],
+        temporary.path,
+        {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+        null,
+        lock,
+        interactive: true,
       );
-    Process.runSync('chmod', ['755', script.path]);
-    final proc = await SupervisedProjectProcess.start(
-      supervisor!,
-      [script.path],
-      temporary.path,
-      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
-      null,
-      lock,
-      interactive: true,
-    );
-    final outBuf = <String>[];
-    final errBuf = <String>[];
-    final subOut = proc.output.listen(outBuf.add);
-    final subErr = proc.stderr.listen(errBuf.add);
-    proc.sendInput('hello-acp\n');
-    proc.closeInput();
-    expect(await proc.exitCode, 0);
-    await subOut.cancel();
-    await subErr.cancel();
-    expect(outBuf.join(), contains('OUT:hello-acp'));
-    expect(outBuf.join(), isNot(contains('ERR_LINE')));
-    expect(errBuf.join(), contains('ERR_LINE'));
-  }, timeout: const Timeout(Duration(seconds: 60)));
+      final outBuf = <String>[];
+      final errBuf = <String>[];
+      final subOut = proc.output.listen(outBuf.add);
+      final subErr = proc.stderr.listen(errBuf.add);
+      proc.sendInput('hello-acp\n');
+      proc.closeInput();
+      expect(await proc.exitCode, 0);
+      await subOut.cancel();
+      await subErr.cancel();
+      expect(outBuf.join(), contains('OUT:hello-acp'));
+      expect(outBuf.join(), isNot(contains('ERR_LINE')));
+      expect(errBuf.join(), contains('ERR_LINE'));
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 
-  test('interactive mode survives child closing stdin immediately without crash', () async {
-    final script = File('${temporary.path}/close_stdin_acp.sh')
-      ..writeAsStringSync(
-        '#!/bin/sh\n'
-        'exec 0<&-\n'
-        'sleep 0.2\n'
-        'echo "DONE"\n',
+  test(
+    'interactive mode survives child closing stdin immediately without crash',
+    () async {
+      final script = File('${temporary.path}/close_stdin_acp.sh')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'exec 0<&-\n'
+          'sleep 0.2\n'
+          'echo "DONE"\n',
+        );
+      Process.runSync('chmod', ['755', script.path]);
+      final proc = await SupervisedProjectProcess.start(
+        supervisor!,
+        [script.path],
+        temporary.path,
+        {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+        null,
+        lock,
+        interactive: true,
       );
-    Process.runSync('chmod', ['755', script.path]);
-    final proc = await SupervisedProjectProcess.start(
-      supervisor!,
-      [script.path],
-      temporary.path,
-      {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
-      null,
-      lock,
-      interactive: true,
-    );
-    expect(await proc.started, isTrue);
-    proc.sendInput('ignored-after-close\n');
-    await proc.stop();
-    expect(await proc.exitCode, isA<int>());
-  }, timeout: const Timeout(Duration(seconds: 60)));
+      expect(await proc.started, isTrue);
+      proc.sendInput('ignored-after-close\n');
+      await proc.stop();
+      expect(await proc.exitCode, isA<int>());
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }

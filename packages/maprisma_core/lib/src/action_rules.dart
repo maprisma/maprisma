@@ -255,6 +255,8 @@ List<ActionCheck> actionChecks(
       ];
     case 'connections.forget_preview':
       return [ActionCheck('remove', 'mcp', text('name'))];
+    case 'mcp.keyring_store':
+      return [ActionCheck('install', 'mcp', text('provider'))];
     case 'mcp.option_preview':
       return [
         ActionCheck('install', 'mcp', text('name')),

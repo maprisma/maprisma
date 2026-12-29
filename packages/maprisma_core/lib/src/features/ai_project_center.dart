@@ -1813,9 +1813,10 @@ final class AiProjectCenterPlugin {
     'plan_argv' => 'read-only',
     'run_full_argv' => 'full-unrestricted',
     'run_commands_push_argv' => 'project-commands-push',
-    'run_commands_argv' => member['access'] == 'project-autonomous'
-        ? 'project-autonomous'
-        : 'project-commands',
+    'run_commands_argv' =>
+      member['access'] == 'project-autonomous'
+          ? 'project-autonomous'
+          : 'project-commands',
     _ => 'project-edit',
   };
 
@@ -3036,16 +3037,18 @@ final class AiProjectCenterPlugin {
             ? (item['max_budget_usd'] as num?)?.toDouble()
             : null;
         final spentBefore = (item['spent_usd'] as num?)?.toDouble() ?? 0.0;
-        final int? limitMicros =
-            budgetLimit != null ? (budgetLimit * 1000000).round() : null;
+        final int? limitMicros = budgetLimit != null
+            ? (budgetLimit * 1000000).round()
+            : null;
         final int? remainingMicros = limitMicros != null
             ? limitMicros - (spentBefore * 1000000).round()
             : null;
         final int? remainingCents = remainingMicros != null
             ? (remainingMicros > 0 ? remainingMicros ~/ 10000 : 0)
             : null;
-        final double? budgetFlooredCents =
-            remainingCents != null ? remainingCents / 100.0 : null;
+        final double? budgetFlooredCents = remainingCents != null
+            ? remainingCents / 100.0
+            : null;
         if (remainingMicros != null &&
             (remainingMicros <= 100 || (remainingCents ?? 0) < 1)) {
           item['status'] = 'paused';
@@ -3168,7 +3171,11 @@ final class AiProjectCenterPlugin {
           // Pinned, then pruned of old prompt files, then written.
           promptFile = writePromptFile(
             prompt,
-            promptFilesDir(_environment, p.join(directory, 'prompts'), posix: _io),
+            promptFilesDir(
+              _environment,
+              p.join(directory, 'prompts'),
+              posix: _io,
+            ),
             posix: _io,
           );
         }
@@ -5546,10 +5553,7 @@ final class AiProjectCenterPlugin {
       'deny' => AcpDecision.deny,
       _ => throw const FormatException('Invalid permission decision'),
     };
-    final item = _project(
-      params,
-      revision: params.containsKey('revision'),
-    );
+    final item = _project(params, revision: params.containsKey('revision'));
     final id = item['id'] as String;
     final permId = params['permission_id'] as String;
     final pending = _pendingPermissions[id];
@@ -6052,6 +6056,12 @@ final class AiProjectCenterPlugin {
   /// are gone by then, so nothing is hidden behind them).
   static const _requestsPerLook = 64;
   bool _taking = false;
+  // Headless serving polls directly. Avoid a slower filesystem keeping the
+  // periodic UI poll permanently in flight between its two idle checks.
+  void takeOverSchedulePolling() {
+    _requestTimer?.cancel();
+    _requestTimer = null;
+  }
 
   /// Why this process stopped serving the spool (agy 103 r3): the spool is
   /// used as a whole or not at all. A folder that cannot be listed or
@@ -6141,6 +6151,18 @@ final class AiProjectCenterPlugin {
         if (!_ownsStore() || _spoolBroken != null) break;
         final match = _requestName.firstMatch(name)!;
         var path = p.join(spool, name);
+        if (Platform.isWindows && FileSystemEntity.isLinkSync(path)) {
+          // A Windows junction cannot be renamed as a regular request file.
+          try {
+            Link(path).deleteSync();
+            handled++;
+          } on FileSystemException catch (error) {
+            if (_io.absent(path)) continue;
+            _stopServing(_why(error));
+            break;
+          }
+          continue;
+        }
         if (match[2] == 'request') {
           final taken = path.replaceFirst(RegExp(r'\.request$'), '.taken');
           try {

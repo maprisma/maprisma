@@ -118,8 +118,10 @@ class KeyringCtl {
       );
     }
     final tool = _requireSecretTool(isLinux: isLinux, env: env);
-    final rawLabel = (label ?? 'Maprisma: $provider/$entry')
-        .replaceAll(RegExp(r'[\r\n]'), ' ');
+    final rawLabel = (label ?? 'Maprisma: $provider/$entry').replaceAll(
+      RegExp(r'[\r\n]'),
+      ' ',
+    );
     final displayLabel = rawLabel.length > 120
         ? rawLabel.substring(0, 120)
         : rawLabel;
@@ -227,12 +229,7 @@ class KeyringCtl {
     final tool = _requireSecretTool(isLinux: isLinux, env: env);
     final Process proc;
     try {
-      proc = await Process.start(tool, [
-        'search',
-        '--all',
-        'service',
-        service,
-      ]);
+      proc = await Process.start(tool, ['search', '--all', 'service', service]);
     } on ProcessException catch (e) {
       throw KeyringException(
         'Keyring unavailable: secret-tool could not be started (${e.message}).',
@@ -411,25 +408,33 @@ class KeyringCtl {
       }
       if (arg == '--ref') {
         if (idx + 1 >= argv.length) {
-          stderr.writeln('maprisma-core --keyring-exec: missing value after --ref');
+          stderr.writeln(
+            'maprisma-core --keyring-exec: missing value after --ref',
+          );
           return 1;
         }
         final pair = argv[idx + 1];
         idx += 2;
         final eq = pair.indexOf('=');
         if (eq <= 0) {
-          stderr.writeln('maprisma-core --keyring-exec: invalid --ref argument');
+          stderr.writeln(
+            'maprisma-core --keyring-exec: invalid --ref argument',
+          );
           return 1;
         }
         final varName = pair.substring(0, eq);
         final ref = pair.substring(eq + 1);
         if (!envNamePattern.hasMatch(varName) || !isRef(ref)) {
-          stderr.writeln('maprisma-core --keyring-exec: invalid --ref for $varName');
+          stderr.writeln(
+            'maprisma-core --keyring-exec: invalid --ref for $varName',
+          );
           return 1;
         }
         refs.add((varName, ref));
       } else {
-        stderr.writeln('maprisma-core --keyring-exec: unexpected argument $arg');
+        stderr.writeln(
+          'maprisma-core --keyring-exec: unexpected argument $arg',
+        );
         return 1;
       }
     }
@@ -469,6 +474,7 @@ class KeyringCtl {
         // Signal watching may be unsupported on this platform.
       }
     }
+
     if (!Platform.isWindows) {
       forwardSignal(ProcessSignal.sigterm);
     }
@@ -485,7 +491,9 @@ class KeyringCtl {
       }
       return await proc.exitCode;
     } on ProcessException catch (e) {
-      stderr.writeln('maprisma-core --keyring-exec: failed to start ${cmd.first}: ${e.message}');
+      stderr.writeln(
+        'maprisma-core --keyring-exec: failed to start ${cmd.first}: ${e.message}',
+      );
       return 1;
     } finally {
       for (final sub in sigSubs) {

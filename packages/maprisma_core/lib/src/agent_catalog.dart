@@ -1,9 +1,110 @@
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
+import 'package:maprisma_core_kit/ai.dart' show effectiveHelperEnvironment;
 import 'package:path/path.dart' as p;
 import 'adapters.dart';
 import 'desktop.dart';
+import 'desktop_schedules.dart' show ProjectScheduler;
+import 'identity.dart';
 import 'scan_files.dart';
+
+/// Enriches [env] with `PATH` directories from systemd user `environment.d`
+/// files on Linux so desktop/AppImage sessions discover CLI agents installed in
+/// custom directories (e.g. `/mnt/Data/Ai/bin`).
+Map<String, String> helperEnvironment(Map<String, String> env, String home) =>
+    Platform.isLinux
+    ? effectiveHelperEnvironment(env, home: home)
+    : Platform.isWindows
+    ? {
+        for (final e in env.entries)
+          if (e.key.toUpperCase() != 'PATH') e.key: e.value,
+        'PATH': windowsProgramPath(env),
+      }
+    : Map<String, String>.from(env);
+
+/// Returns the `PATH` value from [env], handling Windows' case-insensitive
+/// `Path` key.
+String pathEnvValue(Map<String, String> env) {
+  final direct = env['PATH'];
+  if (direct != null) return direct;
+  if (Platform.isWindows) {
+    for (final entry in env.entries) {
+      if (entry.key.toLowerCase() == 'path') return entry.value;
+    }
+  }
+  return '';
+}
+
+/// Returns a copy of [env] with [binary]'s directory prepended to `PATH` when
+/// [binary] is absolute and that directory is not already listed.
+Map<String, String> withBinaryDirOnPath(
+  Map<String, String> env,
+  String binary,
+) {
+  final out = Map<String, String>.from(env);
+  if (!p.isAbsolute(binary)) return out;
+  final dir = p.normalize(p.dirname(binary));
+  final sep = Platform.isWindows ? ';' : ':';
+  var key = 'PATH';
+  if (!out.containsKey(key) && Platform.isWindows) {
+    for (final k in out.keys) {
+      if (k.toLowerCase() == 'path') {
+        key = k;
+        break;
+      }
+    }
+  }
+  final current = out[key] ?? '';
+  final segments = [
+    for (final s in current.split(sep))
+      if (s.isNotEmpty) s,
+  ];
+  final present = segments.any(
+    (s) => Platform.isWindows
+        ? p.windows.equals(p.windows.normalize(s), p.windows.normalize(dir))
+        : p.equals(p.normalize(s), dir),
+  );
+  if (!present) {
+    out[key] = segments.isEmpty ? dir : '$dir$sep$current';
+  }
+  return out;
+}
+
+final class _UnusedDesktop implements Desktop {
+  const _UnusedDesktop();
+  @override
+  String get name => '';
+  @override
+  String? get themeDir => null;
+  @override
+  Map<String, String> themeColors() => const {};
+  @override
+  Map<String, String> fonts() => const {};
+  @override
+  bool openTerminal(List<String> argv, String cwd) => false;
+  @override
+  bool runStepsInTerminal(List<List<String>> steps, String prompt) => false;
+  @override
+  ProjectScheduler get projectScheduler =>
+      throw UnimplementedError('Unused desktop adapter');
+}
+
+/// Resolves the real executable for [adapter] using [env] (including Linux
+/// `environment.d/*.conf` `PATH` entries) and [home].
+String? resolveAgentBinary(
+  Adapter adapter,
+  Map<String, String> env,
+  String home,
+) {
+  final normalized = {...env, if (home.isNotEmpty) 'HOME': home};
+  final files = ScanFiles(AppIdentity(environment: normalized));
+  return AgentCatalog(
+    files,
+    const _UnusedDesktop(),
+    adapters: [adapter],
+  ).resolveProgram(adapter);
+}
 
 final class AgentRecord {
   AgentRecord(
@@ -253,24 +354,18 @@ final class AgentCatalog {
   /// install the agent at its first start (the checks above read those).
   bool onSystemPath(String command) => systemProgram(command) != null;
 
+  Map<String, String> get _effectiveEnv =>
+      helperEnvironment(files.identity.environment, files.identity.home);
+
   String? systemProgram(String command) {
-    final env = files.identity.environment;
+    final env = _effectiveEnv;
     final data = env['MISE_DATA_DIR'] ?? '';
-    final mise = data.startsWith('/')
+    final mise = p.isAbsolute(data)
         ? data
         : files.expand('~/.local/share/mise');
     final own = files.expand('~/.local/bin');
     final sep = Platform.isWindows ? ';' : ':';
-    String? rawPath = env['PATH'];
-    if (rawPath == null && Platform.isWindows) {
-      for (final entry in env.entries) {
-        if (entry.key.toLowerCase() == 'path') {
-          rawPath = entry.value;
-          break;
-        }
-      }
-    }
-    final folders = (rawPath ?? '')
+    final folders = pathEnvValue(env)
         .split(sep)
         .where(
           (f) =>
@@ -284,7 +379,7 @@ final class AgentCatalog {
 
   String get _miseData {
     final data = files.identity.environment['MISE_DATA_DIR'] ?? '';
-    return data.startsWith('/') ? data : files.expand('~/.local/share/mise');
+    return p.isAbsolute(data) ? data : files.expand('~/.local/share/mise');
   }
 
   /// In mise's folder but not in a version it installed: its shims and
@@ -309,7 +404,10 @@ final class AgentCatalog {
     } on FileSystemException {
       return true;
     }
-    if (p.basename(real) == 'mise' || _miseLauncherFolder(p.dirname(real))) {
+    if ((p.basename(real) == 'mise' ||
+            Platform.isWindows &&
+                p.basename(real).toLowerCase() == 'mise.exe') ||
+        _miseLauncherFolder(p.dirname(real))) {
       return true;
     }
     final head = files.text(
@@ -321,41 +419,89 @@ final class AgentCatalog {
     return head == null || _runsMise.hasMatch(head);
   }
 
-  static bool _runnable(String path) {
-    final stat = File(path).statSync(); // links followed
-    return stat.type == FileSystemEntityType.file && stat.mode & 0x49 != 0;
-  }
-
   /// Python agents.real_program (omarchy-agent-usage-codex's
   /// find_codex_binary, offline): the agent's installed program, never a
   /// launcher that would install or update it (lazyLauncher). The first on
-  /// PATH, then in ~/.local/bin and ~/.npm-global/bin; else the program in
-  /// the version mise uses of one of [specs] (its folder's bin/ or top).
-  /// Null when none is installed. Nothing is started.
+  /// PATH (including Linux environment.d entries), then in ~/.local/bin and
+  /// ~/.npm-global/bin; else the program in the version mise uses of one of
+  /// [specs] (its folder's bin/, top, or command/ subfolder). Null when none
+  /// is installed. Nothing is started.
   String? realProgram(String command, {Iterable<String> specs = const []}) {
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}$').hasMatch(command)) {
       return null;
     }
+    final sep = Platform.isWindows ? ';' : ':';
     final folders = <String>{
-      for (final f in (files.identity.environment['PATH'] ?? '').split(':'))
+      for (final f in pathEnvValue(_effectiveEnv).split(sep))
         if (p.isAbsolute(f)) p.normalize(f),
       files.expand('~/.local/bin'),
       files.expand('~/.npm-global/bin'),
     };
     for (final folder in folders) {
       if (_miseLauncherFolder(folder)) continue;
-      final path = p.join(folder, command);
-      if (_runnable(path) && !lazyLauncher(path)) return path;
+      final path = whichIn(command, folder);
+      if (path != null && !lazyLauncher(path)) return path;
     }
     for (final spec in {...specs, command}) {
       final folder = miseInstall(spec);
       final version = folder == null ? '' : miseVersion(folder);
       if (version.isEmpty) continue;
-      for (final path in [
-        p.join(folder!, version, 'bin', command),
+      for (final bin in [
+        p.join(folder!, version, 'bin'),
+        p.join(folder, version),
         p.join(folder, version, command),
       ]) {
-        if (_runnable(path) && !lazyLauncher(path)) return path;
+        if (!FileSystemEntity.isDirectorySync(bin)) continue;
+        final path = whichIn(command, bin);
+        if (path != null && !lazyLauncher(path)) return path;
+      }
+    }
+    return null;
+  }
+
+  bool _trustedProgram(String path, Adapter adapter) {
+    if (lazyLauncher(path)) return false;
+    final only = adapter.facts['package_only'] == true;
+    final anything =
+        (adapter.facts['own_install_counts'] ?? true) == true && !only;
+    if (anything) return true;
+    return proven(path, adapter.facts['install_marks'] as List? ?? const []);
+  }
+
+  /// Resolves the real executable for [adapter], honoring adapter
+  /// `own_install_counts`, `package_only`, and `install_marks` constraints so
+  /// an unrelated executable with the same name is never selected.
+  String? resolveProgram(Adapter adapter) {
+    final command = adapter.command;
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}$').hasMatch(command)) {
+      return null;
+    }
+    final sep = Platform.isWindows ? ';' : ':';
+    final folders = <String>{
+      for (final f in pathEnvValue(_effectiveEnv).split(sep))
+        if (p.isAbsolute(f)) p.normalize(f),
+      files.expand('~/.local/bin'),
+      files.expand('~/.npm-global/bin'),
+    };
+    for (final folder in folders) {
+      if (_miseLauncherFolder(folder)) continue;
+      final path = whichIn(command, folder);
+      if (path != null && _trustedProgram(path, adapter)) return path;
+    }
+    if (adapter.facts['package_only'] != true) {
+      for (final spec in {...miseSpecs(adapter), command}) {
+        final folder = miseInstall(spec);
+        final version = folder == null ? '' : miseVersion(folder);
+        if (version.isEmpty) continue;
+        for (final bin in [
+          p.join(folder!, version, 'bin'),
+          p.join(folder, version),
+          p.join(folder, version, command),
+        ]) {
+          if (!FileSystemEntity.isDirectorySync(bin)) continue;
+          final path = whichIn(command, bin);
+          if (path != null && _trustedProgram(path, adapter)) return path;
+        }
       }
     }
     return null;
@@ -412,6 +558,9 @@ final class AgentCatalog {
 
   /// Python agents.detect(): (installed, version, source) for one agent.
   (bool, String, String) detect(String command, Adapter? a) {
+    if (Platform.isWindows && a != null) {
+      return resolveProgram(a) != null ? (true, '', 'system') : (false, '', '');
+    }
     if (a != null &&
         (a.facts.containsKey('installer') || a.facts.containsKey('download'))) {
       final version = installedVersion(command);

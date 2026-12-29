@@ -541,6 +541,8 @@ class MapSmartCard extends StatefulWidget {
     this.onProvider,
     this.onConfiguration,
     this.onMenu,
+    this.onSetupStep,
+    this.suspendOverlay = false,
     this.performancePage,
     this.onTask,
     required this.column,
@@ -579,6 +581,14 @@ class MapSmartCard extends StatefulWidget {
   /// model): the app opens that menu itself, with its own preview, review
   /// and Undo.
   final ValueChanged<Map<String, dynamic>>? onMenu;
+
+  /// Runs one step of a `setup_connect` checklist through the app's normal
+  /// reviewed flows; completes once that step finishes or opens its terminal.
+  final Future<bool> Function(Map<String, dynamic> step)? onSetupStep;
+
+  /// Hides the Ask AI overlay without clearing the active proposal while an
+  /// app-level card, terminal, or browser window is shown on screen.
+  final bool suspendOverlay;
 
   /// A local LLM's Performance as a page of this window (Ask AI keeps it
   /// open): aside runs a review in the window's place (a change, a
@@ -643,6 +653,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
   String _partial = '';
   String _askStage = '';
   bool _configurationWeb = false;
+  bool _setupBusy = false;
+  bool _setupReviewing = false;
+  bool _setupRanStep = false;
+  bool _setupDone = false;
+  int _setupGeneration = 0;
   VoiceStatus _voiceStatus = VoiceStatus.missing;
 
   Future<void> _refreshVoice() async {
@@ -816,6 +831,30 @@ class _MapSmartCardState extends State<MapSmartCard> {
         (!oldWidget.open && widget.open)) {
       unawaited(_loadAskPrompts());
       if (widget.showBar) unawaited(_loadDictation());
+    }
+    if (oldWidget.suspendOverlay &&
+        !widget.suspendOverlay &&
+        _step == _SmartStep.proposal &&
+        !_setupBusy &&
+        _setupRanStep) {
+      final proposal = _reply['proposal'];
+      final setupCandidate = (_reply['candidates'] as List? ?? const [])
+          .whereType<Map>()
+          .where((c) => c['kind'] == 'setup_connect')
+          .firstOrNull;
+      if (proposal is String && setupCandidate != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              _advanceSetup(
+                proposal,
+                Map<String, dynamic>.from(setupCandidate),
+                runStep: false,
+              ),
+            );
+          }
+        });
+      }
     }
     if (widget.column != oldWidget.column && !_atWork) {
       if (widget.showBar) _retargetPrefixedPrompt(widget.column);
@@ -1083,6 +1122,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
   }
 
   void _clearExchange() {
+    _setupGeneration++;
+    _setupBusy = false;
+    _setupReviewing = false;
     _previousContext = null;
     _previousHelper = null;
     _sharePrevious = false;
@@ -1238,7 +1280,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
           final result =
               (status['result'] as Map?)?.cast<String, dynamic>() ?? const {};
           setState(() {
+            _setupGeneration++;
             _sharePrevious = false;
+            _setupBusy = false;
+            _setupRanStep = false;
+            _setupDone = false;
             _reply = result;
             switch (result['status']) {
               case 'clarify':
@@ -3477,6 +3523,222 @@ class _MapSmartCardState extends State<MapSmartCard> {
     );
   }
 
+  Future<void> _advanceSetup(
+    String proposal,
+    Map<String, dynamic> candidate, {
+    bool runStep = true,
+  }) async {
+    final client = widget.client;
+    if (client == null || _setupBusy) return;
+    final id = '${candidate['id']}';
+    final generation = _setupGeneration;
+    bool isCurrent() =>
+        mounted &&
+        generation == _setupGeneration &&
+        _step == _SmartStep.proposal &&
+        _reply['proposal'] == proposal;
+    void applyReconciled(
+      Map<String, dynamic> reconciled, {
+      required bool busy,
+    }) {
+      final done = reconciled['done'] == true;
+      final updated = [
+        for (final item in (_reply['candidates'] as List? ?? const []))
+          if ((item as Map)['id'] == id)
+            {
+              ...Map<String, dynamic>.from(item),
+              'steps': reconciled['steps'],
+              'next': reconciled['next'],
+              'done': done,
+            }
+          else
+            item,
+      ];
+      setState(() {
+        _setupBusy = busy;
+        _setupDone = done;
+        _reply = {
+          ..._reply,
+          'summary': reconciled['summary'] ?? _reply['summary'],
+          'candidates': updated,
+        };
+      });
+    }
+
+    setState(() => _setupBusy = true);
+    try {
+      // Reconcile first so proposal expiry, current action rules, and live
+      // state are verified before executing any cached step.
+      final fresh = await client.mapSmartSetupNext(
+        proposal: proposal,
+        candidate: id,
+      );
+      if (!isCurrent()) return;
+      final freshDone = fresh['done'] == true;
+      final freshNext = fresh['next'];
+      final willRun =
+          runStep &&
+          !freshDone &&
+          freshNext is Map &&
+          widget.onSetupStep != null;
+      applyReconciled(fresh, busy: willRun);
+      if (freshDone) {
+        widget.onApplied?.call(const {});
+        return;
+      }
+      if (!willRun) return;
+      // Hide Ask AI's OverlayPortal while the app's normal TaskHost review
+      // dialog runs underneath it, preserving the proposal and generation.
+      setState(() => _setupReviewing = true);
+      final bool ok;
+      try {
+        ok = await widget.onSetupStep!(Map<String, dynamic>.from(freshNext));
+      } finally {
+        if (mounted) setState(() => _setupReviewing = false);
+      }
+      if (!isCurrent()) return;
+      if (!ok) {
+        setState(() => _setupBusy = false);
+        return;
+      }
+      _setupRanStep = true;
+      final after = await client.mapSmartSetupNext(
+        proposal: proposal,
+        candidate: id,
+      );
+      if (!isCurrent()) return;
+      applyReconciled(after, busy: false);
+      if (after['done'] == true) widget.onApplied?.call(const {});
+    } catch (error) {
+      if (!isCurrent()) return;
+      setState(() {
+        _setupBusy = false;
+        _errorText = failureText(widget.tr, error);
+        _errorReturnTo = _SmartStep.proposal;
+        _step = _SmartStep.error;
+      });
+    }
+  }
+
+  Widget _buildSetupCandidate(
+    ColorScheme colors,
+    String? proposal,
+    Map<String, dynamic> c,
+  ) {
+    final steps = (c['steps'] as List? ?? const [])
+        .whereType<Map>()
+        .map((s) => Map<String, dynamic>.from(s))
+        .toList();
+    final done = _setupDone || c['done'] == true;
+    final next = c['next'];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.sm),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(corners(context)),
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpace.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${c['title'] ?? ''}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final s in steps)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    children: [
+                      Icon(
+                        s['status'] == 'done'
+                            ? Icons.check_circle
+                            : s['status'] == 'next'
+                            ? Icons.arrow_circle_right_outlined
+                            : Icons.radio_button_unchecked,
+                        size: 14,
+                        color: s['status'] == 'done'
+                            ? colors.primary
+                            : s['status'] == 'next'
+                            ? colors.onSurface
+                            : colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${s['title'] ?? ''}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: s['status'] == 'next'
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                            color: s['status'] == 'done'
+                                ? colors.onSurfaceVariant
+                                : colors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (done) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Icon(Icons.check_circle, size: 15, color: colors.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        widget.tr('Done'),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (proposal != null && next is Map) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (_setupRanStep)
+                      OutlinedButton(
+                        key: ValueKey('smart-setup-check-${c['id']}'),
+                        onPressed: _setupBusy
+                            ? null
+                            : () => _advanceSetup(proposal, c, runStep: false),
+                        child: Text(widget.tr('Check again')),
+                      ),
+                    FilledButton.tonal(
+                      key: ValueKey('smart-setup-run-${c['id']}'),
+                      onPressed: _setupBusy || widget.onSetupStep == null
+                          ? null
+                          : () => _advanceSetup(proposal, c),
+                      child: Text(
+                        widget.tr(_setupRanStep ? 'Continue' : 'Review'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildProposal(ColorScheme colors) {
     final summary = '${_reply['summary'] ?? ''}';
     final proposal = _reply['proposal'] as String?;
@@ -3515,144 +3777,147 @@ class _MapSmartCardState extends State<MapSmartCard> {
           const SizedBox(height: 6),
         ],
         for (final c in candidates)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpace.sm),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainer,
-                borderRadius: BorderRadius.circular(corners(context)),
-                border: Border.all(color: colors.outlineVariant),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpace.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (c['size'] as int? ?? 0) > 0
-                          ? '${c['title']} · ${modelSize(c['size'] as int)}'
-                          // A page of the app, named by the core in English.
-                          : c['kind'] == 'menu_action' &&
-                                '${c['key'] ?? ''}'.isEmpty
-                          ? widget.tr('${c['title']}')
-                          : '${c['title']}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if ('${c['subtitle'] ?? ''}'.isNotEmpty)
+          if (c['kind'] == 'setup_connect')
+            _buildSetupCandidate(colors, proposal, c)
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpace.sm),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainer,
+                  borderRadius: BorderRadius.circular(corners(context)),
+                  border: Border.all(color: colors.outlineVariant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpace.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        c['kind'] == 'agent_action' ||
-                                c['kind'] == 'provider_action' ||
-                                c['kind'] == 'provider_config' ||
-                                c['kind'] == 'menu_action'
-                            ? widget.tr('${c['subtitle']}')
-                            : '${c['subtitle']}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: colors.onSurfaceVariant,
+                        (c['size'] as int? ?? 0) > 0
+                            ? '${c['title']} · ${modelSize(c['size'] as int)}'
+                            // A page of the app, named by the core in English.
+                            : c['kind'] == 'menu_action' &&
+                                  '${c['key'] ?? ''}'.isEmpty
+                            ? widget.tr('${c['title']}')
+                            : '${c['title']}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    if (smartFitLabel(
-                      c['fit'] as String?,
-                      widget.tr,
-                    ).isNotEmpty)
-                      Text(
-                        smartFitLabel(c['fit'] as String?, widget.tr),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: c['fit'] == 'too_large'
-                              ? colors.error
-                              : colors.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
+                      if ('${c['subtitle'] ?? ''}'.isNotEmpty)
+                        Text(
+                          c['kind'] == 'agent_action' ||
+                                  c['kind'] == 'provider_action' ||
+                                  c['kind'] == 'provider_config' ||
+                                  c['kind'] == 'menu_action'
+                              ? widget.tr('${c['subtitle']}')
+                              : '${c['subtitle']}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    if ('${c['reason'] ?? ''}'.isNotEmpty)
-                      Text(
-                        '${c['reason']}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    if (c['fit'] != 'too_large' && proposal != null) ...[
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton.tonal(
-                          key: ValueKey('smart-review-${c['id']}'),
-                          onPressed: () {
-                            if (c['kind'] == 'provider_config' &&
-                                widget.performancePage != null) {
-                              // Shown here: the window stays open.
-                              _openPerformance(
-                                '${c['key']}',
-                                prefill: Map<String, dynamic>.from(c as Map),
-                              );
-                            } else if (c['kind'] == 'provider_config') {
-                              _close(refocus: false);
-                              if (widget.onConfiguration != null) {
-                                widget.onConfiguration!(
+                      if (smartFitLabel(
+                        c['fit'] as String?,
+                        widget.tr,
+                      ).isNotEmpty)
+                        Text(
+                          smartFitLabel(c['fit'] as String?, widget.tr),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: c['fit'] == 'too_large'
+                                ? colors.error
+                                : colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      if ('${c['reason'] ?? ''}'.isNotEmpty)
+                        Text(
+                          '${c['reason']}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      if (c['fit'] != 'too_large' && proposal != null) ...[
+                        const SizedBox(height: 4),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton.tonal(
+                            key: ValueKey('smart-review-${c['id']}'),
+                            onPressed: () {
+                              if (c['kind'] == 'provider_config' &&
+                                  widget.performancePage != null) {
+                                // Shown here: the window stays open.
+                                _openPerformance(
+                                  '${c['key']}',
+                                  prefill: Map<String, dynamic>.from(c as Map),
+                                );
+                              } else if (c['kind'] == 'provider_config') {
+                                _close(refocus: false);
+                                if (widget.onConfiguration != null) {
+                                  widget.onConfiguration!(
+                                    Map<String, dynamic>.from(c as Map),
+                                  );
+                                } else {
+                                  widget.onProvider?.call(
+                                    'provider_config',
+                                    '${c['key']}',
+                                    '${c['title']}',
+                                  );
+                                }
+                              } else if (c['kind'] == 'menu_action') {
+                                // The app's own menu, with its own review.
+                                _close(refocus: false);
+                                widget.onMenu?.call(
                                   Map<String, dynamic>.from(c as Map),
                                 );
-                              } else {
+                              } else if (c['kind'] == 'provider_action') {
+                                // Its own page has the review.
+                                _close(refocus: false);
                                 widget.onProvider?.call(
-                                  'provider_config',
+                                  '${c['step']}',
                                   '${c['key']}',
                                   '${c['title']}',
                                 );
+                              } else if ('${c['kind'] ?? ''}'.startsWith(
+                                    'mcp_',
+                                  ) ||
+                                  c['kind'] == 'model_disconnect' ||
+                                  c['kind'] == 'skill_connect' ||
+                                  c['kind'] == 'map_edit') {
+                                _openMcp(proposal, c);
+                              } else {
+                                _openReview(proposal, c);
                               }
-                            } else if (c['kind'] == 'menu_action') {
-                              // The app's own menu, with its own review.
-                              _close(refocus: false);
-                              widget.onMenu?.call(
-                                Map<String, dynamic>.from(c as Map),
-                              );
-                            } else if (c['kind'] == 'provider_action') {
-                              // Its own page has the review.
-                              _close(refocus: false);
-                              widget.onProvider?.call(
-                                '${c['step']}',
-                                '${c['key']}',
-                                '${c['title']}',
-                              );
-                            } else if ('${c['kind'] ?? ''}'.startsWith(
-                                  'mcp_',
-                                ) ||
-                                c['kind'] == 'model_disconnect' ||
-                                c['kind'] == 'skill_connect' ||
-                                c['kind'] == 'map_edit') {
-                              _openMcp(proposal, c);
-                            } else {
-                              _openReview(proposal, c);
-                            }
-                          },
-                          child: Text(
-                            widget.tr(
-                              widget.showBar
-                                  ? 'Review'
-                                  : c['kind'] == null
-                                  ? 'Review download'
-                                  : c['kind'] == 'provider_config'
-                                  ? c['writable'] == true
-                                        ? 'Review configuration'
-                                        : 'Open Configuration'
-                                  : const {
-                                      'map_edit',
-                                      'mcp_add',
-                                      'mcp_connect',
-                                      'skill_connect',
-                                    }.contains(c['kind'])
-                                  ? 'Review connection'
-                                  : 'Review',
+                            },
+                            child: Text(
+                              widget.tr(
+                                widget.showBar
+                                    ? 'Review'
+                                    : c['kind'] == null
+                                    ? 'Review download'
+                                    : c['kind'] == 'provider_config'
+                                    ? c['writable'] == true
+                                          ? 'Review configuration'
+                                          : 'Open Configuration'
+                                    : const {
+                                        'map_edit',
+                                        'mcp_add',
+                                        'mcp_connect',
+                                        'skill_connect',
+                                      }.contains(c['kind'])
+                                    ? 'Review connection'
+                                    : 'Review',
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
       ],
     );
   }
@@ -3767,7 +4032,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
     return OverlayPortal(
       controller: _portal,
       overlayChildBuilder: (_) =>
-          shown ? _buildWindow(colors) : const SizedBox.shrink(),
+          shown && !_setupReviewing && !widget.suspendOverlay
+          ? _buildWindow(colors)
+          : const SizedBox.shrink(),
       child: !widget.showBar
           ? Focus(
               focusNode: _barFocus,

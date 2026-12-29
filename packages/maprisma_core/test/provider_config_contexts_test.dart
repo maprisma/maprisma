@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:test/test.dart';
+import 'package:path/path.dart' as p;
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/agent_details.dart' show yamlMap;
@@ -17,10 +18,18 @@ void main() {
   }
 
   setUp(() {
-    home = Directory.systemTemp.createTempSync('config-agent-contexts');
+    // The trust check deliberately excludes directories other users can modify.
+    final parent = Platform.isWindows
+        ? Directory(Platform.environment['LOCALAPPDATA']!)
+        : Directory.systemTemp;
+    home = parent.createTempSync('config-agent-contexts-');
     for (final binary in ['llama-server', 'ollama', 'pi', 'hermes']) {
-      write('bin/$binary', '#!/bin/sh\nexit 0\n');
-      Process.runSync('chmod', ['+x', '${home.path}/bin/$binary']);
+      if (Platform.isWindows) {
+        write('bin/$binary.cmd', '@exit /b 0\r\n');
+      } else {
+        write('bin/$binary', '#!/bin/sh\nexit 0\n');
+        Process.runSync('chmod', ['+x', '${home.path}/bin/$binary']);
+      }
     }
     service = CoreService(
       environment: {
@@ -132,14 +141,14 @@ void main() {
     Map<String, int> contexts,
   ) {
     final pi = changes.singleWhere(
-      (c) => c.path.endsWith('/.pi/agent/models.json'),
+      (c) => p.equals(c.path, p.join(home.path, '.pi/agent/models.json')),
     );
     final models =
         (jsonDecode(pi.next)['providers'][provider]['models'] as List)
             .cast<Map>();
     expect({for (final m in models) m['id']: m['contextWindow']}, contexts);
     final hermes = changes.singleWhere(
-      (c) => c.path.endsWith('/.hermes/config.yaml'),
+      (c) => p.equals(c.path, p.join(home.path, '.hermes/config.yaml')),
     );
     final next = yamlMap(hermes.next);
     expect(next['providers'][provider]['default_model'], contexts.keys.first);
@@ -191,15 +200,15 @@ void main() {
   test('non-context edits leave agent files absent from the preview', () {
     seed('llamacpp');
     final changes = preview('llamacpp', {'threads': 4, 'batch-size': 1024});
-    expect(changes.map((c) => c.path), [
-      '${home.path}/.config/llama.cpp/models.ini',
+    expect(changes.map((c) => p.normalize(c.path)), [
+      p.normalize(p.join(home.path, '.config/llama.cpp/models.ini')),
     ]);
   });
   test('Ollama parallel alone has no effect on agent per-slot contexts', () {
     seed('ollama');
     final changes = preview('ollama', {'OLLAMA_NUM_PARALLEL': 2});
-    expect(changes.map((c) => c.path), [
-      '${home.path}/.config/ollama/server.env',
+    expect(changes.map((c) => p.normalize(c.path)), [
+      p.normalize(p.join(home.path, '.config/ollama/server.env')),
     ]);
   });
   for (final model in ['alpha', '']) {

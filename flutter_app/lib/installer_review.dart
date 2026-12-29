@@ -42,6 +42,16 @@ class _InstallerReviewState extends State<InstallerReview> {
   @override
   Widget build(BuildContext context) {
     final p = widget.preview, tr = widget.tr, choice = widget.choice;
+    if (p['command'] case final String command) {
+      return TaskReview(
+        title: Text(tr('Install {0}?').replaceAll('{0}', '${p['name']}')),
+        content: SelectableText(command),
+        actions: [
+          TextButton(onPressed: widget.onCancel, child: Text(tr('Cancel'))),
+          FilledButton(onPressed: widget.onConfirm, child: Text(tr('Install'))),
+        ],
+      );
+    }
     final builds = [
       for (final b in p['builds'] as List? ?? const [])
         ((b as List)[0] as String, b[1] as String),

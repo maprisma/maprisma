@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:maprisma_core/maprisma_core.dart'
     show
         InstanceLockState,
+        windowsInstallAvailable,
         maprismaVersion,
         takeInstanceLock,
         writeLaunchRecord;
@@ -1955,6 +1956,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           for (final command in (addon['provides'] as List? ?? const []))
             if (known[command] case final agent?
                 when agent['installed'] != true &&
+                    (!Platform.isWindows ||
+                        windowsInstallAvailable('agent', command as String)) &&
                     !onMap.contains('agent:$command') &&
                     seen.add(command as String))
               {
@@ -1972,6 +1975,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             (addon['capabilities'] as List? ?? const []).contains('installer'))
           for (final key in (addon['provides'] as List? ?? const []))
             if (key is String &&
+                (!Platform.isWindows ||
+                    windowsInstallAvailable('runtime', key)) &&
                 !onMap.contains('runtime:$key') &&
                 seen.add('runtime:$key'))
               {
@@ -3274,6 +3279,82 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         unawaited(_refresh());
       default:
         _actionFailed();
+    }
+  }
+
+  /// Runs one step of an Ask AI `setup_connect` checklist through the app's
+  /// normal reviewed flows and awaits completion before reconciliation.
+  Future<bool> _runSmartSetupStep(Map<String, dynamic> step) async {
+    final kind = '${step['kind'] ?? ''}';
+    switch (kind) {
+      case 'addon_install':
+        final id = '${step['addon'] ?? ''}';
+        Map<String, dynamic>? find() => (_addonEntries ?? [])
+            .where(
+              (e) =>
+                  e['id'] == id &&
+                  e['action'] == 'install' &&
+                  e['preview'] != null,
+            )
+            .firstOrNull;
+        // Refresh so cached catalog preview tokens (600 s TTL) never expire
+        // before the user finishes reviewing earlier setup steps.
+        await _loadAddonCatalog();
+        final found = find();
+        if (!mounted || found == null) {
+          if (mounted) _actionFailed();
+          return false;
+        }
+        return _installAddon(found, enableAfter: step['enable_after'] == true);
+      case 'addon_enable':
+        final id = '${step['addon'] ?? ''}';
+        final name = '${step['name'] ?? id}';
+        final label = '${step['title'] ?? ''}'.isNotEmpty
+            ? '${step['title']}'
+            : tr('Enable {0} add-on').replaceAll('{0}', name);
+        final confirmed = await _cardReview(
+          tr('Add-ons'),
+          (yes, no) => TaskReview(
+            title: Text(
+              label,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            content: Text(
+              tr('Switch on'),
+              style: const TextStyle(fontSize: 12),
+            ),
+            actions: [
+              TextButton(onPressed: no, child: Text(tr('Cancel'))),
+              FilledButton(onPressed: yes, child: Text(tr('Switch on'))),
+            ],
+          ),
+        );
+        if (!mounted || !confirmed) {
+          if (mounted) setState(() => _card = null);
+          return false;
+        }
+        await _toggleAddon(id, true);
+        if (!mounted) return false;
+        setState(() => _card = null);
+        return _addons.any((a) => a['id'] == id && a['enabled'] == true);
+      case 'agent_install':
+        return _agentAction('${step['command']}', 'install');
+      case 'provider_install':
+        return _installProgram('runtime', '${step['key']}');
+      case 'connect_provider':
+        return _connectionPreview({
+          'kind': 'provider',
+          'command': '${step['command']}',
+          'item': '${step['item']}',
+          'remove': false,
+          'model': '${step['model'] ?? ''}',
+          'use_now': step['use_now'] == true,
+        });
+      case 'connect_cloud':
+        return _agentAction('${step['command']}', 'login');
+      default:
+        if (mounted) _actionFailed();
+        return false;
     }
   }
 
@@ -4642,28 +4723,44 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  Future<void> _installAddon(Map<String, dynamic> entry) async {
-    if (_busy) return;
+  Future<bool> _installAddon(
+    Map<String, dynamic> entry, {
+    bool enableAfter = false,
+  }) async {
+    if (_busy) return false;
     // An update of a running agent's own add-on waits; Get add-on is new.
     final id = entry['id'] as String?;
-    if (id != null && _lockedAddons.containsKey(id)) return _addonsLocked(id);
+    if (id != null && _lockedAddons.containsKey(id)) {
+      _addonsLocked(id);
+      return false;
+    }
     final confirmed = await _cardReview(
       tr('Add-ons'),
       (yes, no) =>
           AddonInstallReview(item: entry, tr: tr, onConfirm: yes, onCancel: no),
     );
-    if (!mounted || !confirmed) return;
+    if (!mounted || !confirmed) return false;
     final result = await _addonOperation('addons.install', {
       'preview': entry['preview'],
     });
-    if (!mounted) return;
+    if (!mounted) return false;
     if (_backend?.isConnected ?? false) await _reloadAddonCatalog();
-    if (!mounted || result == null) return;
+    if (!mounted || result == null) return false;
     setState(() {
       _selected = null;
       _agentInfo = null;
     });
-    if (result['enabled'] == true && result['loaded'] != true) _actionFailed();
+    if (enableAfter && id != null && result['enabled'] != true) {
+      await _toggleAddon(id, true);
+      if (!mounted) return false;
+      final item = _addons.where((a) => a['id'] == id).firstOrNull;
+      return item?['enabled'] == true && item?['loaded'] == true;
+    }
+    if (result['enabled'] == true && result['loaded'] != true) {
+      _actionFailed();
+      return false;
+    }
+    return true;
   }
 
   /// A step of the first-agent guide left it (providers, connections, a
@@ -4913,12 +5010,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// A program the app installs itself (mise, a local LLM): the release is
   /// looked up, reviewed (build, service) and installed in the worker.
-  Future<void> _installProgram(String kind, String key) async {
-    if (_busy) return;
+  Future<bool> _installProgram(String kind, String key) async {
+    if (_busy) return false;
     Map<String, dynamic> params = {'kind': kind, 'key': key};
     while (true) {
       final preview = await _addonOperation('installers.preview', params);
-      if (!mounted || preview == null) return;
+      if (!mounted || preview == null) return false;
       final choice = InstallerChoice(preview['build'] as String? ?? '');
       final title = tr('Install {0}').replaceAll('{0}', '${preview['name']}');
       if (!await _cardReview(
@@ -4933,7 +5030,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           ) ||
           !mounted) {
         if (mounted) setState(() => _card = null);
-        return;
+        return false;
       }
       if (choice.build != (preview['build'] ?? '')) {
         params = {...params, 'build': choice.build};
@@ -4944,7 +5041,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         'start_now': choice.startNow,
         'start_at_login': choice.startAtLogin,
       });
-      if (!mounted || result == null) return;
+      if (!mounted || result == null) return false;
       setState(() => _card = null);
       ScaffoldMessenger.of(_navigator.currentContext!).showSnackBar(
         SnackBar(
@@ -4958,7 +5055,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       } else {
         await _refresh();
       }
-      return;
+      return true;
     }
   }
 
@@ -5076,24 +5173,24 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  Future<void> _agentAction(
+  Future<bool> _agentAction(
     String command,
     String action, {
     String? kind,
   }) async {
     if (action == 'activity') {
       await _openAgentActivity(command);
-      return;
+      return true;
     }
     if (action == 'key') {
       await _apiKey(command);
-      return;
+      return true;
     }
     if (action == 'security') {
       await _security(command);
-      return;
+      return true;
     }
-    if (_busy) return;
+    if (_busy) return false;
     setState(() => _busy = true);
     try {
       var plan = await _client.agentsActionPreview(
@@ -5101,7 +5198,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         action: action,
         kind: kind,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       if (action == 'login' && (plan['logins'] as List).length > 1) {
         int? index;
         final chosen = await _cardReview(
@@ -5122,7 +5219,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             actions: [TextButton(onPressed: no, child: Text(tr('Cancel')))],
           ),
         );
-        if (!chosen || index == null) return;
+        if (!chosen || index == null) return false;
         plan = await _client.agentsActionPreview(
           command: command,
           action: action,
@@ -5139,11 +5236,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               onCancel: no,
             ),
           )) {
-        return;
+        return false;
       }
       final result = await _client.agentsActionApply(preview: plan['preview']);
       _mapStale = true;
-      if (!mounted) return;
+      if (!mounted) return false;
       _taskResult(tr(actionLabel(action)), result);
       if (result['session'] != null) {
         final terminal = AgentTerminal(
@@ -5162,8 +5259,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         });
       }
       await _refresh();
+      return true;
     } catch (_) {
       _actionFailed();
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -5506,9 +5605,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                           : Icons.radio_button_unchecked,
                     ),
                     title: Text(item['label'] as String),
-                    onTap: () => setModalState(
-                      () => token = item['preview'] as String,
-                    ),
+                    onTap: () =>
+                        setModalState(() => token = item['preview'] as String),
                   ),
               ],
             ),
@@ -6787,6 +6885,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// App windows (window_style.dart): the window's background alpha; the
   /// app rebuilds only when it changes.
   WindowStyleWatcher? _windowStyle;
+
   /// Settings › All Maprisma apps: global App Skin for apps set to Follow Maprisma.
   GlobalSkinWatcher? _globalSkin;
 
@@ -7694,38 +7793,43 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                 (_visibleTerminal != null && _browser == null),
                             child: MapSmartCard(
                               key: const ValueKey('ask-ai-card'),
-                            showBar: false,
-                            column: _askColumn,
-                            title:
-                                mapSmartColumns
-                                    .where((c) => c.$1 == _askColumn)
-                                    .firstOrNull
-                                    ?.$2 ??
-                                'Agents',
-                            open: _askOpen,
-                            onToggle: () =>
-                                setState(() => _askOpen = !_askOpen),
-                            onColumnChanged: (col) =>
-                                setState(() => _askColumn = col),
-                            tr: tr,
-                            helpers: _smartHelpers,
-                            checkingHelpers:
-                                _checkingAskHelpers || !_helperLoaded,
-                            helpersFailed: _askHelpersFailed,
-                            onCheckHelpers: _checkAskHelpers,
-                            status: _smartStatusData,
-                            statusTrigger: _smartStatusSeq,
-                            promptTrigger: _askPromptSeq,
-                            initialPrompt: _askInitialPrompt,
-                            client: _maybeClient,
-                            onProvider: _smartProvider,
-                            onConfiguration: (candidate) => _smartProvider(
-                              'provider_config',
-                              '${candidate['key']}',
-                              '${candidate['title']}',
-                              prefill: candidate,
-                            ),
-                            onMenu: _smartMenu,
+                              showBar: false,
+                              column: _askColumn,
+                              title:
+                                  mapSmartColumns
+                                      .where((c) => c.$1 == _askColumn)
+                                      .firstOrNull
+                                      ?.$2 ??
+                                  'Agents',
+                              open: _askOpen,
+                              onToggle: () =>
+                                  setState(() => _askOpen = !_askOpen),
+                              onColumnChanged: (col) =>
+                                  setState(() => _askColumn = col),
+                              tr: tr,
+                              helpers: _smartHelpers,
+                              checkingHelpers:
+                                  _checkingAskHelpers || !_helperLoaded,
+                              helpersFailed: _askHelpersFailed,
+                              onCheckHelpers: _checkAskHelpers,
+                              status: _smartStatusData,
+                              statusTrigger: _smartStatusSeq,
+                              promptTrigger: _askPromptSeq,
+                              initialPrompt: _askInitialPrompt,
+                              client: _maybeClient,
+                              onProvider: _smartProvider,
+                              onConfiguration: (candidate) => _smartProvider(
+                                'provider_config',
+                                '${candidate['key']}',
+                                '${candidate['title']}',
+                                prefill: candidate,
+                              ),
+                              onMenu: _smartMenu,
+                              onSetupStep: _runSmartSetupStep,
+                              suspendOverlay:
+                                  _card != null ||
+                                  _visibleTerminal != null ||
+                                  _browser != null,
                               performancePage: _performancePage,
                               onTask: _smartTask,
                               onApplied: _onSmartApplied,

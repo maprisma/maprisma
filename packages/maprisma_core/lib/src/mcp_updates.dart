@@ -5,8 +5,9 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'adapters.dart';
+import 'agent_catalog.dart'
+    show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'agent_updates.dart' show newer;
-import 'desktop.dart' show whichIn;
 import 'found_scan.dart' show FoundScan;
 import 'posix_ffi.dart';
 import 'py_values.dart' show pyJsonDumps;
@@ -406,22 +407,27 @@ Future<List<McpFound>> checkNow(
     final work = '$home/.cache/maprisma/research';
     if (!Directory(work).existsSync()) {
       Directory(work).createSync(recursive: true);
-      posix.chmodPath(work, 0x1c0);
+      if (Platform.isLinux) posix.chmodPath(work, 0x1c0);
     }
     final schemaFile = '$work/schema-mcp-updates.json';
     posix.atomicWrite(schemaFile, utf8.encode(pyJsonDumps(updatesSchema)));
     final prompt = promptFor(servers);
     // The prompt on stdin, never in argv (2.2.4).
     final stdin = promptStdinBytes(prompt, true);
-    final binary = whichIn(command, env['PATH'] ?? '') ?? command;
+    final effectiveEnv = helperEnvironment(env, home);
+    final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+    if (binary == null) throw StateError('Helper unavailable');
     final argv = guardBackground(
       adapter,
       command,
       researchArgv(research, binary, schemaFile),
-      env,
+      effectiveEnv,
       home,
     );
-    final runEnv = {...env, 'MAPRISMA_NO_PROVIDERS': '1'};
+    final runEnv = {
+      ...withBinaryDirOnPath(effectiveEnv, binary),
+      'MAPRISMA_NO_PROVIDERS': '1',
+    };
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     List<McpFound> found;

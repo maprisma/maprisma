@@ -1,6 +1,7 @@
 export 'src/core.dart';
 export 'src/addons.dart' show maprismaVersion;
 export 'src/desktop.dart';
+export 'src/windows_install.dart' show windowsInstallAvailable;
 export 'src/identity.dart';
 export 'src/posix_ffi.dart';
 export 'src/install_presence.dart';

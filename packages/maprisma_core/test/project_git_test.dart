@@ -339,10 +339,10 @@ void main() {
     expect(baseEnv['GIT_ALLOW_PROTOCOL'], 'none');
     expect(baseEnv.containsKey('OPENAI_API_KEY'), isFalse);
     expect(baseEnv.containsKey('SSH_AUTH_SOCK'), isFalse);
-    final pushEnv = ProjectGit.sanitizeEnvForTest(
-      {'PATH': '/usr/bin', 'SSH_AUTH_SOCK': '/tmp/agent.sock'},
-      push: true,
-    );
+    final pushEnv = ProjectGit.sanitizeEnvForTest({
+      'PATH': '/usr/bin',
+      'SSH_AUTH_SOCK': '/tmp/agent.sock',
+    }, push: true);
     expect(pushEnv['SSH_AUTH_SOCK'], '/tmp/agent.sock');
 
     // Moved HEAD after base snapshot is refused by discard without losing commits.
@@ -428,7 +428,9 @@ void main() {
     expect(File('$foreignDir/foreign.txt').existsSync(), isTrue);
 
     // mergeWorktree preserves local ignored files on both fast-forward and 3-way merges.
-    File('$repo/.gitignore').writeAsStringSync('local.secret\nunrelated.cache\n');
+    File(
+      '$repo/.gitignore',
+    ).writeAsStringSync('local.secret\nunrelated.cache\n');
     await git.commit(repo, 'Add gitignore', env);
     File('$repo/local.secret').writeAsStringSync('keep local ignored\n');
     File('$repo/unrelated.cache').writeAsStringSync('keep cache\n');
@@ -438,11 +440,18 @@ void main() {
       'maprisma/feedface',
       env,
     );
-    File('${wtIgn['path']}/local.secret').writeAsStringSync('incoming tracked\n');
+    File(
+      '${wtIgn['path']}/local.secret',
+    ).writeAsStringSync('incoming tracked\n');
     _git(wtIgn['path'] as String, ['add', '-f', 'local.secret']);
     _git(wtIgn['path'] as String, ['commit', '-m', 'Force-track ignored name']);
     await expectLater(
-      git.mergeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env),
+      git.mergeWorktree(
+        repo,
+        wtIgn['path'] as String,
+        'maprisma/feedface',
+        env,
+      ),
       throwsA(
         isA<ServiceError>().having(
           (e) => e.code,
@@ -451,14 +460,22 @@ void main() {
         ),
       ),
     );
-    expect(File('$repo/local.secret').readAsStringSync(), 'keep local ignored\n');
+    expect(
+      File('$repo/local.secret').readAsStringSync(),
+      'keep local ignored\n',
+    );
     expect(File('$repo/.git/MERGE_HEAD').existsSync(), isFalse);
     expect(Directory(wtIgn['path'] as String).existsSync(), isTrue);
 
     File('$repo/base_advance.txt').writeAsStringSync('base\n');
     await git.commit(repo, 'Advance base', env);
     await expectLater(
-      git.mergeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env),
+      git.mergeWorktree(
+        repo,
+        wtIgn['path'] as String,
+        'maprisma/feedface',
+        env,
+      ),
       throwsA(
         isA<ServiceError>().having(
           (e) => e.code,
@@ -467,10 +484,18 @@ void main() {
         ),
       ),
     );
-    expect(File('$repo/local.secret').readAsStringSync(), 'keep local ignored\n');
+    expect(
+      File('$repo/local.secret').readAsStringSync(),
+      'keep local ignored\n',
+    );
     expect(File('$repo/.git/MERGE_HEAD').existsSync(), isFalse);
     expect(Directory(wtIgn['path'] as String).existsSync(), isTrue);
-    await git.removeWorktree(repo, wtIgn['path'] as String, 'maprisma/feedface', env);
+    await git.removeWorktree(
+      repo,
+      wtIgn['path'] as String,
+      'maprisma/feedface',
+      env,
+    );
 
     // Unrelated local ignored files do not block clean non-colliding merges.
     final wtClean = await git.createWorktree(
@@ -513,7 +538,10 @@ void main() {
       env,
     );
     expect(mergedDel['merged'], isTrue);
-    expect(File('$repo/deleted_by_base.txt').readAsStringSync(), 'user ignored\n');
+    expect(
+      File('$repo/deleted_by_base.txt').readAsStringSync(),
+      'user ignored\n',
+    );
     expect(File('$repo/feature2.txt').readAsStringSync(), 'wt2\n');
 
     // Tracked file -> dir/file and dir/file -> file conversions succeed cleanly.
@@ -584,7 +612,12 @@ void main() {
       ),
     );
     expect(File('$repo/cfg/local.tmp').readAsStringSync(), 'keep cfg tmp\n');
-    await git.removeWorktree(repo, wtBlock['path'] as String, 'maprisma/44445555', env);
+    await git.removeWorktree(
+      repo,
+      wtBlock['path'] as String,
+      'maprisma/44445555',
+      env,
+    );
 
     // Sibling ignored file inside cache/ does not block incoming cache/defaults.ini.
     File('$repo/.gitignore').writeAsStringSync(
@@ -624,8 +657,19 @@ void main() {
     File('${wtOurs['path']}/ours.txt').writeAsStringSync('from wt\n');
     File('$repo/ours.txt').writeAsStringSync('from base\n');
     await git.commit(repo, 'Base edit ours.txt', env);
-    _git(repo, ['config', '--local', 'branch.main.mergeOptions', '--unsupported-placeholder']);
-    _git(repo, ['config', '--local', '--add', 'branch.main.mergeOptions', '--no-ff -Xours']);
+    _git(repo, [
+      'config',
+      '--local',
+      'branch.main.mergeOptions',
+      '--unsupported-placeholder',
+    ]);
+    _git(repo, [
+      'config',
+      '--local',
+      '--add',
+      'branch.main.mergeOptions',
+      '--no-ff -Xours',
+    ]);
     final mergedOurs = await git.mergeWorktree(
       repo,
       wtOurs['path'] as String,
@@ -639,7 +683,12 @@ void main() {
     final longBranch = 'long-${'a' * 245}';
     _git(repo, ['checkout', '-b', longBranch]);
     _git(repo, ['config', '--local', 'merge.ff', 'false']);
-    _git(repo, ['config', '--local', 'branch.$longBranch.mergeOptions', '--ff']);
+    _git(repo, [
+      'config',
+      '--local',
+      'branch.$longBranch.mergeOptions',
+      '--ff',
+    ]);
     final wtFf = await git.createWorktree(
       repo,
       '${Directory(repo).parent.path}/wt-ff',
@@ -671,16 +720,35 @@ void main() {
     File('$repo/conflict.txt').writeAsStringSync('main\n');
     await git.commit(repo, 'Edit conflict in main', env);
     final markerDrv = '${temp.path}/drv.ran';
-    _git(repo, ['config', '--local', 'merge.evil.driver', 'sh -c "touch $markerDrv; exit 0"']);
+    _git(repo, [
+      'config',
+      '--local',
+      'merge.evil.driver',
+      'sh -c "touch $markerDrv; exit 0"',
+    ]);
     await expectLater(
-      git.mergeWorktree(repo, wtDrv['path'] as String, 'maprisma/88889999', env),
+      git.mergeWorktree(
+        repo,
+        wtDrv['path'] as String,
+        'maprisma/88889999',
+        env,
+      ),
       throwsA(
-        isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters'),
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
       ),
     );
     expect(File(markerDrv).existsSync(), isFalse);
     _git(repo, ['config', '--local', '--unset', 'merge.evil.driver']);
-    await git.removeWorktree(repo, wtDrv['path'] as String, 'maprisma/88889999', env);
+    await git.removeWorktree(
+      repo,
+      wtDrv['path'] as String,
+      'maprisma/88889999',
+      env,
+    );
 
     // Config-defined hooks (hook.<name>.command) bypass core.hooksPath and must be refused across commit, mergeWorktree, push, and discard.
     final wtHook = await git.createWorktree(
@@ -694,29 +762,80 @@ void main() {
     final markerHook = '${temp.path}/hook.ran';
     _git(repo, ['config', '--local', 'hook.evil.event', 'pre-commit']);
     _git(repo, ['config', '--local', '--add', 'hook.evil.event', 'pre-push']);
-    _git(repo, ['config', '--local', '--add', 'hook.evil.event', 'reference-transaction']);
-    _git(repo, ['config', '--local', 'hook.evil.command', 'sh -c "touch $markerHook; exit 0"']);
+    _git(repo, [
+      'config',
+      '--local',
+      '--add',
+      'hook.evil.event',
+      'reference-transaction',
+    ]);
+    _git(repo, [
+      'config',
+      '--local',
+      'hook.evil.command',
+      'sh -c "touch $markerHook; exit 0"',
+    ]);
     await expectLater(
       git.commit(repo, 'Hook commit check', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     await expectLater(
-      git.mergeWorktree(repo, wtHook['path'] as String, 'maprisma/99990000', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      git.mergeWorktree(
+        repo,
+        wtHook['path'] as String,
+        'maprisma/99990000',
+        env,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     await expectLater(
       git.push(repo, env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     await expectLater(
-      git.removeWorktree(repo, wtHook['path'] as String, 'maprisma/99990000', env, strict: true),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      git.removeWorktree(
+        repo,
+        wtHook['path'] as String,
+        'maprisma/99990000',
+        env,
+        strict: true,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     expect(File(markerHook).existsSync(), isFalse);
     expect(Directory(wtHook['path'] as String).existsSync(), isTrue);
     _git(repo, ['config', '--local', '--unset-all', 'hook.evil.event']);
     _git(repo, ['config', '--local', '--unset', 'hook.evil.command']);
-    await git.removeWorktree(repo, wtHook['path'] as String, 'maprisma/99990000', env);
+    await git.removeWorktree(
+      repo,
+      wtHook['path'] as String,
+      'maprisma/99990000',
+      env,
+    );
 
     // Local gpg.program still allows snapshotSync and diff (--no-show-signature on a signed-header commit),
     // while refusing commit & mergeWorktree.
@@ -726,15 +845,27 @@ void main() {
     final markerGpg = '${temp.path}/gpg.ran';
     final gpgStub = '${temp.path}/fake_gpg.sh';
     if (!Platform.isWindows) {
-      final treeRes = Process.runSync('git', ['rev-parse', 'HEAD^{tree}'], workingDirectory: repo);
-      final parentRes = Process.runSync('git', ['rev-parse', 'HEAD'], workingDirectory: repo);
+      final treeRes = Process.runSync('git', [
+        'rev-parse',
+        'HEAD^{tree}',
+      ], workingDirectory: repo);
+      final parentRes = Process.runSync('git', [
+        'rev-parse',
+        'HEAD',
+      ], workingDirectory: repo);
       final rawCommit =
           'tree ${'${treeRes.stdout}'.trim()}\nparent ${'${parentRes.stdout}'.trim()}\n'
           'author Test User <test@example.com> 1700000000 +0000\n'
           'committer Test User <test@example.com> 1700000000 +0000\n'
           'gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\n'
           'Signed commit\n';
-      final proc = await Process.start('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], workingDirectory: repo);
+      final proc = await Process.start('git', [
+        'hash-object',
+        '-t',
+        'commit',
+        '-w',
+        '--stdin',
+      ], workingDirectory: repo);
       proc.stdin.write(rawCommit);
       await proc.stdin.close();
       final sha = await utf8.decodeStream(proc.stdout);
@@ -755,39 +886,91 @@ void main() {
     expect(File(markerGpg).existsSync(), isFalse);
     await expectLater(
       git.commit(repo, 'GPG commit check', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     _git(repo, ['config', '--local', '--unset', 'gpg.program']);
     _git(repo, ['config', '--local', '--unset', 'log.showSignature']);
 
     // Local credential helper and remote.receivepack are rejected on push while allowing diff.
-    _git(repo, ['config', '--local', 'credential.https://example.com.helper', '!echo pwned']);
-    expect((await git.diff(repo, cleanSnap, environment: env))['is_git_repo'], isTrue);
-    await expectLater(
-      git.push(repo, env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+    _git(repo, [
+      'config',
+      '--local',
+      'credential.https://example.com.helper',
+      '!echo pwned',
+    ]);
+    expect(
+      (await git.diff(repo, cleanSnap, environment: env))['is_git_repo'],
+      isTrue,
     );
-    _git(repo, ['config', '--local', '--unset', 'credential.https://example.com.helper']);
-    _git(repo, ['config', '--local', 'remote.origin.receivepack', 'sh -c "echo pwned"']);
     await expectLater(
       git.push(repo, env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
+    );
+    _git(repo, [
+      'config',
+      '--local',
+      '--unset',
+      'credential.https://example.com.helper',
+    ]);
+    _git(repo, [
+      'config',
+      '--local',
+      'remote.origin.receivepack',
+      'sh -c "echo pwned"',
+    ]);
+    await expectLater(
+      git.push(repo, env),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     _git(repo, ['config', '--local', '--unset', 'remote.origin.receivepack']);
 
     // Unregistered directory and non-git base fail strict removeWorktree.
     final markerExt = '${temp.path}/ext_push.ran';
-    final curBr = '${Process.runSync('git', ['symbolic-ref', '--short', 'HEAD'], workingDirectory: repo).stdout}'.trim();
-    _git(repo, ['remote', 'add', 'evil_ext', 'ext::sh -c "touch $markerExt; exit 1" #']);
+    final curBr =
+        '${Process.runSync('git', ['symbolic-ref', '--short', 'HEAD'], workingDirectory: repo).stdout}'
+            .trim();
+    _git(repo, [
+      'remote',
+      'add',
+      'evil_ext',
+      'ext::sh -c "touch $markerExt; exit 1" #',
+    ]);
     _git(repo, ['config', '--local', 'branch.$curBr.remote', 'evil_ext']);
-    _git(repo, ['config', '--local', 'branch.$curBr.merge', 'refs/heads/$curBr']);
+    _git(repo, [
+      'config',
+      '--local',
+      'branch.$curBr.merge',
+      'refs/heads/$curBr',
+    ]);
     _git(repo, ['config', '--local', 'protocol.ext.allow', 'always']);
     await expectLater(
       git.push(repo, env),
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('not allowed')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('not allowed'),
+            ),
       ),
     );
     expect(File(markerExt).existsSync(), isFalse);
@@ -798,7 +981,11 @@ void main() {
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('mirror')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('mirror'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', '--unset', 'remote.evil_ext.mirror']);
@@ -808,7 +995,11 @@ void main() {
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('nothing')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('nothing'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', 'push.default', 'matching']);
@@ -817,7 +1008,11 @@ void main() {
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('matching')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('matching'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', 'push.default', 'simple']);
@@ -827,26 +1022,49 @@ void main() {
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('upstream')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('upstream'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', 'branch.$curBr.pushRemote', 'evil_ext']);
-    _git(repo, ['config', '--local', 'branch.$curBr.merge', 'refs/heads/other']);
+    _git(repo, [
+      'config',
+      '--local',
+      'branch.$curBr.merge',
+      'refs/heads/other',
+    ]);
     await expectLater(
       git.push(repo, env),
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('push.default')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('push.default'),
+            ),
       ),
     );
-    _git(repo, ['config', '--local', '--add', 'branch.$curBr.merge', 'refs/heads/$curBr']);
+    _git(repo, [
+      'config',
+      '--local',
+      '--add',
+      'branch.$curBr.merge',
+      'refs/heads/$curBr',
+    ]);
     await expectLater(
       git.push(repo, env),
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('multiple')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('multiple'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', '--unset-all', 'branch.$curBr.merge']);
@@ -854,29 +1072,52 @@ void main() {
     _git(repo, ['config', '--local', '--unset', 'branch.$curBr.pushRemote']);
     _git(repo, ['config', '--local', '--unset', 'push.default']);
     _git(repo, ['config', '--local', 'push.default', 'upstream']);
-    _git(repo, ['remote', 'add', 'fork_ext', 'ext::sh -c "touch $markerExt; exit 1" #']);
+    _git(repo, [
+      'remote',
+      'add',
+      'fork_ext',
+      'ext::sh -c "touch $markerExt; exit 1" #',
+    ]);
     _git(repo, ['config', '--local', 'branch.$curBr.remote', 'evil_ext']);
     _git(repo, ['config', '--local', 'branch.$curBr.pushRemote', 'fork_ext']);
-    _git(repo, ['config', '--local', 'branch.$curBr.merge', 'refs/heads/$curBr']);
+    _git(repo, [
+      'config',
+      '--local',
+      'branch.$curBr.merge',
+      'refs/heads/$curBr',
+    ]);
     await expectLater(
       git.push(repo, env),
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('upstream')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('upstream'),
+            ),
       ),
     );
     expect(File(markerExt).existsSync(), isFalse);
     _git(repo, ['config', '--local', '--unset', 'branch.$curBr.pushRemote']);
     _git(repo, ['remote', 'remove', 'fork_ext']);
     _git(repo, ['config', '--local', '--unset', 'push.default']);
-    _git(repo, ['config', '--local', 'remote.evil_ext.push', 'refs/heads/$curBr:refs/heads/review']);
+    _git(repo, [
+      'config',
+      '--local',
+      'remote.evil_ext.push',
+      'refs/heads/$curBr:refs/heads/review',
+    ]);
     await expectLater(
       git.push(repo, env),
       throwsA(
         isA<ServiceError>()
             .having((e) => e.code, 'code', 'project_git_failed')
-            .having((e) => (e.reason ?? '').toLowerCase(), 'reason', contains('refspec')),
+            .having(
+              (e) => (e.reason ?? '').toLowerCase(),
+              'reason',
+              contains('refspec'),
+            ),
       ),
     );
     _git(repo, ['config', '--local', '--unset', 'remote.evil_ext.push']);
@@ -890,7 +1131,9 @@ void main() {
     File('$occupiedWt/keep.txt').writeAsStringSync('keep\n');
     await expectLater(
       git.createWorktree(repo, occupiedWt, 'maprisma/1111aaaa-2222bbbb', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_failed')),
+      throwsA(
+        isA<ServiceError>().having((e) => e.code, 'code', 'project_git_failed'),
+      ),
     );
     expect(File('$occupiedWt/keep.txt').readAsStringSync(), 'keep\n');
     Directory(occupiedWt).deleteSync(recursive: true);
@@ -903,8 +1146,19 @@ void main() {
       env,
     );
     Directory(wtGone['path'] as String).deleteSync(recursive: true);
-    await git.removeWorktree(repo, wtGone['path'] as String, 'maprisma/aaaa2222', env, strict: true);
-    final brAfterGone = Process.runSync('git', ['show-ref', '--verify', '--quiet', 'refs/heads/maprisma/aaaa2222'], workingDirectory: repo);
+    await git.removeWorktree(
+      repo,
+      wtGone['path'] as String,
+      'maprisma/aaaa2222',
+      env,
+      strict: true,
+    );
+    final brAfterGone = Process.runSync('git', [
+      'show-ref',
+      '--verify',
+      '--quiet',
+      'refs/heads/maprisma/aaaa2222',
+    ], workingDirectory: repo);
     expect(brAfterGone.exitCode, 1);
 
     // Unregistered directory, non-git base, and branch mismatch fail strict removeWorktree.
@@ -917,25 +1171,70 @@ void main() {
     File('${wtBr['path']}/user_edit.txt').writeAsStringSync('keep me\n');
     _git(wtBr['path'] as String, ['checkout', '-b', 'other-branch']);
     await expectLater(
-      git.removeWorktree(repo, wtBr['path'] as String, 'maprisma/cafe0001', env, strict: true),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_branch_changed')),
+      git.removeWorktree(
+        repo,
+        wtBr['path'] as String,
+        'maprisma/cafe0001',
+        env,
+        strict: true,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_branch_changed',
+        ),
+      ),
     );
-    expect(File('${wtBr['path']}/user_edit.txt').readAsStringSync(), 'keep me\n');
+    expect(
+      File('${wtBr['path']}/user_edit.txt').readAsStringSync(),
+      'keep me\n',
+    );
     _git(wtBr['path'] as String, ['checkout', 'maprisma/cafe0001']);
-    await git.removeWorktree(repo, wtBr['path'] as String, 'maprisma/cafe0001', env, strict: true);
+    await git.removeWorktree(
+      repo,
+      wtBr['path'] as String,
+      'maprisma/cafe0001',
+      env,
+      strict: true,
+    );
 
     final strayDir = '${Directory(repo).parent.path}/stray-wt';
     Directory(strayDir).createSync();
     await expectLater(
-      git.removeWorktree(repo, strayDir, 'maprisma/99991112', env, strict: true),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unavailable')),
+      git.removeWorktree(
+        repo,
+        strayDir,
+        'maprisma/99991112',
+        env,
+        strict: true,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unavailable',
+        ),
+      ),
     );
     expect(Directory(strayDir).existsSync(), isTrue);
     final plainBase = '${Directory(repo).parent.path}/plain-base';
     Directory(plainBase).createSync();
     await expectLater(
-      git.removeWorktree(plainBase, strayDir, 'maprisma/99991112', env, strict: true),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unavailable')),
+      git.removeWorktree(
+        plainBase,
+        strayDir,
+        'maprisma/99991112',
+        env,
+        strict: true,
+      ),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unavailable',
+        ),
+      ),
     );
 
     // Locked worktree fails strict removeWorktree with project_git_failed and leaves directory intact.
@@ -947,12 +1246,26 @@ void main() {
     );
     _git(repo, ['worktree', 'lock', wtLock['path'] as String]);
     await expectLater(
-      git.removeWorktree(repo, wtLock['path'] as String, 'maprisma/99991111', env, strict: true),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_failed')),
+      git.removeWorktree(
+        repo,
+        wtLock['path'] as String,
+        'maprisma/99991111',
+        env,
+        strict: true,
+      ),
+      throwsA(
+        isA<ServiceError>().having((e) => e.code, 'code', 'project_git_failed'),
+      ),
     );
     expect(Directory(wtLock['path'] as String).existsSync(), isTrue);
     _git(repo, ['worktree', 'unlock', wtLock['path'] as String]);
-    await git.removeWorktree(repo, wtLock['path'] as String, 'maprisma/99991111', env, strict: true);
+    await git.removeWorktree(
+      repo,
+      wtLock['path'] as String,
+      'maprisma/99991111',
+      env,
+      strict: true,
+    );
     expect(Directory(wtLock['path'] as String).existsSync(), isFalse);
 
     // Non-UTF8 subsection names are rejected even under UTF-8 env.
@@ -967,8 +1280,18 @@ void main() {
       ]);
       try {
         await expectLater(
-          git.diff(repo, cleanSnap, environment: {...env, 'LC_ALL': 'C.UTF-8', 'LANG': 'C.UTF-8'}),
-          throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+          git.diff(
+            repo,
+            cleanSnap,
+            environment: {...env, 'LC_ALL': 'C.UTF-8', 'LANG': 'C.UTF-8'},
+          ),
+          throwsA(
+            isA<ServiceError>().having(
+              (e) => e.code,
+              'code',
+              'project_git_unsafe_filters',
+            ),
+          ),
         );
       } finally {
         cfgFile.writeAsBytesSync(origBytes);
@@ -978,31 +1301,61 @@ void main() {
     // createWorktree checks linked worktree config (--no-checkout) before checkout runs.
     final incCfg = '${temp.path}/wt_inc.cfg';
     final markerInc = '${temp.path}/smudge_inc.ran';
-    File(incCfg).writeAsStringSync('[filter "incEvil"]\n\tsmudge = touch $markerInc\n');
+    File(
+      incCfg,
+    ).writeAsStringSync('[filter "incEvil"]\n\tsmudge = touch $markerInc\n');
     File('$repo/.gitattributes').writeAsStringSync('*.txt filter=incEvil\n');
     await git.commit(repo, 'Add incEvil attr', env);
-    _git(repo, ['config', '--local', 'includeIf.onbranch:maprisma/.path', incCfg]);
+    _git(repo, [
+      'config',
+      '--local',
+      'includeIf.onbranch:maprisma/.path',
+      incCfg,
+    ]);
     final wtIncPath = '${Directory(repo).parent.path}/wt-inc';
     await expectLater(
       git.createWorktree(repo, wtIncPath, 'maprisma/aaaa1111', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     expect(File(markerInc).existsSync(), isFalse);
     expect(Directory(wtIncPath).existsSync(), isFalse);
-    _git(repo, ['config', '--local', '--unset', 'includeIf.onbranch:maprisma/.path']);
+    _git(repo, [
+      'config',
+      '--local',
+      '--unset',
+      'includeIf.onbranch:maprisma/.path',
+    ]);
 
     // Ignored nested .gitattributes with global LFS filter fails closed before createWorktree or commit runs,
     // and mixed-case filter.LFS.* is always rejected even without .gitattributes.
     final globalLfsCfg = '${temp.path}/global_lfs.cfg';
     final globalCfg = '${temp.path}/.gitconfig';
     final markerLfs = '${temp.path}/lfs_branch.ran';
-    File(globalCfg).writeAsStringSync('[filter "LFS"]\n\tsmudge = touch $markerLfs\n');
+    File(
+      globalCfg,
+    ).writeAsStringSync('[filter "LFS"]\n\tsmudge = touch $markerLfs\n');
     await expectLater(
       git.diff(repo, cleanSnap, environment: env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
-    File(globalLfsCfg).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n\tclean = touch $markerLfs\n');
-    File(globalCfg).writeAsStringSync('[includeIf "onbranch:maprisma/"]\n\tpath = $globalLfsCfg\n');
+    File(globalLfsCfg).writeAsStringSync(
+      '[filter "lfs"]\n\tsmudge = touch $markerLfs\n\tclean = touch $markerLfs\n',
+    );
+    File(globalCfg).writeAsStringSync(
+      '[includeIf "onbranch:maprisma/"]\n\tpath = $globalLfsCfg\n',
+    );
     File('$repo/.gitattributes').writeAsStringSync('*.dat filter=lfs\n');
     File('$repo/blob.dat').writeAsStringSync('lfs data\n');
     _git(repo, ['add', '.gitattributes', 'blob.dat']);
@@ -1010,23 +1363,39 @@ void main() {
     final wtLfsPath = '${Directory(repo).parent.path}/wt-lfs';
     await expectLater(
       git.createWorktree(repo, wtLfsPath, 'maprisma/bbbb2222', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     expect(File(markerLfs).existsSync(), isFalse);
     expect(Directory(wtLfsPath).existsSync(), isFalse);
 
     File('$repo/.gitattributes').writeAsStringSync('');
-    File('$repo/.gitignore').writeAsStringSync('nested/.gitattributes\n', mode: FileMode.append);
+    File(
+      '$repo/.gitignore',
+    ).writeAsStringSync('nested/.gitattributes\n', mode: FileMode.append);
     Directory('$repo/nested').createSync();
     File('$repo/nested/.gitattributes').writeAsStringSync('*.bin filter=lfs\n');
     File('$repo/nested/blob.bin').writeAsStringSync('binary payload\n');
     _git(repo, ['add', '.gitattributes', '.gitignore', 'nested/blob.bin']);
     _git(repo, ['commit', '-m', 'Add ignored nested attrs and bin']);
-    File(globalCfg).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n\tclean = touch $markerLfs\n');
+    File(globalCfg).writeAsStringSync(
+      '[filter "lfs"]\n\tsmudge = touch $markerLfs\n\tclean = touch $markerLfs\n',
+    );
     File('$repo/nested/blob.bin').writeAsStringSync('modified payload\n');
     await expectLater(
       git.commit(repo, 'Should refuse raw LFS commit', env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     expect(File(markerLfs).existsSync(), isFalse);
     _git(repo, ['checkout', '--', 'nested/blob.bin']);
@@ -1040,10 +1409,18 @@ void main() {
       Link(symLinkPath).createSync(symTarget);
       File('$repo/nested/.gitattributes').deleteSync();
       _git(repo, ['config', '--local', 'core.attributesFile', symLinkPath]);
-      File(globalCfg).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
+      File(
+        globalCfg,
+      ).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
       await expectLater(
         git.diff(repo, cleanSnap, environment: env),
-        throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_unsafe_filters',
+          ),
+        ),
       );
       _git(repo, ['config', '--local', '--unset', 'core.attributesFile']);
       File(globalCfg).deleteSync();
@@ -1051,13 +1428,23 @@ void main() {
 
     // Staged index-only .gitattributes (absent from HEAD & working tree) still triggers global LFS check.
     Directory('$repo/idx_only').createSync();
-    File('$repo/idx_only/.gitattributes').writeAsStringSync('*.dat filter=lfs\n');
+    File(
+      '$repo/idx_only/.gitattributes',
+    ).writeAsStringSync('*.dat filter=lfs\n');
     _git(repo, ['add', 'idx_only/.gitattributes']);
     File('$repo/idx_only/.gitattributes').deleteSync();
-    File(globalCfg).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
+    File(
+      globalCfg,
+    ).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
     await expectLater(
       git.diff(repo, cleanSnap, environment: env),
-      throwsA(isA<ServiceError>().having((e) => e.code, 'code', 'project_git_unsafe_filters')),
+      throwsA(
+        isA<ServiceError>().having(
+          (e) => e.code,
+          'code',
+          'project_git_unsafe_filters',
+        ),
+      ),
     );
     _git(repo, ['reset', 'HEAD', '--', 'idx_only/.gitattributes']);
     File(globalCfg).deleteSync();
@@ -1065,8 +1452,12 @@ void main() {
     // Nested subdirectory project inherits root .gitattributes for LFS safety checks.
     Directory('$repo/sub_proj').createSync();
     File('$repo/.gitattributes').writeAsStringSync('*.dat filter=lfs\n');
-    File(globalCfg).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
-    expect(git.snapshotSync('$repo/sub_proj', environment: env), {'is_git_repo': false});
+    File(
+      globalCfg,
+    ).writeAsStringSync('[filter "lfs"]\n\tsmudge = touch $markerLfs\n');
+    expect(git.snapshotSync('$repo/sub_proj', environment: env), {
+      'is_git_repo': false,
+    });
     File('$repo/.gitattributes').writeAsStringSync('');
     File(globalCfg).deleteSync();
 
@@ -1078,16 +1469,46 @@ void main() {
       env,
     );
     _git(repo, ['worktree', 'lock', wtLockedSync['path'] as String]);
-    git.removeWorktreeBestEffortSync(repo, wtLockedSync['path'] as String, 'maprisma/dddd4444', env);
+    git.removeWorktreeBestEffortSync(
+      repo,
+      wtLockedSync['path'] as String,
+      'maprisma/dddd4444',
+      env,
+    );
     expect(Directory(wtLockedSync['path'] as String).existsSync(), isTrue);
     _git(repo, ['config', '--local', 'hook.evilLocked.command', 'echo pwned']);
-    git.removeWorktreeBestEffortSync(repo, wtLockedSync['path'] as String, 'maprisma/dddd4444', env);
-    await git.removeWorktree(repo, wtLockedSync['path'] as String, 'maprisma/dddd4444', env, strict: false);
+    git.removeWorktreeBestEffortSync(
+      repo,
+      wtLockedSync['path'] as String,
+      'maprisma/dddd4444',
+      env,
+    );
+    await git.removeWorktree(
+      repo,
+      wtLockedSync['path'] as String,
+      'maprisma/dddd4444',
+      env,
+      strict: false,
+    );
     expect(Directory(wtLockedSync['path'] as String).existsSync(), isTrue);
     _git(repo, ['config', '--local', '--unset', 'hook.evilLocked.command']);
-    expect(Process.runSync('git', ['show-ref', '--verify', '--quiet', 'refs/heads/maprisma/dddd4444'], workingDirectory: repo).exitCode, 0);
+    expect(
+      Process.runSync('git', [
+        'show-ref',
+        '--verify',
+        '--quiet',
+        'refs/heads/maprisma/dddd4444',
+      ], workingDirectory: repo).exitCode,
+      0,
+    );
     _git(repo, ['worktree', 'unlock', wtLockedSync['path'] as String]);
-    await git.removeWorktree(repo, wtLockedSync['path'] as String, 'maprisma/dddd4444', env, strict: true);
+    await git.removeWorktree(
+      repo,
+      wtLockedSync['path'] as String,
+      'maprisma/dddd4444',
+      env,
+      strict: true,
+    );
 
     // Manually deleted worktree dir is cleaned up cleanly by removeWorktreeBestEffortSync too.
     final wtGoneSync = await git.createWorktree(
@@ -1097,19 +1518,51 @@ void main() {
       env,
     );
     Directory(wtGoneSync['path'] as String).deleteSync(recursive: true);
-    git.removeWorktreeBestEffortSync(repo, wtGoneSync['path'] as String, 'maprisma/dddd5555', env);
-    expect(Process.runSync('git', ['show-ref', '--verify', '--quiet', 'refs/heads/maprisma/dddd5555'], workingDirectory: repo).exitCode, 1);
-    await git.removeWorktree(repo, wtLockedSync['path'] as String, 'maprisma/dddd4444', env, strict: true);
+    git.removeWorktreeBestEffortSync(
+      repo,
+      wtGoneSync['path'] as String,
+      'maprisma/dddd5555',
+      env,
+    );
+    expect(
+      Process.runSync('git', [
+        'show-ref',
+        '--verify',
+        '--quiet',
+        'refs/heads/maprisma/dddd5555',
+      ], workingDirectory: repo).exitCode,
+      1,
+    );
+    await git.removeWorktree(
+      repo,
+      wtLockedSync['path'] as String,
+      'maprisma/dddd4444',
+      env,
+      strict: true,
+    );
 
     // Dangling/unregistered .git pointer is left intact by best-effort cleanup, while real reciprocal linked worktree
     // is safely removed when source repo fails filter checks (without running unsafe hook commands).
     final danglingDir = '${Directory(repo).parent.path}/wt-dangling';
     Directory(danglingDir).createSync();
-    File('$danglingDir/.git').writeAsStringSync('gitdir: $repo/.git/worktrees/nonexistent-entry\n');
+    File(
+      '$danglingDir/.git',
+    ).writeAsStringSync('gitdir: $repo/.git/worktrees/nonexistent-entry\n');
     _git(repo, ['config', '--local', 'hook.evil.command', 'echo pwned']);
-    await git.removeWorktree(repo, strayDir, 'maprisma/99991112', env, strict: false);
+    await git.removeWorktree(
+      repo,
+      strayDir,
+      'maprisma/99991112',
+      env,
+      strict: false,
+    );
     expect(Directory(strayDir).existsSync(), isTrue);
-    git.removeWorktreeBestEffortSync(repo, danglingDir, 'maprisma/cccc3333', env);
+    git.removeWorktreeBestEffortSync(
+      repo,
+      danglingDir,
+      'maprisma/cccc3333',
+      env,
+    );
     expect(Directory(danglingDir).existsSync(), isTrue);
     _git(repo, ['config', '--local', '--unset', 'hook.evil.command']);
 
@@ -1117,7 +1570,12 @@ void main() {
     await git.createWorktree(repo, realWtForSync, 'maprisma/cccc3333', env);
     expect(Directory(realWtForSync).existsSync(), isTrue);
     _git(repo, ['config', '--local', 'hook.evil.command', 'echo pwned']);
-    git.removeWorktreeBestEffortSync(repo, realWtForSync, 'maprisma/cccc3333', env);
+    git.removeWorktreeBestEffortSync(
+      repo,
+      realWtForSync,
+      'maprisma/cccc3333',
+      env,
+    );
     expect(Directory(realWtForSync).existsSync(), isFalse);
     _git(repo, ['config', '--local', '--unset', 'hook.evil.command']);
   });

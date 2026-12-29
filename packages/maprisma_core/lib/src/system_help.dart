@@ -7,7 +7,8 @@ import 'package:crypto/crypto.dart' show Hmac, sha256;
 import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'adapters.dart';
-import 'desktop.dart' show whichIn;
+import 'agent_catalog.dart'
+    show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'posix_ffi.dart';
 import 'prompt_input.dart';
 import 'py_values.dart' show pyJsonDumps;
@@ -265,7 +266,10 @@ List<String>? taskArgv(
   final task = [
     for (final x in (adapter?.table('task')['argv'] as List? ?? const [])) '$x',
   ];
-  final binary = whichIn(command, env['PATH'] ?? '');
+  final effectiveEnv = helperEnvironment(env, home);
+  final binary = adapter == null
+      ? null
+      : resolveAgentBinary(adapter, effectiveEnv, home);
   if (adapter == null || task.isEmpty || binary == null) return null;
   return guardTask(
     adapter,
@@ -307,6 +311,7 @@ void recordRun(
   String kind = 'look-up',
   DateTime? now,
 }) {
+  if (!Platform.isLinux) return;
   final when = (now ?? DateTime.now()).toIso8601String().substring(0, 19);
   final entry = <String, dynamic>{
     'when': when,
@@ -684,7 +689,7 @@ Future<Map<String, dynamic>> analyzeMap(
   final work = '$home/.cache/maprisma/research';
   if (!Directory(work).existsSync()) {
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
   }
   final schemaFile = '$work/schema-setup-analysis.json';
   Posix().atomicWrite(
@@ -694,15 +699,20 @@ Future<Map<String, dynamic>> analyzeMap(
   final prompt = data['prompt'] as String;
   // The prompt on stdin, never in argv (2.2.4).
   final stdin = promptStdinBytes(prompt, true);
-  final binary = whichIn(command, env['PATH'] ?? '') ?? command;
+  final effectiveEnv = helperEnvironment(env, home);
+  final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+  if (binary == null) throw StateError('Helper unavailable');
   final argv = guardBackground(
     adapter,
     command,
     researchArgv(research, binary, schemaFile),
-    env,
+    effectiveEnv,
     home,
   );
-  final runEnv = {...env, 'MAPRISMA_NO_PROVIDERS': '1'};
+  final runEnv = {
+    ...withBinaryDirOnPath(effectiveEnv, binary),
+    'MAPRISMA_NO_PROVIDERS': '1',
+  };
   final logPath = runLogPath(env, home);
   ({int input, int cached, int output, double? cost})? usage;
   var ok = false, result = '';
@@ -774,6 +784,19 @@ Future<Map<String, dynamic>> analyzeMap(
   return {'analysis': analysis};
 }
 
+void _killWindowsTree(Process process) {
+  try {
+    Process.runSync('taskkill', [
+      '/PID',
+      '${process.pid}',
+      '/T',
+      '/F',
+    ], runInShell: false);
+  } on ProcessException {
+    process.kill();
+  }
+}
+
 /// The look-up: argv in its own session, the prompt on stdin, its output
 /// up to 512 KiB, ten minutes; SIGTERM ends it (cancelled).
 Future<(List<int>, bool, bool)> runLookUp(
@@ -782,6 +805,47 @@ Future<(List<int>, bool, bool)> runLookUp(
   Map<String, String> env,
   String cwd,
 ) async {
+  if (Platform.isWindows) {
+    final process = await Process.start(
+      argv.first,
+      argv.skip(1).toList(),
+      environment: env,
+      includeParentEnvironment: false,
+      workingDirectory: cwd,
+    );
+    var exited = false;
+    try {
+      // Drain both output streams immediately before writing/closing stdin so
+      // a chatty helper cannot deadlock on a full pipe before reading stdin.
+      final stderrDone = process.stderr.drain<void>();
+      final out = <int>[];
+      final reading = process.stdout.listen((chunk) {
+        final room = _maxAnswer - out.length;
+        if (room > 0) {
+          out.addAll(chunk.length > room ? chunk.sublist(0, room) : chunk);
+        }
+      }).asFuture<void>();
+      Future<int> exchange() async {
+        if (stdin != null) process.stdin.add(stdin);
+        await process.stdin.close();
+        final code = await process.exitCode;
+        await Future.wait([reading, stderrDone]);
+        return code;
+      }
+
+      final code = await exchange().timeout(
+        const Duration(seconds: 600),
+        onTimeout: () {
+          _killWindowsTree(process);
+          return -1;
+        },
+      );
+      exited = code != -1;
+      return (out, code == 0, false);
+    } finally {
+      if (!exited) _killWindowsTree(process);
+    }
+  }
   final process = await Process.start(
     'setsid',
     argv,

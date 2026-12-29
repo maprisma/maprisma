@@ -1000,7 +1000,8 @@ class Posix {
       >('poll');
 
   /// os.pidfd_open: the pidfd pins this process; -1 when it is gone.
-  int pidfdOpen(int pid) => Platform.isLinux && pid > 0 ? _pidfdOpen(pid, 0) : -1;
+  int pidfdOpen(int pid) =>
+      Platform.isLinux && pid > 0 ? _pidfdOpen(pid, 0) : -1;
 
   /// signal.pidfd_send_signal (errors ignored, as the reference does).
   void pidfdSignal(int fd, int signal) => _pidfdSend(fd, signal, nullptr, 0);

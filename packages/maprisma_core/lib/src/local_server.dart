@@ -1,11 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'local_helper.dart';
 import 'posix_ffi.dart';
 import 'provider_ops.dart' show ownPort;
+import 'windows_terminal.dart' show windowsBridge;
+
+final _windowsOwner = windowsBridge
+    .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+      'maprisma_loopback_owner',
+    );
 
 /// local_server: the local helper's one request to a model server on this
 /// computer (2.2.8, as AI Agents Map 2.4.0's plugin_ai.local_http). No agent
@@ -143,7 +150,7 @@ List<int>? acceptingOwners(
 Future<void> checkOwnPeer(
   Socket socket,
   int port, {
-  required int uid,
+  required int? uid,
   String procNet = '/proc/net',
   int tries = loopbackPeerTries,
   Duration pause = const Duration(milliseconds: 20),
@@ -168,6 +175,13 @@ Future<void> checkOwnPeer(
   }
   List<int>? owners = const [];
   for (var i = 0; i < tries; i++) {
+    if (Platform.isWindows && procNet == '/proc/net') {
+      final result = _windowsOwner(port, ourPort);
+      if (result == 1) return;
+      if (result < 0) throw cannotTell;
+      await Future<void>.delayed(pause);
+      continue;
+    }
     owners = acceptingOwners(port, ours, ourPort, procNet: procNet);
     if (owners == null || owners.isNotEmpty) break;
     await Future<void>.delayed(pause);
@@ -273,8 +287,12 @@ Future<(int, Object?)> loopbackPost(
       path.contains(RegExp(r'[\s\x00-\x1f\x7f]'))) {
     throw const LocalServerError('Not a model server address.');
   }
-  final mine = uid ?? Posix().uid;
-  if (!ownPort(port, mine, proc: procNet)) {
+  final windowsOwner = Platform.isWindows && procNet == '/proc/net';
+  final mine = windowsOwner ? null : uid ?? Posix().uid;
+  final owned = windowsOwner
+      ? uid == null && _windowsOwner(port, 0) == 1
+      : ownPort(port, mine!, proc: procNet);
+  if (!owned) {
     throw LocalServerError(_notYours(port));
   }
   final data = utf8.encode(jsonEncode(body));
@@ -461,12 +479,14 @@ Future<T> withSigtermCancel<T>(
   Future<T> Function(Future<void> cancel) body,
 ) async {
   final stop = Completer<void>();
-  final watch = ProcessSignal.sigterm.watch().listen((_) {
-    if (!stop.isCompleted) stop.complete();
-  });
+  final watch = Platform.isWindows
+      ? null
+      : ProcessSignal.sigterm.watch().listen((_) {
+          if (!stop.isCompleted) stop.complete();
+        });
   try {
     return await body(stop.future);
   } finally {
-    await watch.cancel();
+    await watch?.cancel();
   }
 }

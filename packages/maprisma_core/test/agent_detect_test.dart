@@ -72,7 +72,8 @@ void main() {
         GenericDesktop(identity.environment),
         adapters: [adapter],
       ).detect('agy', adapter),
-      (true, '1.4.11', 'mise'),
+      // A Linux version directory alone cannot launch a Windows agent.
+      Platform.isWindows ? (false, '', '') : (true, '1.4.11', 'mise'),
     );
   });
 
@@ -109,11 +110,20 @@ void main() {
       GenericDesktop(identity.environment),
       adapters: [agy, claude],
     );
-    expect(catalog().detect('agy', agy), (true, '1.4.11', 'mise'));
+    expect(
+      catalog().detect('agy', agy),
+      Platform.isWindows ? (false, '', '') : (true, '1.4.11', 'mise'),
+    );
     Directory(
       p.join(db, 'antigravity-cli-1.5.18-1'),
     ).createSync(recursive: true);
     Directory(p.join(db, 'claude-code-2.1.332-1')).createSync(recursive: true);
+    if (Platform.isWindows) {
+      // Neither a pacman record nor a mise folder is a Windows executable.
+      expect(catalog().detect('agy', agy), (false, '', ''));
+      expect(catalog().detect('claude', claude), (false, '', ''));
+      return;
+    }
     expect(catalog().detect('agy', agy), (true, '1.5.18', 'package'));
     expect(catalog().detect('claude', claude), (true, '2.1.332', 'package'));
   });

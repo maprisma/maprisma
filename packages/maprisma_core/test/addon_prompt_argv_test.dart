@@ -5,7 +5,6 @@
 import 'dart:io';
 
 import 'package:maprisma_core/src/addons.dart';
-import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -32,7 +31,7 @@ void main() {
       p.join(temp.path, 'agent-claude', 'agent.toml'),
     ).readAsStringSync();
     expect(source, contains('"{prompt}"'));
-    final registry = AddonRegistry(AddonVerifier(Posix()), [temp.path])
+    final registry = AddonRegistry(AddonVerifier.native(), [temp.path])
       ..reload({'agent-claude'});
     final item = registry.items.single;
     expect(item.state, 'loaded');

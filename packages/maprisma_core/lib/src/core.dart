@@ -44,7 +44,7 @@ import 'agent_activity_report.dart';
 import 'live_session_activity.dart';
 import 'agent_start.dart';
 import 'core_tasks.dart';
-import 'installers.dart' show InstallerPlans, maxPlan;
+import 'installers.dart' show InstallerPlans, Installers, maxPlan;
 import 'first_agent.dart' show loadRoutes;
 import 'model_removals.dart';
 import 'existing_ai.dart' as existing_ai;
@@ -56,7 +56,7 @@ import 'system_help.dart';
 import 'agent_keys.dart';
 import 'security_plans.dart';
 import 'security_reports.dart';
-import 'adapters.dart' show Adapter;
+import 'adapters.dart' show Adapter, builtinAdapters;
 import 'agent_details.dart' show AgentInfo;
 import 'system_map.dart' show SystemMapReader;
 import 'agent_catalog.dart' show AgentCatalog, AgentRecord;
@@ -130,6 +130,7 @@ const portedRoutes = {
   'map.smart_ask',
   'map.smart_review',
   'map.smart_run',
+  'map.smart_setup_next',
   'map.smart_connect',
   'map.smart_plan',
   'connections.forget_preview',
@@ -3587,6 +3588,7 @@ final class CoreService {
           'sends',
           'capabilities',
           'privacy',
+          'commands',
         ])
           key: entry[key],
         'supported': supported,
@@ -4244,7 +4246,7 @@ final class CoreService {
     )) {
       throw ServiceError('import_running');
     }
-    final io = reads.files.posix;
+    final io = importer.files.posix;
     final path = p.join(importer.log.directory, '.import.lock');
     if (reads.files.exists(path)) {
       final fd = io.openAt(-100, path, Posix.noFollow | Posix.nonBlock);

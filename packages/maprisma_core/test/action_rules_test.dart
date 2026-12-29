@@ -137,6 +137,12 @@ void main() {
       'mcp',
       's',
     ),
+    'mcp.keyring_store': (
+      {'provider': 'github', 'entry': 'work', 'secret': 'fixture'},
+      'install',
+      'mcp',
+      'github',
+    ),
     'mcp.option_preview': ({'name': 's'}, 'install', 'mcp', 's'),
     'skills.web_preview': ({'folder': '/a'}, 'install', 'skills', '/a'),
     'models.switch_preview': (

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'windows_install.dart';
 import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'context.dart' show bestContext;
@@ -8,6 +9,7 @@ import 'desktop.dart' show whichIn;
 import 'model_downloads.dart';
 import 'model_hub.dart' show boundedOutput, netFetch;
 import 'posix_ffi.dart';
+import 'windows_download_io.dart';
 import 'provider_facts.dart';
 import 'provider_scans.dart' show ProviderScans;
 import 'py_values.dart' show pyJsonDumps;
@@ -118,14 +120,16 @@ Future<Map<String, int>> _nvidiaVram() async {
   ], maxBytes: 4096);
   if (!ok) return const {};
   final found = <String, int>{};
-  for (final line in utf8
-      .decode(out, allowMalformed: true)
-      .split(RegExp(r'\r\n|[\n\r]'))) {
+  for (final line
+      in utf8.decode(out, allowMalformed: true).split(RegExp(r'\r\n|[\n\r]'))) {
     final idx = line.indexOf(',');
     if (idx < 0) continue;
     final bus = line.substring(0, idx).trim().toLowerCase();
     final total = double.tryParse(line.substring(idx + 1).trim());
-    if (total == null || !total.isFinite || total < 0 || total > 16 * 1024 * 1024) {
+    if (total == null ||
+        !total.isFinite ||
+        total < 0 ||
+        total > 16 * 1024 * 1024) {
       continue;
     }
     final key = bus.length > 12 ? bus.substring(bus.length - 12) : bus;
@@ -190,9 +194,10 @@ Future<Gpu> detectGpu() async {
   final (out, ok) = await boundedOutput(['lspci', '-D'], maxBytes: 256 * 1024);
   if (ok) {
     final lines = [
-      for (final line in utf8
-          .decode(out, allowMalformed: true)
-          .split(RegExp(r'\r\n|[\n\r]')))
+      for (final line
+          in utf8
+              .decode(out, allowMalformed: true)
+              .split(RegExp(r'\r\n|[\n\r]')))
         if (RegExp('VGA|Display|3D').hasMatch(line)) line,
     ];
     final slotPrefix = '${best.$3.toLowerCase()} ';
@@ -208,7 +213,9 @@ Future<Gpu> detectGpu() async {
         for (final line in lines)
           line.contains(': ') ? line.substring(line.indexOf(': ') + 2) : line,
       ];
-      final brands = gpu.vendor == 'amd' ? const ['AMD', 'ATI'] : const ['NVIDIA'];
+      final brands = gpu.vendor == 'amd'
+          ? const ['AMD', 'ATI']
+          : const ['NVIDIA'];
       name = names.where((n) => brands.any(n.contains)).firstOrNull ?? '';
     }
     gpu.name = String.fromCharCodes(name.runes.take(120));
@@ -400,6 +407,10 @@ Future<bool> runWithDiskBudget(
 /// by this account and not be a link. Parts not there yet are created by
 /// claim() inside the last checked folder, which checks again afterwards.
 void checkTrusted(String path, [Posix? posix]) {
+  if (Platform.isWindows) {
+    trustedWindowsDirectory(path);
+    return;
+  }
   final px = posix ?? _posix;
   if (!p.isAbsolute(path)) {
     throw StateError('$path: the program folder must be an absolute path');
@@ -984,7 +995,9 @@ void _verifyTreeLinks(String root) {
         final resolved = p.normalize(p.join(p.dirname(entry.path), target));
         String canonical;
         try {
-          canonical = FileSystemEntity.typeSync(resolved) != FileSystemEntityType.notFound
+          canonical =
+              FileSystemEntity.typeSync(resolved) !=
+                  FileSystemEntityType.notFound
               ? Directory(p.dirname(resolved)).resolveSymbolicLinksSync()
               : p.dirname(resolved);
           canonical = p.normalize(p.join(canonical, p.basename(resolved)));
@@ -999,6 +1012,7 @@ void _verifyTreeLinks(String root) {
       }
     }
   }
+
   walk(Directory(root));
 }
 
@@ -2311,8 +2325,21 @@ final class Installers {
     path: files.identity.environment['PATH'],
   );
 
+  /// Local runtimes with a real checksummed installer (never RefusedInstaller).
+  static bool canInstallRuntime(String key, [Map<String, String>? env]) =>
+      Platform.isWindows
+      ? windowsInstallAvailable('runtime', key, env)
+      : const {
+          'ollama',
+          'llamacpp',
+          'koboldcpp',
+          'jan',
+          'strata',
+        }.contains(key);
+
   /// INSTALLERS / AGENT_INSTALLERS / TOOL_INSTALLERS for the visible providers.
   Installer? find(String kind, String key) {
+    if (Platform.isWindows) return null;
     if (kind == 'runtime') {
       final visible = {
         for (final f in visibleProviderFacts['local'] as List)
@@ -2404,6 +2431,37 @@ final class Installers {
 
   /// prepare: the release to install, checked, as the preview's record.
   Future<Map<String, dynamic>> prepare(Map selection) async {
+    if (Platform.isWindows) {
+      final key = selection['key'];
+      if (selection.length != 2 ||
+          selection['kind'] != 'runtime' ||
+          key is! String) {
+        throw const FormatException('Invalid installer selection');
+      }
+      final command = windowsInstall(
+        'runtime',
+        key,
+        files.identity.environment,
+      );
+      if (command == null) {
+        throw const FormatException('Unknown registered installer');
+      }
+      final rt = ProviderScans(
+        files,
+      ).scan().where((r) => r.key == key).firstOrNull;
+      if (rt == null || rt.installed) {
+        throw const FormatException(
+          'Provider unavailable or already installed',
+        );
+      }
+      return {
+        'version': 1,
+        'settings_path': settingsPath.isEmpty ? null : settingsPath,
+        'selection': {'kind': 'runtime', 'key': key},
+        'name': rt.name,
+        'source': {'has_service': false, 'argv': command},
+      };
+    }
     final inst = installer(selection);
     final gpu = inst.usesModels ? await detectGpu() : Gpu();
     final build = (selection['build'] ?? inst.defaultBuild(gpu)) as String;
@@ -2480,6 +2538,25 @@ final class Installers {
         'Release, hardware or installer changed; preview again',
       );
     }
+    if (Platform.isWindows) {
+      if (plan['start_now'] == true || plan['start_at_login'] == true) {
+        throw const FormatException('No managed service');
+      }
+      final argv = (current['source']['argv'] as List).cast<String>();
+      progress(0, windowsInstallText(argv));
+      final result = await Process.run(
+        argv.first,
+        argv.skip(1).toList(),
+        stdoutEncoding: null,
+        stderrEncoding: null,
+      );
+      if (result.exitCode != 0) throw StateError('WinGet: ${result.exitCode}');
+      return {
+        'ok': true,
+        'kind': 'runtime',
+        'key': current['selection']['key'],
+      };
+    }
     final inst = installer(record['selection'] as Map);
     if (!inst.hasService &&
         (plan['start_now'] == true || plan['start_at_login'] == true)) {
@@ -2521,6 +2598,19 @@ final class InstallerPlans {
     }
     final token = newToken();
     items[token] = (now, record);
+    if (Platform.isWindows && record['source']['argv'] is List) {
+      return {
+        'installer': token,
+        'kind': 'runtime',
+        'key': record['selection']['key'],
+        'name': record['name'],
+        'build': '',
+        'has_service': false,
+        'command': windowsInstallText(
+          (record['source']['argv'] as List).cast<String>(),
+        ),
+      };
+    }
     final release = Release.fromJson(record['release'] as Map);
     final selection = record['selection'] as Map,
         source = record['source'] as Map;

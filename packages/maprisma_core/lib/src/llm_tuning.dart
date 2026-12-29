@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart' show providerFacts;
+import 'agent_catalog.dart'
+    show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'connect_apply.dart';
 import 'context.dart';
 import 'desktop.dart' show whichIn;
@@ -657,25 +659,27 @@ Future<Map<String, dynamic>> askTuning(
   final work = '$home/.cache/maprisma/research';
   if (!Directory(work).existsSync()) {
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
   }
   final schemaFile = '$work/schema-$tuningTask.json';
   Posix().atomicWrite(schemaFile, utf8.encode(pyJsonDumps(tuningSchema)));
   // The prompt on stdin, never in argv (2.2.4).
   final stdin = promptStdinBytes(prompt, true);
-  final binary = whichIn(command, env['PATH'] ?? '') ?? command;
+  final effectiveEnv = helperEnvironment(env, home);
+  final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+  if (binary == null) throw const FormatException('AI checker unavailable');
   final argv = guardBackground(
     adapter,
     command,
     researchArgv(research, binary, schemaFile),
-    env,
+    effectiveEnv,
     home,
   );
   ({int input, int cached, int output, double? cost})? usage;
   var ok = false, result = '';
   try {
     final (out, done, cancelled) = await runLookUp(argv, stdin, {
-      ...env,
+      ...withBinaryDirOnPath(effectiveEnv, binary),
       'MAPRISMA_NO_PROVIDERS': '1',
     }, work);
     if (cancelled) throw StateError('Stopped');

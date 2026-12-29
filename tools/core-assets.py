@@ -12,6 +12,7 @@ def main():
     target = ROOT / 'packages/maprisma_core/lib/src/core_assets.g.dart'
     tables = {code: json.loads((ROOT / f'translations/{code}.json').read_text())
               for code in ('de', 'es', 'fr', 'it', 'nl', 'pl', 'pt')}
+    windows = json.loads((ROOT / 'data/windows-packages.json').read_text(encoding='utf-8'))
     defaults = {key: setting.default for key, setting in settings_schema.SCHEMA.items()}
     retired = list(settings_schema.RETIRED)
     def literal(value):
@@ -20,6 +21,7 @@ def main():
                       '// ignore_for_file: lines_longer_than_80_chars\n'
                       '// dart format off\n'
                       "import 'dart:convert';\n"
+                      f'final Map<String, dynamic> windowsPackages = jsonDecode({literal(windows)}) as Map<String, dynamic>;\n'
                       f'final Map<String, dynamic> defaults = jsonDecode({literal(defaults)}) as Map<String, dynamic>;\n'
                       f'final List<dynamic> retiredSettings = jsonDecode({literal(retired)}) as List<dynamic>;\n'
                       f'final Map<String, dynamic> serviceTables = jsonDecode({literal(tables)}) as Map<String, dynamic>;\n'

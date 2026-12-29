@@ -49,14 +49,16 @@ void main() {
         reason: key,
       );
     }
-    // Allowed, but no terminal here: nothing is started.
+    // Windows refuses mise before looking for a terminal.
     expect(
       () => core.dispatch('updates.run', {'key': 'codex'}),
       throwsA(
         isA<FormatException>().having(
           (e) => e.message,
           'message',
-          'No terminal available',
+          Platform.isWindows
+              ? 'This update opens its install page'
+              : 'No terminal available',
         ),
       ),
     );

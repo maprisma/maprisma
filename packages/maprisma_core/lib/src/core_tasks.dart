@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
@@ -211,16 +212,27 @@ List<String> defaultWorkerCommand(Map<String, String> environment) {
   final explicit = environment['MAPRISMA_CORE_WORKER'];
   if (explicit != null && explicit.isNotEmpty) return [explicit, 'worker'];
   final executable = Platform.resolvedExecutable;
-  if (p.basename(executable) == 'dart') {
-    final script = Platform.script.toFilePath();
-    return [
-      executable,
-      '--disable-dart-dev',
-      if (Platform.packageConfig != null)
-        '--packages=${Uri.parse(Platform.packageConfig!).toFilePath()}',
-      p.join(p.dirname(script), 'maprisma-core.dart'),
-      'worker',
-    ];
+  final name = p.basename(executable).toLowerCase();
+  if (name == 'dart' ||
+      (Platform.isWindows && (name == 'dart.exe' || name == 'dartvm.exe'))) {
+    final library = Isolate.resolvePackageUriSync(
+      Uri.parse('package:maprisma_core/maprisma_core.dart'),
+    );
+    final entry = library?.scheme == 'file'
+        ? library!.resolve('../bin/maprisma-core.dart')
+        : (Platform.script.scheme == 'file'
+              ? Platform.script.resolve('maprisma-core.dart')
+              : null);
+    if (entry != null) {
+      return [
+        executable,
+        '--disable-dart-dev',
+        if (Platform.packageConfig != null)
+          '--packages=${Uri.parse(Platform.packageConfig!).toFilePath()}',
+        entry.toFilePath(),
+        'worker',
+      ];
+    }
   }
   final worker = Platform.isWindows ? 'maprisma-core.exe' : 'maprisma-core';
   if (p.basename(executable) == worker) return [executable, 'worker'];
@@ -421,8 +433,22 @@ final class CoreTasks {
   }
 
   /// flutter_tasks._close: SIGTERM, which ends an agent's run too (runLookUp),
-  /// then SIGKILL for a worker that does not go.
+  /// then SIGKILL for a worker that does not go. On Windows, terminate the
+  /// worker process tree so child helper processes cannot outlive cancellation.
   void _stop(Process process) {
+    if (Platform.isWindows) {
+      try {
+        Process.runSync('taskkill', [
+          '/PID',
+          '${process.pid}',
+          '/T',
+          '/F',
+        ], runInShell: false);
+      } on ProcessException {
+        process.kill();
+      }
+      return;
+    }
     process.kill();
     Future<void>.delayed(
       const Duration(milliseconds: 500),

@@ -154,11 +154,13 @@ void main() {
 
   // A loopback server of this test process: what reached it, byte for byte.
   Future<(ServerSocket, List<List<int>>)> serve(
-    List<int> Function(String request) reply,
-  ) async {
+    List<int> Function(String request) reply, {
+    void Function(Socket)? onAccept,
+  }) async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final received = <List<int>>[];
     server.listen((client) {
+      onAccept?.call(client);
       final bytes = <int>[];
       received.add(bytes);
       client.listen(
@@ -272,43 +274,32 @@ void main() {
     test(
       'the accepted side of this very connection decides, before any byte',
       () async {
-        final me = Posix().uid;
+        const me = 1001;
         final proc = Directory.systemTemp.createTempSync('maprisma-proc-');
         addTearDown(() => proc.deleteSync(recursive: true));
-        final (server, received) = await serve((_) => okReply(answer));
+        void Function(Socket)? accepted;
+        final (server, received) = await serve(
+          (_) => okReply(answer),
+          onAccept: (s) => accepted?.call(s),
+        );
         addTearDown(server.close);
-        void write(String text) {
-          File('${proc.path}/tcp.new').writeAsStringSync(text);
-          File('${proc.path}/tcp.new').renameSync('${proc.path}/tcp');
-        }
+        void write(String text) =>
+            File('${proc.path}/tcp').writeAsStringSync(text);
 
-        // The listener is this account's (the first filter passes); the
-        // server side of the connection is written into a procfs of the
-        // test's own, owned by [owner] (or not at all), once the client's
-        // own port shows in the real /proc.
         Future<Object?> attempt(int? owner) async {
           final listen = row(at(server.port), '00000000:0000', '0A', me);
           write('$header\n$listen\n');
-          final watcher = Timer.periodic(const Duration(milliseconds: 5), (t) {
-            for (final line in File(
-              '/proc/net/tcp',
-            ).readAsLinesSync().skip(1)) {
-              final f = line.trim().split(RegExp(r'\s+'));
-              if (f.length > 7 &&
-                  f[3] == '01' &&
-                  f[2] == at(server.port) &&
-                  f[1].startsWith('0100007F:')) {
-                if (owner != null) {
-                  write(
-                    '$header\n$listen\n'
-                    '${row(at(server.port), f[1], '01', owner)}\n',
-                  );
-                }
-                t.cancel();
-                return;
-              }
+          accepted = (socket) {
+            if (owner != null) {
+              final peer = row(
+                at(server.port),
+                at(socket.remotePort),
+                '01',
+                owner,
+              );
+              write('$header\n$listen\n$peer\n');
             }
-          });
+          };
           try {
             final (code, _) = await loopbackPost(
               server.port,
@@ -321,7 +312,7 @@ void main() {
           } on LocalServerError catch (e) {
             return e;
           } finally {
-            watcher.cancel();
+            accepted = null;
           }
         }
 
@@ -467,11 +458,17 @@ void main() {
       final bin = Directory('${home.path}/bin')..createSync();
       // Stand-ins that leave a mark when anything starts them.
       for (final name in ['pi', 'setsid', 'ollama', 'llama-server']) {
-        final f = File('${bin.path}/$name')
-          ..writeAsStringSync(
-            '#!/bin/sh\necho "$name \$*" >> "${home.path}/started"\n',
+        if (Platform.isWindows) {
+          File('${bin.path}/$name.cmd').writeAsStringSync(
+            '@echo off\r\necho $name >> "${home.path}/started"\r\n',
           );
-        Process.runSync('chmod', ['+x', f.path]);
+        } else {
+          final f = File('${bin.path}/$name')
+            ..writeAsStringSync(
+              '#!/bin/sh\necho "$name \$*" >> "${home.path}/started"\n',
+            );
+          Process.runSync('chmod', ['+x', f.path]);
+        }
       }
       env = {
         'HOME': home.path,
@@ -624,9 +621,13 @@ void main() {
       home = Directory.systemTemp.createTempSync('maprisma-ollama-helper-');
       final bin = Directory('${home.path}/bin')..createSync();
       for (final name in ['pi', 'ollama']) {
-        final f = File('${bin.path}/$name')
-          ..writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-        Process.runSync('chmod', ['+x', f.path]);
+        if (Platform.isWindows) {
+          File('${bin.path}/$name.cmd').writeAsStringSync('@echo 1.0.0\r\n');
+        } else {
+          final f = File('${bin.path}/$name')
+            ..writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
+          Process.runSync('chmod', ['+x', f.path]);
+        }
       }
       Directory(
         '${home.path}/.ollama/models/manifests/registry.ollama.ai/library/qwen3',

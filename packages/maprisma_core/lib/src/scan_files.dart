@@ -37,7 +37,9 @@ final class ScanFiles {
       : path.startsWith('~/')
       ? p.join(identity.home, path.substring(2))
       : path;
-  bool credential(String path) => credentialNames.contains(p.basename(path));
+  bool credential(String path) => credentialNames.contains(
+    Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path),
+  );
   bool exists(String path) =>
       FileSystemEntity.typeSync(expand(path), followLinks: false) !=
       FileSystemEntityType.notFound;

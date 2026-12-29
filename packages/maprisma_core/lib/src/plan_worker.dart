@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'features/portable_posix.dart';
 import 'provider_config_files.dart';
 import 'reports_generate.dart';
 import 'core.dart'
@@ -516,7 +517,10 @@ Future<int> runWorker(List<String> args) async {
       send({
         'type': 'result',
         'result': await Installers(
-          ScanFiles(AppIdentity()),
+          ScanFiles(
+            AppIdentity(),
+            posix: Platform.isWindows ? PortablePosix() : null,
+          ),
           settingsPath: chosen,
         ).prepare(params['selection'] as Map),
       });
@@ -1757,7 +1761,10 @@ Future<int> runWorker(List<String> args) async {
         'result': await store.$1.locked(() {
           _reloadAddons(chosen);
           return Installers(
-            ScanFiles(AppIdentity()),
+            ScanFiles(
+              AppIdentity(),
+              posix: Platform.isWindows ? PortablePosix() : null,
+            ),
             settingsPath: chosen,
           ).execute(
             body,
@@ -1857,7 +1864,7 @@ Future<bool> setOllamaContext(Map<String, dynamic> c, int uid) async {
 /// The add-on store and folders, as the core sees them.
 (AddonStore, List<String>) _addonStore() {
   final identity = AppIdentity();
-  final posix = Posix();
+  final posix = Platform.isWindows ? PortablePosix() : Posix();
   final user = p.join(identity.dataDir, 'addons');
   return (
     AddonStore(posix, user, identity.home, AddonVerifier(posix)),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'windows_install.dart';
 import 'package:path/path.dart' as p;
 import 'agent_catalog.dart';
 import 'agent_start.dart' show isAgentSessionVar;
@@ -176,7 +177,10 @@ final class Recipes {
 
   /// choose: the way to install (update, remove) on this PC.
   Step? choose(List ways, String action, String source) {
-    var list = ways.whereType<Map>().toList();
+    var list = ways
+        .whereType<Map>()
+        .where((way) => !Platform.isWindows || way['kind'] != 'mise')
+        .toList();
     if (action == 'uninstall' || action == 'update') {
       const prefer = {
         'mise': ['mise'],
@@ -291,12 +295,14 @@ final class AgentActions {
   final _verifications = <String, (String, Directory, String, bool)>{};
 
   /// The environment with the user's program folders (add_user_program_dirs).
-  /// The user's environment with mise's shims and ~/.local/bin on PATH
-  /// (ai_core.add_user_program_dirs).
   Map<String, String> get userEnv => _env;
 
   Map<String, String> get _env {
     final env = identity.childEnvironment();
+    if (Platform.isWindows) {
+      env['PATH'] = windowsProgramPath(env);
+      return env;
+    }
     var mise = env['MISE_DATA_DIR'] ?? '';
     if (mise.isEmpty || !p.isAbsolute(mise)) {
       mise = '${identity.home}/.local/share/mise';
@@ -305,7 +311,8 @@ final class AgentActions {
     final separator = Platform.isWindows ? ';' : ':';
     final added = [
       for (final dir in ['$mise/shims', '${identity.home}/.local/bin'])
-        if (!current.split(separator).contains(dir) && Directory(dir).existsSync())
+        if (!current.split(separator).contains(dir) &&
+            Directory(dir).existsSync())
           dir,
     ];
     if (added.isNotEmpty) {
@@ -339,6 +346,33 @@ final class AgentActions {
     }
   }
 
+  ActionPlan _windowsInstall(
+    String kind,
+    String key,
+    String name,
+    bool installed,
+  ) {
+    final argv = windowsInstall(kind, key, identity.environment);
+    if (installed || argv == null) {
+      throw const FormatException('No installation recipe');
+    }
+    return ActionPlan({
+      'command': key,
+      'name': name,
+      'action': 'install',
+      'commands': [windowsInstallText(argv)],
+      'note': '',
+      'url': '',
+      'data': <String>[],
+      'installed': false,
+      'version': '',
+      'source': '',
+      'runnable': true,
+      'external': false,
+      'logins': <String>[],
+    }, argv);
+  }
+
   ActionPlan resolve(Map<String, dynamic> params) {
     const allowed = {'command', 'action', 'login', 'kind'};
     if (params.keys.any((k) => !allowed.contains(k)) ||
@@ -356,6 +390,14 @@ final class AgentActions {
           params['action'] != 'install' ||
           params.containsKey('login')) {
         throw const FormatException('Unknown prerequisite action');
+      }
+      if (Platform.isWindows) {
+        return _windowsInstall(
+          'tool',
+          'node',
+          'Node.js',
+          whichIn('node', path) != null,
+        );
       }
       if (!_hasTool('mise', path)) {
         throw const FormatException('Install the prerequisite manager first');
@@ -417,6 +459,9 @@ final class AgentActions {
       if (params.containsKey('login') ||
           action != 'install' && !agent.installed) {
         throw const FormatException('Invalid lifecycle action');
+      }
+      if (Platform.isWindows && action == 'install') {
+        return _windowsInstall('agent', command, agent.name, agent.installed);
       }
       final found = action == 'update' ? foundUpdate?.call(command) : null;
       final step = found != null

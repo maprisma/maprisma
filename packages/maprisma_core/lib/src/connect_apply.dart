@@ -4,6 +4,8 @@ import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'posix_ffi.dart';
+import 'features/windows_history_io.dart';
+import 'windows_config.dart';
 import 'py_values.dart';
 
 /// Python connect.Change / Plan / apply / undo: back up every file, write the
@@ -121,45 +123,54 @@ final class ConfigFiles {
   Map<String, String>? staged;
   static const maxBytes = 2 * 1024 * 1024, claudeBytes = 8 * 1024 * 1024;
 
-  String tilde(String path) => path == home || path.startsWith('$home/')
-      ? '~${path.substring(home.length)}'
-      : path;
+  String tilde(String path) {
+    if (p.equals(path, home)) return '~';
+    if (!p.isWithin(home, path)) return path;
+    return ['~', ...p.split(p.relative(path, from: home))].join('/');
+  }
 
   /// connect._read: "" when missing; this account's own regular file, not
   /// through a link, bounded, UTF-8 (anything else raises).
   String read(String path) {
     final planned = staged?[path];
     if (planned != null) return planned;
+    final base = p.basename(path);
+    final name = Platform.isWindows ? base.toLowerCase() : base;
     if (const {
       'auth.json',
       '.credentials.json',
       'credentials.json',
-    }.contains(p.basename(path))) {
+    }.contains(name)) {
       throw const FileSystemException('Credential file unavailable');
     }
-    final limit = p.basename(path) == '.claude.json' ? claudeBytes : maxBytes;
+    final limit = name == '.claude.json' ? claudeBytes : maxBytes;
+    final reader = Platform.isWindows ? WindowsHistoryIo() : posix;
     final int fd;
     try {
-      fd = posix.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
+      fd = reader.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
     } on FileSystemException catch (e) {
       if (e.osError?.errorCode == 2) return '';
       rethrow;
     }
     try {
-      final info = posix.stat(fd);
-      if (info.uid != posix.uid) {
+      final info = reader.stat(fd);
+      if (info.uid != reader.uid) {
         throw const FileSystemException('Foreign configuration unavailable');
       }
       if (info.size > limit) throw FileSystemException('$path is too large');
-      return utf8.decode(posix.readDescriptor(fd, limit));
+      return utf8.decode(reader.readDescriptor(fd, limit));
     } finally {
-      posix.close(fd);
+      reader.close(fd);
     }
   }
 
   /// connect._write: owner-only (the owner's own bits of an existing file are
   /// kept, group and other dropped), a fresh temporary file, then replaced.
   void write(String path, String text) {
+    if (Platform.isWindows) {
+      createWindowsConfig(path, bytes: utf8.encode(text), replace: true);
+      return;
+    }
     Directory(p.dirname(path)).createSync(recursive: true);
     var mode = 0x180;
     try {
@@ -215,17 +226,29 @@ final class ConfigFiles {
     }
     unchanged(); // again, just before writing
     final folder = p.join(backupRoot, _stamp(now ?? DateTime.now()));
-    Directory(backupRoot).createSync(recursive: true);
-    Directory(folder).createSync();
-    posix.chmodPath(folder, 0x1c0);
+    if (Platform.isWindows) {
+      createWindowsConfig(folder);
+    } else {
+      Directory(backupRoot).createSync(recursive: true);
+      Directory(folder).createSync();
+      posix.chmodPath(folder, 0x1c0);
+    }
+    void writeBackup(String path, String content) {
+      if (Platform.isWindows) {
+        createWindowsConfig(path, bytes: utf8.encode(content));
+      } else {
+        File(path).writeAsStringSync(content);
+        posix.chmodPath(path, 0x180);
+      }
+    }
+
     final manifest = <Map<String, dynamic>>[];
     for (var i = 0; i < plan.changes.length; i++) {
       final change = plan.changes[i];
       final copy = p.join(folder, '$i-${p.basename(change.path)}');
       final existed = _exists(change.path);
       if (existed) {
-        File(copy).writeAsStringSync(change.old);
-        posix.chmodPath(copy, 0x180);
+        writeBackup(copy, change.old);
       }
       manifest.add({
         'path': change.path,
@@ -272,8 +295,7 @@ final class ConfigFiles {
       },
       'retired': retired,
     });
-    File(p.join(folder, 'manifest.json')).writeAsStringSync(body);
-    posix.chmodPath(p.join(folder, 'manifest.json'), 0x180);
+    writeBackup(p.join(folder, 'manifest.json'), body);
     for (final change in plan.changes) {
       write(change.path, change.next);
     }
@@ -285,6 +307,10 @@ final class ConfigFiles {
       Link(link).createSync(target);
     }
     for (final (path, data, executable) in plan.filesAdd) {
+      if (Platform.isWindows) {
+        createWindowsConfig(path, bytes: data);
+        continue;
+      }
       Directory(p.dirname(path)).createSync(recursive: true);
       // O_WRONLY | O_CREAT | O_EXCL, never through a link; the umask applies.
       final fd = posix.openAt(

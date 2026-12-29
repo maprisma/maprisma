@@ -4176,5 +4176,16 @@
   "Enter a secret first before saving to the keyring.": "Saisissez d'abord un secret avant de l'enregistrer dans le trousseau.",
   "Already using keyring reference: {0}": "Référence du trousseau déjà utilisée : {0}",
   "Saved to keyring: {0}": "Enregistré dans le trousseau : {0}",
-  "No Maprisma keyring entries found yet.": "Aucune entrée Maprisma trouvée dans le trousseau pour l'instant."
+  "No Maprisma keyring entries found yet.": "Aucune entrée Maprisma trouvée dans le trousseau pour l'instant.",
+  "This agent cannot connect to a local LLM in Maprisma.": "Cet agent ne peut pas être connecté à un LLM local dans Maprisma.",
+  "Maprisma has no automatic installer for this agent on this PC.": "Maprisma ne dispose pas d’un installeur automatique pour cet agent sur ce PC.",
+  "Maprisma has no automatic installer for this provider on this PC.": "Maprisma ne dispose pas d’un installeur automatique pour ce fournisseur sur ce PC.",
+  "Install and enable {0} add-on": "Installer et activer le module {0}",
+  "Install {0} (and enable add-on)": "Installer {0} (et activer le module)",
+  "Enable {0} add-on": "Activer le module {0}",
+  "Set up {0} and connect it to {1}.": "Configurer {0} et le connecter à {1}.",
+  "{0} is connected to {1}.": "{0} est connecté à {1}.",
+  "Next: {0}": "Suivant : {0}",
+  "{0} step": "{0} étape",
+  "{0} steps": "{0} étapes"
 }

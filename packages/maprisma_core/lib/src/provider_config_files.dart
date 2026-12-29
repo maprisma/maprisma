@@ -3,6 +3,7 @@ import 'dart:io';
 import 'adapters.dart';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
+import 'windows_config.dart';
 import 'context.dart';
 import 'installers.dart' show checkTrusted, isOwnedUnit, patchLlamaUnitText;
 import 'inventory.dart' show chatModels;
@@ -24,6 +25,14 @@ final class ProviderConfigFiles {
   late final context = ContextReader(files, config);
   String get home => files.identity.home;
   String read(String path, {bool anchor = false}) {
+    if (Platform.isWindows) {
+      return withTrustedWindowsConfig(path, (exists) {
+        if (anchor && !exists) {
+          throw const FormatException('Configuration file is missing');
+        }
+        return config.read(path);
+      });
+    }
     checkTrusted(p.dirname(path), files.posix);
     final st = files.posix.lstatFull(path);
     if (anchor && st == null) {

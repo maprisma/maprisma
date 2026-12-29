@@ -2,9 +2,11 @@ import 'prompt_input.dart';
 import 'provider_config.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'action_rules.dart';
 import 'adapters.dart' show Adapter;
-import 'desktop.dart' show whichIn;
+import 'agent_catalog.dart'
+    show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'health_report.dart' show pcInfo;
 import 'installers.dart' show koboldConfigName;
 import 'inventory.dart' show chatModels;
@@ -44,6 +46,27 @@ bool smartHasResearch(Adapter adapter) {
   return argv is List && argv.isNotEmpty;
 }
 
+/// Whether [adapter] can answer a one-shot Ask AI request via a guarded
+/// `[rewrite]` table or a closed, in-use `[ask]` table (never `helper = false`)
+/// that never places the prompt in process arguments.
+bool smartCanAsk(Adapter adapter) {
+  if (!adapter.facts.containsKey('closed')) return false;
+  final rewrite = adapter.table('rewrite')['argv'];
+  if (rewrite is List && rewrite.isNotEmpty) return true;
+  final ask = adapter.table('ask');
+  if (ask['helper'] == false) return false;
+  final rawArgv = ask['argv'];
+  if (rawArgv is! List ||
+      rawArgv.isEmpty ||
+      !rawArgv.every((a) => a is String)) {
+    return false;
+  }
+  final argv = rawArgv.cast<String>();
+  if (argv.any((a) => a.contains(promptPlaceholder))) return false;
+  return validPromptStdin(ask['stdin']) ||
+      argv.any(promptFilePlaceholders.contains);
+}
+
 /// Texts of the core; the core words them when it hands a result over.
 const smartNotYet = 'This column does not take requests yet.',
     smartNoModel = 'No model was found for this search.',
@@ -61,7 +84,12 @@ const smartMapUnavailable =
         "I can't make that map change. Try another item or ask again.",
     smartMapChatModel = 'Choose an available chat model.',
     smartCloudForeign = 'An agent can only sign in to its own online provider.',
-    smartCloudNoLogin = 'This agent has no sign-in that the app can start.';
+    smartCloudNoLogin = 'This agent has no sign-in that the app can start.',
+    smartNoLocalLlm = 'This agent cannot connect to a local LLM in Maprisma.',
+    smartNoInstallerAgent =
+        'Maprisma has no automatic installer for this agent on this PC.',
+    smartNoInstallerProvider =
+        'Maprisma has no automatic installer for this provider on this PC.';
 
 /// What one line of an answer may be, for the card.
 String _line(dynamic value, [int limit = 300]) {
@@ -175,6 +203,7 @@ List<ActionCheck> smartCandidateChecks(Map candidate) {
       'action': text('step'),
       'command': text('command'),
     }),
+    'setup_connect' => smartSetupChecks(action),
     'menu_action' => smartMenuChecks(action),
     'provider_config' => [ActionCheck('update', 'providers', text('key'))],
     'provider_action' => [
@@ -568,6 +597,655 @@ String _addonChoice(Map facts) {
       'when an add-on should be shown, switched on or off, installed, updated or removed; only where that step is true above. An add-on puts an agent or a local LLM on the map; switching it off or removing it does not uninstall the program.\n';
 }
 
+/// Compact `setup_connect` choice for prompts that have setup inventory.
+String _setupConnectChoice(Map facts) {
+  final agents = facts['setup_agents'];
+  final providers = facts['setup_providers'];
+  if (agents is! List ||
+      providers is! List ||
+      agents.isEmpty ||
+      providers.isEmpty) {
+    return '';
+  }
+  List<Map<String, dynamic>> compactAgents() => [
+    for (final a in agents.cast<Map>())
+      {
+        'key': a['key'],
+        'name': a['name'],
+        'addon_state': a['addon_state'],
+        'installed': a['installed'],
+        'local_llm': a['local_llm'],
+        if (a['own_cloud'] != null) 'own_cloud': a['own_cloud'],
+      },
+  ];
+  List<Map<String, dynamic>> compactProviders() => [
+    for (final p in providers.cast<Map>())
+      {
+        'key': p['key'],
+        'name': p['name'],
+        'kind': p['kind'],
+        'addon_state': p['addon_state'],
+        'installed': p['installed'],
+        if (p['kind'] == 'runtime') 'has_chat_model': p['has_chat_model'],
+      },
+  ];
+  return 'Setup agents (including disabled verified and catalog add-ons): ${jsonEncode(compactAgents())}.\n'
+      'Setup providers (including disabled verified and catalog add-ons): ${jsonEncode(compactProviders())}.\n'
+      '{"action":"setup_connect","agent":"<key from setup agents>","provider":"<key from setup providers>","model":"<optional exact model name>"}\n'
+      'for requests to install, enable, or set up an agent and connect it to a provider (e.g. installing an agent and connecting it to a provider), even when either add-on is disabled or only in the catalog. Maprisma checks both sides and builds the reviewed step-by-step plan.\n';
+}
+
+/// Action-rule checks for every step of a `setup_connect` workflow.
+/// Fails closed if `steps` is empty or contains an unrecognized step kind.
+List<ActionCheck> smartSetupChecks(Map action) {
+  final rawSteps = action['steps'];
+  if (rawSteps is! List || rawSteps.isEmpty) {
+    throw const FormatException('Invalid setup workflow');
+  }
+  final checks = <ActionCheck>[];
+  for (final raw in rawSteps) {
+    if (raw is! Map) throw const FormatException('Invalid setup step');
+    final kind = raw['kind'];
+    switch (kind) {
+      case 'addon_install':
+        final addon = '${raw['addon'] ?? ''}';
+        if (addon.isEmpty) throw const FormatException('Invalid setup step');
+        checks.add(
+          ActionCheck(
+            'install',
+            ruleAddonCategory(addon),
+            ruleAddonItem(addon),
+          ),
+        );
+        if (raw['enable_after'] == true) {
+          checks.addAll(
+            actionChecks('addons.set_enabled', {'id': addon, 'enabled': true}),
+          );
+        }
+      case 'addon_enable':
+        final addon = '${raw['addon'] ?? ''}';
+        if (addon.isEmpty) throw const FormatException('Invalid setup step');
+        checks.addAll(
+          actionChecks('addons.set_enabled', {'id': addon, 'enabled': true}),
+        );
+      case 'agent_install':
+        final command = '${raw['command'] ?? ''}';
+        if (command.isEmpty) throw const FormatException('Invalid setup step');
+        final enableAddon = raw['enable_addon'];
+        if (enableAddon is String && enableAddon.isNotEmpty) {
+          checks.addAll(
+            actionChecks('addons.set_enabled', {
+              'id': enableAddon,
+              'enabled': true,
+            }),
+          );
+        }
+        checks.addAll(
+          actionChecks('agents.action_preview', {
+            'action': 'install',
+            'command': command,
+          }),
+        );
+      case 'provider_install':
+        final key = '${raw['key'] ?? ''}';
+        if (key.isEmpty) throw const FormatException('Invalid setup step');
+        final enableAddon = raw['enable_addon'];
+        if (enableAddon is String && enableAddon.isNotEmpty) {
+          checks.addAll(
+            actionChecks('addons.set_enabled', {
+              'id': enableAddon,
+              'enabled': true,
+            }),
+          );
+        }
+        checks.add(ActionCheck('install', 'providers', key));
+      case 'connect_provider':
+        final command = '${raw['command'] ?? ''}';
+        final item = '${raw['item'] ?? ''}';
+        final model = '${raw['model'] ?? ''}';
+        if (command.isEmpty || item.isEmpty) {
+          throw const FormatException('Invalid setup step');
+        }
+        checks.addAll(
+          actionChecks('connections.preview', {
+            'kind': 'provider',
+            'command': command,
+            'item': item,
+            'remove': false,
+            'model': model,
+            'use_now': model.isNotEmpty,
+          }),
+        );
+        if (model.isNotEmpty) {
+          checks.add(ActionCheck('connect', 'models', model, command));
+        }
+      case 'connect_cloud':
+        final command = '${raw['command'] ?? ''}';
+        if (command.isEmpty) throw const FormatException('Invalid setup step');
+        checks.addAll(
+          actionChecks('agents.action_preview', {
+            'action': 'login',
+            'command': command,
+          }),
+        );
+      default:
+        throw const FormatException('Invalid setup step');
+    }
+  }
+  return checks;
+}
+
+Map<String, dynamic> _resolveSetupItem(
+  List items,
+  String query,
+  String kindLabel, {
+  bool exactOnly = false,
+}) {
+  final exact = items.whereType<Map>().where((i) => i['key'] == query).toList();
+  if (exact.length == 1) return Map<String, dynamic>.from(exact.single);
+  if (exactOnly) {
+    throw FormatException('Unknown $kindLabel "$query".');
+  }
+  final lower = query.trim().toLowerCase();
+  final folded = items
+      .whereType<Map>()
+      .where(
+        (i) =>
+            '${i['key'] ?? ''}'.toLowerCase() == lower ||
+            '${i['name'] ?? ''}'.toLowerCase() == lower,
+      )
+      .toList();
+  if (folded.length == 1) return Map<String, dynamic>.from(folded.single);
+  if (folded.length > 1) {
+    throw FormatException('Multiple ${kindLabel}s match "$query".');
+  }
+  throw FormatException('Unknown $kindLabel "$query".');
+}
+
+String _smartTemplate(String template, List<String> args) {
+  var out = template;
+  for (var i = 0; i < args.length; i++) {
+    out = out.replaceAll('{$i}', args[i]);
+  }
+  return out;
+}
+
+String _smartIdTr(String text) => text;
+
+bool _isConnectedEdge(
+  List edges,
+  String agentKey,
+  String providerKey, {
+  String? requestedModel,
+  bool allowAvailable = false,
+}) {
+  final source = 'agent:$agentKey';
+  final isCloud = providerKey.startsWith('cloud:');
+  final target = isCloud ? providerKey : 'runtime:$providerKey';
+  final providerOk = edges.whereType<Map>().any(
+    (e) =>
+        e['source'] == source &&
+        e['target'] == target &&
+        (e['kind'] == 'uses' ||
+            e['kind'] == 'connected' ||
+            (!isCloud && allowAvailable && e['kind'] == 'available')),
+  );
+  if (!providerOk) return false;
+  if (requestedModel == null || requestedModel.isEmpty) return true;
+  final modelTarget = isCloud
+      ? 'model:$providerKey:${requestedModel.toLowerCase()}'
+      : 'model:runtime:$providerKey:${requestedModel.toLowerCase()}';
+  return edges.whereType<Map>().any(
+    (e) =>
+        e['source'] == source &&
+        e['target'] == modelTarget &&
+        e['kind'] == 'default',
+  );
+}
+
+List<Map<String, dynamic>> smartBuildSetupSteps(
+  Map<String, dynamic> agent,
+  Map<String, dynamic> provider, {
+  String? requestedModel,
+  List edges = const [],
+  String Function(String) tr = _smartIdTr,
+}) {
+  final steps = <Map<String, dynamic>>[];
+  final agentKey = '${agent['key']}';
+  final agentName = '${agent['name'] ?? agentKey}';
+  final agentAddon = agent['addon'] as String?;
+  final agentAddonState = '${agent['addon_state'] ?? 'enabled'}';
+  final agentInstalled = agent['installed'];
+
+  Map<String, dynamic> makeStep(
+    Map<String, dynamic> base,
+    String titleKey,
+    List<String> titleArgs,
+  ) => {
+    ...base,
+    'title_key': titleKey,
+    'title_args': titleArgs,
+    'title': _smartTemplate(tr(titleKey), titleArgs),
+  };
+
+  if (agentAddonState == 'catalog' && agentAddon != null) {
+    steps.add(
+      makeStep(
+        {
+          'id': 'agent_addon_install',
+          'kind': 'addon_install',
+          'addon': agentAddon,
+          'name': agentName,
+          'enable_after': true,
+        },
+        'Install and enable {0} add-on',
+        [agentName],
+      ),
+    );
+    steps.add(
+      makeStep(
+        {
+          'id': 'agent_install',
+          'kind': 'agent_install',
+          'command': agentKey,
+          'name': agentName,
+          'enable_addon': null,
+        },
+        'Install {0}',
+        [agentName],
+      ),
+    );
+  } else {
+    if (agentAddonState == 'disabled' && agentAddon != null) {
+      steps.add(
+        makeStep(
+          {
+            'id': 'agent_addon_enable',
+            'kind': 'addon_enable',
+            'addon': agentAddon,
+            'name': agentName,
+          },
+          'Enable {0} add-on',
+          [agentName],
+        ),
+      );
+    }
+    if (agentInstalled == false) {
+      steps.add(
+        makeStep(
+          {
+            'id': 'agent_install',
+            'kind': 'agent_install',
+            'command': agentKey,
+            'name': agentName,
+            'enable_addon': null,
+          },
+          'Install {0}',
+          [agentName],
+        ),
+      );
+    }
+  }
+
+  final provKey = '${provider['key']}';
+  final provName = '${provider['name'] ?? provKey}';
+  final provKind = '${provider['kind'] ?? 'runtime'}';
+  final provAddon = provider['addon'] as String?;
+  final provAddonState = '${provider['addon_state'] ?? 'enabled'}';
+  final provInstalled = provider['installed'];
+
+  if (provAddonState == 'catalog' && provAddon != null) {
+    steps.add(
+      makeStep(
+        {
+          'id': 'provider_addon_install',
+          'kind': 'addon_install',
+          'addon': provAddon,
+          'name': provName,
+          'enable_after': true,
+        },
+        'Install and enable {0} add-on',
+        [provName],
+      ),
+    );
+    if (provKind == 'runtime') {
+      steps.add(
+        makeStep(
+          {
+            'id': 'provider_install',
+            'kind': 'provider_install',
+            'key': provKey,
+            'name': provName,
+            'enable_addon': null,
+          },
+          'Install {0}',
+          [provName],
+        ),
+      );
+    }
+  } else {
+    if (provAddonState == 'disabled' && provAddon != null) {
+      steps.add(
+        makeStep(
+          {
+            'id': 'provider_addon_enable',
+            'kind': 'addon_enable',
+            'addon': provAddon,
+            'name': provName,
+          },
+          'Enable {0} add-on',
+          [provName],
+        ),
+      );
+    }
+    if (provKind == 'runtime' && provInstalled == false) {
+      steps.add(
+        makeStep(
+          {
+            'id': 'provider_install',
+            'kind': 'provider_install',
+            'key': provKey,
+            'name': provName,
+            'enable_addon': null,
+          },
+          'Install {0}',
+          [provName],
+        ),
+      );
+    }
+  }
+
+  final models = (provider['models'] as List? ?? const [])
+      .whereType<String>()
+      .toList();
+  final hasRequestedModel = requestedModel != null && requestedModel.isNotEmpty;
+  if (provKind == 'cloud' && hasRequestedModel) {
+    throw const FormatException(smartMapChatModel);
+  }
+  if (provKind == 'runtime' && hasRequestedModel) {
+    if (!modelKey.hasMatch(requestedModel) ||
+        chatModels([requestedModel]).isEmpty ||
+        !models.contains(requestedModel)) {
+      throw const FormatException(smartMapChatModel);
+    }
+  }
+  final validModels = [
+    for (final m in models)
+      if (modelKey.hasMatch(m)) m,
+  ];
+  final model = hasRequestedModel
+      ? requestedModel
+      : (validModels.isNotEmpty ? validModels.first : '');
+  final allowAvailable =
+      provKind == 'runtime' && !hasRequestedModel && model.isEmpty;
+
+  final alreadyConnected = _isConnectedEdge(
+    edges,
+    agentKey,
+    provKey,
+    requestedModel: hasRequestedModel ? requestedModel : null,
+    allowAvailable: allowAvailable,
+  );
+  if (!alreadyConnected) {
+    if (provKind == 'runtime') {
+      steps.add(
+        makeStep(
+          {
+            'id': 'connect',
+            'kind': 'connect_provider',
+            'command': agentKey,
+            'item': provKey,
+            'model': model,
+            'use_now': model.isNotEmpty,
+            'name': '$agentName → $provName',
+          },
+          'Connect {0} to {1}',
+          [agentName, provName],
+        ),
+      );
+    } else {
+      steps.add(
+        makeStep(
+          {
+            'id': 'connect',
+            'kind': 'connect_cloud',
+            'command': agentKey,
+            'item': provKey,
+            'name': '$agentName → $provName',
+          },
+          'Connect {0} to {1}',
+          [agentName, provName],
+        ),
+      );
+    }
+  }
+  return steps;
+}
+
+/// Validates a `setup_connect` LLM intent and builds the deterministic setup
+/// checklist against supplied setup inventory facts.
+Map<String, dynamic> smartSetupConnect(Map answer, Map facts) {
+  const allowedKeys = {
+    'action',
+    'area',
+    'agent',
+    'provider',
+    'model',
+    'summary',
+  };
+  if (answer.keys.any((k) => !allowedKeys.contains(k)) ||
+      answer['agent'] is! String ||
+      answer['provider'] is! String ||
+      (answer['model'] != null && answer['model'] is! String) ||
+      (answer['summary'] != null && answer['summary'] is! String)) {
+    throw const FormatException('Invalid setup request');
+  }
+  final setupAgents = facts['setup_agents'] as List? ?? const [];
+  final setupProviders = facts['setup_providers'] as List? ?? const [];
+  final agent = _resolveSetupItem(
+    setupAgents,
+    answer['agent'] as String,
+    'agent',
+  );
+  final provider = _resolveSetupItem(
+    setupProviders,
+    answer['provider'] as String,
+    'provider',
+  );
+  final requestedModel = (answer['model'] as String?)?.trim();
+  final provKind = '${provider['kind'] ?? 'runtime'}';
+
+  if (provKind == 'runtime' && agent['local_llm'] == false) {
+    return {
+      'status': 'redirect',
+      'instead': {'hint': smartNoLocalLlm, 'column': null, 'request': null},
+    };
+  }
+  if (provKind == 'cloud' && agent['addon_state'] != 'catalog') {
+    if (agent['own_cloud'] != provider['key']) {
+      throw const FormatException(smartCloudForeign);
+    }
+    if (agent['login'] != true) {
+      throw const FormatException(smartCloudNoLogin);
+    }
+  }
+  if (agent['installed'] == false && agent['installable'] == false) {
+    return {
+      'status': 'redirect',
+      'instead': {
+        'hint': smartNoInstallerAgent,
+        'column': null,
+        'request': null,
+      },
+    };
+  }
+  if (provKind == 'runtime' &&
+      provider['installed'] == false &&
+      provider['installable'] == false) {
+    return {
+      'status': 'redirect',
+      'instead': {
+        'hint': smartNoInstallerProvider,
+        'column': null,
+        'request': null,
+      },
+    };
+  }
+
+  final edges = facts['map_edges'] as List? ?? const [];
+  final rawSteps = smartBuildSetupSteps(
+    agent,
+    provider,
+    requestedModel: requestedModel,
+    edges: edges,
+  );
+  if (rawSteps.isEmpty) {
+    return {
+      'status': 'redirect',
+      'instead': {'hint': smartNothingToDo, 'column': null, 'request': null},
+    };
+  }
+
+  final steps = [
+    for (final (i, s) in rawSteps.indexed)
+      {...s, 'status': i == 0 ? 'next' : 'pending'},
+  ];
+  final agentName = '${agent['name'] ?? agent['key']}';
+  final provName = '${provider['name'] ?? provider['key']}';
+  final hasSummary =
+      answer['summary'] is String &&
+      (answer['summary'] as String).trim().isNotEmpty;
+  final subtitleKey = steps.length == 1 ? '{0} step' : '{0} steps';
+  final subtitleArgs = ['${steps.length}'];
+  return {
+    'status': 'proposal',
+    'summary': hasSummary
+        ? _line(answer['summary'], 1000)
+        : 'Set up $agentName and connect it to $provName.',
+    if (!hasSummary) ...{
+      'summary_key': 'Set up {0} and connect it to {1}.',
+      'summary_args': [agentName, provName],
+    },
+    'candidates': [
+      {
+        'id': 'c1',
+        'kind': 'setup_connect',
+        'title': '$agentName → $provName',
+        'subtitle': _smartTemplate(subtitleKey, subtitleArgs),
+        'subtitle_key': subtitleKey,
+        'subtitle_args': subtitleArgs,
+        'reason': '',
+        'fit': 'ok',
+        'size': 0,
+        'agent': agent['key'],
+        'agent_name': agentName,
+        'provider': provider['key'],
+        'provider_name': provName,
+        'steps': steps,
+        'next': steps.first,
+        'action': {
+          'kind': 'setup_connect',
+          'agent': agent['key'],
+          'provider': provider['key'],
+          'model': requestedModel,
+          'steps': steps,
+        },
+      },
+    ],
+  };
+}
+
+/// Reconciles a stored `setup_connect` intent against live discovery state and
+/// returns the refreshed checklist plus the next permitted step (never trusting
+/// client completion flags).
+Map<String, dynamic> smartReconcileSetup({
+  required String agentKey,
+  required String providerKey,
+  String? requestedModel,
+  required List<Map<String, dynamic>> setupAgents,
+  required List<Map<String, dynamic>> setupProviders,
+  required List edges,
+  String Function(String) tr = _smartIdTr,
+}) {
+  final agent = _resolveSetupItem(
+    setupAgents,
+    agentKey,
+    'agent',
+    exactOnly: true,
+  );
+  final provider = _resolveSetupItem(
+    setupProviders,
+    providerKey,
+    'provider',
+    exactOnly: true,
+  );
+  final provKind = '${provider['kind'] ?? 'runtime'}';
+  final agentName = '${agent['name'] ?? agentKey}';
+  final provName = '${provider['name'] ?? providerKey}';
+
+  if (provKind == 'runtime' && agent['local_llm'] == false) {
+    throw const FormatException(smartNoLocalLlm);
+  }
+  if (provKind == 'cloud' && agent['addon_state'] != 'catalog') {
+    if (agent['own_cloud'] != provider['key']) {
+      throw const FormatException(smartCloudForeign);
+    }
+    if (agent['login'] != true) {
+      throw const FormatException(smartCloudNoLogin);
+    }
+  }
+  if (agent['installed'] == false && agent['installable'] == false) {
+    throw const FormatException(smartNoInstallerAgent);
+  }
+  if (provKind == 'runtime' &&
+      provider['installed'] == false &&
+      provider['installable'] == false) {
+    throw const FormatException(smartNoInstallerProvider);
+  }
+
+  final remaining = smartBuildSetupSteps(
+    agent,
+    provider,
+    requestedModel: requestedModel,
+    edges: edges,
+    tr: tr,
+  );
+  if (remaining.isEmpty) {
+    return {
+      'agent': agentKey,
+      'agent_name': agentName,
+      'provider': providerKey,
+      'provider_name': provName,
+      'done': true,
+      'next': null,
+      'steps': const <Map<String, dynamic>>[],
+      'summary': _smartTemplate(tr('{0} is connected to {1}.'), [
+        agentName,
+        provName,
+      ]),
+    };
+  }
+  final steps = [
+    for (final (i, s) in remaining.indexed)
+      {
+        ...Map<String, dynamic>.from(s)
+          ..remove('title_key')
+          ..remove('title_args'),
+        'status': i == 0 ? 'next' : 'pending',
+      },
+  ];
+  return {
+    'agent': agentKey,
+    'agent_name': agentName,
+    'provider': providerKey,
+    'provider_name': provName,
+    'done': false,
+    'next': steps.first,
+    'steps': steps,
+    'summary': _smartTemplate(tr('Next: {0}'), ['${steps.first['title']}']),
+  };
+}
+
 /// Before a search and a second paid answer: refused unless a narrower rule
 /// could still allow one item.
 Map<String, dynamic>? smartRefused(Map facts, String action, String category) {
@@ -957,6 +1635,7 @@ String smartAgentsPrompt(Map facts) {
       'to open its details page.\n'
       'naming only agents for which that action is true above.\n'
       '${_addonChoice(facts)}'
+      '${_setupConnectChoice(facts)}'
       '$_lookupChoice'
       '{"action": "clarify", "question": "<one short question>", "choices": ["<2 to 4 short answers>"]}\n'
       'when you cannot tell which agent is meant.\n'
@@ -1000,6 +1679,7 @@ Future<Map<String, dynamic>> smartAgents(
     };
   }
   if (action == 'addon') return smartAddons(answer, facts);
+  if (action == 'setup_connect') return smartSetupConnect(answer, facts);
   const names = {
     'install': 'install',
     'update': 'update',
@@ -1081,6 +1761,7 @@ String smartProvidersPrompt(Map facts) {
       'when AI programs or model folders already on this PC (also on another disk or installation) should be found, a found local LLM reconnected, or a found model folder reused: '
       'it opens Find existing AI, which looks through this PC and shows each find with its own preview.\n'
       '${_addonChoice(facts)}'
+      '${_setupConnectChoice(facts)}'
       '$_lookupChoice'
       '{"action": "clarify", "question": "<one short question>", "choices": ["<2 to 4 short answers>"]}\n'
       'when you cannot tell which provider is meant.\n'
@@ -1129,6 +1810,7 @@ Future<Map<String, dynamic>> smartProviders(
     };
   }
   if (action == 'addon') return smartAddons(answer, facts);
+  if (action == 'setup_connect') return smartSetupConnect(answer, facts);
   if (action == 'existing') {
     final step = answer['step'];
     if (!smartMenuNames['existing']!.containsKey(step)) {
@@ -2062,7 +2744,7 @@ SmartAgent? smartLookup(
   return (question) async {
     final work = '$home/.cache/maprisma/research';
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
     final schema = '$work/schema-$smartTask-$pid.json';
     Posix().atomicWrite(
       schema,
@@ -2077,19 +2759,21 @@ SmartAgent? smartLookup(
             '{"answer": "<the text>", "sources": ["<https addresses you used>"]}';
     // The prompt on stdin, never in argv (2.2.4).
     final stdin = promptStdinBytes(prompt, true);
-    final binary = whichIn(command, env['PATH'] ?? '') ?? command;
+    final effectiveEnv = helperEnvironment(env, home);
+    final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+    if (binary == null) throw const FormatException('Helper unavailable');
     final argv = guardBackground(
       adapter,
       command,
       researchArgv(research, binary, schema),
-      env,
+      effectiveEnv,
       home,
     );
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     try {
       final (out, done, cancelled) = await runLookUp(argv, stdin, {
-        ...env,
+        ...withBinaryDirOnPath(effectiveEnv, binary),
         'MAPRISMA_NO_PROVIDERS': '1',
       }, work);
       if (cancelled) throw StateError('Stopped');
@@ -2178,65 +2862,150 @@ SmartAgent smartAgent(
     };
   }
   if (adapter == null) throw const FormatException('Helper unavailable');
+  final effectiveEnv = helperEnvironment(env, home);
   final rewrite = [
     for (final x in (adapter.table('rewrite')['argv'] as List? ?? const []))
       '$x',
   ];
-  if (rewrite.isEmpty) {
+  final useRewrite = adapter.facts.containsKey('closed') && rewrite.isNotEmpty;
+  if (!useRewrite && !smartCanAsk(adapter)) {
     throw const FormatException('Helper unavailable');
   }
   final work = '$home/.cache/maprisma/research';
+  if (useRewrite) {
+    return (prompt) async {
+      Directory(work).createSync(recursive: true);
+      if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
+      final answerFile = '$work/answer-$smartTask-$pid.txt';
+      final writesFile = rewrite.contains('{answer}');
+      void removeAnswer() {
+        try {
+          File(answerFile).deleteSync();
+        } on FileSystemException {
+          // none, or already gone
+        }
+      }
+
+      removeAnswer();
+      final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+      if (binary == null) throw const FormatException('Helper unavailable');
+      final argv = guardBackground(
+        adapter,
+        command,
+        [
+          binary,
+          for (final a in rewrite.skip(1)) a == '{answer}' ? answerFile : a,
+        ],
+        effectiveEnv,
+        home,
+      );
+      ({int input, int cached, int output, double? cost})? usage;
+      var ok = false, result = '';
+      try {
+        beforeRun?.call(null);
+        final (
+          out,
+          done,
+          cancelled,
+        ) = await runLookUp(argv, utf8.encode(prompt), {
+          ...withBinaryDirOnPath(effectiveEnv, binary),
+          'MAPRISMA_NO_PROVIDERS': '1',
+        }, work);
+        if (cancelled) throw StateError('Stopped');
+        final text = utf8.decode(out, allowMalformed: true);
+        final (answer, used) = parseOutput('text', text);
+        usage = used;
+        if (!done) throw StateError('no answer');
+        ok = true;
+        result = 'answered';
+        if (!writesFile) return answer;
+        if (!File(answerFile).existsSync()) throw StateError('no answer');
+        return File(answerFile).readAsStringSync();
+      } catch (error) {
+        result = errorText(error);
+        if (result.length > 120) result = result.substring(0, 120);
+        rethrow;
+      } finally {
+        removeAnswer();
+        recordRun(
+          runLogPath(env, home),
+          plugin,
+          smartTask,
+          command,
+          usage,
+          ok,
+          result: result,
+        );
+      }
+    };
+  }
+  final askTable = adapter.table('ask');
+  final askArgv = [
+    for (final x in (askTable['argv'] as List? ?? const []))
+      if (x != '{effort}') '$x',
+  ];
+  final stdinMode = validPromptStdin(askTable['stdin'])
+      ? askTable['stdin']
+      : null;
   return (prompt) async {
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
-    final answerFile = '$work/answer-$smartTask-$pid.txt';
-    final writesFile = rewrite.contains('{answer}');
-    void removeAnswer() {
-      try {
-        File(answerFile).deleteSync();
-      } on FileSystemException {
-        // none, or already gone
-      }
-    }
-
-    removeAnswer();
-    final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-    final argv = guardBackground(
-      adapter,
-      command,
-      [
-        binary,
-        for (final a in rewrite.skip(1)) a == '{answer}' ? answerFile : a,
-      ],
-      env,
-      home,
-    );
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
+    final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+    if (binary == null) throw const FormatException('Helper unavailable');
+    String? promptFile;
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     try {
-      beforeRun?.call(null);
-      final (out, done, cancelled) = await runLookUp(
-        argv,
-        utf8.encode(prompt),
-        {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
-        work,
+      final List<String> rawArgv;
+      final List<int> stdinBytes;
+      if (stdinMode != null) {
+        stdinBytes = promptStdinBytes(prompt, stdinMode);
+        rawArgv = [binary, ...askArgv.skip(1)];
+      } else {
+        promptFile = writePromptFile(
+          prompt,
+          promptFilesDir(effectiveEnv, p.join(work, 'prompts')),
+        );
+        rawArgv = [
+          binary,
+          ...fillPromptFile(askArgv.skip(1).toList(), promptFile),
+        ];
+        stdinBytes = const <int>[];
+      }
+      final argv = guardBackground(
+        adapter,
+        command,
+        rawArgv,
+        effectiveEnv,
+        home,
       );
+      beforeRun?.call(null);
+      final (out, done, cancelled) = await runLookUp(argv, stdinBytes, {
+        ...withBinaryDirOnPath(effectiveEnv, binary),
+        'MAPRISMA_NO_PROVIDERS': '1',
+      }, work);
       if (cancelled) throw StateError('Stopped');
       final text = utf8.decode(out, allowMalformed: true);
-      final (answer, used) = parseOutput('text', text);
-      usage = used;
-      if (!done) throw StateError('no answer');
+      final String answer;
+      if (stdinMode == agyStreamJson) {
+        final parsed = agyStreamJsonAnswer(text);
+        if (!done || parsed == null) throw StateError('no answer');
+        answer = parsed;
+      } else {
+        final (parsed, used) = parseOutput('text', text);
+        usage = used;
+        if (!done) throw StateError('no answer');
+        answer = parsed;
+      }
       ok = true;
       result = 'answered';
-      if (!writesFile) return answer;
-      if (!File(answerFile).existsSync()) throw StateError('no answer');
-      return File(answerFile).readAsStringSync();
+      return answer;
     } catch (error) {
       result = errorText(error);
       if (result.length > 120) result = result.substring(0, 120);
       rethrow;
     } finally {
-      removeAnswer();
+      deletePromptFile(promptFile);
       recordRun(
         runLogPath(env, home),
         plugin,
@@ -2282,7 +3051,7 @@ String smartAutoPrompt(Map facts) {
       '${_modelActionsChoice(facts)}${_moveChoice(facts)}'
       'MCP: ${_mcpFacts(mcp)}; cached updates: ${jsonEncode(facts['mcp_updates'])}. '
       'Use search with query/agents, connect with server/agents, connect_skill with skill/agents, disconnect with servers/skills/agents, or found with step found/unpack/update. '
-      '${_addonChoice(facts)}${smartMapChoice(facts)}\n${_request(facts)}';
+      '${_addonChoice(facts)}${_setupConnectChoice(facts)}${smartMapChoice(facts)}\n${_request(facts)}';
 }
 
 /// map.smart_ask in the worker: the result for tasks.status (`action` stays in
@@ -2401,6 +3170,8 @@ Future<Map<String, dynamic>> smartAsk(
       };
     } else if (action == 'addon') {
       result = smartAddons(decision!, facts);
+    } else if (action == 'setup_connect') {
+      result = smartSetupConnect(decision!, facts);
     } else if (action == 'map_edit') {
       result = smartMapEdit(decision!, facts);
     } else {
@@ -2505,22 +3276,76 @@ Map<String, dynamic> smartWorded(
     smartMapChatModel,
     smartCloudForeign,
     smartCloudNoLogin,
+    smartNoLocalLlm,
+    smartNoInstallerAgent,
+    smartNoInstallerProvider,
   };
   final instead = result['instead'];
-  return {
-    ...result,
-    if (own.contains(result['summary']))
-      'summary': tr(
-        result['summary'],
-      ).replaceAll('{0}', '${result['words'] ?? ''}'),
-    if (instead is Map && own.contains(instead['hint']))
-      'instead': {
-        ...instead,
-        'hint': tr(
-          instead['hint'] as String,
-        ).replaceAll('{0}', '${instead['words'] ?? ''}'),
-      },
-  };
+  final summaryKey = result['summary_key'];
+  final summaryArgs = result['summary_args'];
+  final rawCandidates = result['candidates'];
+  Map<String, dynamic> translateStep(Map step) {
+    final out = Map<String, dynamic>.from(step);
+    final key = out.remove('title_key');
+    final args = out.remove('title_args');
+    if (key is String && args is List) {
+      out['title'] = _smartTemplate(tr(key), [for (final a in args) '$a']);
+    }
+    return out;
+  }
+
+  final out =
+      <String, dynamic>{
+          ...result,
+          if (summaryKey is String && summaryArgs is List)
+            'summary': _smartTemplate(tr(summaryKey), [
+              for (final a in summaryArgs) '$a',
+            ])
+          else if (own.contains(result['summary']))
+            'summary': tr(
+              result['summary'],
+            ).replaceAll('{0}', '${result['words'] ?? ''}'),
+          if (instead is Map && own.contains(instead['hint']))
+            'instead': {
+              ...instead,
+              'hint': tr(
+                instead['hint'] as String,
+              ).replaceAll('{0}', '${instead['words'] ?? ''}'),
+            },
+          if (rawCandidates is List)
+            'candidates': [
+              for (final raw in rawCandidates)
+                if (raw is Map && raw['kind'] == 'setup_connect')
+                  () {
+                    final c = Map<String, dynamic>.from(raw);
+                    final subKey = c.remove('subtitle_key');
+                    final subArgs = c.remove('subtitle_args');
+                    if (subKey is String && subArgs is List) {
+                      c['subtitle'] = _smartTemplate(tr(subKey), [
+                        for (final a in subArgs) '$a',
+                      ]);
+                    }
+                    if (c['steps'] is List) {
+                      final translatedSteps = [
+                        for (final s in c['steps'] as List)
+                          if (s is Map) translateStep(s),
+                      ];
+                      c['steps'] = translatedSteps;
+                      if (c['next'] is Map && translatedSteps.isNotEmpty) {
+                        c['next'] = translatedSteps.first;
+                      }
+                    } else if (c['next'] is Map) {
+                      c['next'] = translateStep(c['next'] as Map);
+                    }
+                    return c;
+                  }()
+                else
+                  raw,
+            ],
+        }
+        ..remove('summary_key')
+        ..remove('summary_args');
+  return out;
 }
 
 /// Checked proposals kept in the core: the GUI names a candidate, it never
