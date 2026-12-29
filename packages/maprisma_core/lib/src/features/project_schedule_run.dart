@@ -93,6 +93,7 @@ Future<void> serveScheduledRuns(
   Future<void>? stop,
   Duration poll = const Duration(seconds: 2),
 }) async {
+  if (Platform.isWindows) plugin.takeOverSchedulePolling();
   var stopped = false;
   unawaited(stop?.then((_) => stopped = true));
   var quiet = 0;

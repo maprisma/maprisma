@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/action_rules.dart' show RuleRefused;
 import 'package:maprisma_core/src/desktop_schedules.dart';
@@ -667,7 +668,11 @@ void main() {
         Directory(units).deleteSync(recursive: true);
         await scheduler.remove(id);
       },
-      skip: Platform.environment['USER'] == 'root' ? 'root reads it' : false,
+      skip: !Platform.isLinux
+          ? 'POSIX permissions'
+          : Platform.environment['USER'] == 'root'
+          ? 'root reads it'
+          : false,
     );
 
     test(
@@ -696,7 +701,11 @@ void main() {
         Process.runSync('chmod', ['700', units]);
         expect(await scheduler.installed(), {id});
       },
-      skip: Platform.environment['USER'] == 'root' ? 'root reads it' : false,
+      skip: !Platform.isLinux
+          ? 'POSIX permissions'
+          : Platform.environment['USER'] == 'root'
+          ? 'root reads it'
+          : false,
     );
 
     test(
@@ -726,7 +735,7 @@ void main() {
         expect(await scheduler.installed(), isEmpty);
       },
     );
-  });
+  }, skip: !Platform.isLinux);
 
   group('scheduled runs of a project (task 101)', () {
     late Directory temporary;
@@ -1109,9 +1118,10 @@ void main() {
           ..writeAsStringSync(
             jsonEncode({'id': id, 'at': now.toIso8601String()}),
           );
-        Link(
+        createTestLink(
           p.join(spool, '$id.0000000000000001.request'),
-        ).createSync(target.path);
+          Platform.isWindows ? workspace : target.path,
+        );
         File(p.join(spool, '$id.0000000000000002.request')).writeAsStringSync(
           jsonEncode({'id': 'a' * 32, 'at': now.toIso8601String()}),
         );
@@ -1561,7 +1571,11 @@ void main() {
         Process.runSync('chmod', ['700', spool]);
         plugin = open();
       },
-      skip: Platform.environment['USER'] == 'root' ? 'root writes it' : false,
+      skip: !Platform.isLinux
+          ? 'POSIX permissions'
+          : Platform.environment['USER'] == 'root'
+          ? 'root writes it'
+          : false,
     );
 
     for (final mode in ['000', '500']) {
@@ -1591,7 +1605,11 @@ void main() {
             'The scheduled run could not be handed over to Maprisma. Its timer starts it again at the next planned time.',
           ]);
         },
-        skip: Platform.environment['USER'] == 'root' ? 'root writes it' : false,
+        skip: !Platform.isLinux
+            ? 'POSIX permissions'
+            : Platform.environment['USER'] == 'root'
+            ? 'root writes it'
+            : false,
       );
     }
 
@@ -1627,7 +1645,11 @@ void main() {
         await processes.single.finish('done');
         await waitUntil(() => plugin.idle);
       },
-      skip: Platform.environment['USER'] == 'root' ? 'root writes it' : false,
+      skip: !Platform.isLinux
+          ? 'POSIX permissions'
+          : Platform.environment['USER'] == 'root'
+          ? 'root writes it'
+          : false,
     );
 
     test(
@@ -1683,7 +1705,11 @@ void main() {
         Process.runSync('chmod', ['700', spool]);
         plugin = open(); // the store was let go: it opens again
       },
-      skip: Platform.environment['USER'] == 'root' ? 'root reads it' : false,
+      skip: !Platform.isLinux
+          ? 'POSIX permissions'
+          : Platform.environment['USER'] == 'root'
+          ? 'root reads it'
+          : false,
     );
 
     test(
