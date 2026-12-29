@@ -4176,5 +4176,16 @@
   "Enter a secret first before saving to the keyring.": "Vul eerst een geheim in voordat je het opslaat in de sleutelbos.",
   "Already using keyring reference: {0}": "Sleutelbos-verwijzing al in gebruik: {0}",
   "Saved to keyring: {0}": "Opgeslagen in sleutelbos: {0}",
-  "No Maprisma keyring entries found yet.": "Nog geen Maprisma-sleutelbositems gevonden."
+  "No Maprisma keyring entries found yet.": "Nog geen Maprisma-sleutelbositems gevonden.",
+  "This agent cannot connect to a local LLM in Maprisma.": "Deze agent kan in Maprisma niet met een lokale LLM worden verbonden.",
+  "Maprisma has no automatic installer for this agent on this PC.": "Maprisma heeft geen automatisch installatieprogramma voor deze agent op deze pc.",
+  "Maprisma has no automatic installer for this provider on this PC.": "Maprisma heeft geen automatisch installatieprogramma voor deze provider op deze pc.",
+  "Install and enable {0} add-on": "Add-on {0} installeren en inschakelen",
+  "Install {0} (and enable add-on)": "{0} installeren (en add-on inschakelen)",
+  "Enable {0} add-on": "Add-on {0} inschakelen",
+  "Set up {0} and connect it to {1}.": "{0} instellen en verbinden met {1}.",
+  "{0} is connected to {1}.": "{0} is verbonden met {1}.",
+  "Next: {0}": "Volgende: {0}",
+  "{0} step": "{0} stap",
+  "{0} steps": "{0} stappen"
 }

@@ -4176,5 +4176,16 @@
   "Enter a secret first before saving to the keyring.": "Bitte zuerst einen Schlüssel eingeben, bevor er im Schlüsselbund gespeichert wird.",
   "Already using keyring reference: {0}": "Schlüsselbund-Referenz wird bereits verwendet: {0}",
   "Saved to keyring: {0}": "Im Schlüsselbund gespeichert: {0}",
-  "No Maprisma keyring entries found yet.": "Noch keine Maprisma-Schlüsselbund-Einträge gefunden."
+  "No Maprisma keyring entries found yet.": "Noch keine Maprisma-Schlüsselbund-Einträge gefunden.",
+  "This agent cannot connect to a local LLM in Maprisma.": "Dieser Agent kann in Maprisma nicht mit einem lokalen LLM verbunden werden.",
+  "Maprisma has no automatic installer for this agent on this PC.": "Maprisma hat auf diesem PC keinen automatischen Installer für diesen Agenten.",
+  "Maprisma has no automatic installer for this provider on this PC.": "Maprisma hat auf diesem PC keinen automatischen Installer für diesen Anbieter.",
+  "Install and enable {0} add-on": "Add-on {0} installieren und aktivieren",
+  "Install {0} (and enable add-on)": "{0} installieren (und Add-on aktivieren)",
+  "Enable {0} add-on": "Add-on {0} aktivieren",
+  "Set up {0} and connect it to {1}.": "{0} einrichten und mit {1} verbinden.",
+  "{0} is connected to {1}.": "{0} ist mit {1} verbunden.",
+  "Next: {0}": "Weiter: {0}",
+  "{0} step": "{0} Schritt",
+  "{0} steps": "{0} Schritte"
 }

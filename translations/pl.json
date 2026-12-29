@@ -4257,5 +4257,16 @@
   "Enter a secret first before saving to the keyring.": "Najpierw wpisz klucz, zanim zapiszesz go w pęku kluczy.",
   "Already using keyring reference: {0}": "Odwołanie do pęku kluczy jest już używane: {0}",
   "Saved to keyring: {0}": "Zapisano w pęku kluczy: {0}",
-  "No Maprisma keyring entries found yet.": "Nie znaleziono jeszcze wpisów Maprisma w pęku kluczy."
+  "No Maprisma keyring entries found yet.": "Nie znaleziono jeszcze wpisów Maprisma w pęku kluczy.",
+  "This agent cannot connect to a local LLM in Maprisma.": "Tego agenta nie można połączyć z lokalnym modelem LLM w Maprisma.",
+  "Maprisma has no automatic installer for this agent on this PC.": "Maprisma nie ma automatycznego instalatora dla tego agenta na tym komputerze.",
+  "Maprisma has no automatic installer for this provider on this PC.": "Maprisma nie ma automatycznego instalatora dla tego dostawcy na tym komputerze.",
+  "Install and enable {0} add-on": "Zainstaluj i włącz dodatek {0}",
+  "Install {0} (and enable add-on)": "Zainstaluj {0} (i włącz dodatek)",
+  "Enable {0} add-on": "Włącz dodatek {0}",
+  "Set up {0} and connect it to {1}.": "Skonfiguruj {0} i połącz z {1}.",
+  "{0} is connected to {1}.": "{0} jest połączony z {1}.",
+  "Next: {0}": "Następnie: {0}",
+  "{0} step": "{0} krok",
+  "{0} steps": "{0} kroków"
 }
