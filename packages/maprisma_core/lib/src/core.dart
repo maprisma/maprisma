@@ -4244,7 +4244,7 @@ final class CoreService {
     )) {
       throw ServiceError('import_running');
     }
-    final io = reads.files.posix;
+    final io = importer.files.posix;
     final path = p.join(importer.log.directory, '.import.lock');
     if (reads.files.exists(path)) {
       final fd = io.openAt(-100, path, Posix.noFollow | Posix.nonBlock);

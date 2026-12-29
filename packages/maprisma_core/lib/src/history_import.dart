@@ -63,10 +63,18 @@ List<Map<String, dynamic>> historySources(
   final before = stamp(path);
   final walBefore = stamp('$path-wal');
   try {
-    final base = files.bytes(path, limit: maxDatabaseBytes);
-    final wal = files.exists('$path-wal')
-        ? files.bytes('$path-wal', limit: maxDatabaseBytes)
-        : null;
+    List<int>? readImage(String file) {
+      if (!Platform.isWindows) {
+        return files.bytes(file, limit: maxDatabaseBytes);
+      }
+      if (ScanFiles.credentialNames.contains(p.basename(file).toLowerCase())) {
+        return null;
+      }
+      return files.posix.readRegular(file, maxDatabaseBytes);
+    }
+
+    final base = readImage(path);
+    final wal = files.exists('$path-wal') ? readImage('$path-wal') : null;
     if (base == null || files.exists('$path-wal') && wal == null) {
       return (status: 'unavailable', database: null);
     }
@@ -374,7 +382,7 @@ final class HistoryImporter {
       if (info.uid != io.uid || info.mode & 0xf000 != 0x8000) {
         throw const FormatException('Unsafe history file');
       }
-      final size = io.statFull(fd).size;
+      final size = info.size;
       final partial = size > wholeBytes;
       final head = partial
           ? io.readAt(fd, 0, 65536)

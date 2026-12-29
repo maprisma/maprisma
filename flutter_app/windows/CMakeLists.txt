@@ -160,7 +160,7 @@ set_target_properties(maprisma_sqlite PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 add_dependencies(${BINARY_NAME} maprisma_sqlite)
 install(TARGETS maprisma_sqlite RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
-add_library(maprisma_windows SHARED runner/windows_terminal.cpp)
+add_library(maprisma_windows SHARED runner/windows_terminal.cpp runner/history_file.cpp)
 target_compile_definitions(maprisma_windows PRIVATE _WIN32_WINNT=0x0A00)
 add_dependencies(${BINARY_NAME} maprisma_windows)
 install(TARGETS maprisma_windows RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
