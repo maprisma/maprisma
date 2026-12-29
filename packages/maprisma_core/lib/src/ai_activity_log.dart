@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import 'agent_activity_report.dart' show activityTimeline;
 import 'scan_files.dart';
+import 'features/windows_history_io.dart';
 import 'posix_ffi.dart';
 import 'settings.dart';
 import 'history_topic.dart';
@@ -29,7 +29,10 @@ typedef ActivityUsage = ({
 });
 
 final class AiActivityLog {
-  AiActivityLog(this.files, this.settings);
+  AiActivityLog(ScanFiles input, this.settings)
+    : files = Platform.isWindows && input.posix is! WindowsHistoryIo
+          ? ScanFiles(input.identity, posix: WindowsHistoryIo())
+          : input;
   final ScanFiles files;
   final SettingsStore settings;
   final _pending = <Map<String, dynamic>>[];
@@ -42,10 +45,6 @@ final class AiActivityLog {
   static const _pageSize = 100;
   static final _day = RegExp(r'^\d{4}-\d{2}-\d{2}$');
   static final _source = RegExp(r'^(agent|runtime):[a-z0-9][a-z0-9_.-]{0,63}$');
-  static final _flock = DynamicLibrary.open(
-    'libc.so.6',
-  ).lookupFunction<Int Function(Int, Int), int Function(int, int)>('flock');
-
   void observe(
     Set<String> active, {
     Map<String, String> workingDirectories = const {},
@@ -134,7 +133,7 @@ final class AiActivityLog {
         2 | 0x40 | Posix.noFollow | Posix.nonBlock,
         0x180,
       );
-      if (io.stat(lock).uid != io.uid || _flock(lock, 6) != 0) {
+      if (io.stat(lock).uid != io.uid || !io.tryLockExclusive(lock)) {
         _pending.addAll(completed);
         return;
       }

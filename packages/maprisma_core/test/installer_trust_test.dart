@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:maprisma_core/src/installers.dart';
@@ -10,9 +11,17 @@ import 'package:test/test.dart';
 void main() {
   late Directory root;
   final posix = Posix();
-  setUp(() => root = Directory.systemTemp.createTempSync('maprisma-trust-'));
+  setUp(
+    () => root =
+        (Platform.isWindows
+                ? Directory(Platform.environment['LOCALAPPDATA']!)
+                : Directory.systemTemp)
+            .createTempSync('maprisma-trust-'),
+  );
   tearDown(() {
-    Process.runSync('chmod', ['-R', 'u+rwx', root.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['-R', 'u+rwx', root.path]);
+    }
     root.deleteSync(recursive: true);
   });
 
@@ -23,6 +32,64 @@ void main() {
     checkTrusted(root.path);
     checkTrusted('${root.path}/new/deeper');
   });
+
+  if (Platform.isWindows) {
+    void allowWrites(String path) {
+      final r = Process.runSync('icacls.exe', [path, '/grant', '*S-1-1-0:(W)']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+
+    test('a writable ACL or junction cannot be a Windows download folder', () {
+      final shared = Directory('${root.path}/shared')..createSync();
+      final link = Link('${root.path}/junction');
+      createTestLink(link.path, shared.path);
+      expect(() => checkTrusted(link.path), throwsStateError);
+      expect(() => checkTrusted('${link.path}/new'), throwsStateError);
+      expect(() => checkTrusted('${root.path}/a/../b'), throwsStateError);
+      allowWrites(shared.path);
+      expect(() => checkTrusted(shared.path), throwsStateError);
+      expect(() => checkTrusted('${shared.path}/missing'), throwsStateError);
+    });
+
+    test(
+      'Windows verification holds the file and rejects changes, aliases and broad write access',
+      () {
+        final files = ModelFiles(posix);
+        final file = File('${root.path}/payload')
+          ..writeAsStringSync('verified');
+        final digest = sha256.convert(utf8.encode('verified')).toString();
+        expect(
+          () => openVerified(files, file.path, sha256.convert([1]).toString()),
+          throwsStateError,
+        );
+        final fd = openVerified(files, file.path, digest);
+        try {
+          expect(
+            () => file.renameSync('${root.path}/moved'),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(files.digestOfFd(fd), digest);
+        } finally {
+          files.posix.close(fd);
+        }
+        final alias = File('${root.path}/alias');
+        expect(
+          Process.runSync('fsutil.exe', [
+            'hardlink',
+            'create',
+            alias.absolute.path,
+            file.absolute.path,
+          ]).exitCode,
+          0,
+        );
+        expect(() => openVerified(files, file.path, digest), throwsStateError);
+        alias.deleteSync();
+        allowWrites(file.path);
+        expect(() => openVerified(files, file.path, digest), throwsStateError);
+      },
+    );
+    return;
+  }
 
   test('a program folder others can write is refused, sticky or not', () {
     final shared = Directory('${root.path}/shared')..createSync();

@@ -128,7 +128,10 @@ void main() {
       });
       final snap = await hostOnly.dispatchAsync('dictation.snapshot', {});
       expect(snap['active'], 'local');
-      expect(snap['active_label'], 'Ollama at 127.0.0.1:11434 · whisper:latest');
+      expect(
+        snap['active_label'],
+        'Ollama at 127.0.0.1:11434 · whisper:latest',
+      );
       final target = (snap['local'] as Map)['target'] as Map;
       expect(target['runtime'], 'ollama');
       expect(target['address'], '127.0.0.1:11434');
@@ -163,9 +166,15 @@ void main() {
       await ipv6Ollama.dispatchAsync('settings.update', {
         'values': {'dictation_engine': 'local'},
       });
-      final snapOllama = await ipv6Ollama.dispatchAsync('dictation.snapshot', {});
+      final snapOllama = await ipv6Ollama.dispatchAsync(
+        'dictation.snapshot',
+        {},
+      );
       expect(snapOllama['active'], 'local');
-      expect(snapOllama['active_label'], 'Ollama at [::1]:11434 · whisper:latest');
+      expect(
+        snapOllama['active_label'],
+        'Ollama at [::1]:11434 · whisper:latest',
+      );
       final targetOllama = (snapOllama['local'] as Map)['target'] as Map;
       expect(targetOllama['address'], '[::1]:11434');
       ipv6Ollama.dispose();
@@ -228,10 +237,7 @@ void main() {
         runtimes.indexOf('LM Studio'),
         lessThan(runtimes.indexOf('Ollama')),
       );
-      expect(
-        runtimes.indexOf('LM Studio'),
-        lessThan(runtimes.indexOf('vLLM')),
-      );
+      expect(runtimes.indexOf('LM Studio'), lessThan(runtimes.indexOf('vLLM')));
       expect(
         runtimes.indexOf('LM Studio'),
         lessThan(runtimes.indexOf('KoboldCpp')),
@@ -285,10 +291,14 @@ void main() {
 
       const llamaPort = 18089;
       const ollamaPort = 18134;
-      final llamaProc = await Process.start(
-        llamaBin.path,
-        ['--host', '127.0.0.1', '--port', '$llamaPort', '-m', llamaModel.path],
-      );
+      final llamaProc = await Process.start(llamaBin.path, [
+        '--host',
+        '127.0.0.1',
+        '--port',
+        '$llamaPort',
+        '-m',
+        llamaModel.path,
+      ]);
       final ollamaProc = await Process.start(
         ollamaBin.path,
         ['serve'],

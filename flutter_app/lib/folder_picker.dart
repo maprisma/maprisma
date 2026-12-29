@@ -81,7 +81,7 @@ List<String> folderShortcuts({
       final href = RegExp(r'href="(file://[^"]+)"').firstMatch(b[1]!);
       if (href == null) continue;
       try {
-        add(Uri.parse(_xmlText(href[1]!)).toFilePath());
+        add(Uri.parse(_xmlText(href[1]!)).toFilePath(windows: false));
       } on FormatException {
         // Not a local path.
       } on UnsupportedError {

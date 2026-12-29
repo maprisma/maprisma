@@ -5,33 +5,41 @@ import 'package:test/test.dart';
 /// tasks.cancel stops the worker, as flutter_tasks does; a commit is never
 /// cancelled. It once only answered with the state, the worker went on.
 void main() {
+  late Directory home;
+  late ServerSocket listener;
+  late CoreTasks tasks;
+  setUp(() async {
+    home = Directory.systemTemp.createTempSync('task-cancel');
+    listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final script = File('${home.path}/worker.dart')
+      ..writeAsStringSync('''
+import 'dart:io';
+Future<void> main() async {
+  final socket = await Socket.connect(InternetAddress.loopbackIPv4, ${listener.port});
+  await socket.drain<void>();
+}
+''');
+    tasks = CoreTasks([Platform.resolvedExecutable, script.path]);
+  });
+  tearDown(() async {
+    await listener.close();
+    home.deleteSync(recursive: true);
+  });
   test('cancel ends a running worker and says stopped', () async {
-    final home = Directory.systemTemp.createTempSync('task-cancel');
-    addTearDown(() => home.deleteSync(recursive: true));
-    final pidFile = File('${home.path}/pid');
-    final script = File('${home.path}/worker.sh')
-      ..writeAsStringSync(
-        '#!/bin/sh\necho \$\$ > ${pidFile.path}\nexec sleep 30\n',
-      );
-    Process.runSync('chmod', ['+x', script.path]);
-    final tasks = CoreTasks([script.path]);
+    final connected = listener.first;
     final ident = tasks.startPrivate('mcp.tools', [1])['task'] as String;
-    for (var i = 0; i < 200 && !pidFile.existsSync(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    final pid = pidFile.readAsStringSync().trim();
+    addTearDown(() => tasks.cancel(ident));
+    final peer = await connected.timeout(const Duration(seconds: 10));
+    addTearDown(peer.destroy);
+    final exited = peer.drain<void>();
     expect(tasks.status(ident)['state'], 'running');
     expect(tasks.cancel(ident)['state'], 'stopped');
-    for (var i = 0; i < 300 && Directory('/proc/$pid').existsSync(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(Directory('/proc/$pid').existsSync(), isFalse);
+    await exited.timeout(const Duration(seconds: 5));
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(tasks.status(ident)['state'], 'stopped');
   });
 
   test('cancelled while starting: stopped, not failed', () async {
-    final tasks = CoreTasks(const ['/bin/sh', '-c', 'exec sleep 30']);
     final ident = tasks.startPrivate('mcp.tools', [1])['task'] as String;
     expect(tasks.cancel(ident)['state'], 'stopped');
     await Future<void>.delayed(const Duration(milliseconds: 800));

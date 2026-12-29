@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:toml/toml.dart';
 import 'package:path/path.dart' as p;
 import 'adapter_assets.g.dart';
+import 'features/windows_history_io.dart';
 import 'posix_ffi.dart';
 import 'prompt_input.dart';
 
@@ -136,14 +137,12 @@ final class Adapter {
     }
   }
   factory Adapter.load(String path, {Posix? posix}) {
-    if ([
-      'auth.json',
-      '.credentials.json',
-      'credentials.json',
-    ].contains(p.basename(path))) {
+    if (['auth.json', '.credentials.json', 'credentials.json'].contains(
+      Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path),
+    )) {
       throw const AdapterError('Credential files are not adapters');
     }
-    final io = posix ?? Posix();
+    final io = posix ?? (Platform.isWindows ? WindowsHistoryIo() : Posix());
     final fd = io.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
     try {
       if (![0, io.uid].contains(io.stat(fd).uid)) {

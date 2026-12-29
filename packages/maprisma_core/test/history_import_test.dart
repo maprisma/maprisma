@@ -10,6 +10,7 @@ import 'package:maprisma_core/src/history_topic.dart';
 import 'package:maprisma_core/src/reports_generate.dart';
 import 'package:maprisma_core/src/reports_sqlite.dart';
 import 'package:maprisma_core/src/scan_files.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -550,8 +551,9 @@ void main() {
         added.where(
           (path) =>
               path != identity.dataDir &&
-              !path.startsWith(log.directory) &&
-              !log.directory.startsWith('$path/'),
+              !p.equals(path, log.directory) &&
+              !p.isWithin(log.directory, path) &&
+              !p.isWithin(path, log.directory),
         ),
         isEmpty,
       );
@@ -745,6 +747,8 @@ void main() {
         ),
       );
       await active;
+      final retry = await importer('claude-files').run();
+      expect(retry['added'], 0);
       expect(report()['entries'], hasLength(2));
       expect((report()['entries'] as List).map((r) => r['origin']).toSet(), {
         'live',

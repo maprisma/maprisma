@@ -9,6 +9,7 @@ import 'desktop.dart' show whichIn;
 import 'model_downloads.dart';
 import 'model_hub.dart' show boundedOutput, netFetch;
 import 'posix_ffi.dart';
+import 'windows_download_io.dart';
 import 'provider_facts.dart';
 import 'provider_scans.dart' show ProviderScans;
 import 'py_values.dart' show pyJsonDumps;
@@ -406,6 +407,10 @@ Future<bool> runWithDiskBudget(
 /// by this account and not be a link. Parts not there yet are created by
 /// claim() inside the last checked folder, which checks again afterwards.
 void checkTrusted(String path, [Posix? posix]) {
+  if (Platform.isWindows) {
+    trustedWindowsDirectory(path);
+    return;
+  }
   final px = posix ?? _posix;
   if (!p.isAbsolute(path)) {
     throw StateError('$path: the program folder must be an absolute path');

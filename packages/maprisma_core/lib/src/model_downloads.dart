@@ -1,3 +1,4 @@
+import 'desktop.dart' show whichIn;
 import 'dart:async';
 import 'package:crypto/crypto.dart' hide sha256;
 import 'package:crypto/crypto.dart' as hashes show sha256;
@@ -9,6 +10,7 @@ import 'adapter_assets.g.dart';
 import 'installers.dart' show checkTrusted;
 import 'model_hub.dart';
 import 'posix_ffi.dart';
+import 'windows_download_io.dart';
 import 'provider_ops.dart';
 import 'py_values.dart';
 
@@ -76,7 +78,9 @@ String commonPath(Iterable<String> paths) {
 }
 
 final class ModelFiles {
-  ModelFiles(this.posix, {ModelHub? hub}) : hub = hub ?? ModelHub();
+  ModelFiles(Posix io, {ModelHub? hub})
+    : posix = Platform.isWindows ? WindowsDownloadIo() : io,
+      hub = hub ?? ModelHub();
   final Posix posix;
   final ModelHub hub;
   static const maxDownload = 8 * 1024 * 1024 * 1024;
@@ -233,7 +237,11 @@ final class ModelFiles {
     String sha256 = '',
     bool replace = true,
   }) async {
-    Directory(p.dirname(target)).createSync(recursive: true);
+    if (Platform.isWindows) {
+      ensureTrustedDir(p.dirname(target));
+    } else {
+      Directory(p.dirname(target)).createSync(recursive: true);
+    }
     final partial = stagingPath(target, sha256);
     final limit = size != 0 ? size : maxDownload;
     final fd = openStaging(partial);
@@ -345,7 +353,11 @@ final class ModelFiles {
         posix.truncate(fd, 0);
         final now = posix.lstatOwn(partial);
         if (now != null && now.identity.join(':') == st.identity.join(':')) {
-          File(partial).deleteSync();
+          if (posix case final WindowsDownloadIo io) {
+            io.discard(fd);
+          } else {
+            File(partial).deleteSync();
+          }
         }
         throw StateError(
           "${p.basename(target)} does not match the release's checksum; nothing was installed",
@@ -359,7 +371,11 @@ final class ModelFiles {
         );
       }
       if (replace) {
-        File(partial).renameSync(target);
+        if (posix case final WindowsDownloadIo io) {
+          io.publish(partial, target, st.identity, replace: true);
+        } else {
+          File(partial).renameSync(target);
+        }
       } else {
         placeNew(partial, target, st.identity);
       }
@@ -392,6 +408,13 @@ final class ModelFiles {
       );
     }
 
+    if (posix case final WindowsDownloadIo io) {
+      if (io.publish(partial, target, identity, discardOnConflict: true) ==
+          17) {
+        throw TargetExists('$target already exists; it was left as it is');
+      }
+      return;
+    }
     final linked = posix.linkNoFollow(partial, target);
     if (linked == 0) {
       dropPartial();
@@ -536,6 +559,10 @@ final class ModelFiles {
   /// time with mode 0755 inside the last existing one, held open: a name put
   /// there meanwhile (a link, someone else's folder) stops it.
   void ensureTrustedDir(String path) {
+    if (Platform.isWindows) {
+      trustedWindowsDirectory(path, create: true);
+      return;
+    }
     checkTrusted(path, posix);
     final target = p.normalize(path);
     var existing = target;
@@ -577,6 +604,49 @@ final class ModelFiles {
   /// left as it is.
   void linkInto(String linkDir, String name, String target) {
     final link = p.join(linkDir, name);
+    if (posix case final WindowsDownloadIo io) {
+      // A Windows account may not create symlinks. Publish a checked copy
+      // without replacing anything, including a junction or dangling link.
+      if (p.basename(name) != name || name == '.' || name == '..') {
+        throw StateError('Invalid model name');
+      }
+      ensureTrustedDir(linkDir);
+      if (_lexists(link)) return;
+      final source = io.openAt(-100, target, 0);
+      try {
+        final tmp = p.join(
+          linkDir,
+          '.model-$pid-${math.Random.secure().nextInt(1 << 32)}.part',
+        );
+        final dest = io.openAt(-100, tmp, 0xc2);
+        try {
+          try {
+            final size = io.statFull(source).size;
+            for (var offset = 0; offset < size;) {
+              final block = io.readAt(source, offset, 1024 * 1024);
+              if (block.isEmpty) throw StateError('Incomplete model');
+              io.write(dest, block);
+              offset += block.length;
+            }
+            io.sync(dest);
+            io.publish(
+              tmp,
+              link,
+              io.statFull(dest).identity,
+              discardOnConflict: true,
+            );
+          } catch (_) {
+            io.discard(dest);
+            rethrow;
+          }
+        } finally {
+          io.close(dest);
+        }
+      } finally {
+        io.close(source);
+      }
+      return;
+    }
     final info = posix.lstatOwn(link);
     if (info == null) {
       Link(link).createSync(target);
@@ -832,21 +902,8 @@ final class ModelFiles {
     return name;
   }
 
-  static String? _which(String binary) {
-    for (final folder in (Platform.environment['PATH'] ?? '').split(':')) {
-      if (folder.isEmpty) continue;
-      final path = p.join(folder, binary);
-      try {
-        final st = File(path).statSync();
-        if (st.type == FileSystemEntityType.file && st.mode & 0x49 != 0) {
-          return path;
-        }
-      } on FileSystemException {
-        continue;
-      }
-    }
-    return null;
-  }
+  static String? _which(String binary) =>
+      whichIn(binary, Platform.environment['PATH']);
 
   /// models_ctl.ollama_name_for: `hf.co/<repo>:<quant>`.
   static String ollamaNameFor(String repo, Map<String, dynamic> entry) =>

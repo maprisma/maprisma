@@ -58,8 +58,10 @@ void main() {
     File(own)
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('not a folder');
-    final (through, _, links) =
-        core.skills.reach('claude', p.join(home.path, 'set'));
+    final (through, _, links) = core.skills.reach(
+      'claude',
+      p.join(home.path, 'set'),
+    );
     expect(links, isEmpty);
     expect(through, isEmpty);
   });
@@ -85,8 +87,10 @@ void main() {
       markTestSkipped('root reads every folder');
       return;
     }
-    final (through, _, links) =
-        core.skills.reach('claude', p.join(home.path, 'set'));
+    final (through, _, links) = core.skills.reach(
+      'claude',
+      p.join(home.path, 'set'),
+    );
     expect(links, isEmpty);
     expect(through, isEmpty);
     expect(

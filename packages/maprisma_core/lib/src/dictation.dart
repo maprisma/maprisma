@@ -468,15 +468,18 @@ final class DictationService {
   /// port when a host-only address omits it (e.g. `OLLAMA_HOST=127.0.0.1`
   /// becomes `127.0.0.1:11434`).
   static String _normalizedSpeechAddress(Map m) {
-    final raw = (m['address'] as String? ?? '')
-        .trim()
-        .replaceFirst(RegExp(r'/+$'), '');
+    final raw = (m['address'] as String? ?? '').trim().replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
     if (raw.isEmpty) return '';
     final runtime = '${m['runtime'] ?? ''}';
     final defaultPort = lastRuntimes[runtime];
     if (defaultPort != null) {
       final hasScheme = raw.contains('://');
-      final candidate = hasScheme ? raw : 'http://${raw == '::1' ? '[::1]' : raw}';
+      final candidate = hasScheme
+          ? raw
+          : 'http://${raw == '::1' ? '[::1]' : raw}';
       final parsed = Uri.tryParse(candidate);
       if (parsed != null &&
           (parsed.scheme == 'http' || parsed.scheme == 'https') &&

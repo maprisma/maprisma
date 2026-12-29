@@ -271,27 +271,14 @@ final class ProviderScans {
     return found;
   }
 
-  bool which(String binary) {
-    if (Platform.isWindows) {
-      return whichIn(binary, windowsProgramPath(files.identity.environment)) !=
-          null;
-    }
-    for (final folder in (files.identity.environment['PATH'] ?? '').split(
-      ':',
-    )) {
-      if (folder.isEmpty) continue;
-      try {
-        final path = p.join(folder, binary);
-        final info = File(path).statSync();
-        if (info.type == FileSystemEntityType.file && info.mode & 0x49 != 0) {
-          return true;
-        }
-      } on FileSystemException {
-        /* next directory */
-      }
-    }
-    return false;
-  }
+  bool which(String binary) =>
+      whichIn(
+        binary,
+        Platform.isWindows
+            ? windowsProgramPath(files.identity.environment)
+            : files.identity.environment['PATH'],
+      ) !=
+      null;
 
   String arg(List<String> argv, List<String> flags) {
     for (var i = 0; i < argv.length; i++) {

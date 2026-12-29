@@ -3,6 +3,8 @@
 // file of another model is never kept, resumed or replaced.
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
+import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/model_downloads.dart';
@@ -44,7 +46,11 @@ void main() {
   );
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('maprisma-pin-');
+    dir =
+        (Platform.isWindows
+                ? Directory(Platform.environment['LOCALAPPDATA']!)
+                : Directory.systemTemp)
+            .createTempSync('maprisma-pin-');
     urls = [];
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -81,7 +87,7 @@ void main() {
 
   test('the same file already there is kept without downloading', () async {
     File('${dir.path}/m.gguf').writeAsBytesSync(good);
-    expect(await run(files()), '${dir.path}/m.gguf');
+    expect(await run(files()), p.join(dir.path, 'm.gguf'));
     expect(File('${dir.path}/m.gguf').readAsBytesSync(), good);
   });
 
@@ -109,21 +115,55 @@ void main() {
 
   test('a link at the name is refused, not followed', () async {
     File('${dir.path}/real.gguf').writeAsBytesSync(good);
-    Link('${dir.path}/m.gguf').createSync('${dir.path}/real.gguf');
+    createTestLink('${dir.path}/m.gguf', '${dir.path}/real.gguf', file: true);
     await expectLater(run(files()), throwsA(isA<TargetExists>()));
     expect(File('${dir.path}/real.gguf').readAsBytesSync(), good);
   });
+
+  test(
+    'Windows staging holds an exclusive handle and discards bad bytes',
+    () async {
+      final f = files();
+      final target = p.join(dir.path, 'm.gguf');
+      final partial = ModelFiles.stagingPath(target, sha);
+      final fd = f.openStaging(partial);
+      try {
+        f.posix.write(fd, good);
+        f.posix.sync(fd);
+        expect(f.digestOfFd(fd), sha);
+        expect(() => files().openStaging(partial), throwsStateError);
+        f.posix.truncate(fd, 0);
+        f.posix.write(fd, List<int>.filled(good.length, 1));
+      } finally {
+        f.posix.close(fd);
+      }
+      await expectLater(
+        f.download(
+          'https://invalid.invalid/never-fetched',
+          target,
+          good.length,
+          (_, _) {},
+          sha256: sha,
+          replace: false,
+        ),
+        throwsStateError,
+      );
+      expect(File(target).existsSync(), isFalse);
+      expect(File(partial).existsSync(), isFalse);
+    },
+    skip: !Platform.isWindows,
+  );
 
   test('the staging name carries the checksum', () {
     expect(ModelFiles.stagingPath('/x/m.gguf'), '/x/m.gguf.part');
     expect(
       ModelFiles.stagingPath('/x/m.gguf', sha),
-      '/x/m.gguf.${sha.substring(0, 16)}.part',
+      p.join('/x', 'm.gguf.${sha.substring(0, 16)}.part'),
     );
     final long = 'a' * 250;
     expect(
       ModelFiles.stagingPath('/x/$long', sha),
-      '/x/.download-${sha.substring(0, 40)}.part',
+      p.join('/x', '.download-${sha.substring(0, 40)}.part'),
     );
   });
 
@@ -132,19 +172,19 @@ void main() {
     final partial = '${dir.path}/x.gguf.part', target = '${dir.path}/x.gguf';
     File(partial).writeAsStringSync('new');
     File(target).writeAsStringSync('old');
-    final id = Posix().lstatOwn(partial)!.identity;
+    final id = f.posix.lstatOwn(partial)!.identity;
     expect(() => f.placeNew(partial, target, id), throwsA(isA<TargetExists>()));
     expect(File(target).readAsStringSync(), 'old');
     expect(File(partial).existsSync(), isFalse);
     File(partial).writeAsStringSync('new');
     File(target).deleteSync();
-    f.placeNew(partial, target, Posix().lstatOwn(partial)!.identity);
+    f.placeNew(partial, target, f.posix.lstatOwn(partial)!.identity);
     expect(File(target).readAsStringSync(), 'new');
     expect(File(partial).existsSync(), isFalse);
   });
 
   test('without hard links: renameat2 never replaces, else it stops', () {
-    final posix = Posix();
+    final posix = ModelFiles(Posix()).posix;
     final partial = '${dir.path}/y.gguf.part', target = '${dir.path}/y.gguf';
     File(partial).writeAsStringSync('new');
     File(target).writeAsStringSync('old');
@@ -168,13 +208,19 @@ void main() {
       replace: false,
     );
     expect(File(target).readAsBytesSync(), good);
-    expect(dir.listSync().map((e) => e.path.split('/').last), ['m.gguf']);
+    expect(dir.listSync().map((e) => p.basename(e.path)), ['m.gguf']);
   });
 
   test('download folders must be trusted; a link leaf is refused', () {
     final f = ModelFiles(Posix());
     f.ensureTrustedDir('${dir.path}/new/sub');
     expect(Directory('${dir.path}/new/sub').existsSync(), isTrue);
+    if (Platform.isWindows) {
+      createTestLink('${dir.path}/leaf', '${dir.path}/new');
+      expect(() => f.ensureTrustedDir('${dir.path}/leaf'), throwsStateError);
+      expect(() => f.ensureTrustedDir('${dir.path}/a/../b'), throwsStateError);
+      return;
+    }
     final shared = Directory('${dir.path}/shared')..createSync();
     Process.runSync('chmod', ['0777', shared.path]);
     expect(() => f.ensureTrustedDir(shared.path), throwsStateError);
@@ -187,6 +233,14 @@ void main() {
     final f = ModelFiles(Posix());
     final links = Directory('${dir.path}/router')..createSync();
     File('${dir.path}/m.gguf').writeAsStringSync('x');
+    if (Platform.isWindows) {
+      f.linkInto(links.path, 'm.gguf', '${dir.path}/m.gguf');
+      expect(File('${links.path}/m.gguf').readAsStringSync(), 'x');
+      File('${links.path}/m.gguf').writeAsStringSync('keep');
+      f.linkInto(links.path, 'm.gguf', '${dir.path}/m.gguf');
+      expect(File('${links.path}/m.gguf').readAsStringSync(), 'keep');
+      return;
+    }
     Link('${links.path}/m.gguf').createSync('${dir.path}/deleted.gguf');
     f.linkInto(links.path, 'm.gguf', '${dir.path}/m.gguf');
     expect(Link('${links.path}/m.gguf').targetSync(), '${dir.path}/m.gguf');
@@ -203,7 +257,10 @@ void main() {
   test('a trailing /. is checked as the folder itself', () {
     final f = ModelFiles(Posix());
     expect(() => f.ensureTrustedDir('/tmp/.'), throwsStateError);
-    Link('${dir.path}/to-tmp').createSync('/tmp');
+    createTestLink(
+      '${dir.path}/to-tmp',
+      Platform.isWindows ? dir.parent.path : '/tmp',
+    );
     expect(() => f.ensureTrustedDir('${dir.path}/to-tmp/.'), throwsStateError);
   });
 
@@ -211,13 +268,20 @@ void main() {
     final f = ModelFiles(Posix());
     f.ensureTrustedDir('${dir.path}/x/y/z');
     for (final part in ['x', 'x/y', 'x/y/z']) {
-      final info = Posix().lstatOwn('${dir.path}/$part')!;
+      final info = f.posix.lstatOwn('${dir.path}/$part')!;
       expect(info.mode & 0xf000, 0x4000);
       expect(info.mode & 0x12, 0);
     }
     // An own link on the way (~/Models -> another disk) is fine.
     Directory('${dir.path}/elsewhere').createSync();
-    Link('${dir.path}/models').createSync('${dir.path}/elsewhere');
+    createTestLink('${dir.path}/models', '${dir.path}/elsewhere');
+    if (Platform.isWindows) {
+      expect(
+        () => f.ensureTrustedDir('${dir.path}/models/sub'),
+        throwsStateError,
+      );
+      return;
+    }
     f.ensureTrustedDir('${dir.path}/models/sub');
     expect(Directory('${dir.path}/elsewhere/sub').existsSync(), isTrue);
   });

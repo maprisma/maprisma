@@ -135,7 +135,10 @@ List<Map<String, dynamic>> _innerNeeds(Map item, String value) {
               : name,
           required: info['isRequired'] == true || item['isRequired'] == true,
           secret: info['isSecret'] == true || item['isSecret'] == true,
-          value: _safeDefault(pyTruthy(info['default']) ? info['default'] : '', 500),
+          value: _safeDefault(
+            pyTruthy(info['default']) ? info['default'] : '',
+            500,
+          ),
         );
       }(),
   ];
@@ -151,7 +154,10 @@ List<Map<String, dynamic>> _needsEnv(dynamic items) {
         RegExp(
           r'^[A-Za-z_][A-Za-z0-9_-]{0,127}$',
         ).hasMatch(item['name'] as String)) {
-      final value = _safeDefault(_or(_or(item['default'], item['value']), ''), 500);
+      final value = _safeDefault(
+        _or(_or(item['default'], item['value']), ''),
+        500,
+      );
       needs.add(
         need(
           item['name'] as String,

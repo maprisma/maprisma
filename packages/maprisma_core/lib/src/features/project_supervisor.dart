@@ -209,8 +209,7 @@ Future<int> runProjectSupervisor() async {
     leader.stderr
         .transform(decoder)
         .listen(
-          (text) =>
-              emit.add(jsonEncode({interactive ? 'err' : 'out': text})),
+          (text) => emit.add(jsonEncode({interactive ? 'err' : 'out': text})),
         )
         .asFuture<void>(),
   ];
@@ -473,9 +472,7 @@ List<String>? projectScheduleCommand() {
   if (p.basenameWithoutExtension(executable).toLowerCase() == 'dart') {
     if (Platform.isWindows) {
       final library = Isolate.resolvePackageUriSync(
-        Uri.parse(
-          'package:maprisma_core/src/features/project_supervisor.dart',
-        ),
+        Uri.parse('package:maprisma_core/src/features/project_supervisor.dart'),
       );
       if (library == null) return null;
       final script = p.join(
@@ -861,29 +858,47 @@ final class _JobBasicAccountingInfo extends Struct {
 
 final class _WinJobApi {
   static final _kernel32 = DynamicLibrary.open('kernel32.dll');
-  static final createJobObject = _kernel32.lookupFunction<
-      Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
-      Pointer<Void> Function(Pointer<Void>, Pointer<Void>)>('CreateJobObjectW');
-  static final setInfo = _kernel32.lookupFunction<
-      Int32 Function(Pointer<Void>, Uint32, Pointer<Void>, Uint32),
-      int Function(Pointer<Void>, int, Pointer<Void>, int)>(
-      'SetInformationJobObject');
-  static final queryInfo = _kernel32.lookupFunction<
-      Int32 Function(Pointer<Void>, Uint32, Pointer<Void>, Uint32, Pointer<Void>),
-      int Function(Pointer<Void>, int, Pointer<Void>, int, Pointer<Void>)>(
-      'QueryInformationJobObject');
-  static final openProcess = _kernel32.lookupFunction<
-      Pointer<Void> Function(Uint32, Int32, Uint32),
-      Pointer<Void> Function(int, int, int)>('OpenProcess');
-  static final assignProcess = _kernel32.lookupFunction<
-      Int32 Function(Pointer<Void>, Pointer<Void>),
-      int Function(Pointer<Void>, Pointer<Void>)>('AssignProcessToJobObject');
-  static final terminateJob = _kernel32.lookupFunction<
-      Int32 Function(Pointer<Void>, Uint32),
-      int Function(Pointer<Void>, int)>('TerminateJobObject');
-  static final closeHandle = _kernel32.lookupFunction<
-      Int32 Function(Pointer<Void>),
-      int Function(Pointer<Void>)>('CloseHandle');
+  static final createJobObject = _kernel32
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>)
+      >('CreateJobObjectW');
+  static final setInfo = _kernel32
+      .lookupFunction<
+        Int32 Function(Pointer<Void>, Uint32, Pointer<Void>, Uint32),
+        int Function(Pointer<Void>, int, Pointer<Void>, int)
+      >('SetInformationJobObject');
+  static final queryInfo = _kernel32
+      .lookupFunction<
+        Int32 Function(
+          Pointer<Void>,
+          Uint32,
+          Pointer<Void>,
+          Uint32,
+          Pointer<Void>,
+        ),
+        int Function(Pointer<Void>, int, Pointer<Void>, int, Pointer<Void>)
+      >('QueryInformationJobObject');
+  static final openProcess = _kernel32
+      .lookupFunction<
+        Pointer<Void> Function(Uint32, Int32, Uint32),
+        Pointer<Void> Function(int, int, int)
+      >('OpenProcess');
+  static final assignProcess = _kernel32
+      .lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Void>),
+        int Function(Pointer<Void>, Pointer<Void>)
+      >('AssignProcessToJobObject');
+  static final terminateJob = _kernel32
+      .lookupFunction<
+        Int32 Function(Pointer<Void>, Uint32),
+        int Function(Pointer<Void>, int)
+      >('TerminateJobObject');
+  static final closeHandle = _kernel32
+      .lookupFunction<
+        Int32 Function(Pointer<Void>),
+        int Function(Pointer<Void>)
+      >('CloseHandle');
 }
 
 /// Windows process wrapper used when Linux `prctl` subreaper supervision is
@@ -928,7 +943,8 @@ final class DirectWindowsProjectProcess implements InteractiveProjectProcess {
   }
 
   static const sentinel = '__windows_direct__';
-  static const _jobObjectBasicAccountingInfo = 8;
+  static const _jobObjectBasicAccountingInfo =
+      1; // JobObjectBasicAccountingInformation
   static const _jobObjectExtendedLimitInfo = 9;
   static const _jobObjectLimitKillOnJobClose = 0x2000;
   static const _processSetQuota = 0x0100;
@@ -1157,11 +1173,12 @@ final class DirectWindowsProjectProcess implements InteractiveProjectProcess {
         final timeout = rem > const Duration(milliseconds: 200)
             ? rem
             : const Duration(seconds: 2);
-        final kill = await Process.run(
-          'taskkill',
-          ['/PID', '${_process.pid}', '/T', '/F'],
-          runInShell: false,
-        ).timeout(timeout);
+        final kill = await Process.run('taskkill', [
+          '/PID',
+          '${_process.pid}',
+          '/T',
+          '/F',
+        ], runInShell: false).timeout(timeout);
         if (job != null && job.address != 0) {
           confirmed = _jobActiveProcesses(job) == 0;
         } else {
