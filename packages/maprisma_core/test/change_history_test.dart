@@ -79,6 +79,15 @@ void main() {
     expect(Directory(folder).existsSync(), isTrue); // the backup stays
   });
 
+  test('undo removes a configuration file created by the change', () {
+    final file = File('${home.path}/nested/new.json');
+    apply(file.path, '', '{"new":true}', DateTime(2026, 10, 30, 12));
+    final entry = changeHistory(files, backups).single;
+    expect(entry['undoable'], ['~/nested/new.json']);
+    expect(undoChange(files, backups, entry['id'] as String), ['~/nested/new.json']);
+    expect(file.existsSync(), isFalse);
+  });
+
   test('other folders and ids are not changes', () {
     Directory(
       '$backups/manual-20261021-130125-fix',

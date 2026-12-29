@@ -1,6 +1,8 @@
 // Owned, local activity history. Inspect and read the same opened file.
 #include <windows.h>
 #include <aclapi.h>
+#include <sddl.h>
+#include <cstring>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -53,7 +55,10 @@ extern "C" __declspec(dllexport) HANDLE maprisma_history_open(
                                (read_data ? GENERIC_READ : 0),
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return nullptr;
+  if (h == INVALID_HANDLE_VALUE) {
+    meta[0] = -static_cast<int64_t>(GetLastError());
+    return nullptr;
+  }
   BY_HANDLE_FILE_INFORMATION info{};
   FILE_BASIC_INFO times{};
   if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
@@ -124,4 +129,59 @@ extern "C" __declspec(dllexport) void* maprisma_history_pin_directory(const wcha
 
 extern "C" __declspec(dllexport) void maprisma_history_unpin_directory(void* pin) {
   delete static_cast<PinnedDirectories*>(pin);
+}
+
+// A new config file or backup directory starts with a protected ACL. Its
+// owner and LocalSystem retain full access, including for backup children.
+extern "C" __declspec(dllexport) DWORD maprisma_config_create(
+    const wchar_t* path, const wchar_t* temporary, const BYTE* bytes,
+    DWORD size, BOOL directory, BOOL replace) {
+  if (!LocalPath(path)) return ERROR_INVALID_NAME;
+  const std::wstring name(path);
+  const auto separator = name.rfind(L'\\');
+  if (separator <= 2 || separator + 1 == name.size()) return ERROR_INVALID_NAME;
+  std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
+      maprisma_history_pin_directory(name.substr(0, separator).c_str())));
+  if (!pin) return ERROR_ACCESS_DENIED;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)", SDDL_REVISION_1,
+          &descriptor, nullptr)) return GetLastError();
+  SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+  if (directory) {
+    const DWORD error = CreateDirectoryW(path, &security) ? ERROR_SUCCESS : GetLastError();
+    LocalFree(descriptor);
+    return error;
+  }
+  const std::wstring tmp(temporary ? temporary : L"");
+  if (!LocalPath(temporary) || tmp.substr(0, tmp.rfind(L'\\')) != name.substr(0, separator)
+      || tmp == name) {
+    LocalFree(descriptor);
+    return ERROR_INVALID_NAME;
+  }
+  HANDLE file = CreateFileW(temporary, GENERIC_WRITE | DELETE, 0, &security,
+      CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+  DWORD error = file == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+  LocalFree(descriptor);
+  if (error) return error;
+  DWORD written = 0;
+  if (!WriteFile(file, bytes, size, &written, nullptr) || !FlushFileBuffers(file))
+    error = GetLastError();
+  else if (written != size) error = ERROR_WRITE_FAULT;
+  if (!error) {
+    const DWORD name_bytes = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    std::vector<BYTE> buffer(sizeof(FILE_RENAME_INFO) + name_bytes);
+    auto info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+    info->ReplaceIfExists = replace != FALSE;
+    info->FileNameLength = name_bytes;
+    memcpy(info->FileName, name.data(), name_bytes);
+    if (!SetFileInformationByHandle(file, FileRenameInfo, info,
+                                   static_cast<DWORD>(buffer.size()))) error = GetLastError();
+  }
+  if (error) {
+    FILE_DISPOSITION_INFO discard{TRUE};
+    SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard));
+  }
+  CloseHandle(file);
+  return error;
 }

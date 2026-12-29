@@ -58,6 +58,9 @@ final class WindowsHistoryIo extends PortablePosix {
         read ? 1 : 0,
         buffer,
       );
+      if (handle == nullptr && read && (buffer[0] == -2 || buffer[0] == -3)) {
+        throw FileSystemException('File not found', path, const OSError('', 2));
+      }
       return handle == nullptr
           ? null
           : (handle: handle, meta: List<int>.of(buffer.asTypedList(7)));
