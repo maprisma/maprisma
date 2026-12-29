@@ -13,18 +13,26 @@ extension AskAiFeatureRoutes on CoreService {
   SmartProposals get smartProposals => _askAiFeature.proposals;
 
   /// The agents that can answer a smart card (docs/plan-smart-helpers.md): the
-  /// confirmed local helper first, then the agent for AI checks, then the
-  /// others, each with a guarded start that has no tools.
+  /// confirmed local helper first, then the agent for AI checks, then every
+  /// other installed, enabled agent that can answer a one-shot request.
   List<Map<String, dynamic>> smartHelpers() {
     final local = localHelpers().$3;
-    final (checkers, _) = _aiHelpers();
+    final catalog = AgentCatalog(
+      reads.files,
+      desktop,
+      adapters: addons.adapters,
+    );
     final chosen = '${settings.load()['ai_checks_agent'] ?? ''}';
-    bool ready(String command) {
-      final a = addons.adapters.where((a) => a.command == command).firstOrNull;
-      return a != null &&
-          a.facts.containsKey('closed') &&
-          a.table('rewrite').containsKey('argv');
-    }
+    final ready = [
+      for (final agent in catalog.scan())
+        if (smartCanAsk(agent.adapter) &&
+            catalog.resolveProgram(agent.adapter) != null)
+          agent,
+    ];
+    final ordered = [
+      ...ready.where((a) => a.command == chosen),
+      ...ready.where((a) => a.command != chosen),
+    ];
 
     return [
       // The chosen local helper first. 'local' names its tier (an agent on
@@ -32,19 +40,13 @@ extension AskAiFeatureRoutes on CoreService {
       // goes, and the app warns that it may be passed on (local_helper).
       if (local != null)
         {'command': 'local-helper', 'name': helperName(local), 'local': true},
-      for (final c in [
-        if (checkers.contains(chosen)) chosen,
-        ...checkers.where((c) => c != chosen),
-      ])
-        if (ready(c))
-          {
-            'command': c,
-            'name': _nameOf(c),
-            'local': false,
-            'web_search': addons.adapters.any(
-              (a) => a.command == c && smartHasResearch(a),
-            ),
-          },
+      for (final agent in ordered)
+        {
+          'command': agent.command,
+          'name': _nameOf(agent.command),
+          'local': false,
+          'web_search': smartHasResearch(agent.adapter),
+        },
     ];
   }
 

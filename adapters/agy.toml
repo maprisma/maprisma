@@ -139,6 +139,9 @@ title = "Trusted folders"
 argv = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--mode=plan", "--sandbox"]
 stdin = "agy-stream-json"
 
+[closed]
+background = ["--settings", '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}']
+
 [task]                                 # interactive, with a first prompt (-i, --prompt-interactive)
 # Source: https://antigravity.google/docs/cli/reference.md
 # The prompt waits in a private file (0600); argv only names it (2.2.4).

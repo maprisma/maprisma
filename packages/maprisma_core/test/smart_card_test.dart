@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/adapters.dart';
+import 'package:maprisma_core/src/agent_catalog.dart' show resolveAgentBinary;
 import 'package:maprisma_core/src/model_hub.dart' show ModelHub;
 import 'package:maprisma_core/src/smart_card.dart';
 import 'package:test/test.dart';
@@ -1842,5 +1843,365 @@ void main() {
         reason: '$method $params',
       );
     }
+  });
+
+  group('Ask AI automatic helper discovery and [ask] execution', () {
+    void makeExecutable(String path, String script) {
+      final file = File(path)..createSync(recursive: true);
+      file.writeAsStringSync(script);
+      if (!Platform.isWindows) Process.runSync('chmod', ['+x', path]);
+    }
+
+    test(
+      'lists installed [ask]-only agents alongside [rewrite] agents and keeps web_search gated',
+      () {
+        if (!Platform.isLinux) return;
+        final home = Directory.systemTemp.createTempSync('smart-ask-list-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final bin = Directory('${home.path}/bin')..createSync();
+        for (final name in [
+          'claude',
+          'codex',
+          'agy',
+          'pi',
+          'hermes',
+          'opencode',
+        ]) {
+          final script = name == 'hermes'
+              ? '#!/bin/sh\n# ~/.hermes/hermes-agent\necho ok\n'
+              : '#!/bin/sh\necho ok\n';
+          makeExecutable('${bin.path}/$name', script);
+        }
+        final core = CoreService(
+          migrate: false,
+          environment: {
+            'HOME': home.path,
+            'PATH': '${bin.path}:/usr/bin:/bin',
+            'MAPRISMA_DESKTOP': 'generic',
+          },
+        );
+        addTearDown(core.dispose);
+        final helpers = core.smartHelpers();
+        final byCommand = {for (final h in helpers) h['command']: h};
+        expect(
+          byCommand.keys,
+          containsAll(['claude', 'codex', 'agy', 'pi', 'hermes']),
+        );
+        expect(byCommand.keys, isNot(contains('opencode')));
+        expect(byCommand['claude']!['web_search'], isTrue);
+        expect(byCommand['codex']!['web_search'], isTrue);
+        for (final name in ['agy', 'pi', 'hermes']) {
+          expect(byCommand[name]!['web_search'], isFalse, reason: name);
+        }
+        final reportHelpers =
+            (core.dispatch('reports.helpers', {})['helpers'] as List)
+                .cast<Map>()
+                .map((h) => h['command'])
+                .toSet();
+        expect(reportHelpers, contains('claude'));
+        expect(
+          reportHelpers,
+          isNot(
+            anyOf(
+              contains('agy'),
+              contains('hermes'),
+              contains('pi'),
+              contains('opencode'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'discovers agy and pi via environment.d PATH when absent from inherited PATH',
+      () {
+        if (!Platform.isLinux) return;
+        final home = Directory.systemTemp.createTempSync('smart-envd-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final customBin = Directory('${home.path}/custom-ai/bin')
+          ..createSync(recursive: true);
+        final envDir = Directory('${home.path}/.config/environment.d')
+          ..createSync(recursive: true);
+        File(
+          '${envDir.path}/90-shared-ai.conf',
+        ).writeAsStringSync('PATH=${customBin.path}:\$PATH\n');
+        for (final name in ['agy', 'pi']) {
+          makeExecutable('${customBin.path}/$name', '#!/bin/sh\necho ok\n');
+        }
+        final core = CoreService(
+          migrate: false,
+          environment: {
+            'HOME': home.path,
+            'PATH': '/usr/bin:/bin',
+            'MAPRISMA_DESKTOP': 'generic',
+          },
+        );
+        addTearDown(core.dispose);
+        final commands = core
+            .smartHelpers()
+            .map((h) => h['command'] as String)
+            .toSet();
+        expect(commands, containsAll(['agy', 'pi']));
+      },
+    );
+
+    test(
+      'discovers codex and nested pi inside mise installs without shims on PATH',
+      () {
+        if (!Platform.isLinux) return;
+        final home = Directory.systemTemp.createTempSync('smart-mise-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final codexBin =
+            '${home.path}/.local/share/mise/installs/codex/1.0.0/bin/codex';
+        final piBin = '${home.path}/.local/share/mise/installs/pi/1.9.1/pi/pi';
+        makeExecutable(codexBin, '#!/bin/sh\necho ok\n');
+        makeExecutable(piBin, '#!/bin/sh\necho ok\n');
+        final core = CoreService(
+          migrate: false,
+          environment: {
+            'HOME': home.path,
+            'PATH': '/usr/bin:/bin',
+            'MAPRISMA_DESKTOP': 'generic',
+          },
+        );
+        addTearDown(core.dispose);
+        final commands = core
+            .smartHelpers()
+            .map((h) => h['command'] as String)
+            .toSet();
+        expect(commands, containsAll(['codex', 'pi']));
+      },
+    );
+
+    test(
+      'smartAgent runs agy, pi, hermes, and safe prompt-file [ask] adapters without prompts in argv, and refuses helper=false',
+      () async {
+        if (!Platform.isLinux) return;
+        final home = Directory.systemTemp.createTempSync('smart-ask-run-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final customBin = Directory('${home.path}/ai-bin')..createSync();
+        final envDir = Directory('${home.path}/.config/environment.d')
+          ..createSync(recursive: true);
+        File(
+          '${envDir.path}/90-shared-ai.conf',
+        ).writeAsStringSync('PATH=${customBin.path}:\$PATH\n');
+        makeExecutable(
+          '${customBin.path}/agy',
+          '#!/bin/sh\n'
+              'printf "%s\\n" "\$@" > "${home.path}/agy.args"\n'
+              'cat > "${home.path}/agy.stdin"\n'
+              'printf \'{"event":"result","result":{"status":"SUCCESS","response":"agy answer"}}\\n\'\n',
+        );
+        final piBin = '${home.path}/.local/share/mise/installs/pi/1.9.1/pi/pi';
+        makeExecutable(
+          piBin,
+          '#!/bin/sh\n'
+          'printf "%s\\n" "\$@" > "${home.path}/pi.args"\n'
+          'cat > "${home.path}/pi.stdin"\n'
+          'printf "pi answer"\n',
+        );
+        final bin = Directory('${home.path}/bin')..createSync();
+        makeExecutable(
+          '${bin.path}/hermes',
+          '#!/bin/sh\n'
+              '# ~/.hermes/hermes-agent\n'
+              'printf "%s\\n" "\$@" > "${home.path}/hermes.args"\n'
+              'cat > "${home.path}/hermes.stdin"\n'
+              'printf "hermes answer"\n',
+        );
+        makeExecutable(
+          '${bin.path}/safe-file',
+          '#!/bin/sh\n'
+              'printf "%s\\n" "\$@" > "${home.path}/safe-file.args"\n'
+              'for a in "\$@"; do\n'
+              '  case "\$a" in *"Your task is in "*) \n'
+              '    f=\$(printf "%s" "\$a" | sed "s/Your task is in //;s/\\. Read that file.*//")\n'
+              '    printf "%s" "\$f" > "${home.path}/safe-file.file"\n'
+              '    cat "\$f" > "${home.path}/safe-file.prompt"\n'
+              '  ;; esac\n'
+              'done\n'
+              'printf "safe-file answer"\n',
+        );
+
+        Adapter adapter(String c) =>
+            builtinAdapters().firstWhere((a) => a.command == c);
+
+        expect(
+          () => smartAgent(
+            {'command': 'opencode'},
+            adapter('opencode'),
+            {'HOME': home.path, 'PATH': '${bin.path}:/usr/bin:/bin'},
+            home.path,
+            'test',
+          ),
+          throwsFormatException,
+        );
+
+        final envAgyPi = {'HOME': home.path, 'PATH': '/usr/bin:/bin'};
+        final agy = smartAgent(
+          {'command': 'agy'},
+          adapter('agy'),
+          envAgyPi,
+          home.path,
+          'test',
+        );
+        expect(await agy('secret agy prompt'), 'agy answer');
+        final agyStdin = File('${home.path}/agy.stdin').readAsStringSync();
+        final agyEvent = jsonDecode(agyStdin) as Map;
+        expect(agyEvent['event'], 'user');
+        expect(
+          ((agyEvent['message'] as Map)['content'] as List).first['text'],
+          'secret agy prompt',
+        );
+        expect(
+          File('${home.path}/agy.args').readAsStringSync(),
+          isNot(contains('secret')),
+        );
+        final agyArgs = File('${home.path}/agy.args').readAsLinesSync();
+        expect(agyArgs, contains('--settings'));
+        final settingsIdx = agyArgs.indexOf('--settings');
+        expect(agyArgs[settingsIdx + 1], contains('"allow":[]'));
+
+        final pi = smartAgent(
+          {'command': 'pi'},
+          adapter('pi'),
+          envAgyPi,
+          home.path,
+          'test',
+        );
+        expect(await pi('secret pi prompt'), 'pi answer');
+        expect(
+          File('${home.path}/pi.stdin').readAsStringSync(),
+          'secret pi prompt',
+        );
+        expect(
+          File('${home.path}/pi.args').readAsStringSync(),
+          isNot(contains('secret')),
+        );
+
+        final envBin = {'HOME': home.path, 'PATH': '${bin.path}:/usr/bin:/bin'};
+        final hermes = smartAgent(
+          {'command': 'hermes'},
+          adapter('hermes'),
+          envBin,
+          home.path,
+          'test',
+        );
+        expect(await hermes('secret hermes prompt'), 'hermes answer');
+        final hermesArgs = File('${home.path}/hermes.args').readAsLinesSync();
+        expect(hermesArgs, isNot(contains('{effort}')));
+        expect(hermesArgs.join(' '), isNot(contains('secret')));
+        expect(
+          File('${home.path}/hermes.stdin').readAsStringSync(),
+          'secret hermes prompt',
+        );
+
+        final safeFileAdapter = Adapter({
+          'command': 'safe-file',
+          'name': 'Safe File Helper',
+          'ask': {
+            'argv': ['safe-file', '--prompt', '{prompt_file_instruction}'],
+          },
+          'mcp': {
+            'path': '~/.safe-file/mcp.json',
+            'format': 'json',
+            'key': 'servers',
+          },
+          'closed': {
+            'background': ['--strict'],
+            'mcp_off': ['--no-mcp={name}'],
+          },
+        });
+        final safeFile = smartAgent(
+          {'command': 'safe-file'},
+          safeFileAdapter,
+          envBin,
+          home.path,
+          'test',
+        );
+        expect(await safeFile('secret file prompt'), 'safe-file answer');
+        expect(
+          File('${home.path}/safe-file.args').readAsStringSync(),
+          isNot(contains('secret')),
+        );
+        expect(
+          File('${home.path}/safe-file.prompt').readAsStringSync(),
+          'secret file prompt',
+        );
+        final promptPath = File(
+          '${home.path}/safe-file.file',
+        ).readAsStringSync();
+        expect(File(promptPath).existsSync(), isFalse);
+
+        // Guard refusal cleans up the private prompt file immediately.
+        File('${home.path}/.safe-file/mcp.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{invalid json');
+        await expectLater(safeFile('must be cleaned up'), throwsA(anything));
+        final promptsDir = Directory(
+          '${home.path}/.cache/maprisma/research/prompts',
+        );
+        if (promptsDir.existsSync()) {
+          expect(promptsDir.listSync(), isEmpty);
+        }
+      },
+    );
+
+    test(
+      'resolveAgentBinary skips unproven executables matching install_marks adapters',
+      () async {
+        if (!Platform.isLinux) return;
+        final home = Directory.systemTemp.createTempSync('smart-marks-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final fakeBin = Directory('${home.path}/fake-bin')..createSync();
+        final realBin = Directory('${home.path}/real-bin')..createSync();
+        makeExecutable('${fakeBin.path}/hermes', '#!/bin/sh\necho impostor\n');
+        final hermes = builtinAdapters().firstWhere(
+          (a) => a.command == 'hermes',
+        );
+        expect(
+          resolveAgentBinary(hermes, {
+            'HOME': home.path,
+            'PATH': '${fakeBin.path}:/usr/bin:/bin',
+          }, home.path),
+          isNull,
+        );
+        // smartAgent fails closed when only the unproven binary exists.
+        final untrusted = smartAgent(
+          {'command': 'hermes'},
+          hermes,
+          {'HOME': home.path, 'PATH': '${fakeBin.path}:/usr/bin:/bin'},
+          home.path,
+          'test',
+        );
+        await expectLater(untrusted('must not run'), throwsFormatException);
+        makeExecutable(
+          '${realBin.path}/hermes',
+          '#!/bin/sh\n# ~/.hermes/hermes-agent\necho real\n',
+        );
+        expect(
+          resolveAgentBinary(hermes, {
+            'HOME': home.path,
+            'PATH': '${fakeBin.path}:${realBin.path}:/usr/bin:/bin',
+          }, home.path),
+          '${realBin.path}/hermes',
+        );
+        // smartHelpers still finds a proven hermes behind an unproven one.
+        final core = CoreService(
+          migrate: false,
+          environment: {
+            'HOME': home.path,
+            'PATH': '${fakeBin.path}:${realBin.path}:/usr/bin:/bin',
+            'MAPRISMA_DESKTOP': 'generic',
+          },
+        );
+        addTearDown(core.dispose);
+        expect(
+          core.smartHelpers().map((h) => h['command']),
+          contains('hermes'),
+        );
+      },
+    );
   });
 }

@@ -421,8 +421,22 @@ final class CoreTasks {
   }
 
   /// flutter_tasks._close: SIGTERM, which ends an agent's run too (runLookUp),
-  /// then SIGKILL for a worker that does not go.
+  /// then SIGKILL for a worker that does not go. On Windows, terminate the
+  /// worker process tree so child helper processes cannot outlive cancellation.
   void _stop(Process process) {
+    if (Platform.isWindows) {
+      try {
+        Process.runSync('taskkill', [
+          '/PID',
+          '${process.pid}',
+          '/T',
+          '/F',
+        ], runInShell: false);
+      } on ProcessException {
+        process.kill();
+      }
+      return;
+    }
     process.kill();
     Future<void>.delayed(
       const Duration(milliseconds: 500),

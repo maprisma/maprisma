@@ -156,7 +156,12 @@
  "research_output": "text",
  "task": [],
  "rewrite": [],
- "closed": [],
+ "closed": [
+  [],
+  [],
+  [],
+  ""
+ ],
  "tools_setting": [],
  "sandbox_setting": "",
  "replies": [],

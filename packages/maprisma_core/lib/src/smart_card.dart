@@ -2,9 +2,11 @@ import 'prompt_input.dart';
 import 'provider_config.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'action_rules.dart';
 import 'adapters.dart' show Adapter;
-import 'desktop.dart' show whichIn;
+import 'agent_catalog.dart'
+    show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'health_report.dart' show pcInfo;
 import 'installers.dart' show koboldConfigName;
 import 'inventory.dart' show chatModels;
@@ -42,6 +44,27 @@ const smartProposalMinutes = 30;
 bool smartHasResearch(Adapter adapter) {
   final argv = adapter.table('research')['argv'];
   return argv is List && argv.isNotEmpty;
+}
+
+/// Whether [adapter] can answer a one-shot Ask AI request via a guarded
+/// `[rewrite]` table or a closed, in-use `[ask]` table (never `helper = false`)
+/// that never places the prompt in process arguments.
+bool smartCanAsk(Adapter adapter) {
+  if (!adapter.facts.containsKey('closed')) return false;
+  final rewrite = adapter.table('rewrite')['argv'];
+  if (rewrite is List && rewrite.isNotEmpty) return true;
+  final ask = adapter.table('ask');
+  if (ask['helper'] == false) return false;
+  final rawArgv = ask['argv'];
+  if (rawArgv is! List ||
+      rawArgv.isEmpty ||
+      !rawArgv.every((a) => a is String)) {
+    return false;
+  }
+  final argv = rawArgv.cast<String>();
+  if (argv.any((a) => a.contains(promptPlaceholder))) return false;
+  return validPromptStdin(ask['stdin']) ||
+      argv.any(promptFilePlaceholders.contains);
 }
 
 /// Texts of the core; the core words them when it hands a result over.
@@ -2062,7 +2085,7 @@ SmartAgent? smartLookup(
   return (question) async {
     final work = '$home/.cache/maprisma/research';
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
     final schema = '$work/schema-$smartTask-$pid.json';
     Posix().atomicWrite(
       schema,
@@ -2077,19 +2100,21 @@ SmartAgent? smartLookup(
             '{"answer": "<the text>", "sources": ["<https addresses you used>"]}';
     // The prompt on stdin, never in argv (2.2.4).
     final stdin = promptStdinBytes(prompt, true);
-    final binary = whichIn(command, env['PATH'] ?? '') ?? command;
+    final effectiveEnv = helperEnvironment(env, home);
+    final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+    if (binary == null) throw const FormatException('Helper unavailable');
     final argv = guardBackground(
       adapter,
       command,
       researchArgv(research, binary, schema),
-      env,
+      effectiveEnv,
       home,
     );
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     try {
       final (out, done, cancelled) = await runLookUp(argv, stdin, {
-        ...env,
+        ...withBinaryDirOnPath(effectiveEnv, binary),
         'MAPRISMA_NO_PROVIDERS': '1',
       }, work);
       if (cancelled) throw StateError('Stopped');
@@ -2178,65 +2203,150 @@ SmartAgent smartAgent(
     };
   }
   if (adapter == null) throw const FormatException('Helper unavailable');
+  final effectiveEnv = helperEnvironment(env, home);
   final rewrite = [
     for (final x in (adapter.table('rewrite')['argv'] as List? ?? const []))
       '$x',
   ];
-  if (rewrite.isEmpty) {
+  final useRewrite = adapter.facts.containsKey('closed') && rewrite.isNotEmpty;
+  if (!useRewrite && !smartCanAsk(adapter)) {
     throw const FormatException('Helper unavailable');
   }
   final work = '$home/.cache/maprisma/research';
+  if (useRewrite) {
+    return (prompt) async {
+      Directory(work).createSync(recursive: true);
+      if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
+      final answerFile = '$work/answer-$smartTask-$pid.txt';
+      final writesFile = rewrite.contains('{answer}');
+      void removeAnswer() {
+        try {
+          File(answerFile).deleteSync();
+        } on FileSystemException {
+          // none, or already gone
+        }
+      }
+
+      removeAnswer();
+      final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+      if (binary == null) throw const FormatException('Helper unavailable');
+      final argv = guardBackground(
+        adapter,
+        command,
+        [
+          binary,
+          for (final a in rewrite.skip(1)) a == '{answer}' ? answerFile : a,
+        ],
+        effectiveEnv,
+        home,
+      );
+      ({int input, int cached, int output, double? cost})? usage;
+      var ok = false, result = '';
+      try {
+        beforeRun?.call(null);
+        final (
+          out,
+          done,
+          cancelled,
+        ) = await runLookUp(argv, utf8.encode(prompt), {
+          ...withBinaryDirOnPath(effectiveEnv, binary),
+          'MAPRISMA_NO_PROVIDERS': '1',
+        }, work);
+        if (cancelled) throw StateError('Stopped');
+        final text = utf8.decode(out, allowMalformed: true);
+        final (answer, used) = parseOutput('text', text);
+        usage = used;
+        if (!done) throw StateError('no answer');
+        ok = true;
+        result = 'answered';
+        if (!writesFile) return answer;
+        if (!File(answerFile).existsSync()) throw StateError('no answer');
+        return File(answerFile).readAsStringSync();
+      } catch (error) {
+        result = errorText(error);
+        if (result.length > 120) result = result.substring(0, 120);
+        rethrow;
+      } finally {
+        removeAnswer();
+        recordRun(
+          runLogPath(env, home),
+          plugin,
+          smartTask,
+          command,
+          usage,
+          ok,
+          result: result,
+        );
+      }
+    };
+  }
+  final askTable = adapter.table('ask');
+  final askArgv = [
+    for (final x in (askTable['argv'] as List? ?? const []))
+      if (x != '{effort}') '$x',
+  ];
+  final stdinMode = validPromptStdin(askTable['stdin'])
+      ? askTable['stdin']
+      : null;
   return (prompt) async {
     Directory(work).createSync(recursive: true);
-    Posix().chmodPath(work, 0x1c0);
-    final answerFile = '$work/answer-$smartTask-$pid.txt';
-    final writesFile = rewrite.contains('{answer}');
-    void removeAnswer() {
-      try {
-        File(answerFile).deleteSync();
-      } on FileSystemException {
-        // none, or already gone
-      }
-    }
-
-    removeAnswer();
-    final binary = whichIn(command, env['PATH'] ?? '') ?? command;
-    final argv = guardBackground(
-      adapter,
-      command,
-      [
-        binary,
-        for (final a in rewrite.skip(1)) a == '{answer}' ? answerFile : a,
-      ],
-      env,
-      home,
-    );
+    if (Platform.isLinux) Posix().chmodPath(work, 0x1c0);
+    final binary = resolveAgentBinary(adapter, effectiveEnv, home);
+    if (binary == null) throw const FormatException('Helper unavailable');
+    String? promptFile;
     ({int input, int cached, int output, double? cost})? usage;
     var ok = false, result = '';
     try {
-      beforeRun?.call(null);
-      final (out, done, cancelled) = await runLookUp(
-        argv,
-        utf8.encode(prompt),
-        {...env, 'MAPRISMA_NO_PROVIDERS': '1'},
-        work,
+      final List<String> rawArgv;
+      final List<int> stdinBytes;
+      if (stdinMode != null) {
+        stdinBytes = promptStdinBytes(prompt, stdinMode);
+        rawArgv = [binary, ...askArgv.skip(1)];
+      } else {
+        promptFile = writePromptFile(
+          prompt,
+          promptFilesDir(effectiveEnv, p.join(work, 'prompts')),
+        );
+        rawArgv = [
+          binary,
+          ...fillPromptFile(askArgv.skip(1).toList(), promptFile),
+        ];
+        stdinBytes = const <int>[];
+      }
+      final argv = guardBackground(
+        adapter,
+        command,
+        rawArgv,
+        effectiveEnv,
+        home,
       );
+      beforeRun?.call(null);
+      final (out, done, cancelled) = await runLookUp(argv, stdinBytes, {
+        ...withBinaryDirOnPath(effectiveEnv, binary),
+        'MAPRISMA_NO_PROVIDERS': '1',
+      }, work);
       if (cancelled) throw StateError('Stopped');
       final text = utf8.decode(out, allowMalformed: true);
-      final (answer, used) = parseOutput('text', text);
-      usage = used;
-      if (!done) throw StateError('no answer');
+      final String answer;
+      if (stdinMode == agyStreamJson) {
+        final parsed = agyStreamJsonAnswer(text);
+        if (!done || parsed == null) throw StateError('no answer');
+        answer = parsed;
+      } else {
+        final (parsed, used) = parseOutput('text', text);
+        usage = used;
+        if (!done) throw StateError('no answer');
+        answer = parsed;
+      }
       ok = true;
       result = 'answered';
-      if (!writesFile) return answer;
-      if (!File(answerFile).existsSync()) throw StateError('no answer');
-      return File(answerFile).readAsStringSync();
+      return answer;
     } catch (error) {
       result = errorText(error);
       if (result.length > 120) result = result.substring(0, 120);
       rethrow;
     } finally {
-      removeAnswer();
+      deletePromptFile(promptFile);
       recordRun(
         runLogPath(env, home),
         plugin,

@@ -677,7 +677,8 @@ final class SystemMapReader {
     bool closed(Adapter a) => a.facts.containsKey('closed');
     final able = [
       for (final a in registry.adapters)
-        if (installed.contains(a.command) && which(a.command) != null) a,
+        if (installed.contains(a.command) && catalog.resolveProgram(a) != null)
+          a,
     ];
     final researchers = [
       for (final a in able)
@@ -923,7 +924,7 @@ final class SystemMapReader {
         version.isNotEmpty ? version : source,
         2,
         'agent',
-        path: which(h.command) ?? '',
+        path: which(h.command) ?? catalog.resolveProgram(h) ?? '',
         status: 'installed',
       );
       for (final n in nodes) {

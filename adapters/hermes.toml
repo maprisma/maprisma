@@ -61,6 +61,9 @@ games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["--reasoning", "low"], normal = ["--reasoning", "medium"], deep = ["--reasoning", "high"], max = ["--reasoning", "max"] }   # Thinking time
 note = "only its in-memory task list (no files, terminal, web or MCP), no project rules or memory"
 
+[closed]
+background = []
+
 [access]
 how = "A provider key (hermes setup), or a local LLM from the map"
 login = "hermes setup"
