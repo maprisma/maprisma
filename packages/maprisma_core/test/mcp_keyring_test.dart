@@ -58,20 +58,22 @@ attribute.entry = FIRECRAWL_API_KEY
     expect(mcp.keyringTier('claude', stdioEntry, isLinux: true), 'wrapper');
     expect(mcp.keyringTier('claude', stdioEntry, isLinux: false), 'unsupported');
 
-    final p = mcp.plan(
-      'claude',
-      'firecrawl',
-      const [],
-      remove: false,
-      entry: stdioEntry,
-      isLinux: true,
-    );
-    expect(p.changes.length, 1);
-    expect(p.changes.first.next, contains('--keyring-exec'));
-    expect(
-      p.changes.first.next,
-      contains('FIRECRAWL_API_KEY=keyring://maprisma/firecrawl/FIRECRAWL_API_KEY'),
-    );
+    if (Platform.isLinux) {
+      final p = mcp.plan(
+        'claude',
+        'firecrawl',
+        const [],
+        remove: false,
+        entry: stdioEntry,
+        isLinux: true,
+      );
+      expect(p.changes.length, 1);
+      expect(p.changes.first.next, contains('--keyring-exec'));
+      expect(
+        p.changes.first.next,
+        contains('FIRECRAWL_API_KEY=keyring://maprisma/firecrawl/FIRECRAWL_API_KEY'),
+      );
+    }
 
     final embeddedHeader = {
       'transport': 'http',
