@@ -928,7 +928,7 @@ final class DirectWindowsProjectProcess implements InteractiveProjectProcess {
   }
 
   static const sentinel = '__windows_direct__';
-  static const _jobObjectBasicAccountingInfo = 8;
+  static const _jobObjectBasicAccountingInfo = 1; // JobObjectBasicAccountingInformation
   static const _jobObjectExtendedLimitInfo = 9;
   static const _jobObjectLimitKillOnJobClose = 0x2000;
   static const _processSetQuota = 0x0100;

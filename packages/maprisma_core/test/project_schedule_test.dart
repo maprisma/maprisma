@@ -7,13 +7,17 @@ import 'package:maprisma_core/src/desktop_schedules.dart';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
 import 'package:maprisma_core/src/features/project_schedule.dart';
 import 'package:maprisma_core/src/features/project_schedule_run.dart';
-import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'ai_project_center_test.dart'
-    show FakeProjectProcess, TestPosix, errorCode, waitUntil;
+    show
+        FakeProjectProcess,
+        projectTestFilesystem,
+        expectPrivateAccess,
+        errorCode,
+        waitUntil;
 
 /// Central European time: UTC+1, UTC+2 from the last Sunday of March to the
 /// last Sunday of October (both at 01:00 UTC), as in Berlin.
@@ -91,20 +95,6 @@ final class FakeScheduler implements ProjectScheduler {
 
   @override
   void notify(String title, String body) => notes.add((title, body));
-}
-
-/// Store writes fail while [fail] is set (a full or broken disk); stat as
-/// [TestPosix] answers it.
-final class FailingPosix extends Posix {
-  bool fail = false;
-  final _test = TestPosix();
-  @override
-  ({int mode, int uid, int size}) stat(int fd) => _test.stat(fd);
-  @override
-  void atomicWrite(String path, List<int> bytes) {
-    if (fail) throw const FileSystemException('disk full');
-    super.atomicWrite(path, bytes);
-  }
 }
 
 void main() {
@@ -380,7 +370,7 @@ void main() {
           return (true, '');
         },
         notifier: (_, _) => true,
-        posix: TestPosix(),
+        posix: projectTestFilesystem(),
       );
     });
 
@@ -578,7 +568,7 @@ void main() {
           environment: const {},
           command: () => null,
           systemctl: (args) async => (true, ''),
-          posix: TestPosix(),
+          posix: projectTestFilesystem(),
         );
         await expectLater(
           none.install(id, ['*-*-* 05:00:00']),
@@ -696,7 +686,7 @@ void main() {
             }
             return (true, '');
           },
-          posix: TestPosix(),
+          posix: projectTestFilesystem(),
         );
         addTearDown(() => Process.runSync('chmod', ['700', units]));
         await expectLater(
@@ -753,7 +743,7 @@ void main() {
         AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           requestPoll: poll,
           scheduler: use ?? scheduler,
           zone: zone,
@@ -912,7 +902,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       await expectLater(
         scheduled(item),
@@ -1109,10 +1099,10 @@ void main() {
           temporary.path,
           id,
           now,
-          posix: TestPosix(),
+          posix: projectTestFilesystem(),
         );
-        expect(File(request).statSync().mode & 0x1ff, 0x180);
-        expect(Directory(spool).statSync().mode & 0x1ff, 0x1c0);
+        expectPrivateAccess(request, 0x180);
+        expectPrivateAccess(spool, 0x1c0);
         // Hostile neighbours: a link, another id inside, a future time, a
         // large file, a name that is no request.
         final target = File(p.join(temporary.path, 'target'))
@@ -1172,7 +1162,7 @@ void main() {
         serve: (_) async => fail('not the owner'),
         clock: () => now,
         step: const Duration(milliseconds: 10),
-        posix: TestPosix(),
+        posix: projectTestFilesystem(),
       );
       expect(result, 'handed_over');
       expect(opened, greaterThan(0));
@@ -1193,7 +1183,7 @@ void main() {
         wait: const Duration(milliseconds: 100),
         step: const Duration(milliseconds: 10),
         notify: (title, body) => notes.add(title),
-        posix: TestPosix(),
+        posix: projectTestFilesystem(),
       );
       expect(result, 'timeout');
       expect(notes, hasLength(1));
@@ -1221,7 +1211,7 @@ void main() {
         serve: (center) =>
             serveScheduledRuns(center, poll: const Duration(milliseconds: 10)),
         clock: () => now,
-        posix: TestPosix(),
+        posix: projectTestFilesystem(),
       );
       await waitUntil(() => processes.isNotEmpty);
       // While it owns the store nobody else can.
@@ -1346,7 +1336,12 @@ void main() {
         final id = item['id'] as String;
         await plugin.shutdown();
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         // The owner's start keeps the schedule chain busy; it closes before
         // the request's turn comes.
         scheduler.installDelay = const Duration(milliseconds: 200);
@@ -1379,7 +1374,12 @@ void main() {
         final id = item['id'] as String;
         final spool = p.join(plugin.directory, 'schedule');
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         for (var i = 0; i < 1500; i++) {
           File(p.join(spool, 'junk-$i')).writeAsStringSync('');
         }
@@ -1524,7 +1524,12 @@ void main() {
           ).writeAsStringSync('not json');
         }
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         await serveScheduledRuns(
           plugin,
           poll: const Duration(milliseconds: 1),
@@ -1579,7 +1584,7 @@ void main() {
             wait: const Duration(milliseconds: 100),
             step: const Duration(milliseconds: 10),
             notify: (title, body) => notes.add(body),
-            posix: TestPosix(),
+            posix: projectTestFilesystem(),
           );
           expect(result, 'timeout');
           expect(notes, [
@@ -1596,7 +1601,12 @@ void main() {
         final item = await scheduled(await approved());
         final id = item['id'] as String;
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         final spool = p.join(plugin.directory, 'schedule');
         Process.runSync('chmod', ['500', spool]);
         addTearDown(() => Process.runSync('chmod', ['700', spool]));
@@ -1645,7 +1655,12 @@ void main() {
         final item = await scheduled(await approved());
         final id = item['id'] as String;
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         final spool = p.join(plugin.directory, 'schedule');
         Process.runSync('chmod', ['000', spool]);
         addTearDown(() => Process.runSync('chmod', ['700', spool]));
@@ -1689,7 +1704,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           scheduler: scheduler,
           zone: zone,
           clock: () => now,
@@ -1738,7 +1753,7 @@ void main() {
           temporary.path,
           id,
           now,
-          posix: TestPosix(),
+          posix: projectTestFilesystem(),
         );
         final taking = plugin.takeScheduleRequests();
         plugin.detach();
@@ -1752,7 +1767,7 @@ void main() {
     test(
       'agy 103 r1 #8: a scheduled run dropped for a storage fault is told',
       () async {
-        final failing = FailingPosix();
+        final failing = projectTestFilesystem();
         final item = await scheduled(await approved());
         final id = item['id'] as String;
         await plugin.shutdown();
@@ -1771,7 +1786,12 @@ void main() {
           throwsA(errorCode('project_store_unavailable')),
         );
         now = utc(2026, 11, 24, 4).add(const Duration(seconds: 1));
-        writeScheduleRequest(temporary.path, id, now, posix: TestPosix());
+        writeScheduleRequest(
+          temporary.path,
+          id,
+          now,
+          posix: projectTestFilesystem(),
+        );
         scheduler.notes.clear();
         expect(await plugin.takeScheduleRequests(), 1);
         expect(scheduler.notes, [
@@ -1797,7 +1817,7 @@ void main() {
         open: () => fail('no owner without a request'),
         serve: (_) async => fail('not the owner'),
         notify: (title, body) => notes.add((title, body)),
-        posix: TestPosix(),
+        posix: projectTestFilesystem(),
       );
       expect(result, 'unwritten');
       expect(notes, [

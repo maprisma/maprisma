@@ -9,11 +9,28 @@ import 'package:maprisma_core/src/features/project_supervisor.dart'
     show InteractiveProjectProcess, projectSupervisorCommand;
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+mixin TestStoreWrites on Posix {
+  bool fail = false;
+
+  @override
+  void atomicWrite(String path, List<int> bytes) {
+    if (fail) throw const FileSystemException('disk full');
+    super.atomicWrite(path, bytes);
+  }
+}
+
+TestStoreWrites projectTestFilesystem() =>
+    Platform.isLinux ? _LinuxTestFilesystem() : _PortableTestFilesystem();
+
+final class _PortableTestFilesystem extends PortablePosix
+    with TestStoreWrites {}
+
 /// The execution sandbox represents host root-owned ancestors as nobody.
-/// Normalize those three ancestors only; production always uses plain Posix.
-final class TestPosix extends Posix {
+/// Normalize only these three Linux ancestors in the test fixture.
+final class _LinuxTestFilesystem extends Posix with TestStoreWrites {
   @override
   ({int mode, int uid, int size}) stat(int fd) {
     final info = super.stat(fd);
@@ -26,6 +43,35 @@ final class TestPosix extends Posix {
       size: info.size,
     );
   }
+}
+
+/// Check the permissions the host actually enforces on the stored data.
+void expectPrivateAccess(String path, int unixMode) {
+  if (!Platform.isWindows) {
+    expect(FileStat.statSync(path).mode & 0x1ff, unixMode);
+    return;
+  }
+  final result = Process.runSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'''$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:MAPRISMA_TEST_ACL_PATH
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+$owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
+if ($owners -notcontains $sid -or ($owners | Where-Object { $_ -notin @($sid, 'S-1-5-18') })) { exit 1 }
+''',
+    ],
+    environment: {'MAPRISMA_TEST_ACL_PATH': path},
+  );
+  expect(
+    result.exitCode,
+    0,
+    reason: 'Unexpected ACL on $path: ${result.stderr}',
+  );
 }
 
 final class FakeProjectProcess implements ProjectProcess {
@@ -218,7 +264,9 @@ void main() {
     // The private-store policy requires ancestors owned by root or this user;
     // some sandbox runners expose /tmp as a third-party-owned mount.
     temporary = Directory.current.createTempSync('.project-center-test-');
-    workspace = (Directory('${temporary.path}/workspace')..createSync()).path;
+    workspace = (Directory(
+      p.join(temporary.path, 'workspace'),
+    )..createSync()).path;
     profiles = [
       {
         'id': 'fixture',
@@ -259,7 +307,7 @@ void main() {
         return profiles;
       },
       runtimeProfiles: () => runtimes,
-      filesystem: TestPosix(),
+      filesystem: projectTestFilesystem(),
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
         directories.add(cwd);
@@ -284,16 +332,13 @@ void main() {
     'projects survive reopen, use private storage, and concurrent owners are refused',
     () async {
       final saved = await save(plan: '1. Implement.\n2. Verify.');
-      expect(
-        File('${plugin.directory}/projects.json').statSync().mode & 0x1ff,
-        0x180,
-      );
-      expect(Directory(plugin.directory).statSync().mode & 0x1ff, 0x1c0);
+      expectPrivateAccess(p.join(plugin.directory, 'projects.json'), 0x180);
+      expectPrivateAccess(plugin.directory, 0x1c0);
       expect(
         () => AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
         ),
         throwsA(errorCode('project_center_busy')),
       );
@@ -301,7 +346,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       final reopened = await project(plugin, saved['id'] as String);
       expect(reopened['plan'], saved['plan']);
@@ -567,7 +612,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       final recovered = await project(plugin, item['id'] as String);
       expect(recovered['status'], 'interrupted');
@@ -684,7 +729,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       expect(
         (await project(plugin, item['id'] as String))['status'],
@@ -744,7 +789,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         runner: (argv, cwd, environment, input, _, _) => spawning.future,
       );
       await plugin.call('run', {
@@ -771,14 +816,15 @@ void main() {
     () async {
       await plugin.shutdown();
       profiles.single['plan_argv'] = [
-        '/bin/sh',
-        '-c',
-        'printf "A complete plan.\\n"',
+        Platform.resolvedExecutable,
+        (File(
+          p.join(temporary.path, 'print_plan.dart'),
+        )..writeAsStringSync("void main() => print('A complete plan.');")).path,
       ];
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       var item = await save();
       await plugin.call('plan', {
@@ -787,7 +833,7 @@ void main() {
       });
       await waitUntil(() => plugin.summary()['running'] == 0);
       item = await project(plugin, item['id'] as String);
-      expect(item['status'], 'awaiting_review');
+      expect(item['status'], 'awaiting_review', reason: '${item['events']}');
       expect(item['plan'], contains('A complete plan.'));
       expect(item['output'], contains('A complete plan.'));
     },
@@ -797,16 +843,32 @@ void main() {
     'default runner pause stops its owned child process before reporting paused',
     () async {
       await plugin.shutdown();
-      final childFile = File('${temporary.path}/child-pid');
+      final portFile = File(p.join(temporary.path, 'child-port'));
+      final script = File(p.join(temporary.path, 'process_tree.dart'))
+        ..writeAsStringSync(r'''
+import 'dart:io';
+Future<void> main(List<String> args) async {
+  if (args.first == 'child') {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    File(args[1]).writeAsStringSync(server.port.toString());
+    await for (final socket in server) { socket.destroy(); }
+  } else {
+    final child = await Process.start(Platform.resolvedExecutable,
+        [Platform.script.toFilePath(), 'child', args[1]]);
+    await child.exitCode;
+  }
+}
+''');
       profiles.single['run_argv'] = [
-        '/bin/sh',
-        '-c',
-        'sleep 30 & printf "%s" "\$!" > "${childFile.path}"; wait',
+        Platform.resolvedExecutable,
+        script.path,
+        'parent',
+        portFile.path,
       ];
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       var item = await approve(await save(plan: 'The plan.'));
       await plugin.call('run', {
@@ -814,19 +876,24 @@ void main() {
         'revision': item['revision'],
       });
       await waitUntil(
-        () => childFile.existsSync() && childFile.readAsStringSync().isNotEmpty,
+        () => portFile.existsSync() && portFile.readAsStringSync().isNotEmpty,
       );
-      final child = int.parse(childFile.readAsStringSync());
-      bool childRuns() {
-        final stat = File('/proc/$child/stat');
-        if (!stat.existsSync()) return false;
-        final state = RegExp(
-          r'^\d+ \(.*\) ([A-Z])',
-        ).firstMatch(stat.readAsStringSync())?.group(1);
-        return state != 'Z' && state != 'X';
+      final port = int.parse(portFile.readAsStringSync());
+      Future<bool> childRuns() async {
+        try {
+          final socket = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            port,
+            timeout: const Duration(seconds: 1),
+          );
+          socket.destroy();
+          return true;
+        } on SocketException {
+          return false;
+        }
       }
 
-      expect(childRuns(), isTrue);
+      expect(await childRuns(), isTrue);
       item = await project(plugin, item['id'] as String);
       item =
           (await plugin.call('pause', {
@@ -835,7 +902,7 @@ void main() {
               }))['project']
               as Map<String, dynamic>;
       expect(item['status'], 'paused');
-      expect(childRuns(), isFalse);
+      expect(await childRuns(), isFalse);
     },
   );
 
@@ -854,7 +921,7 @@ void main() {
     plugin = AiProjectCenterPlugin(
       temporary.path,
       agentProfiles: () => profiles,
-      filesystem: TestPosix(),
+      filesystem: projectTestFilesystem(),
       authorize: (_) {
         if (!allowed) throw ServiceError('action_refused');
       },
@@ -918,14 +985,16 @@ void main() {
       await plugin.shutdown();
       profiles.single['stdin'] = true;
       profiles.single['plan_argv'] = [
-        '/bin/sh',
-        '-c',
-        'cat >/dev/null; printf "STDIN EOF"',
+        Platform.resolvedExecutable,
+        (File(p.join(temporary.path, 'read_stdin.dart'))..writeAsStringSync(
+              "import 'dart:io'; Future<void> main() async { await stdin.drain<void>(); stdout.write('STDIN EOF'); }",
+            ))
+            .path,
       ];
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       var item = await save();
       await plugin.call('plan', {
@@ -934,7 +1003,7 @@ void main() {
       });
       await waitUntil(() => plugin.summary()['running'] == 0);
       item = await project(plugin, item['id'] as String);
-      expect(item['status'], 'awaiting_review');
+      expect(item['status'], 'awaiting_review', reason: '${item['events']}');
       expect(item['plan'], 'STDIN EOF');
     },
   );
@@ -1049,7 +1118,7 @@ void main() {
       expect(commands.single, containsAllInOrder(['--tools', '']));
       expect(
         directories.single,
-        endsWith('/ai-project-center/setup-workspace'),
+        endsWith(p.join('ai-project-center', 'setup-workspace')),
       );
       expect(directories.single, isNot(workspace));
       expect(item['setup_output'], contains('rationale'));
@@ -1601,7 +1670,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       item = await project(plugin, item['id'] as String);
       expect(item['setup_requests'], {
@@ -1998,7 +2067,7 @@ void main() {
     plugin = AiProjectCenterPlugin(
       temporary.path,
       agentProfiles: () => profiles,
-      filesystem: TestPosix(),
+      filesystem: projectTestFilesystem(),
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
         final process = FakeProjectProcess();
@@ -2037,7 +2106,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       item = await project(plugin, item['id'] as String);
       expect(item['status'], 'ready');
@@ -2054,7 +2123,7 @@ void main() {
       final runs = Directory('${plugin.directory}/runs')..createSync();
       final lock = File('${runs.path}/${item['id']}.lock')
         ..writeAsStringSync('');
-      final io = Posix();
+      final io = projectTestFilesystem();
       final fd = io.openAt(-100, lock.path, Posix.noFollow);
       try {
         expect(io.tryFlock(fd, shared: true), isTrue);
@@ -2179,7 +2248,7 @@ void main() {
     plugin = AiProjectCenterPlugin(
       temporary.path,
       agentProfiles: () => profiles,
-      filesystem: TestPosix(),
+      filesystem: projectTestFilesystem(),
       environment: {'GOOSE_MODE': 'approve', 'LANG': 'en_US.UTF-8'},
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
@@ -2381,7 +2450,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         storeLimit: size + 6000,
         runner: (argv, cwd, environment, input, _, _) async {
           commands.add([...argv, ?input]);
@@ -2431,7 +2500,7 @@ void main() {
       final retired = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         runner: (argv, cwd, environment, input, _, _) => spawning.future,
       );
       var item = await retired.call('save', {
@@ -2452,7 +2521,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       await save(title: 'Replacement');
       final before = File(
@@ -2477,7 +2546,7 @@ void main() {
     plugin = AiProjectCenterPlugin(
       temporary.path,
       agentProfiles: () => profiles,
-      filesystem: TestPosix(),
+      filesystem: projectTestFilesystem(),
       runner: (argv, cwd, environment, input, _, mayLaunch) async {
         starting.complete();
         await release.future;
@@ -2515,7 +2584,7 @@ void main() {
         temporary.path,
         agentProfiles: () => profiles,
         runtimeProfiles: () => runtimes,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
     }
 
@@ -2619,7 +2688,7 @@ void main() {
         // A supervisor of an earlier controller still holds the run lock.
         final runs = Directory('${plugin.directory}/runs')
           ..createSync(recursive: true);
-        final io = Posix();
+        final io = projectTestFilesystem();
         final fd = io.openAt(
           -100,
           '${runs.path}/${item['id']}.lock',
@@ -2746,7 +2815,7 @@ void main() {
           reads++;
           return profiles;
         },
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       addTearDown(counting.shutdown);
       await counting.call('save', {
@@ -2782,7 +2851,7 @@ void main() {
           return profiles;
         },
         runtimeProfiles: () => runtimes,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         runner: (argv, cwd, environment, input, _, _) async {
           commands.add([...argv, ?input]);
           directories.add(cwd);
@@ -2923,7 +2992,7 @@ void main() {
       // A supervisor of an earlier controller still holds the run lock.
       final runs = Directory('${plugin.directory}/runs')
         ..createSync(recursive: true);
-      final io = Posix();
+      final io = projectTestFilesystem();
       final fd = io.openAt(
         -100,
         '${runs.path}/${ready['id']}.lock',
@@ -3387,7 +3456,7 @@ void main() {
       // holds the lock of a ready project.
       final runs = Directory('${plugin.directory}/runs')
         ..createSync(recursive: true);
-      final io = Posix();
+      final io = projectTestFilesystem();
       final fd = io.openAt(
         -100,
         '${runs.path}/$id.lock',
@@ -3527,7 +3596,7 @@ void main() {
       });
       final runs = Directory('${plugin.directory}/runs')
         ..createSync(recursive: true);
-      final io = Posix();
+      final io = projectTestFilesystem();
       final fd = io.openAt(
         -100,
         '${runs.path}/$id.lock',
@@ -3613,7 +3682,7 @@ void main() {
         // Running: a held run lock (an earlier supervisor still stopping).
         final runs = Directory('${plugin.directory}/runs')
           ..createSync(recursive: true);
-        final io = Posix();
+        final io = projectTestFilesystem();
         final fd = io.openAt(
           -100,
           '${runs.path}/${ids['Running']}.lock',
@@ -3659,7 +3728,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
         );
         final cards = await board();
         expect(
@@ -3680,7 +3749,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
         );
       }
 
@@ -3880,7 +3949,7 @@ void main() {
               () => AiProjectCenterPlugin(
                 temporary.path,
                 agentProfiles: () => profiles,
-                filesystem: TestPosix(),
+                filesystem: projectTestFilesystem(),
               ),
               throwsA(errorCode('project_store_corrupt')),
               reason: '$key $value',
@@ -4028,7 +4097,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           // 'high' is two bytes shorter than 'medium'.
           storeLimit: size - 3,
         );
@@ -4429,7 +4498,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         runner: (argv, cwd, environment, input, _, _) async {
           commands.add([...argv, ?input]);
           if (++launches == 2) {
@@ -4468,7 +4537,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           runner: (argv, cwd, environment, input, _, _) async {
             commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
@@ -4495,7 +4564,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
         );
         current = await project(plugin, item['id'] as String);
         expect(current['messages_queued'], 0);
@@ -4543,7 +4612,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         storeLimit: size + 3000,
         runner: (argv, cwd, environment, input, _, _) async {
           commands.add([...argv, ?input]);
@@ -4742,23 +4811,31 @@ void main() {
         'queued', () async {
       await plugin.shutdown();
       final go = File('$workspace/go');
-      final lead = File('${temporary.path}/lead-agent')
-        ..writeAsStringSync(
-          '#!/bin/sh\nwhile [ ! -e "${go.path}" ]; do sleep 0.05; done\n'
-          'echo lead done\n',
-        );
-      // Its interpreter is missing: execve fails, the agent never ran.
-      final broken = File('${temporary.path}/broken-agent')
+      final lead = File(p.join(temporary.path, 'lead.dart'))
+        ..writeAsStringSync(r'''
+import 'dart:io';
+Future<void> main(List<String> args) async {
+  while (!File(args.first).existsSync()) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  print('lead done');
+}
+''');
+      final leadCommand = [Platform.resolvedExecutable, lead.path, go.path];
+      // An existing but unloadable executable exercises spawn failure.
+      final broken = File(p.join(temporary.path, 'broken-agent.exe'))
         ..writeAsStringSync('#!/nonexistent/interpreter\n');
-      Process.runSync('chmod', ['755', lead.path, broken.path]);
+      if (!Platform.isWindows) {
+        expect(Process.runSync('chmod', ['755', broken.path]).exitCode, 0);
+      }
       profiles = [
         {
           'id': 'fixture',
           'name': 'Fixture agent',
           'installed': true,
           'stdin': true,
-          'plan_argv': [lead.path, 'read-only'],
-          'run_argv': [lead.path, 'workspace-write'],
+          'plan_argv': [...leadCommand, 'read-only'],
+          'run_argv': [...leadCommand, 'workspace-write'],
         },
         {
           'id': 'broken',
@@ -4772,7 +4849,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
         supervisor: projectSupervisorCommand(),
       );
       final item = await approve(
@@ -4980,14 +5057,14 @@ void main() {
         temporary.deleteSync(recursive: true);
         temporary = Directory.current.createTempSync('.project-center-test-');
         workspace = (Directory(
-          '${temporary.path}/workspace',
+          p.join(temporary.path, 'workspace'),
         )..createSync()).path;
         processes.clear();
         commands.clear();
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           promptLimit: limit,
           runner: (argv, cwd, environment, input, _, _) async {
             commands.add([...argv, ?input]);
@@ -5046,7 +5123,7 @@ void main() {
           plugin = AiProjectCenterPlugin(
             temporary.path,
             agentProfiles: () => profiles,
-            filesystem: TestPosix(),
+            filesystem: projectTestFilesystem(),
             promptLimit: refusal == 'prompt'
                 ? 2000
                 : AiProjectCenterPlugin.maxPromptBytes,
@@ -5374,7 +5451,7 @@ void main() {
           plugin = AiProjectCenterPlugin(
             '${temporary.path}/$name',
             agentProfiles: () => profiles,
-            filesystem: TestPosix(),
+            filesystem: projectTestFilesystem(),
             storeLimit: limit,
             runner: (argv, cwd, environment, input, _, _) async {
               final process = FakeProjectProcess();
@@ -5493,7 +5570,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
         );
       }
 
@@ -5755,7 +5832,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           runner: (argv, cwd, environment, input, _, mayLaunch) async {
             final git = Directory('$workspace/.git');
             git.deleteSync();
@@ -5882,7 +5959,7 @@ void main() {
           plugin = AiProjectCenterPlugin(
             temporary.path,
             agentProfiles: () => profiles,
-            filesystem: TestPosix(),
+            filesystem: projectTestFilesystem(),
             runner: (argv, cwd, environment, input, _, mayLaunch) async {
               final outside = Directory('${temporary.path}/outside-root')
                 ..createSync();
@@ -6056,7 +6133,7 @@ void main() {
           () => AiProjectCenterPlugin(
             temporary.path,
             agentProfiles: () => profiles,
-            filesystem: TestPosix(),
+            filesystem: projectTestFilesystem(),
           ),
           throwsA(errorCode('project_store_corrupt')),
           reason: '$bad',
@@ -6074,7 +6151,7 @@ void main() {
       plugin = AiProjectCenterPlugin(
         temporary.path,
         agentProfiles: () => profiles,
-        filesystem: TestPosix(),
+        filesystem: projectTestFilesystem(),
       );
       expect(plugin.summary()['error'], isNull);
       expect((await project(plugin, item['id'] as String))['accepted_gaps'], [
@@ -6170,7 +6247,7 @@ void main() {
           plugin = AiProjectCenterPlugin(
             temporary.path,
             agentProfiles: () => profiles,
-            filesystem: TestPosix(),
+            filesystem: projectTestFilesystem(),
             environment: {'XDG_RUNTIME_DIR': runtime.path, 'PATH': '/usr/bin'},
             runner: (argv, cwd, environment, input, _, _) async {
               final folder = '${runtime.path}/maprisma/prompts';
@@ -6285,7 +6362,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           runner: (argv, cwd, environment, input, lock, mayLaunch) async {
             profiles.single['run_argv'] = [
               '/fixture/agent',
@@ -6321,7 +6398,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           environment: {
             'PATH': '/usr/bin',
             'HOME': temporary.path,
@@ -6371,7 +6448,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           environment: {
             'PATH': '/usr/bin',
             'HOME': temporary.path,
@@ -6534,7 +6611,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           assignmentTimeout: const Duration(milliseconds: 80),
           runner: (argv, cwd, environment, input, _, _) async {
             commands.add([...argv, ?input]);
@@ -6730,10 +6807,10 @@ void main() {
         final files = logs['files'] as List;
         expect(files, hasLength(3));
         final firstFile = files.first['name'] as String;
-        final logStat = File(
+        expectPrivateAccess(
           '${plugin.directory}/logs/${item['id']}/$firstFile',
-        ).statSync();
-        expect(logStat.mode & 0x1ff, 0x180);
+          0x180,
+        );
         final content = await plugin.call('logs', {
           'id': item['id'],
           'file': firstFile,
@@ -6791,7 +6868,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           runner: (argv, cwd, env, input, lock, mayLaunch) async {
             final proc = FakeProjectProcess();
             processes.add(proc);
@@ -6816,7 +6893,7 @@ void main() {
         plugin = AiProjectCenterPlugin(
           temporary.path,
           agentProfiles: () => profiles,
-          filesystem: TestPosix(),
+          filesystem: projectTestFilesystem(),
           runner: (argv, cwd, env, input, lock, mayLaunch) async {
             final proc = FakeProjectProcess();
             processes.add(proc);
@@ -7252,7 +7329,8 @@ void main() {
         expect(lockProbe2.tryFlock(fdB, shared: false), isTrue);
         lockProbe2.close(fdB);
 
-        final portableDir = Directory('${temporary.path}/portable')..createSync();
+        final portableDir = Directory('${temporary.path}/portable')
+          ..createSync();
         var portable = AiProjectCenterPlugin(
           portableDir.path,
           agentProfiles: () => profiles,
@@ -7294,7 +7372,8 @@ void main() {
           agentProfiles: () => profiles,
           filesystem: PortablePosix(),
         );
-        final listed = (await portable.call('list', const {}))['projects'] as List;
+        final listed =
+            (await portable.call('list', const {}))['projects'] as List;
         expect(listed.single['id'], savedMin['id']);
         expect(listed.single['max_budget_usd'], 0.01);
         await portable.shutdown();
@@ -7326,8 +7405,16 @@ void main() {
                   'brief': 'Budget test.',
                   'path': workspace,
                   'team': [
-                    {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
-                    {'agent': 'fixture', 'role': 'implementer', 'access': 'project-edit'},
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'implementer',
+                      'access': 'project-edit',
+                    },
                   ],
                   'plan': 'Step 1.',
                   'max_budget_usd': 0.03,
@@ -7367,7 +7454,9 @@ void main() {
         );
         await waitUntil(() => budgetPlugin.summary()['running'] == 0);
         expect(
-          (await budgetPlugin.call('logs', {'id': exactOneCent['id']}))['files'],
+          (await budgetPlugin.call('logs', {
+            'id': exactOneCent['id'],
+          }))['files'],
           hasLength(2),
         );
 
@@ -7378,8 +7467,16 @@ void main() {
                   'brief': 'Budget test 2.',
                   'path': workspace,
                   'team': [
-                    {'agent': 'fixture', 'role': 'lead', 'access': 'project-edit'},
-                    {'agent': 'fixture', 'role': 'implementer', 'access': 'project-edit'},
+                    {
+                      'agent': 'fixture',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
+                    {
+                      'agent': 'fixture',
+                      'role': 'implementer',
+                      'access': 'project-edit',
+                    },
                   ],
                   'plan': 'Step 1.',
                   'max_budget_usd': 0.03,
@@ -7446,7 +7543,11 @@ void main() {
                   'brief': 'Test pause.',
                   'path': workspace,
                   'team': [
-                    {'agent': 'gemini', 'role': 'lead', 'access': 'project-edit'},
+                    {
+                      'agent': 'gemini',
+                      'role': 'lead',
+                      'access': 'project-edit',
+                    },
                   ],
                   'plan': 'Do work.',
                 }))['project']
@@ -7493,11 +7594,19 @@ final class _PauseAcpProcess implements InteractiveProjectProcess {
       switch (msg['method']) {
         case 'initialize':
           _out.add(
-            '${jsonEncode({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'protocolVersion': 1}})}\n',
+            '${jsonEncode({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'protocolVersion': 1},
+            })}\n',
           );
         case 'session/new':
           _out.add(
-            '${jsonEncode({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'sessionId': 'sess-pause'}})}\n',
+            '${jsonEncode({
+              'jsonrpc': '2.0',
+              'id': msg['id'],
+              'result': {'sessionId': 'sess-pause'},
+            })}\n',
           );
         case 'session/prompt':
           promptReceived = true;
