@@ -235,6 +235,21 @@ static void window_hidden_cb(GtkWidget* widget, gpointer user_data) {
   self->hidden_at = self->toggling ? 0 : g_get_monotonic_time();
 }
 
+// Shows and presents an existing main window, re-mapping its FlView child when it was
+// hidden so Wayland re-attaches the Flutter surface and restores keyboard focus.
+static void show_main_window(GtkWindow* window) {
+  const gboolean was_visible = gtk_widget_get_visible(GTK_WIDGET(window));
+  gtk_widget_show(GTK_WIDGET(window));
+  gtk_window_present(window);
+  if (GtkWidget* child = gtk_bin_get_child(GTK_BIN(window))) {
+    if (!was_visible) {
+      gtk_widget_hide(child);
+      gtk_widget_show(child);
+    }
+    gtk_widget_grab_focus(child);
+  }
+}
+
 // The "toggle" action (maprisma --toggle, the bar icon, a shortcut): a shown
 // window hides, focused or not (on COSMIC a panel click takes the focus
 // first, and a window behind others is shown too: the family's rule); a
@@ -260,8 +275,7 @@ static void toggle_activated(GSimpleAction* action, GVariant* parameter,
     return;
   }
   if (step == MAPRISMA_TOGGLE_STAY) return;
-  gtk_widget_show(GTK_WIDGET(window));
-  gtk_window_present(window);
+  show_main_window(window);
   notify_shown(self);
 }
 
@@ -270,8 +284,7 @@ static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(application));
   if (existing != nullptr) {
-    gtk_widget_show(GTK_WIDGET(existing));
-    gtk_window_present(existing);
+    show_main_window(existing);
     notify_shown(self);
     return;
   }
