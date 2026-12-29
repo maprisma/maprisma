@@ -235,7 +235,10 @@ for line in sys.stdin:
 
 final _fixtureTransport = Expando<PythonTransport>();
 
-Future<void> settleService(WidgetTester tester) async {
+Future<void> settleService(
+  WidgetTester tester, {
+  bool waitForReplies = true,
+}) async {
   final transport = _fixtureTransport[tester];
   var lastSent = -1;
   var quiet = 0;
@@ -244,6 +247,10 @@ Future<void> settleService(WidgetTester tester) async {
       () => Future<void>.delayed(const Duration(milliseconds: 15)),
     );
     await tester.pump(const Duration(milliseconds: 50));
+    if (!waitForReplies) {
+      if (i >= 11) break;
+      continue;
+    }
     final sent = transport?.requestsSent ?? 0;
     quiet = transport?.awaitingReply != true && sent == lastSent ? quiet + 1 : 0;
     lastSent = sent;
@@ -264,6 +271,7 @@ Future<Directory> mountApp(
   bool welcome = false,
   bool installFails = false,
   bool interrupted = false,
+  bool waitForReplies = true,
   double? areaWidth,
   void Function(Directory dir)? beforeStart,
 }) async {
@@ -306,7 +314,7 @@ Future<Directory> mountApp(
             child: SizedBox(width: areaWidth, child: app),
           ),
   );
-  await settleService(tester);
+  await settleService(tester, waitForReplies: waitForReplies);
   return dir;
 }
 
@@ -565,6 +573,7 @@ void main() {
     final dir = await mountApp(
       tester,
       welcome: true,
+      waitForReplies: false,
       beforeStart: (dir) {
         File('${dir.path}/enable_found').createSync();
         File('${dir.path}/slow_setup.detect').createSync();
