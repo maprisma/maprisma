@@ -10,7 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
-  test('history can reread its own writes but refuses a different owner', () {
+  test('history can reread its own writes', () {
     final home = Directory.systemTemp.createTempSync('history-ownership-');
     addTearDown(() => home.deleteSync(recursive: true));
     final io = WindowsHistoryIo();
@@ -22,6 +22,12 @@ void main() {
       io.atomicWrite(own, bytes);
       expect(io.readRegular(own, 8), bytes);
     }
+  });
+
+  test('history refuses to read or replace files owned by another principal', () {
+    final home = Directory.systemTemp.createTempSync('history-other-owner-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final io = WindowsHistoryIo();
     final ordinary = File(p.join(home.path, 'ordinary.jsonl'))
       ..writeAsBytesSync([5]);
     final result = Process.runSync(
@@ -51,16 +57,16 @@ if ($user -ne $owner) { exit 10 }
       );
       expect(ordinary.readAsBytesSync(), [5]);
     } else {
-      expect(io.readRegular(ordinary.path, 8), [5]);
+      markTestSkipped(
+        'This account creates user-owned files. The elevated Windows runner covers group ownership.',
+      );
     }
   });
 
   test(
     'private Windows directories and replacement files keep the user as owner',
     () {
-      final home = Directory(
-        Platform.environment['LOCALAPPDATA']!,
-      ).createTempSync('private-settings-');
+      final home = Directory.systemTemp.createTempSync('private-settings-');
       addTearDown(() => home.deleteSync(recursive: true));
       final folder = p.join(home.path, 'backup folder');
       createWindowsConfig(folder);

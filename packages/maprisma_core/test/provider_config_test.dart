@@ -1,6 +1,7 @@
 import 'support/provider_config_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'support/private_fixture.dart';
 import 'support/test_link.dart';
 import 'package:path/path.dart' as p;
@@ -849,10 +850,17 @@ void main() {
             expect(result.exitCode, 0, reason: result.stderr.toString());
           }
 
-          void rejected() => expect(
-            () => store.read(path, anchor: true),
-            throwsA(isA<FileSystemException>()),
-          );
+          void rejected() {
+            expect(
+              () => store.read(path, anchor: true),
+              throwsA(isA<FileSystemException>()),
+            );
+            expect(
+              () => store.changes(runtime('llamacpp'), '*', {'ctx-size': 8192}),
+              throwsA(isA<FileSystemException>()),
+            );
+          }
+
           expect(() => store.read(path, anchor: true), throwsFormatException);
           write(path, 'private');
           expect(store.read(path, anchor: true), 'private');
@@ -1076,16 +1084,21 @@ void main() {
           }),
         );
         if (Platform.isWindows) {
-          final built = await Process.run(
-            p.join(p.dirname(Platform.resolvedExecutable), 'dart.exe'),
-            [
-              'compile',
-              'exe',
-              'test/support/research_helper.dart',
-              '-o',
-              p.join(home.path, 'claude.exe'),
-            ],
+          final source = Isolate.resolvePackageUriSync(
+            Uri.parse('package:maprisma_core/maprisma_core.dart'),
+          )!.resolve('../test/support/research_helper.dart');
+          final dart = p.join(
+            p.dirname(Platform.resolvedExecutable),
+            'dart.exe',
           );
+          final built =
+              await Process.run(File(dart).existsSync() ? dart : 'dart.exe', [
+                'compile',
+                'exe',
+                source.toFilePath(),
+                '-o',
+                p.join(home.path, 'claude.exe'),
+              ]);
           expect(built.exitCode, 0, reason: built.stderr.toString());
         } else {
           final helper = File('${home.path}/claude')
@@ -1108,7 +1121,9 @@ cat "$HOME/reply"
                 ? home.path
                 : '${home.path}:/usr/bin:/bin',
             if (Platform.isWindows)
-              'SystemRoot': Platform.environment['SystemRoot']!,
+              for (final entry in Platform.environment.entries)
+                if (entry.key.toUpperCase() == 'SYSTEMROOT')
+                  'SystemRoot': entry.value,
           },
           home.path,
           'test',

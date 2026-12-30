@@ -38,5 +38,5 @@ jobs:
           Write-Host "File owned by user:" ($owner -eq $user.User)
           Write-Host "File owned by Admins:" ($owner.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid))
           Remove-Item $probe
-      - name: Verify provider and history reads
-        run: dart test -r expanded test/windows_config_owner_test.dart test/provider_config_test.dart test/provider_config_contexts_test.dart test/history_import_test.dart test/model_choice_test.dart
+      - name: Verify all Windows core tests
+        run: dart test -r expanded
