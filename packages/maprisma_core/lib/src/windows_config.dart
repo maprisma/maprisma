@@ -145,3 +145,31 @@ void protectWindowsStore(String path) {
     }
   });
 }
+
+final _pinScreenshots = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf16>),
+      Pointer<Void> Function(Pointer<Utf16>)
+    >('maprisma_screenshot_directory');
+
+/// Keep the checked Windows screenshot folder and its ancestors open until
+/// the caller has finished writing the picture or its note.
+void Function() pinWindowsScreenshotFolder(String path) {
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid screenshot folder', path);
+  }
+  final pin = using(
+    (arena) =>
+        _pinScreenshots(p.normalize(path).toNativeUtf16(allocator: arena)),
+  );
+  if (pin == nullptr) {
+    throw FileSystemException('Screenshot folder is not private', path);
+  }
+  var closed = false;
+  return () {
+    if (!closed) _unpinRead(pin);
+    closed = true;
+  };
+}
