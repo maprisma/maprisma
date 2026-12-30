@@ -30,24 +30,37 @@ final windowsBridge = DynamicLibrary.open(
 
 String windowsLibraryPath(String name) {
   final bundled = p.join(appFolder(), name);
-  if (!{
-        'dart.exe',
-        'flutter_tester.exe',
-        'dartvm.exe',
-        'dartaotruntime.exe',
-      }.contains(p.basename(Platform.resolvedExecutable).toLowerCase()) ||
-      File(bundled).existsSync()) {
+  final executable = p.basename(Platform.resolvedExecutable).toLowerCase();
+  if (File(bundled).existsSync()) return bundled;
+
+  // flutter_tester cannot resolve package URIs. Only the test engine may
+  // use the local Flutter project's build output. Installed apps always use
+  // the bundled path, even if a DLL is missing.
+  final String runner;
+  if (executable == 'flutter_tester.exe') {
+    final root = Directory.current.path;
+    if (Platform.environment['FLUTTER_TEST'] != 'true' ||
+        !File(p.join(root, 'windows', 'core_libraries.cmake')).existsSync()) {
+      return bundled;
+    }
+    runner = p.join(root, 'build', 'windows', 'x64', 'runner');
+  } else if (const {
+    'dart.exe',
+    'dartvm.exe',
+    'dartaotruntime.exe',
+  }.contains(executable)) {
+    final library = Isolate.resolvePackageUriSync(
+      Uri.parse('package:maprisma_core/maprisma_core.dart'),
+    );
+    if (library == null || library.scheme != 'file') return bundled;
+    runner = library
+        .resolve('../../../flutter_app/build/windows/x64/runner')
+        .toFilePath();
+  } else {
     return bundled;
   }
-  // Source-based tests run from the SDK, outside the Flutter bundle.
-  final library = Isolate.resolvePackageUriSync(
-    Uri.parse('package:maprisma_core/maprisma_core.dart'),
-  );
-  if (library == null || library.scheme != 'file') return bundled;
   for (final mode in ['Release', 'Debug', 'Profile']) {
-    final path = library
-        .resolve('../../../flutter_app/build/windows/x64/runner/$mode/$name')
-        .toFilePath();
+    final path = p.join(runner, mode, name);
     if (File(path).existsSync()) return path;
   }
   return bundled;

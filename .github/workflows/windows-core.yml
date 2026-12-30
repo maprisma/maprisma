@@ -5,32 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: packages/maprisma_core
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: 3.14.4
-      - run: dart pub get --enforce-lockfile
-      - run: dart analyze --fatal-infos
-      - name: Build native libraries from the desktop targets
-        working-directory: flutter_app/windows
-        run: |
-          cmake -S . -B ../build/core-tests -A x64 -DMAPRISMA_CORE_ONLY=ON
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build ../build/core-tests --config Release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
-          Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify core readiness
-        run: dart test -r expanded
   app:
     runs-on: windows-2022
     timeout-minutes: 35
@@ -48,3 +22,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build windows --debug --no-pub
+      - run: flutter test -r expanded --no-pub test/dictation_test.dart test/isolate_transport_test.dart

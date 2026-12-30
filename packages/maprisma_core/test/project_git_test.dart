@@ -1439,7 +1439,6 @@ void main() {
       final symLinkPath = '$gitTemp/ext_lfs_link';
       File(symTarget).writeAsStringSync('*.dat filter=lfs\n');
       Link(symLinkPath).createSync(symTarget);
-      File('$repo/nested/.gitattributes').deleteSync();
       _git(repo, ['config', '--local', 'core.attributesFile', symLinkPath]);
       File(
         globalCfg,
