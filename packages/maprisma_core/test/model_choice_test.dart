@@ -1,6 +1,7 @@
 // Task 063f: a provider's models, review 063 round 2 (#6, #7, #8).
 import 'dart:convert';
 import 'dart:io';
+import 'support/private_fixture.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/llm_plans.dart';
 import 'package:maprisma_core/src/smart_card.dart';
@@ -20,6 +21,10 @@ const gone = 'model:runtime:llamacpp:gone',
   addTearDown(() => home.deleteSync(recursive: true));
   final bin = Directory('${home.path}/bin')..createSync();
   for (final command in ['pi', 'llama-server', 'claude']) {
+    if (Platform.isWindows) {
+      File('${bin.path}/$command.cmd').writeAsStringSync('@echo 1.0.0\r\n');
+      continue;
+    }
     File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
     Process.runSync('chmod', ['+x', '${bin.path}/$command']);
   }
@@ -39,10 +44,8 @@ const gone = 'model:runtime:llamacpp:gone',
     true,
     false,
   );
-  File('${home.path}/.pi/agent/models.json')
-    ..createSync(recursive: true)
-    ..writeAsStringSync(models);
-  File('${home.path}/.pi/agent/settings.json').writeAsStringSync(settings);
+  writePrivateFixture('${home.path}/.pi/agent/models.json', models);
+  writePrivateFixture('${home.path}/.pi/agent/settings.json', settings);
   if (chosen != null) {
     File('${home.path}/.config/maprisma/settings.json')
       ..createSync(recursive: true)
@@ -54,8 +57,21 @@ const gone = 'model:runtime:llamacpp:gone',
   }
   // The worker that applies a plan: this package's own core, on this home
   // only (no process of this PC, so no model is loaded anywhere).
-  final worker = File('${home.path}/worker')
-    ..writeAsStringSync(
+  final worker = File('${home.path}/worker${Platform.isWindows ? '.cmd' : ''}');
+  if (Platform.isWindows) {
+    worker.writeAsStringSync(
+      '@echo off\r\n'
+      'set "HOME=${home.path}"\r\n'
+      'set "USERPROFILE=${home.path}"\r\n'
+      'set "PATH=${bin.path};%SystemRoot%\\System32"\r\n'
+      'set "MAPRISMA_SCAN_PROC=${home.path}/proc"\r\n'
+      'set "MAPRISMA_SCAN_SYSTEM_ROOT=${home.path}"\r\n'
+      '"${Platform.resolvedExecutable}" --disable-dart-dev '
+      '"--packages=${Directory.current.path}/.dart_tool/package_config.json" '
+      '"${Directory.current.path}/bin/maprisma-core.dart" %*\r\n',
+    );
+  } else {
+    worker.writeAsStringSync(
       '#!/bin/sh\nexport HOME="${home.path}" PATH="${bin.path}" '
       'MAPRISMA_SCAN_PROC="${home.path}/proc" '
       'MAPRISMA_SCAN_SYSTEM_ROOT="${home.path}"\n'
@@ -64,7 +80,8 @@ const gone = 'model:runtime:llamacpp:gone',
       '--packages="${Directory.current.path}/.dart_tool/package_config.json" '
       '"${Directory.current.path}/bin/maprisma-core.dart" "\$@"\n',
     );
-  Process.runSync('chmod', ['+x', worker.path]);
+    Process.runSync('chmod', ['+x', worker.path]);
+  }
   final core = CoreService(
     environment: {
       'HOME': home.path,
