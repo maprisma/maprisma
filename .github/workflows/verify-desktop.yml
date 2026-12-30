@@ -1,0 +1,41 @@
+name: Verify Windows desktop
+on:
+  push:
+    branches: ['win/verify-2.5']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - name: Build candidate
+        working-directory: flutter_app
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = 'build/windows/x64/runner/Release'
+          foreach ($item in @('maprisma.exe','lib/maprisma-core.exe','maprisma_windows.dll','maprisma_sqlite.dll','addons')) {
+            if (!(Test-Path "$dir/$item")) { throw "Missing $item" }
+          }
+          $meta = Get-Content "$dir/data/flutter_assets/version.json" -Raw | ConvertFrom-Json
+          if ($meta.version -ne '2.5.0' -or $meta.build_number -ne '12') { throw 'Incorrect bundled version' }
+      - name: Verify the full core suite
+        working-directory: packages/maprisma_core
+        run: |
+          dart pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dart test -r expanded
+      - name: Verify desktop model screens
+        if: always() && !cancelled()
+        working-directory: flutter_app
+        run: flutter test --no-pub -r expanded test/model_browser_versions_test.dart test/providers_view_test.dart test/provider_diagnostics_test.dart
