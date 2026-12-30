@@ -56,7 +56,7 @@ void main() {
   setUp(() {
     root = Directory(
       Directory.systemTemp
-          .createTempSync('llama-tune-')
+          .createTempSync(Platform.isWindows ? 'llama tune-' : 'llama-tune-')
           .resolveSymbolicLinksSync(),
     );
     Directory('${root.path}/llama').createSync();

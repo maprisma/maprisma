@@ -78,7 +78,7 @@ void main() {
     }
   }, testOn: 'windows');
 
-  test('a regular file and a link to one still read', () {
+  void writeModel() {
     File('${dir.path}/m.gguf').writeAsBytesSync([
       ...'GGUF'.codeUnits,
       3,
@@ -87,6 +87,23 @@ void main() {
       0,
       ...List.filled(16, 0),
     ]);
+  }
+
+  test('a regular model can be read, scanned and located', () {
+    writeModel();
+    expect(readGguf('${dir.path}/m.gguf'), isEmpty);
+    expect(ProviderScans(files).ggufFiles(dir.path).map(p.basename), [
+      'm.gguf',
+    ]);
+    final context = ContextReader(files, ConfigFiles(files.posix, dir.path));
+    expect(
+      context.llamaModelFile(dir.path, 'm'),
+      File('${dir.path}/m.gguf').resolveSymbolicLinksSync(),
+    );
+  });
+
+  test('Linux follows local model links and Windows rejects reparse points', () {
+    writeModel();
     try {
       Link('${dir.path}/l.gguf').createSync('${dir.path}/m.gguf');
     } on FileSystemException catch (error) {
@@ -96,17 +113,15 @@ void main() {
       );
       return;
     }
-    for (final path in ['${dir.path}/m.gguf', '${dir.path}/l.gguf']) {
-      expect(readGguf(path), isEmpty);
+    if (Platform.isWindows) {
+      expect(() => readGguf('${dir.path}/l.gguf'), throwsFormatException);
+    } else {
+      expect(readGguf('${dir.path}/l.gguf'), isEmpty);
+      expect(
+        ProviderScans(files).ggufFiles(dir.path).map(p.basename).toList()
+          ..sort(),
+        ['l.gguf', 'm.gguf'],
+      );
     }
-    expect(
-      ProviderScans(files).ggufFiles(dir.path).map(p.basename).toList()..sort(),
-      ['l.gguf', 'm.gguf'],
-    );
-    final context = ContextReader(files, ConfigFiles(files.posix, dir.path));
-    expect(
-      context.llamaModelFile(dir.path, 'm'),
-      File('${dir.path}/m.gguf').resolveSymbolicLinksSync(),
-    );
   });
 }

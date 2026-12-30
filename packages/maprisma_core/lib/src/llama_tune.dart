@@ -158,13 +158,17 @@ final class LlamaTuner {
     );
     for (final line in const LineSplitter().convert(shown)) {
       if (line.startsWith('ExecStart=')) {
-        binary = RegExp(r'path=([^ ;]+)').firstMatch(line)?.group(1) ?? '';
+        binary =
+            RegExp(
+              Platform.isWindows ? r'path=(.+?)\s*;' : r'path=([^ ;]+)',
+            ).firstMatch(line)?.group(1) ??
+            '';
       } else if (line.startsWith('MainPID=')) {
         pid = int.tryParse(line.substring('MainPID='.length).trim()) ?? 0;
       } else if (line.startsWith('EnvironmentFiles=')) {
         for (final file in RegExp(
           Platform.isWindows
-              ? r'([A-Za-z]:[\\/]\S+) \(ignore_errors=\w+\)'
+              ? r'([A-Za-z]:[\\/].+?) \(ignore_errors=\w+\)'
               : r'(/\S+) \(ignore_errors=\w+\)',
         ).allMatches(line)) {
           env.addAll(envFile(file.group(1)!));
