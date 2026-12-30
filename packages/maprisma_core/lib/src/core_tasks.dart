@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
 import 'line_diff.dart';
+import 'tuning_temperature.dart';
 import 'protocol.dart' show ServiceError;
 
 /// Handles this core made start with this prefix, so a Devel router can send
@@ -253,7 +255,9 @@ final class CoreTask {
 /// Python flutter_tasks.Tasks for the operations this core runs: a worker
 /// process per commit, its progress and result lines, commits never cancelled.
 final class CoreTasks {
-  CoreTasks(this.workerCommand);
+  CoreTasks(this.workerCommand, {this.tooHot = tuningTooHot});
+  final bool Function() tooHot;
+  bool _measuring = false;
   final List<String> workerCommand;
 
   /// Called when a worker task ended (done or failed): what it changed is on
@@ -277,9 +281,25 @@ final class CoreTasks {
     Map<String, dynamic> Function(Map<String, dynamic>)? finalize,
   ]) {
     final ident = _slot(operation, finalize);
-    items[ident]!.completion = _run(
-      items[ident]!,
+    final task = items[ident]!;
+    final measure =
+        Platform.isLinux &&
+        (operation == 'models.measure' || operation == 'models.tune');
+    if (measure && (_measuring || tooHot())) {
+      _refuseTest(
+        task,
+        _measuring
+            ? 'Another measurement is running'
+            : 'Temperature limit reached. Let the PC cool down before retrying.',
+      );
+      task.completion = Future.value();
+      return {'task': ident};
+    }
+    if (measure) _measuring = true;
+    task.completion = _run(
+      task,
       null,
+      measure: measure,
       request: {'operation': operation, 'params': params},
     );
     return {'task': ident};
@@ -330,11 +350,19 @@ final class CoreTasks {
     return {'task': ident};
   }
 
+  void _refuseTest(CoreTask task, String reason) {
+    final result = <String, dynamic>{'refused': reason};
+    task.result = task.finalize?.call(result) ?? result;
+    task.state = 'done';
+  }
+
   Future<void> _run(
     CoreTask task,
     List<int>? body, {
     Map<String, dynamic>? request,
+    bool measure = false,
   }) async {
+    Timer? watch;
     try {
       final process = await Process.start(workerCommand.first, [
         ...workerCommand.skip(1),
@@ -345,6 +373,17 @@ final class CoreTasks {
         _stop(process); // cancelled while starting
         await process.exitCode;
         return;
+      }
+      if (measure) {
+        watch = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (task.state == 'running' && tooHot()) {
+            _refuseTest(
+              task,
+              'Temperature limit reached. Let the PC cool down before retrying.',
+            );
+            _stop(process);
+          }
+        });
       }
       process.stderr.drain<void>();
       if (body != null) {
@@ -378,6 +417,9 @@ final class CoreTasks {
       await process.exitCode;
     } catch (_) {
       if (task.state == 'running') task.state = 'failed';
+    } finally {
+      watch?.cancel();
+      if (measure) _measuring = false;
     }
     if (task.state == 'running') task.state = 'failed';
     // Every way a worker task ends (done, failed, oversized, crashed,

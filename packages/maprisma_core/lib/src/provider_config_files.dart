@@ -312,6 +312,18 @@ final class ProviderConfigFiles {
         environment: files.identity.environment,
       ).build();
     }
+    if (writer == 'ini_defaults' && built != null && measurements == null) {
+      measurements =
+          matchingTuningRecord(
+                readTuningRecord('${files.identity.stateDir}/llm-tuning.json'),
+                built,
+                context,
+                files.expand(rt.modelsDir),
+                rt.models,
+                configInt(hw['vram_total']),
+              )['models']
+              as Map<String, dynamic>;
+    }
     final models = <Map<String, dynamic>>[],
         settings = <String, Map<String, dynamic>>{};
     final configured = <String, List<String>>{};

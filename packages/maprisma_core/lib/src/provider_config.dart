@@ -104,8 +104,37 @@ final class ConfigMath {
     return r;
   }
 
-  int get reserve =>
-      configInt(measurement['reserve'], ctx.reserve).clamp(0, 1 << 50);
+  int get reserve => measurement['probe'] != null
+      ? ctx.reserve
+      : configInt(measurement['reserve'], ctx.reserve).clamp(0, 1 << 50);
+
+  // The local server verified this particular placement and KV layout. Its
+  // measured device footprint includes buffers and excludes CPU tensors.
+  Map get serverMeasurement {
+    final m = measurement;
+    if (m['probe'] == null ||
+        configWriter(facts) != 'ini_defaults' ||
+        model != target['name'] ||
+        m['vram'] != hardware['vram_total'] ||
+        configInt(m['used']) <= 0 ||
+        configInt(m['reserve']) <= 0 ||
+        configInt(m['ctx']) > trained ||
+        configInt(m['batch']) < configInt(m['ubatch'])) {
+      return const {};
+    }
+    return m;
+  }
+
+  Map<String, dynamic> serverValues(Map m) => {
+    ...effective(const {}),
+    id('context')!: m['ctx'],
+    id('parallel')!: 1,
+    id('cache_k')!: m['cache_k'],
+    id('cache_v')!: m['cache_v'],
+    id('flash')!: m['flash'],
+    id('ubatch')!: m['ubatch'],
+    id('batch')!: m['batch'],
+  };
   (String, String) caches(Map values) {
     final common = role(values, 'cache', 'f16');
     final level = role(values, 'cache_level');
@@ -210,6 +239,26 @@ final class ConfigMath {
     bool minimumCache = false,
   }) {
     final values = effective(input);
+    final verified = serverMeasurement;
+    if (verified.isNotEmpty &&
+        offloadOverride == null &&
+        !minimumCache &&
+        serverValues(verified).entries.every((e) => values[e.key] == e.value)) {
+      final used = configInt(verified['used']),
+          margin = configInt(verified['reserve']);
+      // Attribute up to the file size to weights. The rest is cache and
+      // runtime overhead, whose separate counters are unavailable.
+      final weights = math.min(used, configInt(target['size']));
+      return {
+        'weights': weights,
+        'kv': used - weights,
+        'reserve': margin,
+        'total': used + margin,
+        'available': gpuAvailable(values),
+        'capacity': gpuCapacity(values),
+        'basis': 'vram',
+      };
+    }
     final count = math.max(1, blocks + 1),
         offload = (offloadOverride ?? layers(values)).clamp(0, count);
     final hasGpu = configInt(hardware['vram_total']) > 0;
@@ -453,6 +502,31 @@ final class ConfigMath {
       reasons[key] = why;
     }
 
+    final verified = serverMeasurement;
+    if (verified.isNotEmpty &&
+        profile != 'several_agents' &&
+        profile != 'long_context' &&
+        (profile != 'sustained' || configInt(verified['ubatch']) <= 256) &&
+        configInt(verified['used']) + configInt(verified['reserve']) <=
+            gpuAvailable(values)) {
+      final checked = serverValues(verified);
+      if ((validate(checked)['errors'] as List).isEmpty) {
+        return {
+          'recommended': [
+            for (final s in schema)
+              {
+                'id': s['id'],
+                'current': values[s['id']],
+                'recommended': checked[s['id']],
+                'reason': 'Measured with the current build',
+                'source': 'measured',
+              },
+          ],
+          'fit': fit(checked),
+          'values': checked,
+        };
+      }
+    }
     final hasGpu = configInt(hardware['vram_total']) > 0;
     final stack = '${facts['build'] ?? ''}';
     final flashSupported = hasGpu && (stack != 'cpu');
@@ -640,7 +714,7 @@ final class ConfigMath {
     context = math.max(minimum, context);
     if (trained > 0) context = math.min(trained, context);
 
-    final measured = measurement;
+    final measured = measurement['probe'] == null ? measurement : const {};
     final sameCache =
         (measured['cache_k'] ?? 'q8_0') == k &&
         (measured['cache_v'] ?? 'q8_0') == v;

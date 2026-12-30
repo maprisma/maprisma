@@ -385,6 +385,46 @@ void main() {
     expect(nf['reserve'], reserve);
   });
   test(
+    'verified server footprint wins only for the matching single-slot preset',
+    () {
+      final facts = configFixture(weights: 19 * gib);
+      facts['measurements'] = {
+        'model': {
+          'mark': 'build-1',
+          'probe': 'checked',
+          'ctx': 98304,
+          'batch': 2048,
+          'ubatch': 1024,
+          'cache_k': 'q8_0',
+          'cache_v': 'q8_0',
+          'flash': 'on',
+          'vram': 24 * gib,
+          'used': 22 * gib,
+          'reserve': gib ~/ 2,
+        },
+      };
+      final math = ConfigMath(facts, 'model');
+      final draft = math.recommend('balanced');
+      expect(draft['values']['ctx-size'], 98304);
+      expect(draft['fit']['total'], 22 * gib + gib ~/ 2);
+      expect(draft['recommended'].first['source'], 'measured');
+      expect(math.validate(draft['values'])['errors'], isEmpty);
+      expect(
+        math.recommend('several_agents')['recommended'].first['source'],
+        'calculated',
+      );
+      expect(
+        math.fit({...draft['values'] as Map, 'cache-type-k': 'f16'})['total'],
+        isNot(draft['fit']['total']),
+      );
+      facts['hardware']['vram_available'] = 20 * gib;
+      expect(
+        math.recommend('balanced')['recommended'].first['source'],
+        'calculated',
+      );
+    },
+  );
+  test(
     'measurements win only for matching build/cache/parallel and persist reserve',
     () {
       final f = configFixture();

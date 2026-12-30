@@ -14,7 +14,7 @@ extension ProviderConfigurationRoutes on CoreService {
   ];
   Map<String, dynamic> configRoute(String method, Map<String, dynamic> params) {
     final allowed = switch (method) {
-      'models.config' => const {'key', 'model', 'profile'},
+      'models.config' || 'models.measure' => const {'key', 'model', 'profile'},
       'models.config_check' => const {'key', 'model', 'values'},
       'models.config_preview' => const {
         'key',
@@ -45,6 +45,12 @@ extension ProviderConfigurationRoutes on CoreService {
       return rt;
     }
 
+    if (method == 'models.measure') {
+      if (!validMeasureRequest(params, runtime())) {
+        throw const FormatException('Invalid measurement request');
+      }
+      return tasks.start(method, params, (result) => result);
+    }
     final store = ProviderConfigFiles(reads.files, config);
     if (method == 'models.config') {
       runtime();

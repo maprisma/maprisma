@@ -244,6 +244,17 @@ void main() {
     ),
   };
 
+  test('only live measurements request a model start', () {
+    const params = {'key': 'o', 'model': 'm'};
+    for (final preview in ['models.tuning_preview', 'models.config_preview']) {
+      expect(actionChecks(preview, params).map((c) => c.action), ['update']);
+    }
+    expect(actionChecks('models.measure', params).map((c) => c.action), [
+      'start',
+      'update',
+    ]);
+  });
+
   test('configuration controls check stop AND start', () {
     for (final method in ['providers.restart', 'providers.reload_model']) {
       final checks = actionChecks(method, {'key': 'o', 'model': 'm'});

@@ -292,6 +292,11 @@ List<ActionCheck> actionChecks(
         ActionCheck('stop', 'models', text('model')),
         ActionCheck('start', 'models', text('model')),
       ];
+    case 'models.measure':
+      return [
+        ActionCheck('start', 'models', text('model')),
+        ActionCheck('update', 'providers', text('key')),
+      ];
     case 'models.config_preview':
     case 'models.tuning_preview':
     case 'models.tune':

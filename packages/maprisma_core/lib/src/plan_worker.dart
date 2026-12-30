@@ -49,7 +49,9 @@ import 'health_report.dart' show pcInfo;
 import 'agent_updates.dart' show AgentUpdates;
 import 'context.dart' show ContextReader;
 import 'tuning_goals.dart';
-import 'llama_tune.dart' show LlamaTuner, readTuningRecord, untunedModels;
+import 'provider_measure.dart';
+import 'llama_tune.dart'
+    show LlamaTuner, matchingTuningRecord, readTuningRecord, untunedModels;
 import 'model_hub.dart' show netFetch;
 import 'model_downloads.dart' show DownloadError;
 import 'provider_ops.dart';
@@ -654,6 +656,24 @@ Future<int> runWorker(List<String> args) async {
       send({'type': 'result', 'result': result});
       return 0;
     }
+    if (args.isEmpty && request['operation'] == 'models.measure') {
+      final params = request['params'] as Map;
+      final files = ScanFiles(AppIdentity());
+      final scans = ProviderScans(files);
+      final rt = scans.scan().where((r) => r.key == params['key']).firstOrNull;
+      if (rt == null || !validMeasureRequest(params, rt)) {
+        throw const FormatException('Invalid measurement request');
+      }
+      final result = await measureProvider(
+        files,
+        scans,
+        rt,
+        params['model'] as String,
+        params['profile'] as String,
+      );
+      send({'type': 'result', 'result': result});
+      return 0;
+    }
     // llm_tuning.collect: a local LLM's performance facts (its devices are
     // asked of llama-server, bounded; GGUF headers read).
     if (args.isEmpty && request['operation'] == 'models.config') {
@@ -750,9 +770,24 @@ Future<int> runWorker(List<String> args) async {
         facts['build_path'] = built?.binary ?? '';
         facts['untuned'] = <String>[];
         if (built != null && !built.script) {
-          final record = readTuningRecord(
-            p.join(identity.stateDir, 'llm-tuning.json'),
+          final record = matchingTuningRecord(
+            readTuningRecord(p.join(identity.stateDir, 'llm-tuning.json')),
+            built,
+            ContextReader(files, ConfigFiles(Posix(), identity.home)),
+            files.expand(rt.modelsDir),
+            rt.models,
+            facts['vram'] as int,
           );
+          for (final m in facts['models'] as List) {
+            final saved = record['models'][m['name']];
+            if (saved is Map &&
+                saved['mark'] == built.mark &&
+                saved['probe'] != null &&
+                saved['ctx'] is int &&
+                saved['ctx'] <= m['trained']) {
+              m['best'] = saved['ctx'];
+            }
+          }
           final mark = built.mark;
           facts['untuned'] = untunedModels(record, rt.models, mark);
           facts['measuredBuild'] = built.kind;

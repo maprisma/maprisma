@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'provider_measure.dart' show validMeasureRequest;
 import 'tuning_goals.dart';
 import 'provider_config_files.dart';
 
@@ -201,6 +202,7 @@ const portedRoutes = {
   'skills.web_fetch',
   'skills.web_preview',
   'models.config',
+  'models.measure',
   'models.config_check',
   'models.config_preview',
   'models.config_ask',
@@ -2505,7 +2507,9 @@ final class CoreService {
     final before = config.read(reader.modelsIni);
     final rows = [
       for (final m in measured['models'] as List? ?? const [])
-        Map<String, dynamic>.from(m as Map),
+        Map<String, dynamic>.from(m as Map)
+          ..remove('probe')
+          ..remove('vram'),
     ];
     final skipped = [...measured['skipped'] as List? ?? const []];
     rows.removeWhere((m) {
@@ -4727,7 +4731,8 @@ final class CoreService {
       if (manual == null) throw const FormatException('No user manual here');
       return {'opened': openDocument(manual, identity.environment['PATH'])};
     }
-    if (method == 'models.config' ||
+    if (method == 'models.measure' ||
+        method == 'models.config' ||
         method == 'models.config_check' ||
         method == 'models.config_preview' ||
         method == 'models.config_ask') {

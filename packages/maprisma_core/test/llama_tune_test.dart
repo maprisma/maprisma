@@ -4,6 +4,7 @@ import 'support/test_link.dart';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/context.dart';
 import 'package:maprisma_core/src/llama_tune.dart';
+import 'package:maprisma_core/src/llama_probe.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -88,7 +89,8 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
-  LlamaTuner tuner() => LlamaTuner(
+  LlamaTuner tuner({ServerProbe probe = probeLlamaServer}) => LlamaTuner(
+    probe: probe,
     home: root.path,
     environment: {'PATH': '/usr/bin:/bin', 'HOME': root.path},
     sysfs: '${root.path}/drm',
@@ -289,6 +291,165 @@ void main() {
       expect(bench.$1, containsAllInOrder(['-fa', '1', '-ctk', 'q8_0']));
       expect(bench.$2['LD_LIBRARY_PATH'], '/opt/rocm/lib');
     },
+  );
+
+  test(
+    'split, CPU tensors and MTP use the service binary and keep the last proven context',
+    () async {
+      final extra = File('${root.path}/engram weights.gguf_file')
+        ..writeAsStringSync('second');
+      final ini =
+          '[*]\nctx-size = 8192\nthreads = 16\n[Big]\nple = ${extra.path}\noverride-tensor = per_layer_token_embd=CPU\nspec-type = draft-mtp\nspec-draft-n-max = 2\nctx-size = 98304\nparallel = 1\nhost = 0.0.0.0\n';
+      final windows = <int>[];
+      late List<String> options;
+      File('${root.path}/llama/llama-bench').deleteSync();
+      final t = tuner(
+        probe: (exe, env, args, ctx) async {
+          options = args;
+          windows.add(ctx);
+          File(
+            used,
+          ).writeAsStringSync('${(windows.length == 1 ? 20 : 24) * gib}');
+          await Future<void>.delayed(const Duration(milliseconds: 35));
+          File(used).writeAsStringSync('$gib');
+          return (pp: 2000, tg: 170);
+        },
+      );
+      final result = await t.measure(
+        ['Big'],
+        '${root.path}/models',
+        'localhost',
+        ini,
+        (f, n) => '$f/$n.gguf',
+        goal: 'balanced',
+      );
+      expect(windows.first, 98304);
+      expect(windows.last, greaterThan(98304));
+      expect(
+        options,
+        containsAllInOrder([
+          '--ple',
+          extra.path,
+          '--override-tensor',
+          'per_layer_token_embd=CPU',
+          '--threads',
+          '16',
+          '--spec-type',
+          'draft-mtp',
+          '--spec-draft-n-max',
+          '2',
+        ]),
+      );
+      expect(options, isNot(contains('0.0.0.0')));
+      final row = (result['models'] as List).single as Map<String, dynamic>;
+      expect(row['ctx'], 98304);
+      expect(row['used'], 19 * gib);
+      expect(row['tg'], 170);
+      final next = tunedIniText(ini, row);
+      expect(next, contains('ple = ${extra.path}'));
+      expect(next, contains('spec-type = draft-mtp'));
+      final saved = withMeasurement({}, result, DateTime.utc(2026));
+      expect(saved['models']['Big']['probe'], row['probe']);
+      expect(saved['models']['Big']['vram'], 24 * gib);
+      final file = '${root.path}/models/Big.gguf';
+      final key = probeKey(file, ContextReader.llamaEffective(next, 'Big'), '');
+      final initial = {
+        'cache-type-k': 'q4_0',
+        'batch-size': '16384',
+        'flash-attn': '',
+      };
+      final written = {
+        ...initial,
+        'cache-type-v': 'q8_0',
+        'batch-size': '8192',
+        'flash-attn': 'on',
+      };
+      expect(probeSettings(initial).cacheV, 'q8_0');
+      expect(probeKey(file, initial, ''), probeKey(file, written, ''));
+      expect(
+        probeKey(file, initial, ''),
+        isNot(probeKey(file, {...written, 'cache-type-v': 'q4_0'}, '')),
+      );
+      expect(
+        () => probeOptions({'gpu-layers': '--host'}),
+        throwsFormatException,
+      );
+      extra.writeAsStringSync('replaced');
+      expect(
+        probeKey(file, ContextReader.llamaEffective(next, 'Big'), ''),
+        isNot(key),
+      );
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'stopping a probe removes its private server and socket directory',
+    () async {
+      final launcher = File(p.join(root.path, 'probe.dart'))
+        ..writeAsStringSync('''
+import 'dart:io';
+import 'package:maprisma_core/src/llama_probe.dart';
+Future<void> main(List<String> args) async {
+  await probeLlamaServer('/bin/sh', Platform.environment, args, 4096);
+}
+''');
+      final marker = File(p.join(root.path, 'pid'));
+      final stub = File(p.join(root.path, 'server.sh'))
+        ..writeAsStringSync(r'''
+echo $$ > "$1"
+exec /bin/sleep 15
+''');
+      final worker = await Process.start(
+        Platform.resolvedExecutable,
+        [
+          '--packages=${p.absolute('.dart_tool', 'package_config.json')}',
+          launcher.path,
+          stub.path,
+          marker.path,
+        ],
+        environment: {'TMPDIR': root.path},
+      );
+      addTearDown(() => worker.kill());
+      for (
+        var i = 0;
+        i < 200 && (!marker.existsSync() || marker.lengthSync() == 0);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final pid = int.parse(marker.readAsStringSync().trim());
+      expect(worker.kill(), isTrue);
+      expect(await worker.exitCode.timeout(const Duration(seconds: 3)), 143);
+      expect(Directory('/proc/$pid').existsSync(), isFalse);
+      expect(
+        root.listSync().where(
+          (e) => p.basename(e.path).startsWith('maprisma-tune-'),
+        ),
+        isEmpty,
+      );
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'unverified probes and missing companion files never yield a draft',
+    () async {
+      expect(needsServerProbe('a-00001-of-00002.gguf', {}), isTrue);
+      final t = tuner(probe: (_, _, _, _) async => null);
+      for (final setting in ['spec-type = draft-mtp', 'ple = missing.gguf']) {
+        final result = await t.measure(
+          ['Big'],
+          '${root.path}/models',
+          'localhost',
+          '[Big]\n$setting\n',
+          (f, n) => '$f/$n.gguf',
+        );
+        expect(result['models'], isEmpty);
+        expect(result['skipped'], hasLength(1));
+      }
+    },
+    skip: !Platform.isLinux,
   );
 
   test('refused while a model holds the card', () async {

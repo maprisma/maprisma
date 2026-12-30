@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'llama_probe.dart';
 import 'provider_ops.dart' show withHttpDeadline;
 import 'package:path/path.dart' as p;
 import 'context.dart';
@@ -9,7 +11,8 @@ import 'model_hub.dart' show boundedOutput;
 
 /// llama_tune (task 029): each llama.cpp model measured on this card with
 /// the build the llama-server service really runs (ROCm or Vulkan):
-/// llama-bench tries three batch sizes with the model's KV cache and flash
+/// A split or advanced preset is measured by a private server on Linux.
+/// For ordinary models llama-bench tries three batch sizes with the KV cache and flash
 /// attention, the fastest prompt processing wins, and the context is what
 /// the card's video memory leaves after the measured use. Numbers and
 /// names only; nothing is written here (the core turns it into a preview
@@ -70,6 +73,7 @@ Future<(String, bool)> _run(
     environment: env,
     // llama-server prints its version to stderr.
     mergeStderr: true,
+    stopOnWorkerExit: true,
   );
   return (utf8.decode(out, allowMalformed: true), ok);
 }
@@ -103,6 +107,7 @@ final class LlamaTuner {
     this.sysfs = '/sys/class/drm',
     this.proc = '/proc',
     TuneRun? run,
+    this.probe = probeLlamaServer,
     Future<String?> Function(String url)? fetch,
     this.sample = const Duration(milliseconds: 200),
   }) : run = run ?? _run,
@@ -110,6 +115,7 @@ final class LlamaTuner {
   final String home, sysfs, proc;
   final Map<String, String> environment;
   final TuneRun run;
+  final ServerProbe probe;
   final Future<String?> Function(String url) fetch;
   final Duration sample;
 
@@ -331,11 +337,6 @@ final class LlamaTuner {
       );
     }
     final bench = p.join(p.dirname(built.binary), 'llama-bench');
-    if (!File(bench).existsSync()) {
-      throw const FormatException(
-        'llama-bench is not next to the llama.cpp the service runs',
-      );
-    }
     final holder = await busy(address);
     if (holder.isNotEmpty) throw FormatException(holder);
     final measured = <Map<String, dynamic>>[];
@@ -380,14 +381,13 @@ final class LlamaTuner {
     final file = modelFile(folder, name);
     if (file == null) return {'name': name, 'reason': 'no model file'};
     final have = ContextReader.llamaEffective(ini, name);
-    String setting(String key, String fallback) {
-      final value = have[key] ?? '';
-      return value.isEmpty ? fallback : value;
-    }
-
-    final cacheK = setting('cache-type-k', 'q8_0');
-    final cacheV = setting('cache-type-v', cacheK);
-    final flash = setting('flash-attn', 'on');
+    final advanced = Platform.isLinux && needsServerProbe(file, have);
+    final settings = probeSettings(have);
+    final cacheK = settings.cacheK;
+    final cacheV = !advanced && (have['cache-type-v'] ?? '').isEmpty
+        ? cacheK
+        : settings.cacheV;
+    final flash = settings.flash;
     final meta = readGguf(file);
     final arch = meta['general.architecture'] ?? '';
     final trained = meta['$arch.context_length'];
@@ -397,6 +397,105 @@ final class LlamaTuner {
     }
     final card = vram();
     if (card == null) return {'name': name, 'reason': 'no graphics card found'};
+    if (advanced) {
+      final List<String> options;
+      final String signature;
+      try {
+        options = probeOptions(have);
+        signature = probeKey(file, have, built.devices);
+      } on FormatException {
+        return {
+          'name': name,
+          'reason': 'Check the local model files and inference settings',
+        };
+      }
+      final batch = settings.batch, physical = settings.physical;
+      final args = [
+        '--model',
+        file,
+        ...options,
+        '--flash-attn',
+        flash,
+        '--cache-type-k',
+        cacheK,
+        '--cache-type-v',
+        cacheV,
+        '--batch-size',
+        '$batch',
+        '--ubatch-size',
+        '$physical',
+      ];
+      final limit = trained is int && trained > 0 ? trained : 0;
+      final current = int.tryParse(have['ctx-size'] ?? '') ?? 0;
+      if (limit < minContext ||
+          (goal == null && !const {null, '', '1'}.contains(have['parallel']))) {
+        return {
+          'name': name,
+          'reason': 'Could not verify the model with llama-server',
+        };
+      }
+      var window = current.clamp(minContext, limit);
+      Map<String, dynamic>? best;
+      // Start with the working preset. Grow from observed headroom, testing
+      // each proposed window before keeping it. No extrapolated result.
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final before = vram();
+        if (before == null ||
+            before.$1 != card.$1 ||
+            before.$2 > card.$2 + tuneMargin ||
+            before.$1 - before.$2 <= tuneMargin) {
+          break;
+        }
+        var peak = before.$2;
+        final timer = Timer.periodic(sample, (_) {
+          final now = vram();
+          if (now != null) peak = math.max(peak, now.$2);
+        });
+        ProbeRate? rate;
+        try {
+          rate = await probe(built.binary, built.environment, args, window);
+        } finally {
+          timer.cancel();
+        }
+        final used = peak - before.$2;
+        final free = card.$1 - peak - tuneMargin;
+        if (rate == null || used <= 0 || free < 0) break;
+        best = {
+          'name': name,
+          'goal': ?goal,
+          'ctx': window,
+          'ubatch': physical,
+          'batch': batch,
+          'pp': rate.pp,
+          'tg': rate.tg,
+          'used': used,
+          'reserve': tuneMargin,
+          'cache_k': cacheK,
+          'cache_v': cacheV,
+          'cache': cacheK,
+          'flash': flash,
+          'probe': signature,
+          'vram': card.$1,
+        };
+        final next = math.min(
+          limit,
+          (window + free ~/ perToken) ~/ step * step,
+        );
+        if (next <= window) break;
+        window = next;
+      }
+      return best ??
+          {
+            'name': name,
+            'reason': 'Could not verify the model with llama-server',
+          };
+    }
+    if (!File(bench).existsSync()) {
+      return {
+        'name': name,
+        'reason': 'llama-bench is not next to the llama.cpp the service runs',
+      };
+    }
     List<String> argv(List<int> ubatches, int gen, int repeats) => [
       bench,
       '-m',
@@ -574,6 +673,12 @@ Map<String, dynamic> withMeasurement(
   for (final m in (measured['models'] as List? ?? const []).cast<Map>()) {
     models['${m['name']}'] = {
       ...common,
+      if (m['probe'] != null) ...{
+        'probe': m['probe'],
+        'vram': m['vram'],
+        'batch': m['batch'],
+        'flash': m['flash'],
+      },
       for (final k in const [
         'ctx',
         'ubatch',
@@ -591,6 +696,49 @@ Map<String, dynamic> withMeasurement(
     models['${m['name']}'] = {...common, 'reason': m['reason']};
   }
   return {'models': models};
+}
+
+/// Drop stale server measurements before diagnostics, automatic tuning and
+/// configuration read them. Standard benchmark records remain compatible.
+Map<String, dynamic> matchingTuningRecord(
+  Map<String, dynamic> record,
+  LlamaBuild built,
+  ContextReader reader,
+  String folder,
+  List<String> names,
+  int vram,
+) {
+  final rows = Map<String, dynamic>.from(record['models'] as Map? ?? {});
+  String? ini;
+  for (final name in names) {
+    final row = rows[name];
+    if (row is! Map || row['mark'] != built.mark) continue;
+    try {
+      final file = reader.llamaModelFile(folder, name);
+      if (file == null) {
+        if (row['probe'] != null) rows.remove(name);
+        continue;
+      }
+      ini ??= File(reader.modelsIni).existsSync()
+          ? File(reader.modelsIni).readAsStringSync()
+          : '';
+      final have = ContextReader.llamaEffective(ini, name);
+      if (row['probe'] != null) {
+        if (row['vram'] != vram ||
+            row['probe'] != probeKey(file, have, built.devices)) {
+          rows.remove(name);
+        }
+      } else if (Platform.isLinux &&
+          needsServerProbe(file, have) &&
+          (row['reason'] == null ||
+              '${row['reason']}'.startsWith('llama-bench'))) {
+        rows.remove(name);
+      }
+    } on Object {
+      rows.remove(name);
+    }
+  }
+  return {'models': rows};
 }
 
 /// The models of [names] with no record for the build [mark].
