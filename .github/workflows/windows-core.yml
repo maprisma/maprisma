@@ -30,4 +30,4 @@ jobs:
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
       - name: Verify archive, write and activity checks
-        run: dart test -r expanded test/write_path_test.dart test/addon_zip_bomb_test.dart test/activity_stdio_test.dart
+        run: dart test -r expanded

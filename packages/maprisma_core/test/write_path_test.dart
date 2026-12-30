@@ -304,15 +304,24 @@ void main() {
     posix.close(fd);
     // A link in its place, and a file with a second name, are refused.
     final other = writePrivateFixture('${dir.path}/elsewhere', 'x');
+    final String linked;
     if (Platform.isWindows) {
-      createTestLink('${dir.path}/b.gguf.part', dir.path);
+      // A regular file reached through a junction must not be resumed.
+      final parent = privateFixtureDirectory(p.join(dir.path, 'folder'));
+      final real = writePrivateFixture(
+        p.join(parent.path, 'b.gguf.part'),
+        'half',
+      );
+      final alias = p.join(dir.path, 'alias');
+      createTestLink(alias, parent.path);
+      linked = p.join(alias, 'b.gguf.part');
+      expect(File(linked).readAsStringSync(), 'half');
+      posix.close(files.openStaging(real.path));
     } else {
-      Link('${dir.path}/b.gguf.part').createSync(other.path);
+      linked = p.join(dir.path, 'b.gguf.part');
+      Link(linked).createSync(other.path);
     }
-    expect(
-      () => files.openStaging('${dir.path}/b.gguf.part'),
-      throwsStateError,
-    );
+    expect(() => files.openStaging(linked), throwsStateError);
     if (Platform.isWindows) {
       createTestLink('${dir.path}/c.gguf.part', other.path, file: true);
     } else {
@@ -395,13 +404,22 @@ void main() {
       );
       final exe = p.join(dir.path, 'jobfixture.exe');
       final env = helperEnvironment(dir);
-      addTearDown(() {
-        for (final id in sessions.items.keys.toList()) {
-          sessions.stop(id);
-        }
-      });
       Set<int> running() =>
           windowsAgents({'jobfixture'}, pid).map((a) => a.pid).toSet();
+      final owned = <int>{};
+      addTearDown(() async {
+        for (final id in sessions.items.keys.toList()) {
+          owned.add(sessions.items[id]!.pid);
+          sessions.stop(id);
+        }
+        for (
+          var i = 0;
+          i < 60 && running().intersection(owned).isNotEmpty;
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      });
       final other = sessions.start('other', [exe, 'wait'], dir.path, env);
       final survivor = sessions.items[other]!.pid;
       final file = File(p.join(dir.path, 'child.pid'));
@@ -419,6 +437,7 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
         final child = int.parse(file.readAsStringSync());
+        owned.addAll([leader, child]);
         file.deleteSync();
         final before = running();
         expect(before, containsAll([child, survivor]));

@@ -1,6 +1,6 @@
 import 'protocol.dart';
 import 'windows_activity.dart';
-import 'features/portable_posix.dart';
+import 'windows_config.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -165,18 +165,20 @@ final class AgentProgress {
     final label = clean(step);
     if (label.isEmpty) throw const FormatException('Invalid progress step');
     try {
-      (Platform.isWindows ? PortablePosix() : scans.files.posix).atomicWrite(
-        path,
-        utf8.encode(
-          jsonEncode({
-            'step': label,
-            'done': done,
-            'total': total,
-            'note': note is String ? clean(note) : null,
-            'at': DateTime.now().toUtc().toIso8601String(),
-          }),
-        ),
+      final bytes = utf8.encode(
+        jsonEncode({
+          'step': label,
+          'done': done,
+          'total': total,
+          'note': note is String ? clean(note) : null,
+          'at': DateTime.now().toUtc().toIso8601String(),
+        }),
       );
+      if (Platform.isWindows) {
+        createWindowsConfig(path, bytes: bytes, replace: true);
+      } else {
+        scans.files.posix.atomicWrite(path, bytes);
+      }
       return Platform.isWindows
           ? windowsAgents(
               commands,

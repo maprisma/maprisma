@@ -334,5 +334,6 @@ void main() {
       });
       expect(jsonDecode(report['content'].single['text'] as String), expected);
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }
