@@ -167,9 +167,9 @@ extern "C" __declspec(dllexport) void maprisma_history_unpin_directory(void* pin
 
 // A new config file or backup directory starts with a protected ACL. Its
 // owner and LocalSystem retain full access, including for backup children.
-extern "C" __declspec(dllexport) DWORD maprisma_config_create(
+static DWORD CreatePrivateConfig(
     const wchar_t* path, const wchar_t* temporary, const BYTE* bytes,
-    DWORD size, BOOL directory, BOOL replace) {
+    DWORD size, BOOL directory, BOOL replace, bool inherit_user) {
   if (!LocalPath(path)) return ERROR_INVALID_NAME;
   const std::wstring name(path);
   const auto separator = name.rfind(L'\\');
@@ -193,7 +193,10 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   LPWSTR sid = nullptr;
   if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid,
                              &sid)) return GetLastError();
-  const std::wstring sddl = std::wstring(L"O:") + sid + L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)";
+  // Screenshot files inherit the account SID, even when the process token
+  // would otherwise assign ownership of each child to Administrators.
+  const std::wstring sddl = std::wstring(L"O:") + sid + L"D:P(A;OICI;FA;;;" +
+                            (inherit_user ? sid : L"OW") + L")(A;OICI;FA;;;SY)";
   LocalFree(sid);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -235,6 +238,12 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   }
   CloseHandle(file);
   return error;
+}
+
+extern "C" __declspec(dllexport) DWORD maprisma_config_create(
+    const wchar_t* path, const wchar_t* temporary, const BYTE* bytes,
+    DWORD size, BOOL directory, BOOL replace) {
+  return CreatePrivateConfig(path, temporary, bytes, size, directory, replace, false);
 }
 
 namespace {
@@ -436,11 +445,9 @@ extern "C" __declspec(dllexport) void* maprisma_model_directory(
   return PinTrustedPath(path, exists, true, create != FALSE);
 }
 
-// The parent chain stays pinned until the download closes. A writer opens
-// exclusively for changes, including rename, before any bytes are consumed.
-// Check the complete parent chain before creating a destination. Only a
-// directory we create exclusively may have its ACL changed. Keep all handles
-// pinned against substitution until the screenshot or note is closed.
+// Check the complete parent chain before creating a destination. Supply
+// the private DACL at creation, never modify an existing directory, and
+// hold all components against substitution until the picture or note closes.
 extern "C" __declspec(dllexport) void* maprisma_screenshot_directory(
     const wchar_t* path) {
   BOOL exists = FALSE;
@@ -448,13 +455,15 @@ extern "C" __declspec(dllexport) void* maprisma_screenshot_directory(
       PinTrustedPath(path, &exists, true, false, true));
   if (!pin) return nullptr;
   if (exists) return pin.release();
-  if (maprisma_config_create(path, nullptr, nullptr, 0, TRUE, FALSE) != ERROR_SUCCESS ||
-      !maprisma_private_directory_acl(path)) return nullptr;
+  if (CreatePrivateConfig(path, nullptr, nullptr, 0, TRUE, FALSE, true) != ERROR_SUCCESS)
+    return nullptr;
   std::unique_ptr<PinnedDirectories> created(
       PinTrustedPath(path, &exists, true, false, true));
   return exists ? created.release() : nullptr;
 }
 
+// The parent chain stays pinned until the download closes. A writer opens
+// exclusively for changes, including rename, before any bytes are consumed.
 extern "C" __declspec(dllexport) HANDLE maprisma_model_open(
     const wchar_t* path, int mode, void** pin) {
   if (!LocalPath(path) || !pin) return nullptr;
