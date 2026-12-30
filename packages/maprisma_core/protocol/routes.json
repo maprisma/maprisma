@@ -2105,10 +2105,24 @@
    },
    "source": "observed"
   },
+  "models.measure": {
+   "area": "models",
+   "kind": "read",
+   "note": "Explicit local test of one installed model on Linux. Ollama tries per-request contexts on an idle server. Strata runs native quick tuning without saving a preset. Jan, LM Studio, KoboldCpp and vLLM compare synthetic requests to an already loaded model. The task returns model, samples (tg with optional ctx, gpu or input), optional improved and recommended fields or a refusal. No settings are applied.",
+   "params": {
+    "key": "string",
+    "model": "string",
+    "profile": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
   "models.tune": {
    "area": "models",
    "kind": "read",
-   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench in the worker); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only).",
+   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench or an isolated llama-server for split and advanced Linux presets); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only).",
    "optional": [
     "goal"
    ],

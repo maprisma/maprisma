@@ -627,6 +627,16 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('models.hardware', params);
 
+  Future<Map<String, dynamic>> modelsMeasure({
+    required String key,
+    required String model,
+    required String profile,
+  }) => transport.call('models.measure', {
+    'key': key,
+    'model': model,
+    'profile': profile,
+  });
+
   Future<Map<String, dynamic>> modelsRemoveApply({required Object? removal}) =>
       transport.call('models.remove_apply', {'removal': removal});
 
