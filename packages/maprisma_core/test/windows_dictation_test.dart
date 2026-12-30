@@ -131,7 +131,9 @@ void main() {
         'target': 'ggml-base.bin',
       });
       await service.startAsync();
-      final result = await service.stopAsync();
+      final stopping = service.stopAsync();
+      await expectLater(service.startAsync(), throwsA(isA<ServiceError>()));
+      final result = await stopping;
       expect(result['text'], 'Fixture speech');
       expect(result['elapsed_ms'], isNonNegative);
       expect(mic.closed, isTrue);

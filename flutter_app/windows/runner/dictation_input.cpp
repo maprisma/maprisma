@@ -19,7 +19,10 @@ struct Input {
 
   bool release() {
     if (!device) return true;
-    if (waveInReset(device) != MMSYSERR_NOERROR) return false;
+    if (waveInReset(device) != MMSYSERR_NOERROR) {
+      waveInStop(device);
+      return false;
+    }
     for (auto& h : headers) {
       if ((h.dwFlags & WHDR_PREPARED) &&
           waveInUnprepareHeader(device, &h, sizeof(h)) != MMSYSERR_NOERROR)

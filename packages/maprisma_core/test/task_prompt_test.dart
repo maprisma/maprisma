@@ -46,7 +46,7 @@ void main() {
       'files are removed', () {
     final tmp = Directory.systemTemp.createTempSync('maprisma-task-');
     addTearDown(() => tmp.deleteSync(recursive: true));
-    final bin = Directory('${tmp.path}/bin')..createSync();
+    final bin = Directory(p.join(tmp.path, 'bin'))..createSync();
     File('${bin.path}/x')
       ..writeAsStringSync('#!/bin/sh\n')
       ..setLastModifiedSync(DateTime.now());

@@ -36,7 +36,12 @@ abstract interface class MicrophoneInput {
   void close();
 }
 
-final class _WinInput implements MicrophoneInput {
+final class _WinInput implements MicrophoneInput, Finalizable {
+  static final _finalizer = NativeFinalizer(
+    windowsBridge.lookup<NativeFunction<Void Function(Pointer<Void>)>>(
+      'dictation_close',
+    ),
+  );
   static const capacity = 16 * 16000;
   final _handle = _start();
   late final _bytes = calloc<Uint8>(capacity);
@@ -44,6 +49,7 @@ final class _WinInput implements MicrophoneInput {
     if (_handle == nullptr) {
       throw const FileSystemException('Microphone unavailable');
     }
+    _finalizer.attach(this, _handle, detach: this);
   }
 
   @override
@@ -55,6 +61,7 @@ final class _WinInput implements MicrophoneInput {
 
   @override
   void close() {
+    _finalizer.detach(this);
     _close(_handle);
     calloc.free(_bytes);
   }

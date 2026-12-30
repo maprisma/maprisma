@@ -740,6 +740,9 @@ final class DictationService {
   }
 
   Map<String, dynamic> _prepareStart() {
+    if (_transcribing) {
+      throw ServiceError('action_refused', i18n.text('Transcribing…'));
+    }
     final snap = snapshot();
     if (snap['enabled'] != true) {
       throw ServiceError(
@@ -1209,13 +1212,16 @@ final class DictationService {
   }) async {
     Process process;
     try {
-      final binary = Platform.isWindows && executable == 'curl'
-          ? _which('curl.exe')
+      final curl = Platform.isWindows && executable == 'curl';
+      final binary = curl
+          ? whichIn('curl', identity.environment['PATH'], absoluteOnly: true)
           : executable;
-      if (binary == null) return (127, '', '');
+      if (binary == null || (curl && !binary.endsWith('.exe'))) {
+        return (127, '', '');
+      }
       process = await Process.start(
         binary,
-        args,
+        curl ? ['-q', ...args] : args,
         environment: identity.environment,
       );
     } on ProcessException {
