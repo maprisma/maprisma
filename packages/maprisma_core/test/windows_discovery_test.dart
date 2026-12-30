@@ -21,7 +21,7 @@ void main() {
     'real refresh worker discovers local GGUF and reloads private cache',
     () async {
       final folder = Directory(
-        p.join(home.path, '.lmstudio', 'models', 'sample', 'model folder'),
+        p.join(home.path, '.LMStudio', 'models', 'sample', 'model folder'),
       )..createSync(recursive: true);
       final model = File(p.join(folder.path, 'fixture.gguf'))
         ..writeAsStringSync('sample');

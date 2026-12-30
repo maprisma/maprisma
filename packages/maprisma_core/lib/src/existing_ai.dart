@@ -1052,15 +1052,15 @@ Map<String, dynamic> _windowsScan(
         if (name.isEmpty || name == '.' || name == '..') return true;
         final item = p.join(folder, name);
         if (dir) {
-          if (name.startsWith('.') &&
-              !const {'.cache', '.lmstudio', '.ollama'}.contains(name)) {
+          final lower = name.toLowerCase();
+          if (lower.startsWith('.') &&
+              !const {'.cache', '.lmstudio', '.ollama'}.contains(lower)) {
             return true;
           }
           if (depth >= maxDepth) {
             limits.add('depth');
           } else {
             // Keep system trees behind model folders at every depth.
-            final lower = name.toLowerCase();
             final system =
                 depth == 0 &&
                 const {
@@ -1084,10 +1084,10 @@ Map<String, dynamic> _windowsScan(
                   'huggingface',
                 }.contains(lower) ||
                 (queue == preferred && depth > 0);
-            final next = system
-                ? deferred
-                : modelTree
+            final next = modelTree
                 ? preferred
+                : system || queue == deferred
+                ? deferred
                 : pending;
             next.add((item, depth + 1));
           }
