@@ -55,25 +55,27 @@ if ($user -ne $owner) { exit 10 }
     }
   });
 
-  test('private Windows files and backups keep the user as owner', () {
-    final home = Directory(
-      Platform.environment['LOCALAPPDATA']!,
-    ).createTempSync('private-settings-');
-    addTearDown(() => home.deleteSync(recursive: true));
-    final folder = p.join(home.path, 'backup folder');
-    createWindowsConfig(folder);
-    final config = ConfigFiles(Posix(), home.path);
-    final path = p.join(folder, 'model.ini');
-    for (final value in ['first', 'replacement']) {
-      config.write(path, value);
-      expect(config.read(path), value);
-      final result = Process.runSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          r'''
+  test(
+    'private Windows directories and replacement files keep the user as owner',
+    () {
+      final home = Directory(
+        Platform.environment['LOCALAPPDATA']!,
+      ).createTempSync('private-settings-');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final folder = p.join(home.path, 'backup folder');
+      createWindowsConfig(folder);
+      final config = ConfigFiles(Posix(), home.path);
+      final path = p.join(folder, 'model.ini');
+      for (final value in ['first', 'replacement']) {
+        config.write(path, value);
+        expect(config.read(path), value);
+        final result = Process.runSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'''
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 foreach ($path in @($env:FIXTURE_DIR,$env:FIXTURE_FILE)) {
@@ -82,10 +84,11 @@ foreach ($path in @($env:FIXTURE_DIR,$env:FIXTURE_FILE)) {
   if (!$acl.AreAccessRulesProtected) { throw 'ACL inherited' }
 }
 ''',
-        ],
-        environment: {'FIXTURE_DIR': folder, 'FIXTURE_FILE': path},
-      );
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-    }
-  });
+          ],
+          environment: {'FIXTURE_DIR': folder, 'FIXTURE_FILE': path},
+        );
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      }
+    },
+  );
 }

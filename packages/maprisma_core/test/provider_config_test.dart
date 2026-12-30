@@ -838,7 +838,7 @@ void main() {
             path = '$parent/models.ini',
             target = '${home.path}/target';
         write(target, 'private');
-        Directory(parent).createSync(recursive: true);
+        privateFixtureDirectory(parent);
         if (Platform.isWindows) {
           void grantWrite(String name) {
             final result = Process.runSync('icacls.exe', [
@@ -1076,11 +1076,17 @@ void main() {
           }),
         );
         if (Platform.isWindows) {
-          File('${home.path}/claude.cmd').writeAsStringSync(r'''@echo off
-"%SystemRoot%\System32\more.com" > "%HOME%\prompt"
-echo %* > "%HOME%\args"
-type "%HOME%\reply"
-''');
+          final built = await Process.run(
+            p.join(p.dirname(Platform.resolvedExecutable), 'dart.exe'),
+            [
+              'compile',
+              'exe',
+              'test/support/research_helper.dart',
+              '-o',
+              p.join(home.path, 'claude.exe'),
+            ],
+          );
+          expect(built.exitCode, 0, reason: built.stderr.toString());
         } else {
           final helper = File('${home.path}/claude')
             ..writeAsStringSync(r'''#!/bin/sh
