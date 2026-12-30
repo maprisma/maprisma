@@ -10,6 +10,8 @@ import 'package:maprisma_core/src/session_readers.dart';
 import 'package:maprisma_core/src/usage_readers.dart';
 import 'package:test/test.dart';
 
+import 'sqlite_fixture.dart';
+
 /// The badge in an agent's map box: limits that are old or that the
 /// collector kept past a failed probe do not look current; one paid per
 /// token also gets what is left of the day's limit as a battery; sessions
@@ -166,11 +168,11 @@ void main() {
       AppIdentity(environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'}),
     );
     // A plan's or a local LLM's use: no money in the store.
-    Process.runSync('sqlite3', [db, rows(0, 0)]);
+    seedDatabase(db, rows(0, 0));
     expect(UsageReaders(files).costs(opencode)!['billed'], 0.0);
     File(db).deleteSync();
     // A provider billing per token: what each session cost.
-    Process.runSync('sqlite3', [db, rows(0.25, 0.5)]);
+    seedDatabase(db, rows(0.25, 0.5));
     final spent = UsageReaders(files).costs(opencode)!;
     expect(spent['billed'], 0.75);
     expect(
@@ -192,7 +194,7 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     Directory('${home.path}/.hermes').createSync(recursive: true);
     final s = DateTime.now().millisecondsSinceEpoch / 1000;
-    Process.runSync('sqlite3', [
+    seedDatabase(
       '${home.path}/.hermes/state.db',
       'CREATE TABLE sessions(id TEXT, parent_session_id TEXT, cwd TEXT, '
           'title TEXT, started_at REAL, ended_at REAL, last_activity_at REAL, '
@@ -203,7 +205,7 @@ void main() {
           'CREATE TABLE messages(session_id TEXT, timestamp REAL);'
           "INSERT INTO sessions VALUES('e', NULL, '/p', NULL, $s, NULL, $s, "
           "'claude-opus-5-5', 10, 1, 0, 0, 0, 0.2, NULL);",
-    ]);
+    );
     final hermes = builtinAdapters().firstWhere((a) => a.command == 'hermes');
     final files = ScanFiles(
       AppIdentity(environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'}),
@@ -212,11 +214,11 @@ void main() {
     expect(estimated.values.single.cost, closeTo(0.2, 1e-9)); // its API value
     expect(estimated.values.single.estimated, isTrue);
     expect(UsageReaders(files).costs(hermes)!['billed'], 0.0);
-    Process.runSync('sqlite3', [
+    seedDatabase(
       '${home.path}/.hermes/state.db',
       "INSERT INTO sessions VALUES('a', NULL, '/p', NULL, $s, NULL, $s, "
           "'claude-opus-5-5', 10, 1, 0, 0, 0, 0.4, 0.3);",
-    ]);
+    );
     expect(UsageReaders(files).costs(hermes)!['billed'], closeTo(0.3, 1e-9));
   });
 }
