@@ -431,6 +431,7 @@ class ProjectGit {
         'git',
         _gitArgs([
           'grep',
+          '--no-textconv',
           '--cached',
           '-q',
           '-a',
@@ -461,6 +462,7 @@ class ProjectGit {
           'git',
           _gitArgs([
             'grep',
+            '--no-textconv',
             '-q',
             '-a',
             '-F',
@@ -548,7 +550,15 @@ class ProjectGit {
           (scope == 'local' || scope == 'worktree') &&
           _unsafePushLocalConfigRe.hasMatch(key);
       if (!isGeneral && !isLocalSigning && !isLocalPush) continue;
-      stderr.writeln('Driver name: $scope $key');
+      // Git for Windows ships this system PDF/text converter. Project
+      // operations disable text conversion. Never exempt a repository or
+      // user override, another driver, or an arbitrary command.
+      if (Platform.isWindows &&
+          scope == 'system' &&
+          rawKey == 'diff.astextplain.textconv' &&
+          val == 'astextplain') {
+        continue;
+      }
       // Preserve exact subsection case ("lfs" only) before allowing host-global LFS check.
       if (isGeneral &&
           (scope == 'global' || scope == 'system') &&
@@ -797,6 +807,7 @@ class ProjectGit {
     if (baseCommit != null) {
       final logRes = await _run(repoPath, [
         'log',
+        '--no-textconv',
         '--no-show-signature',
         '--format=%H%x09%s',
         '-n',
@@ -870,6 +881,7 @@ class ProjectGit {
     }
     final cachedRes = await _run(repoPath, [
       'diff',
+      '--no-textconv',
       '--cached',
       '--quiet',
     ], env);
@@ -2085,6 +2097,7 @@ class ProjectGit {
 
     final diffRes = await _runRaw(repoPath, [
       'diff-tree',
+      '--no-textconv',
       '-r',
       '-z',
       '--no-commit-id',

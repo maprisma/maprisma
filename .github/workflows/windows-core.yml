@@ -29,10 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Inspect system driver names
-        run: |
-          git config --show-scope --name-only --get-regexp '^(diff|filter|merge|credential|core)\.'
-          git config --system --get diff.astextplain.textconv
-          exit 0
       - name: Verify project and foundation
         run: dart test -r expanded test/project_git_test.dart test/foundation_test.dart test/ai_project_center_test.dart

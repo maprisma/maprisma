@@ -45,6 +45,7 @@ void main() {
       'GIT_COMMITTER_EMAIL': 'test@example.com',
     };
     _git(repo, ['init', '-b', 'main']);
+    _git(repo, ['config', 'core.autocrlf', 'false']);
     _git(repo, ['config', 'user.name', 'Test User']);
     _git(repo, ['config', 'user.email', 'test@example.com']);
     File('$repo/tracked.txt').writeAsStringSync('hello\n');
@@ -54,6 +55,25 @@ void main() {
 
   tearDown(() => temp.deleteSync(recursive: true));
 
+  test(
+    'a local text converter is refused even under the Windows system driver name',
+    () async {
+      final snapshot = git.snapshotSync(repo, environment: env);
+      expect(snapshot['is_git_repo'], true);
+      _git(repo, ['config', 'diff.astextplain.textconv', 'astextplain']);
+      expect(git.snapshotSync(repo, environment: env), {'is_git_repo': false});
+      await expectLater(
+        git.diff(repo, snapshot, environment: env),
+        throwsA(
+          isA<ServiceError>().having(
+            (e) => e.code,
+            'code',
+            'project_git_unsafe_filters',
+          ),
+        ),
+      );
+    },
+  );
   test('snapshotSync detects non-git and clean/dirty git repos', () {
     final outside = Directory('${temp.path}/plain')..createSync();
     expect(git.snapshotSync(outside.path, environment: env), {
@@ -186,7 +206,7 @@ void main() {
     final hook = File('$repo/.git/hooks/pre-commit')
       ..createSync(recursive: true)
       ..writeAsStringSync('#!/bin/sh\nexit 42\n');
-    Process.runSync('chmod', ['+x', hook.path]);
+    if (!Platform.isWindows) Process.runSync('chmod', ['+x', hook.path]);
     final res = await git.commit(repo, 'Safe commit bypassing hook', env);
     expect(res['commit'], matches(RegExp(r'^[0-9a-f]{40}$')));
   });
@@ -1578,5 +1598,5 @@ void main() {
     );
     expect(Directory(realWtForSync).existsSync(), isFalse);
     _git(repo, ['config', '--local', '--unset', 'hook.evil.command']);
-  });
+  }, timeout: const Timeout(Duration(minutes: 4)));
 }

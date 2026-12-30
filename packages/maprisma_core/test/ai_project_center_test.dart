@@ -58,7 +58,8 @@ void expectPrivateAccess(String path, int unixMode) {
       '-NonInteractive',
       '-Command',
       r'''$ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:MAPRISMA_TEST_ACL_PATH
+$path = $env:MAPRISMA_TEST_ACL_PATH
+$acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 $owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
@@ -146,6 +147,7 @@ void main() {
   late List<Map<String, dynamic>> profiles;
   late List<Map<String, dynamic>> runtimes;
   late AiProjectCenterPlugin plugin;
+  late TestStoreWrites store;
   // When set, reading the agent profiles fails through it (task 085).
   List<Map<String, dynamic>> Function()? profilesFail;
   // When set, what the next started agents answer (task 096).
@@ -307,7 +309,7 @@ void main() {
         return profiles;
       },
       runtimeProfiles: () => runtimes,
-      filesystem: projectTestFilesystem(),
+      filesystem: store = projectTestFilesystem(),
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
         directories.add(cwd);
@@ -2798,12 +2800,10 @@ Future<void> main(List<String> args) async {
 
     test('a store fault is in error, not in the project counts', () async {
       await save(title: 'Saved first');
-      // The store's folder becomes unwritable: the next write fails.
-      final folder = Directory(plugin.directory);
-      Process.runSync('chmod', ['0500', folder.path]);
-      addTearDown(() => Process.runSync('chmod', ['0700', folder.path]));
+      // Inject the same failed write even with elevated filesystem privileges.
+      store.fail = true;
       await expectLater(save(title: 'Not written'), throwsA(anything));
-      Process.runSync('chmod', ['0700', folder.path]);
+      store.fail = false;
       final small = plugin;
       final summary = small.summary();
       expect(summary['error'], isA<String>());
@@ -6094,9 +6094,18 @@ Future<void> main(List<String> args) async {
           '--add-dir',
           '.git',
         ];
-        final chmod = Process.runSync('chmod', ['0777', workspace]);
-        expect(chmod.exitCode, 0);
-        addTearDown(() => Process.runSync('chmod', ['0755', workspace]));
+        if (Platform.isWindows) {
+          final grant = Process.runSync('icacls.exe', [
+            workspace,
+            '/grant',
+            '*S-1-1-0:(W)',
+          ]);
+          expect(grant.exitCode, 0, reason: grant.stderr.toString());
+        } else {
+          final chmod = Process.runSync('chmod', ['0777', workspace]);
+          expect(chmod.exitCode, 0);
+          addTearDown(() => Process.runSync('chmod', ['0755', workspace]));
+        }
         final item = await save(
           plan: 'Commit it.\n```needs\nedit\ncommit\n```',
           team: [
@@ -7031,6 +7040,9 @@ Future<void> main(List<String> args) async {
         }
 
         runGit(['init', '-b', 'main']);
+        runGit(['config', 'core.autocrlf', 'false']);
+        runGit(['config', 'user.name', 'Test']);
+        runGit(['config', 'user.email', 'test@example.com']);
         File('$repoDir/app.txt').writeAsStringSync('base\n');
         runGit(['add', '.']);
         runGit(['commit', '-m', 'Initial']);
@@ -7060,7 +7072,10 @@ Future<void> main(List<String> args) async {
         await waitUntil(() => processes.length == 1);
         final wtCwd = directories.single;
         expect(wtCwd, isNot(repoDir));
-        expect(wtCwd, startsWith('${plugin.directory}/worktrees/'));
+        expect(
+          p.isWithin(p.join(plugin.directory, 'worktrees'), wtCwd),
+          isTrue,
+        );
         File('$wtCwd/app.txt').writeAsStringSync('updated in worktree\n');
         expect(File('$repoDir/app.txt').readAsStringSync(), 'base\n');
 
@@ -7290,6 +7305,9 @@ Future<void> main(List<String> args) async {
         }
 
         runGit(['init', '-b', 'main']);
+        runGit(['config', 'core.autocrlf', 'false']);
+        runGit(['config', 'user.name', 'Test']);
+        runGit(['config', 'user.email', 'test@example.com']);
         File('$repoDir/file.txt').writeAsStringSync('base\n');
         runGit(['add', '.']);
         runGit(['commit', '-m', 'Initial']);

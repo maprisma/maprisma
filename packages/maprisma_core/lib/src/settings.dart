@@ -8,6 +8,7 @@ import 'features/portable_posix.dart';
 import 'posix_ffi.dart';
 import 'core_assets.g.dart';
 import 'settings_json.dart';
+import 'windows_config.dart';
 
 const uiSettings = {
   'flutter_theme_mode',
@@ -239,9 +240,22 @@ String pythonJson(dynamic value, {bool ascii = false, bool pretty = false}) {
   return encode(value, 0);
 }
 
+// Use the protected account ACL from the first byte, even when the parent
+// folder was created with inherited access. Never write through a link.
+final class _WindowsSettingsIo extends PortablePosix {
+  @override
+  void atomicWrite(String path, List<int> bytes) {
+    if (FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw FileSystemException('Symlink not allowed', path);
+    }
+    createWindowsConfig(path, bytes: bytes, replace: true);
+  }
+}
+
 final class SettingsStore {
   SettingsStore(this.identity, {Posix? posix})
-    : posix = posix ?? (Platform.isWindows ? PortablePosix() : Posix());
+    : posix = posix ?? (Platform.isWindows ? _WindowsSettingsIo() : Posix());
   final AppIdentity identity;
   final Posix posix;
   Map<String, dynamic> load() {
