@@ -5,11 +5,13 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/test_shots.dart';
 
+import 'support/screenshot_home.dart';
+
 void main() {
   test(
     'window pictures: Pictures/Maprisma, dated, never overwritten',
     () async {
-      final home = Directory.systemTemp.createTempSync('shots-home');
+      final home = screenshotHome('shots-home');
       addTearDown(() => home.deleteSync(recursive: true));
       final shots = WindowShots.fromEnvironment({'HOME': home.path});
       final time = DateTime(2026, 11, 1, 8, 26, 31);
@@ -24,7 +26,7 @@ void main() {
   );
 
   test('a note goes next to its picture; no note, no file', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final shots = WindowShots('${home.path}/shots');
     final picture = await shots.save(
@@ -43,7 +45,7 @@ void main() {
   test(
     'a chosen folder is used; one that cannot be written loses nothing',
     () async {
-      final home = Directory.systemTemp.createTempSync('shots-home');
+      final home = screenshotHome('shots-home');
       addTearDown(() => home.deleteSync(recursive: true));
       final shots = WindowShots('${home.path}/default');
       final time = DateTime(2026, 11, 1, 8, 26, 31);
@@ -65,7 +67,7 @@ void main() {
   );
 
   test('the folder is private (0700), each file 0600', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final shots = WindowShots('${home.path}/Pictures/Maprisma');
     final picture = await shots.save(
@@ -81,7 +83,7 @@ void main() {
 
   test('a link or a file in the folder\'s place, or a folder others may '
       'write to, is refused', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final png = Uint8List.fromList([1]), time = DateTime(2026, 11, 1);
     Directory('${home.path}/real').createSync();
@@ -129,7 +131,7 @@ void main() {
   });
 
   test('a name with a picture, a note or a dangling link is taken', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final shots = WindowShots('${home.path}/shots');
     final time = DateTime(2026, 11, 1, 8, 26, 31);
@@ -162,7 +164,7 @@ void main() {
   });
 
   test('a note is never written over an existing one and is bounded', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final shots = WindowShots('${home.path}/shots');
     final picture = await shots.save(
@@ -180,7 +182,7 @@ void main() {
   });
 
   test('a write that fails leaves nothing half-written', () async {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     addTearDown(() => debugFailWriteAfter = null);
     final shots = WindowShots('${home.path}/shots');
@@ -193,7 +195,7 @@ void main() {
   });
 
   test('the pictures folder: user-dirs.dirs read safely, else ~/Pictures', () {
-    final home = Directory.systemTemp.createTempSync('shots-home');
+    final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
     final env = {'HOME': home.path};
     expect(

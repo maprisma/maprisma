@@ -160,6 +160,10 @@ class PythonTransport implements ServiceTransport {
   @override
   Future<void> shutdown() async {
     dispose();
+    // Windows can keep the stdin pipe open after a widget test ends.
+    // These fixture scripts own no PTY. Wait for the working directory lock
+    // to be released before tearing down the fixture.
+    if (Platform.isWindows) _process.kill();
     await _process.exitCode.timeout(
       const Duration(seconds: 35),
       onTimeout: () => 0,

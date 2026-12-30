@@ -37,7 +37,8 @@ void main() {
       expect(hyprlandSession({'XDG_CURRENT_DESKTOP': 'Hyprland'}), isTrue);
       expect(hyprlandSession(live), isFalse);
       File('${dir.path}/run/hypr/abc/.socket.sock').createSync(recursive: true);
-      expect(hyprlandSession(live), isTrue);
+      // A drive-qualified Windows path is not a Unix runtime directory.
+      expect(hyprlandSession(live), !Platform.isWindows);
       expect(hyprlandSession({...live, 'XDG_CURRENT_DESKTOP': 'KDE'}), isFalse);
       expect(
         hyprlandSession({...live, 'XDG_CURRENT_DESKTOP': 'COSMIC'}),

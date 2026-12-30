@@ -11,6 +11,9 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('window-style-');
     env = {
       'HOME': tmp.path,
+      'USERPROFILE': tmp.path,
+      'LOCALAPPDATA': '${tmp.path}/state',
+      'APPDATA': '${tmp.path}/config',
       'XDG_CONFIG_HOME': '${tmp.path}/config',
       'XDG_STATE_HOME': '${tmp.path}/state',
     };

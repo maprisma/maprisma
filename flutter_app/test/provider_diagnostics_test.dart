@@ -29,7 +29,9 @@ void main() {
     Map<String, dynamic> facts, {
     double scale = 1,
     bool allowTune = true,
+    TargetPlatform platform = TargetPlatform.linux,
   }) => MaterialApp(
+    theme: ThemeData(platform: platform),
     home: Scaffold(
       body: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
@@ -145,6 +147,22 @@ void main() {
       }, scale: 2),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Windows diagnostics omit the Linux Strata command', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      page({
+        'key': 'strata',
+        'provider': {
+          'installed': true,
+          'models': ['fixture'],
+        },
+      }, platform: TargetPlatform.windows),
+    );
+    expect(find.textContaining('strata launch'), findsNothing);
+    expect(find.textContaining('unavailable'), findsOneWidget);
   });
 
   testWidgets('Strata directs users to launch even without a saved model', (

@@ -30,3 +30,9 @@ CLEAN
 ## Checks
 
 The full Flutter run passed 872 tests. After adding the refusal regression, eight focused tuning tests passed. The Dart suite passed 1,048 tests and skipped six. Two unrelated Project Center tests failed in that run and passed in a serial retry. Core analysis, protocol tests, Python type checks, 69 differential cases and the compiled transport check passed. The Python run had one failure in 1,462 tests. The terminal parity test passed when rerun with the inherited SIGQUIT disposition reset to default. The isolated Linux build and bundle check passed. Flutter analysis reported 157 Material deprecation notices. No live model download, helper request or GPU benchmark was run. Native Windows checks remain in handoff 28.
+
+## Windows follow-up (Antigravity, 2026-12-30, patch over 419d28d9)
+
+CLEAN in separate read-only reviews of the Dart and fixture changes for tasks 109 and 110 and of the Windows runner shutdown fix.
+
+Windows x64 Debug and Release builds passed. The native tray test reproduced a crash on Quit before the runner fix. Both builds then restored on a second launch, hid on close and quit with exit code zero. The Flutter suite passed in partitions with 873 passes and two Linux-only skips. All 254 failing Windows core cases also failed by name on db01988f. The focused prompt, model browser, diagnostics and scheduler runs passed with 16 platform skips.

@@ -35,7 +35,7 @@ for line in sys.stdin:
       final backend = await tester.runAsync(
         () => PythonTransport.start(dir.path).then(Backend.fromTransport),
       );
-      addTearDown(backend!.dispose);
+      addTearDown(backend!.shutdown);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);

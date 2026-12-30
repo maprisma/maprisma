@@ -22,7 +22,7 @@ for line in sys.stdin:
       final backend = await tester.runAsync(
         () => PythonTransport.start(directory.path).then(Backend.fromTransport),
       );
-      addTearDown(backend!.dispose);
+      addTearDown(backend!.shutdown);
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

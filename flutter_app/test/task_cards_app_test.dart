@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'support/python_transport.dart';
+import 'support/screenshot_home.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma/backend.dart';
@@ -276,11 +277,12 @@ Future<Directory> mountApp(
   bool installFails = false,
   bool interrupted = false,
   bool waitForReplies = true,
+  bool? supportsModelTuning,
   double? areaWidth,
   void Function(Directory dir)? beforeStart,
 }) async {
   rootBundle.clear();
-  final dir = Directory.systemTemp.createTempSync('maprisma-review-cards-');
+  final dir = screenshotHome('maprisma-review-cards-');
   beforeStart?.call(dir);
   File('${dir.path}/flutter_backend.py').writeAsStringSync(
     service
@@ -311,6 +313,7 @@ Future<Directory> mountApp(
   final app = MaprismaApp(
     key: UniqueKey(),
     connectBackend: () async => backend,
+    supportsModelTuning: supportsModelTuning,
     windowShots: WindowShots('${dir.path}/shots'),
   );
   await tester.pumpWidget(
@@ -602,6 +605,9 @@ void main() {
     await settleService(tester);
     expect(find.textContaining('qwen.Q4_K_M.gguf'), findsOneWidget);
     expect(find.textContaining('~/local-models'), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await settleService(tester);
+    expect(find.textContaining('~/local-models'), findsNothing);
     expect(requests(dir).where((q) => q['method'] == 'map.smart_run'), isEmpty);
     await unmountApp(tester);
   });
@@ -808,6 +814,7 @@ void main() {
     (tester) async {
       final dir = await mountApp(
         tester,
+        supportsModelTuning: true,
         beforeStart: (dir) => File('${dir.path}/llama').writeAsStringSync(''),
       );
       List<Map> calls(String method) =>
@@ -852,6 +859,7 @@ void main() {
     (tester) async {
       final dir = await mountApp(
         tester,
+        supportsModelTuning: true,
         beforeStart: (dir) {
           File('${dir.path}/llama').writeAsStringSync('');
           File('${dir.path}/slots_full').writeAsStringSync('');
@@ -890,6 +898,7 @@ void main() {
   ) async {
     final dir = await mountApp(
       tester,
+      supportsModelTuning: true,
       beforeStart: (dir) {
         File('${dir.path}/llama').writeAsStringSync('');
         File('${dir.path}/tuned').writeAsStringSync(''); // nothing at start
@@ -1061,6 +1070,10 @@ void main() {
       final liveBefore = requests(
         dir,
       ).where((q) => q['method'] == 'map.snapshot').length;
+      // The scan deadline uses wall time, independent of the fake timer.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 7)),
+      );
       await tester.pump(const Duration(seconds: 8));
       await settleService(tester);
       expect(
@@ -1703,6 +1716,10 @@ void main() {
         final original = tester.widget<AgentMap>(
           find.byKey(const ValueKey('ai-map')),
         );
+        // The scan deadline uses wall time, independent of the fake timer.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 7)),
+        );
         await tester.pump(const Duration(seconds: 8));
         await settleService(tester);
         final current = tester.widget<AgentMap>(
@@ -1812,6 +1829,29 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets('Windows diagnostics show no Linux measurement controls', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/llama').createSync(),
+    );
+    await openFromHelp(tester, 'Providers and models');
+    final button = find.byKey(const ValueKey('diagnostics-llamacpp'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await settleService(tester);
+    expect(find.textContaining('unavailable'), findsOneWidget);
+    expect(find.text('Measure and tune'), findsNothing);
+    expect(
+      requests(dir).where(
+        (q) => q['method'] == 'models.tune' || q['method'] == 'models.tuning',
+      ),
+      isEmpty,
+    );
+    await unmountApp(tester);
+  }, skip: !Platform.isWindows);
+
   testWidgets('diagnostics keeps a refused measurement visible', (
     tester,
   ) async {
@@ -1849,6 +1889,7 @@ void main() {
   ) async {
     final dir = await mountApp(
       tester,
+      supportsModelTuning: true,
       beforeStart: (dir) {
         File('${dir.path}/llama').writeAsStringSync('');
         File('${dir.path}/tuned').writeAsStringSync('');
@@ -2027,6 +2068,7 @@ void main() {
         (tester) async {
           final dir = await mountApp(
             tester,
+            supportsModelTuning: true,
             beforeStart: (dir) {
               for (final flag in [
                 'llama',
@@ -2120,6 +2162,7 @@ void main() {
   ) async {
     final dir = await mountApp(
       tester,
+      supportsModelTuning: true,
       beforeStart: (dir) {
         File('${dir.path}/llama').writeAsStringSync('');
         File('${dir.path}/tuned').writeAsStringSync(''); // nothing untuned
@@ -2165,6 +2208,7 @@ void main() {
     (tester) async {
       final dir = await mountApp(
         tester,
+        supportsModelTuning: true,
         beforeStart: (dir) {
           for (final flag in [
             'llama',

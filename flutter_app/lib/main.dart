@@ -179,6 +179,7 @@ class MaprismaApp extends StatefulWidget {
   const MaprismaApp({
     super.key,
     this.connectBackend,
+    this.supportsModelTuning,
     this.windowShots,
     this.windowSizes,
     this.followWindowStyle = false,
@@ -196,6 +197,9 @@ class MaprismaApp extends StatefulWidget {
   /// Allows isolated service fixtures; production always starts its bundled service.
   final Future<Backend> Function()? connectBackend;
 
+  /// Fixture backends can simulate the Linux measurement service.
+  final bool? supportsModelTuning;
+
   /// Tests keep their pictures away from the user's folder.
   final WindowShots? windowShots;
 
@@ -211,6 +215,9 @@ class MaprismaApp extends StatefulWidget {
 }
 
 class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
+  bool get _supportsModelTuning =>
+      widget.supportsModelTuning ?? Platform.isLinux;
+
   final _navigator = GlobalKey<NavigatorState>();
 
   /// F12: a picture of this window and a note (test_shots.dart). In a recorded
@@ -2672,7 +2679,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         );
         return false;
       },
-      onTune: key == 'llamacpp'
+      onTune: _supportsModelTuning && key == 'llamacpp'
           ? (models) => aside(
               () => _reviewAside(() async {
                 if (await _measureAndTune(key, models)) {
@@ -2861,7 +2868,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             no();
             return false;
           },
-          onTune: key == 'llamacpp'
+          onTune: _supportsModelTuning && key == 'llamacpp'
               ? (models) {
                   tune = models;
                   tuneAsked = true;
@@ -5611,7 +5618,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// A busy card, a failure or no llama.cpp (models.tuning is refused)
   /// waits for the next time.
   Future<void> _tuneUntuned() async {
-    if (_tuning) return;
+    if (!_supportsModelTuning || _tuning) return;
     _tuning = true;
     try {
       // Refused while the core runs four tasks: tried again a few times.
@@ -7051,7 +7058,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         unawaited(_checkMcp());
         // After the other start-up checks: the core runs at most four
         // tasks at once (task 029 review).
-        _tuneTimer ??= Timer(tuneDelay, () => unawaited(_tuneUntuned()));
+        if (_supportsModelTuning) {
+          _tuneTimer ??= Timer(tuneDelay, () => unawaited(_tuneUntuned()));
+        }
         _mcpTimer ??= Timer.periodic(
           const Duration(hours: 1),
           (_) => unawaited(_checkMcp()),

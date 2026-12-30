@@ -54,6 +54,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // window_manager can post WM_QUIT without destroying the HWND. Tear down
+  // the tray, channels and Flutter controller while COM and the derived
+  // window's message handler are still alive.
+  if (window.GetHandle()) {
+    window.Destroy();
+  }
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

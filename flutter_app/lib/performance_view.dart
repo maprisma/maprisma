@@ -571,7 +571,9 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
       ),
       if (installed && loaded.isNotEmpty)
         Text('${tr('Loaded models')} · ${loaded.join(', ')}'),
-      if (installed && key == 'strata')
+      if (installed &&
+          key == 'strata' &&
+          Theme.of(context).platform == TargetPlatform.linux)
         SelectableText(
           tr(
             'Run strata launch to choose a model, tune it and save a launch preset.',
