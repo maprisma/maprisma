@@ -7,6 +7,8 @@ import 'package:maprisma_core/src/mcp_plans.dart';
 import 'package:maprisma_core/src/mcp_tools.dart';
 import 'package:test/test.dart';
 
+import 'support/private_fixture.dart';
+
 const _a = {
   'transport': 'stdio',
   'command': 'fs-a',
@@ -28,9 +30,10 @@ void main() {
   late Directory home;
   late CoreService core;
 
-  void write(String path, String text) => File('${home.path}/$path')
-    ..createSync(recursive: true)
-    ..writeAsStringSync(text);
+  void write(String path, String text) {
+    writePrivateFixture('${home.path}/$path', text);
+  }
+
   String read(String path) => File('${home.path}/$path').readAsStringSync();
 
   /// Claude's "filesystem" runs fs-a, Codex's runs fs-b; Pi has none.
@@ -79,6 +82,10 @@ void main() {
     Directory('${home.path}/proc').createSync();
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['claude', 'codex', 'pi']) {
+      if (Platform.isWindows) {
+        File('${bin.path}/$command.cmd').writeAsStringSync('@echo 1.0\r\n');
+        continue;
+      }
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0\n');
       Process.runSync('chmod', ['+x', '${bin.path}/$command']);
     }

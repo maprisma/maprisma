@@ -13,6 +13,7 @@ import 'keyring.dart';
 import 'local_llm.dart';
 import 'py_values.dart';
 import 'scan_files.dart';
+import 'windows_config.dart';
 import 'skill_plans.dart' show AgentProfiles;
 
 /// Python mcp_ctl: copy an MCP server from an agent that has it into another
@@ -276,13 +277,24 @@ final class McpPlans {
   }
 
   /// mcp_library.load: the servers the app knows (each checked).
-  Map<String, dynamic> library() {
+  Map<String, dynamic> library({bool forUpdate = false}) {
     final Map data;
     try {
-      final text = config.read(libraryFile);
+      final text = Platform.isWindows
+          ? withTrustedWindowsConfig(
+              libraryFile,
+              (exists) => exists ? config.read(libraryFile) : '{}',
+            )
+          : config.read(libraryFile);
       final parsed = jsonDecode(text.isEmpty ? '{}' : text);
+      if (forUpdate &&
+          (parsed is! Map ||
+              (parsed.containsKey('servers') && parsed['servers'] is! Map))) {
+        throw const FormatException('Invalid MCP library');
+      }
       data = parsed is Map ? parsed : {};
     } catch (_) {
+      if (forUpdate) rethrow;
       return {};
     }
     final servers = data['servers'];
@@ -314,11 +326,9 @@ final class McpPlans {
     Map<String, List<String>> serverAgents,
     bool remember,
   ) {
-    // The private library requires POSIX owner checks and atomic writes.
-    // Keep live MCP entries in the inventory on Windows without caching them.
-    if (remember && !Platform.isWindows) {
-      try {
-        final servers = library();
+    if (remember && serverAgents.isNotEmpty) {
+      void save() {
+        final servers = library(forUpdate: Platform.isWindows);
         final merged = {...servers};
         final claimed = <String>{};
         final pending = <(String, String, Map<String, dynamic>)>[];
@@ -356,7 +366,7 @@ final class McpPlans {
         }
         if (!const DeepCollectionEquality().equals(merged, servers)) {
           final folder = p.dirname(libraryFile);
-          if (!Directory(folder).existsSync()) {
+          if (!Platform.isWindows && !Directory(folder).existsSync()) {
             Directory(folder).createSync(recursive: true);
             config.posix.chmodPath(folder, 0x1c0);
           }
@@ -368,6 +378,16 @@ final class McpPlans {
             }, indent: 2, ensureAscii: false)}\n',
           );
         }
+      }
+
+      try {
+        if (Platform.isWindows) {
+          withPinnedWindowsDirectory(p.dirname(libraryFile), save);
+        } else {
+          save();
+        }
+      } on FormatException {
+        // Leave an unreadable library intact.
       } on FileSystemException {
         // like the reference: a list that cannot be written stays as it is
       }
