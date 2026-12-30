@@ -740,7 +740,12 @@ void main() {
     await git.commit(wtDrv['path'] as String, 'Edit conflict in wt', env);
     File('$repo/conflict.txt').writeAsStringSync('main\n');
     await git.commit(repo, 'Edit conflict in main', env);
-    final markerDrv = '${temp.path}/drv.ran';
+    // Git config interprets backslashes as escapes, including inside
+    // filter commands. Use Git's spelling for native Windows paths.
+    final gitTemp = Platform.isWindows
+        ? temp.path.replaceAll(r'\', '/')
+        : temp.path;
+    final markerDrv = '$gitTemp/drv.ran';
     _git(repo, [
       'config',
       '--local',
@@ -780,7 +785,7 @@ void main() {
     );
     File('${wtHook['path']}/wt_h.txt').writeAsStringSync('wt hook\n');
     File('$repo/main_h.txt').writeAsStringSync('main hook\n');
-    final markerHook = '${temp.path}/hook.ran';
+    final markerHook = '$gitTemp/hook.ran';
     _git(repo, ['config', '--local', 'hook.evil.event', 'pre-commit']);
     _git(repo, ['config', '--local', '--add', 'hook.evil.event', 'pre-push']);
     _git(repo, [
@@ -863,8 +868,8 @@ void main() {
     final snapBeforeGpg = git.snapshotSync(repo, environment: env);
     File('$repo/signed_commit.txt').writeAsStringSync('signed body\n');
     await git.commit(repo, 'Unsigned base before gpgsig', env);
-    final markerGpg = '${temp.path}/gpg.ran';
-    final gpgStub = '${temp.path}/fake_gpg.sh';
+    final markerGpg = '$gitTemp/gpg.ran';
+    final gpgStub = '$gitTemp/fake_gpg.sh';
     if (!Platform.isWindows) {
       final treeRes = Process.runSync('git', [
         'rev-parse',
@@ -964,7 +969,7 @@ void main() {
     _git(repo, ['config', '--local', '--unset', 'remote.origin.receivepack']);
 
     // Unregistered directory and non-git base fail strict removeWorktree.
-    final markerExt = '${temp.path}/ext_push.ran';
+    final markerExt = '$gitTemp/ext_push.ran';
     final curBr =
         '${Process.runSync('git', ['symbolic-ref', '--short', 'HEAD'], workingDirectory: repo).stdout}'
             .trim();
@@ -1320,8 +1325,8 @@ void main() {
     }
 
     // createWorktree checks linked worktree config (--no-checkout) before checkout runs.
-    final incCfg = '${temp.path}/wt_inc.cfg';
-    final markerInc = '${temp.path}/smudge_inc.ran';
+    final incCfg = '$gitTemp/wt_inc.cfg';
+    final markerInc = '$gitTemp/smudge_inc.ran';
     File(
       incCfg,
     ).writeAsStringSync('[filter "incEvil"]\n\tsmudge = touch $markerInc\n');
@@ -1355,9 +1360,9 @@ void main() {
 
     // Ignored nested .gitattributes with global LFS filter fails closed before createWorktree or commit runs,
     // and mixed-case filter.LFS.* is always rejected even without .gitattributes.
-    final globalLfsCfg = '${temp.path}/global_lfs.cfg';
-    final globalCfg = '${temp.path}/.gitconfig';
-    final markerLfs = '${temp.path}/lfs_branch.ran';
+    final globalLfsCfg = '$gitTemp/global_lfs.cfg';
+    final globalCfg = '$gitTemp/.gitconfig';
+    final markerLfs = '$gitTemp/lfs_branch.ran';
     File(
       globalCfg,
     ).writeAsStringSync('[filter "LFS"]\n\tsmudge = touch $markerLfs\n');
@@ -1424,8 +1429,8 @@ void main() {
 
     // Symlinked core.attributesFile containing filter=lfs fails closed under global LFS.
     if (!Platform.isWindows) {
-      final symTarget = '${temp.path}/ext_lfs_attrs';
-      final symLinkPath = '${temp.path}/ext_lfs_link';
+      final symTarget = '$gitTemp/ext_lfs_attrs';
+      final symLinkPath = '$gitTemp/ext_lfs_link';
       File(symTarget).writeAsStringSync('*.dat filter=lfs\n');
       Link(symLinkPath).createSync(symTarget);
       File('$repo/nested/.gitattributes').deleteSync();
