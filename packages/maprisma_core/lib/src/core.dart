@@ -11,6 +11,7 @@ import 'keyring.dart';
 import 'posix_ffi.dart';
 import 'protocol.dart';
 import 'traffic.dart';
+import 'model_capacity.dart';
 import 'provider_scans.dart' show ProviderScans, RuntimeRecord;
 import 'features/project_access.dart' show fullAccessArgvFor;
 import 'features/project_inventory.dart';
@@ -203,6 +204,7 @@ const portedRoutes = {
   'models.config_ask',
   'providers.restart',
   'providers.reload_model',
+  'models.hardware',
   'models.tuning',
   'models.tuning_preview',
   'models.tuning_ask',
@@ -4996,6 +4998,15 @@ final class CoreService {
     String method,
     Map<String, dynamic> params,
   ) async {
+    if (method == 'models.hardware') {
+      if (params.isNotEmpty) throw const FormatException('Invalid parameters');
+      return {
+        'hardware': await modelCapacity(
+          reads.files,
+          ProviderScans(reads.files),
+        ),
+      };
+    }
     if (method == 'features.list') {
       if (params.isNotEmpty) throw const FormatException('Invalid parameters');
       return {'features': featurePlugins.descriptors()};

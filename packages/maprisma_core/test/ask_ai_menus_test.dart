@@ -247,7 +247,12 @@ echo '{"type":"result","result":{"updates":[{"kind":"agent","key":"pi","name":"P
           {'id': 'a/qwen-GGUF', 'pipeline': 'text-generation', 'downloads': 1},
         ],
         (_, _) async => [
-          {'name': 'qwen-Q4_K_M', 'quant': 'Q4_K_M', 'size': 1 << 30},
+          {
+            'name': 'qwen-Q4_K_M',
+            'quant': 'Q4_K_M',
+            'size': 1 << 30,
+            'paths': ['qwen-Q4_K_M.gguf'],
+          },
         ],
       );
       expect(single(result)['connect'], [

@@ -8,6 +8,11 @@ import 'adapters.dart' show Adapter;
 import 'agent_catalog.dart'
     show helperEnvironment, resolveAgentBinary, withBinaryDirOnPath;
 import 'health_report.dart' show pcInfo;
+import 'identity.dart';
+import 'model_capacity.dart';
+import 'pc_facts.dart' show PcFacts;
+import 'provider_scans.dart';
+import 'scan_files.dart';
 import 'installers.dart' show koboldConfigName;
 import 'inventory.dart' show chatModels;
 import 'local_helper.dart';
@@ -1269,9 +1274,30 @@ Map<String, dynamic>? smartRefused(Map facts, String action, String category) {
 
 /// What the agent is told about the runners: no paths of this PC.
 List<Map> _runners(Map facts) => [
-  for (final r in facts['runtimes'] as List)
-    {'key': (r as Map)['key'], 'name': r['name'], 'models': r['models']},
+  for (final r in (facts['runtimes'] as List).cast<Map>())
+    if (r['key'] != 'strata')
+      {
+        'key': r['key'],
+        'name': r['name'],
+        'models': r['models'],
+        'download': ?r['download'],
+        'free_disk': ?r['free_disk'],
+      },
 ];
+
+String _runnerAdvice(Map facts) {
+  final vram = (facts['limits'] as Map?)?['vram'];
+  const guidance =
+      'Match the task and requested runner. Never invent a runner or a measured speed. '
+      'Use only listed download runners for model searches. '
+      'Strata uses its own launch setup, never a generic GGUF download. ';
+  if (!Platform.isLinux || vram is! int || vram <= 0 || vram > (8 << 30)) {
+    return guidance;
+  }
+  return '${guidance}When relevant to a low-VRAM request, suggest checking '
+      'Strata’s native launch setup for models in its supported catalog. '
+      'Do not assume compatibility or installation. ';
+}
 
 /// Moving a folder is offered only when the System Map knows folders and disks.
 String _moveChoice(Map facts) {
@@ -1427,6 +1453,7 @@ const _searchFiller = {
   'cpp',
   'llama.cpp',
   'llamacpp',
+  'strata',
   'ollama',
   'runner',
 };
@@ -1490,6 +1517,7 @@ Future<List<Map<String, dynamic>>> smartModelSearch(
 String smartModelsPrompt(Map facts) {
   return '$_rules ${_language(facts)}\n\n'
       'Column: Models. Local LLM runners here: ${jsonEncode(_runners(facts))}.\n'
+      '${_runnerAdvice(facts)}\n'
       'This PC: ${jsonEncode(facts['limits'])} (bytes).\n'
       '${_request(facts)}\n'
       '${smartMapChoice(facts)}'
@@ -1511,13 +1539,34 @@ String smartModelsPrompt(Map facts) {
       'when no listed action or map_edit can do it, or the request makes no sense here.';
 }
 
+// Only known catalog signals. No model card text, templates or local paths.
+Map<String, dynamic> _evidence(Map repo) => {
+  for (final key in const [
+    'pipeline',
+    'downloads',
+    'likes',
+    'updated',
+    'params',
+    'vision',
+    'tools',
+    'reasoning',
+    'mtp',
+  ])
+    if (repo[key] != null) key: repo[key],
+};
+
 /// The second step: the agent picks from real search results.
-String smartPicksPrompt(Map facts, List<Map> repos) {
+String smartPicksPrompt(Map facts, List<Map> repos, {Map? runner}) {
   return '$_rules ${_language(facts)}\n\n'
       '${_request(facts)}'
       'This PC: ${jsonEncode(facts['limits'])} (bytes).\n'
+      'Selected runner: ${jsonEncode({'key': runner?['key'], 'name': runner?['name'], 'download': runner?['download']})}.\n'
+      'Match the task using catalog evidence. Capability flags are hints, not guarantees. '
+      'Zero counts can mean unknown. Popularity is not proof of quality. '
+      'Prefer plausible parameter sizes for this PC. Exact file, quantization, disk and memory fit are checked locally later. '
+      'Do not claim a fit, a speed or an unverified capability.\n'
       'Search results: ${jsonEncode([
-        for (final r in repos) {'repo': r['id'], 'task': r['pipeline'], 'downloads': r['downloads']},
+        for (final r in repos) {'repo': r['id'], ..._evidence(r)},
       ])}\n\n'
       'Pick at most $smartMaxPicks that fit the request, best first, using the exact "repo" value:\n'
       '{"summary": "<one sentence>", "picks": [{"repo": "<repo>", "reason": "<why, one short sentence>"}]}\n'
@@ -2346,15 +2395,23 @@ List<Map<String, dynamic>> smartPicks(Map answer, List<Map> repos) {
 }
 
 /// Whether a file of [size] fits, computed here: 'ok' in video memory, 'tight'
-/// with part of it in RAM, 'too_large' for the PC or the disk.
+/// with part of it in RAM, 'too_large' for the PC or disk, 'unknown' if
+/// neither RAM nor VRAM was measured.
 String smartFit(int size, Map limits) {
   final vram = limits['vram'] as int? ?? 0;
   final ram = limits['ram'] as int? ?? 0;
+  final available = limits['ram_available'] as int?;
   final disk = limits['free_disk'] as int? ?? 0;
   const reserve = 5 * 1024 * 1024 * 1024 ~/ 2;
   if (size <= 0 || disk > 0 && size >= disk) return 'too_large';
   if (vram > 0 && size + reserve <= vram) return 'ok';
-  if (size + reserve <= vram + ram ~/ 2) return 'tight';
+  if (vram <= 0 && ram <= 0 && available == null) return 'unknown';
+  final budget = available == null
+      ? ram ~/ 2
+      : ram > 0
+      ? available.clamp(0, ram ~/ 2)
+      : available;
+  if (size + reserve <= vram + budget) return 'tight';
   return 'too_large';
 }
 
@@ -2366,12 +2423,17 @@ Map<String, dynamic>? smartFile(
   Map runtime,
   Map limits,
 ) {
-  final usable = runtime['download'] == 'pull'
-      ? [
-          for (final f in files)
-            if (ModelFiles.ollamaPullProblem(f, files).isEmpty) f,
-        ]
-      : files;
+  if (runtime['key'] == 'strata') return null;
+  final usable = [
+    for (final f in files)
+      if (f['paths'] is List &&
+          f['size'] is int &&
+          (f['size'] as int) > 0 &&
+          ModelFiles.downloadProblem(f, files).isEmpty &&
+          (runtime['download'] != 'pull' ||
+              ModelFiles.ollamaPullProblem(f, files).isEmpty))
+        f,
+  ];
   if (usable.isEmpty) return null;
   List<Map<String, dynamic>> fit(String level) => [
     for (final f in usable)
@@ -2415,6 +2477,7 @@ Map<String, dynamic> smartCandidate(
   final repo = pick['repo'] as String;
   final size = file['size'] as int;
   final name = '${file['name']}';
+  final paths = file['paths'] as List;
   final model = runtime['download'] == 'pull'
       ? ModelFiles.ollamaNameFor(repo, file.cast<String, dynamic>())
       : name;
@@ -2422,6 +2485,14 @@ Map<String, dynamic> smartCandidate(
     'id': 'c$index',
     'title': repo.split('/').last,
     'subtitle': repo,
+    'file': paths.first,
+    'parts': paths.length,
+    'quant': file['quant'] ?? '',
+    'runtime': runtime['key'],
+    'runtime_name': runtime['name'],
+    'destination': runtime['download'] == 'pull'
+        ? model
+        : runtime['models_dir'] ?? '',
     'reason': pick['reason'],
     'fit': smartFit(size, limits),
     'size': size,
@@ -2463,7 +2534,10 @@ Future<Map<String, dynamic>> smartModels(
   if (smartModelAction(initial, facts) case final step?) return step;
   final first = smartChecked(
     initial,
-    {for (final r in runtimes) '${r['key']}'},
+    {
+      for (final r in runtimes)
+        if (r['key'] != 'strata') '${r['key']}',
+    },
     using: {for (final r in users) '${r['key']}'},
     folders: {
       for (final f in facts['folders'] as List? ?? const [])
@@ -2608,15 +2682,17 @@ Future<Map<String, dynamic>> smartModels(
       },
     };
   }
-  final answer = firstJson(
-    await agent(smartPicksPrompt(facts, repos)),
-    'picks',
-  );
   final runtime = runtimes.firstWhere((r) => r['key'] == first['runtime']);
   final chosen = {
     ...limits,
     if (runtime['free_disk'] is int) 'free_disk': runtime['free_disk'],
   };
+  final answer = firstJson(
+    await agent(
+      smartPicksPrompt({...facts, 'limits': chosen}, repos, runner: runtime),
+    ),
+    'picks',
+  );
   final candidates = <Map<String, dynamic>>[];
   final connect = [
     for (final a in (facts['connect_agents'] as List? ?? const []).cast<Map>())
@@ -2631,6 +2707,7 @@ Future<Map<String, dynamic>> smartModels(
     if (file == null) continue;
     candidates.add({
       ...smartCandidate(pick, file, runtime, chosen, candidates.length + 1),
+      'evidence': _evidence(repos.firstWhere((r) => r['id'] == pick['repo'])),
       // Once it is ready: the agents the manual Connect offers (F12).
       'connect': connect,
     });
@@ -3047,11 +3124,39 @@ String smartAutoPrompt(Map facts) {
       'For config_scope global omit model; use * only for scope default. '
       'Provider configuration checks slow local models and tuning. Use existing with step find, reconnect or folder. '
       'Models: ${jsonEncode(_runners(facts))}, PC bytes: ${jsonEncode(facts['limits'])}, model users: ${jsonEncode(facts['model_users'])}. '
+      '${_runnerAdvice(facts)}'
       'Use search with runtime and a short model-family query, remove with runtime/model or disconnect with runtime/models. '
       '${_modelActionsChoice(facts)}${_moveChoice(facts)}'
       'MCP: ${_mcpFacts(mcp)}; cached updates: ${jsonEncode(facts['mcp_updates'])}. '
       'Use search with query/agents, connect with server/agents, connect_skill with skill/agents, disconnect with servers/skills/agents, or found with step found/unpack/update. '
       '${_addonChoice(facts)}${_setupConnectChoice(facts)}${smartMapChoice(facts)}\n${_request(facts)}';
+}
+
+// The Linux health report uses /proc and statvfs. On Windows use physical
+// memory counters and leave unknown disk space unset.
+Future<Map<String, dynamic>> _smartPcInfo(
+  List<String> dirs,
+  String home,
+) async {
+  final files = ScanFiles(AppIdentity());
+  if (!Platform.isWindows) {
+    final pc = await pcInfo(dirs, home);
+    final mem = files.text(
+      '/proc/meminfo',
+      limit: 65536,
+      portion: 'head',
+      allowRootOwned: true,
+    );
+    return {...pc, 'ram_available': ?PcFacts.memory(mem ?? '')['MemAvailable']};
+  }
+  final capacity = await modelCapacity(files, ProviderScans(files));
+  return {
+    'gpu': '',
+    'vram': capacity['vram_total'] ?? 0,
+    'ram': capacity['ram_total'] ?? 0,
+    'ram_available': ?capacity['ram_available'],
+    'free': <String, int>{},
+  };
 }
 
 /// map.smart_ask in the worker: the result for tasks.status (`action` stays in
@@ -3123,7 +3228,7 @@ Future<Map<String, dynamic>> smartAsk(
         for (final r in runtimes)
           if ('${r['models_dir'] ?? ''}'.isNotEmpty) '${r['models_dir']}',
       }.toList();
-      final pc = await (pcFacts ?? pcInfo)(dirs, home);
+      final pc = await (pcFacts ?? _smartPcInfo)(dirs, home);
       final free = pc['free'] as Map;
       for (final r in runtimes) {
         r['free_disk'] = free[r['models_dir']] ?? free['~'];
@@ -3133,6 +3238,7 @@ Future<Map<String, dynamic>> smartAsk(
         'gpu_name': pc['gpu'],
         'vram': pc['vram'],
         'ram': pc['ram'],
+        'ram_available': ?pc['ram_available'],
         'free_disk': free['~'] ?? 0,
       };
       facts['limits'] = limits;

@@ -62,6 +62,147 @@ Map facts() => {
 };
 
 void main() {
+  test(
+    'model review keeps paths local and uses runner disk and real evidence',
+    () async {
+      final prompts = <String>[];
+      final input = facts();
+      final runner = (input['runtimes'] as List).last as Map;
+      runner['models_dir'] = '/private/weights';
+      runner['free_disk'] = 5 * gib;
+      final result = await smartModels(
+        input,
+        answers([
+          '{"action":"search","query":"vision","runtime":"llamacpp"}',
+          '{"picks":[{"repo":"r/vision","reason":"image support","quant":"fake","vision":false}]}',
+        ], prompts),
+        (_) async => [
+          {
+            'id': 'r/vision',
+            'vision': true,
+            'params': 7000000000,
+            'downloads': 123,
+            'chat_template': 'untrusted template',
+          },
+        ],
+        (_, _) async => [
+          {
+            'name': 'small',
+            'size': 3 * gib,
+            'quant': 'Q3_K_M',
+            'paths': [
+              'sub/small-00001-of-00002.gguf',
+              'sub/small-00002-of-00002.gguf',
+            ],
+          },
+          {
+            'name': 'medium',
+            'size': 6 * gib,
+            'quant': 'Q4_K_M',
+            'paths': ['medium.gguf'],
+          },
+        ],
+      );
+      expect(prompts.join(), isNot(contains('/private/weights')));
+      expect(
+        prompts,
+        everyElement(contains('<request>${input['request']}</request>')),
+      );
+      expect(prompts.last, contains('"key":"llamacpp"'));
+      expect(prompts.last, contains('"free_disk":${5 * gib}'));
+      expect(prompts.last, contains('"vision":true'));
+      expect(prompts.last, isNot(contains('untrusted template')));
+      final home = Directory.systemTemp.createTempSync('smart-review');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final core = CoreService(
+        environment: {'HOME': home.path, 'PATH': '${home.path}/bin'},
+      );
+      final kept = core.smartProposals.keep(result);
+      final candidate = (kept['candidates'] as List).single as Map;
+      final review =
+          core.dispatch('map.smart_review', {
+                'proposal': kept['proposal'],
+                'candidate': candidate['id'],
+              })
+              as Map;
+      for (final field in [
+        'file',
+        'quant',
+        'parts',
+        'destination',
+        'fit',
+        'size',
+      ]) {
+        expect(review[field], candidate[field], reason: field);
+      }
+      expect(review['runtime'], 'llama.cpp');
+      expect(candidate, isNot(contains('action')));
+      expect(candidate['destination'], '/private/weights');
+      expect(candidate['file'], 'sub/small-00001-of-00002.gguf');
+      expect(candidate['parts'], 2);
+      expect(candidate['quant'], 'Q3_K_M');
+      expect(candidate['runtime'], 'llamacpp');
+      expect(candidate['runtime_name'], 'llama.cpp');
+      expect(candidate['evidence'], {
+        'vision': true,
+        'downloads': 123,
+        'params': 7000000000,
+      });
+    },
+  );
+
+  test(
+    'smart downloads exclude ambiguous files, missing shards and Strata',
+    () {
+      final rows = <Map<String, dynamic>>[
+        for (final folder in ['a', 'b'])
+          {
+            'name': 'same',
+            'size': gib,
+            'quant': 'Q4_K_M',
+            'paths': ['$folder/same.gguf'],
+          },
+        {
+          'name': 'split',
+          'size': gib,
+          'quant': 'Q4_K_M',
+          'paths': ['split-00001-of-00002.gguf'],
+        },
+        {
+          'name': 'empty',
+          'size': 0,
+          'quant': 'Q4_K_M',
+          'paths': ['empty.gguf'],
+        },
+      ];
+      final limits = facts()['limits'] as Map;
+      expect(
+        smartFile(rows, {'key': 'llamacpp', 'download': 'file'}, limits),
+        isNull,
+      );
+      rows.add({
+        'name': 'small',
+        'size': gib,
+        'quant': 'Q5_K_M',
+        'paths': ['small.gguf'],
+      });
+      expect(
+        smartFile(rows, {'key': 'llamacpp', 'download': 'file'}, limits),
+        rows.last,
+      );
+      expect(
+        smartFile(rows, {'key': 'strata', 'download': 'file'}, limits),
+        isNull,
+      );
+      final prompt = smartModelsPrompt({
+        ...facts(),
+        'limits': {'vram': 4 * gib},
+      });
+      expect(prompt, contains('Strata uses its own launch setup'));
+      expect(prompt.contains('supported catalog'), Platform.isLinux);
+    },
+  );
+
   test('Ask AI map edits use only known preview routes and visible ids', () {
     final facts = {
       'map_nodes': [
@@ -283,6 +424,20 @@ void main() {
       'tight',
     );
     expect(smartFit(0, pc), 'too_large');
+    expect(smartFit(gib, {}), 'unknown');
+    expect(smartFit(gib, {'ram': 0, 'vram': 0}), 'unknown');
+    expect(smartFit(gib, {'free_disk': gib}), 'too_large');
+    expect(smartFit(20 * gib, {...pc, 'ram_available': 4 * gib}), 'too_large');
+    expect(smartFit(20 * gib, {...pc, 'ram_available': 7 * gib}), 'tight');
+    expect(smartFit(8 * gib, {...pc, 'ram_available': 0}), 'ok');
+    expect(
+      smartFit(8 * gib, {'ram': 32 * gib, 'ram_available': 0}),
+      'too_large',
+    );
+    expect(
+      smartFit(20 * gib, {'ram': 32 * gib, 'ram_available': 31 * gib}),
+      'too_large',
+    );
   });
 
   test(
@@ -1281,6 +1436,7 @@ void main() {
         'size': 8 * gib,
       });
       expect(candidate['action']['model'], 'hf.co/r/m:Q4_K_M');
+      expect(candidate['destination'], 'hf.co/r/m:Q4_K_M');
     },
   );
 

@@ -311,6 +311,35 @@ Future<Map<String, dynamic>> applyPlan(
   };
 }
 
+/// Only share current-build results for models still on this PC. Raw records
+/// include local binary paths and build marks that the view does not need.
+Map<String, dynamic> diagnosticMeasurements(
+  Map<String, dynamic> record,
+  List<String> names,
+  String mark,
+) {
+  final saved = record['models'] as Map? ?? const {};
+  final measurements = <Map<String, dynamic>>[];
+  final skipped = <Map<String, dynamic>>[];
+  for (final name in names) {
+    final row = saved[name];
+    if (row is! Map || row['mark'] != mark) continue;
+    if (row['reason'] is String) {
+      skipped.add({'name': name, 'reason': row['reason']});
+    } else if (row['pp'] is num && row['tg'] is num) {
+      measurements.add({
+        'name': name,
+        'pp': row['pp'],
+        'tg': row['tg'],
+        for (final field in ['ctx', 'ubatch'])
+          if (row[field] is int) field: row[field],
+        if (row['date'] is String) 'date': row['date'],
+      });
+    }
+  }
+  return {'measurements': measurements, 'skipped': skipped};
+}
+
 /// The worker process: one request line, the plan from an inherited private
 /// file (--plan-fd N, as the Python backend passes it) or length-prefixed on
 /// stdin (--plan-stdin, as the Dart core passes it). One result line.
@@ -717,13 +746,16 @@ Future<int> runWorker(List<String> args) async {
       // wrapper script read while the service is stopped: not known yet.
       if (rt.key == 'llamacpp') {
         facts['build_path'] = built?.binary ?? '';
-        facts['untuned'] = built == null || built.script
-            ? <String>[]
-            : untunedModels(
-                readTuningRecord(p.join(identity.stateDir, 'llm-tuning.json')),
-                rt.models,
-                built.mark,
-              );
+        facts['untuned'] = <String>[];
+        if (built != null && !built.script) {
+          final record = readTuningRecord(
+            p.join(identity.stateDir, 'llm-tuning.json'),
+          );
+          final mark = built.mark;
+          facts['untuned'] = untunedModels(record, rt.models, mark);
+          facts['measuredBuild'] = built.kind;
+          facts.addAll(diagnosticMeasurements(record, rt.models, mark));
+        }
       }
       send({'type': 'result', 'result': facts});
       return 0;

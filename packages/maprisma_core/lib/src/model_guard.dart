@@ -73,7 +73,23 @@ final class GpuUsage {
     }
     if (_drm != null) return (0, 0, null);
     try {
-      final process = await Process.start('nvidia-smi', [
+      // On Windows a bare executable name also searches the working folder.
+      var binary = 'nvidia-smi';
+      if (Platform.isWindows) {
+        final system = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+        final programs =
+            Platform.environment['ProgramFiles'] ?? r'C:\Program Files';
+        final paths = [
+          p.join(system, 'System32', 'nvidia-smi.exe'),
+          p.join(programs, 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe'),
+        ];
+        final found = paths
+            .where((path) => p.isAbsolute(path) && File(path).existsSync())
+            .firstOrNull;
+        if (found == null) return (0, 0, null);
+        binary = found;
+      }
+      final process = await Process.start(binary, [
         '--query-gpu=memory.used,memory.total,utilization.gpu',
         '--format=csv,noheader,nounits',
       ]);

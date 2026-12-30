@@ -496,6 +496,8 @@ extension AskAiFeatureRoutes on CoreService {
         'size': candidate['size'],
         'fit': candidate['fit'],
         'runtime': action['runtime_name'],
+        for (final field in ['file', 'quant', 'parts', 'destination'])
+          if (candidate[field] != null) field: candidate[field],
       };
     }
     if (method == 'map.smart_run') {

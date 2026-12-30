@@ -909,6 +909,29 @@ final class ModelFiles {
   static String ollamaNameFor(String repo, Map<String, dynamic> entry) =>
       'hf.co/$repo${'${entry['quant']}'.isNotEmpty ? ':${entry['quant']}' : ''}';
 
+  /// The client selects a basename, so two folders with the same basename
+  /// cannot be distinguished. Check all rows, including those past the UI cap.
+  static String downloadProblem(
+    Map<String, dynamic> entry,
+    List<Map<String, dynamic>> entries,
+  ) {
+    if (entries.where((e) => e['name'] == entry['name']).length > 1) {
+      return 'ambiguous';
+    }
+    // ModelHub groups by full path stem and sorts zero-padded shard numbers.
+    final paths = entry['paths'] as List;
+    if (paths.isEmpty) return 'incomplete';
+    for (var i = 0; i < paths.length; i++) {
+      final shard = ModelHub.splitRe.firstMatch(paths[i] as String);
+      if (shard == null) return paths.length == 1 ? '' : 'incomplete';
+      if (int.parse(shard[2]!) != i + 1 ||
+          int.parse(shard[3]!) != paths.length) {
+        return 'incomplete';
+      }
+    }
+    return '';
+  }
+
   /// models_ctl.ollama_pull_problem: why Ollama cannot pull this file.
   static String ollamaPullProblem(
     Map<String, dynamic> entry,

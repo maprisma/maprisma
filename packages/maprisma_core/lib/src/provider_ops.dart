@@ -6,6 +6,7 @@ import 'adapter_assets.g.dart';
 import 'installers.dart' show InstallHost, KoboldCppInstaller;
 import 'strata.dart';
 import 'model_downloads.dart';
+import 'model_capacity.dart';
 import 'model_hub.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
@@ -440,10 +441,17 @@ final class ProviderOps {
     }
     if (operation == 'models.files') {
       final repo = params['repo'] as String;
-      return {
-        'repo': repo,
-        'files': (await hub.files(repo)).take(100).toList(),
-      };
+      final hardware = await modelCapacity(files, providers);
+      final entries = await hub.files(repo, vram: hardware['vram_total'] ?? 0);
+      final visible = entries.take(100).toList();
+      for (final entry in visible) {
+        final issue = ModelFiles.downloadProblem(entry, entries);
+        final pull = ModelFiles.ollamaPullProblem(entry, entries);
+        if (issue.isNotEmpty) entry['download_issue'] = issue;
+        if (pull.isNotEmpty) entry['pull_issue'] = pull;
+      }
+      ModelHub.recommend(visible, (e) => e['download_issue'] == null);
+      return {'repo': repo, 'files': visible, 'hardware': hardware};
     }
     final rt = runtime(params['key'] as String);
     if (!rt.installed) throw const FormatException('Provider is not installed');
@@ -542,6 +550,9 @@ final class ProviderOps {
           .where((e) => e['name'] == params['file'])
           .firstOrNull;
       if (entry == null) throw const FormatException('Model file unavailable');
+      if (ModelFiles.downloadProblem(entry, entries).isNotEmpty) {
+        throw const FormatException('Model file is ambiguous or incomplete');
+      }
       if (entry['size'] != params['size']) {
         throw const FormatException(
           'Model metadata changed; select the file again',
