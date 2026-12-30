@@ -142,6 +142,44 @@ void main() {
     },
   );
 
+  test(
+    'guided tuning selects a measured batch and bounds context for one request',
+    () async {
+      for (final (goal, limit, batch) in [
+        ('fast', 16384, 512),
+        ('balanced', 32768, 1024),
+        ('sustained', 65536, 512),
+        ('long_context', 0, 1024),
+      ]) {
+        final result = await tuner().measure(
+          ['Big'],
+          '${root.path}/models',
+          '127.0.0.1:8080',
+          '',
+          (folder, name) => '$folder/$name.gguf',
+          goal: goal,
+        );
+        final model = (result['models'] as List).single as Map<String, dynamic>;
+        expect(model['ctx'], limit == 0 ? model['capacity'] : limit);
+        expect(model['ubatch'], batch);
+        expect(
+          tunedIniText('[*]\nparallel = 4\n', model),
+          contains('parallel = 1'),
+        );
+      }
+      File('${root.path}/models/Big.gguf').writeAsBytesSync(gguf(8192));
+      final result = await tuner().measure(
+        ['Big'],
+        '${root.path}/models',
+        '127.0.0.1:8080',
+        '',
+        (folder, name) => '$folder/$name.gguf',
+        goal: 'sustained',
+      );
+      expect(result['models'], isEmpty);
+      expect((result['skipped'] as List).single['reason'], contains('16k'));
+    },
+  );
   test('the build the service runs, with its environment', () async {
     final built = (await tuner().build())!;
     expect(built.binary, binary);

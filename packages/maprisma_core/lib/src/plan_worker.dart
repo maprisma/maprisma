@@ -48,6 +48,7 @@ import 'llm_tuning.dart';
 import 'health_report.dart' show pcInfo;
 import 'agent_updates.dart' show AgentUpdates;
 import 'context.dart' show ContextReader;
+import 'tuning_goals.dart';
 import 'llama_tune.dart' show LlamaTuner, readTuningRecord, untunedModels;
 import 'model_hub.dart' show netFetch;
 import 'model_downloads.dart' show DownloadError;
@@ -765,7 +766,8 @@ Future<int> runWorker(List<String> args) async {
     // build the service runs; numbers only, the core makes the preview.
     if (args.isEmpty && request['operation'] == 'models.tune') {
       final params = request['params'] as Map;
-      if (params.length != 3 ||
+      if (params.length != (params.containsKey('goal') ? 4 : 3) ||
+          params.containsKey('goal') && !tuningGoals.contains(params['goal']) ||
           params['models'] is! List ||
           params['models_dir'] is! String ||
           params['address'] is! String) {
@@ -794,6 +796,7 @@ Future<int> runWorker(List<String> args) async {
               params['address'] as String,
               ini,
               reader.llamaModelFile,
+              goal: params['goal'] as String?,
             );
       } on FormatException catch (refused) {
         // The card is in use, no llama-bench, …: the answer says why (rule 3).

@@ -188,20 +188,22 @@ void main() {
         );
         final result = ConfigMath(facts, 'model').recommend(profile),
             v = result['values'] as Map;
-        expect(
-          v['ctx-size'],
-          profile == 'long_context'
-              ? c.$7
-              : profile == 'several_agents'
-              ? c.$8
-              : c.$6,
-          reason: '$c / $profile',
-        );
+        expect(v['ctx-size'], switch (profile) {
+          'long_context' => c.$7,
+          'several_agents' => c.$8,
+          'fast' => 16384,
+          'sustained' => 65536,
+          _ => c.$6.clamp(0, 32768),
+        }, reason: '$c / $profile');
         expect(v['parallel'], profile == 'several_agents' ? 4 : 1);
         expect(
           v['gpu-layers'],
           c.$3 > c.$2
               ? 0
+              : profile == 'sustained' && c.$3 == 18
+              ? 43
+              : profile == 'sustained' && c.$1 == 8
+              ? 10
               : c.$3 == 18 && profile == 'several_agents'
               ? 62
               : 'all',
@@ -231,7 +233,7 @@ void main() {
       trained: 131072,
     );
     final r = ConfigMath(f, 'model').recommend('balanced')['values'] as Map;
-    expect(r['ctx-size'], 8192);
+    expect(r['ctx-size'], 16384);
     expect(r['gpu-layers'], lessThan(33));
     final tiny = configFixture(trained: 2048);
     expect(
@@ -304,7 +306,7 @@ void main() {
         },
       };
       final math = ConfigMath(f, 'model');
-      expect((math.recommend('balanced')['values'] as Map)['ctx-size'], 65536);
+      expect((math.recommend('balanced')['values'] as Map)['ctx-size'], 32768);
       expect(
         (math.recommend('long_context')['recommended'] as List).first['source'],
         'calculated',
@@ -939,6 +941,52 @@ void main() {
       ],
       'action_rules': allow,
     };
+    test('Ask AI turns a local tuning goal into a checked proposal', () async {
+      for (final (goal, request) in [
+        ('fast', 'Tune llama.cpp for quick replies on this PC.'),
+        ('sustained', 'Tune Ollama for long coding sessions on this PC.'),
+        ('long_context', 'Fit long documents on this PC.'),
+      ]) {
+        final key = goal == 'sustained' ? 'ollama' : 'llamacpp';
+        final global = key == 'ollama';
+        final input = facts()..['request'] = request;
+        (input['providers'] as List).single['config_scope'] = global
+            ? 'global'
+            : 'default';
+        var calls = 0;
+        final result = await smartProviders(
+          input,
+          (prompt) async {
+            if (++calls == 1) {
+              expect(prompt, contains('sustained'));
+              return jsonEncode({
+                'action': 'provider_config',
+                'provider': 'local',
+                'profile': goal,
+                if (!global) 'model': 'model',
+              });
+            }
+            expect(prompt, contains(request));
+            expect(prompt, contains('"hardware"'));
+            expect(prompt, contains('"profile":"$goal"'));
+            return jsonEncode({
+              'summary': 'Fits this PC',
+              'values': {
+                (global ? 'OLLAMA_CONTEXT_LENGTH' : 'ctx-size'): 16384,
+              },
+            });
+          },
+          configFacts: (provider, model, profile) async {
+            expect(profile, goal);
+            expect(model, global ? null : 'model');
+            return {...configFixture(key: key), 'model': model ?? ''};
+          },
+        );
+        expect(result['status'], 'proposal');
+        expect((result['candidates'] as List).single['profile'], goal);
+        expect(calls, 2);
+      }
+    });
     test(
       'one classification and one proposal, with early refusals and no retry',
       () async {

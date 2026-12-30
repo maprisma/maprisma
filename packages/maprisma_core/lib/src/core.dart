@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'tuning_goals.dart';
 import 'provider_config_files.dart';
 
 import 'dart:convert';
@@ -2607,7 +2608,12 @@ final class CoreService {
     }
     if (method == 'models.tune') {
       final models = params['models'];
-      if (params.length != 2 ||
+      final goal = params['goal'];
+      if (!params.containsKey('models') ||
+          params.keys.any(
+            (k) => !const {'key', 'models', 'goal'}.contains(k),
+          ) ||
+          params.containsKey('goal') && !tuningGoals.contains(goal) ||
           rt.key != 'llamacpp' ||
           models != null &&
               (models is! List ||
@@ -2622,6 +2628,7 @@ final class CoreService {
       if (names.isEmpty) throw const FormatException('No model to measure');
       return {
         ...tasks.start('models.tune', {
+          'goal': ?goal,
           'models': names,
           'models_dir': rt.modelsDir,
           'address': rt.address,

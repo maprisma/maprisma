@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'tuning_goals.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'provider_ops.dart' show withHttpDeadline;
@@ -318,8 +319,9 @@ final class LlamaTuner {
     String folder,
     String address,
     String ini,
-    String? Function(String folder, String name) modelFile,
-  ) async {
+    String? Function(String folder, String name) modelFile, {
+    String? goal,
+  }) async {
     final built = await build();
     if (built == null) {
       throw const FormatException('llama.cpp is not installed');
@@ -341,7 +343,15 @@ final class LlamaTuner {
     final skipped = <Map<String, dynamic>>[];
     for (final name in names) {
       try {
-        final result = await _one(built, bench, name, folder, ini, modelFile);
+        final result = await _one(
+          built,
+          bench,
+          name,
+          folder,
+          ini,
+          modelFile,
+          goal,
+        );
         result.containsKey('reason')
             ? skipped.add(result)
             : measured.add(result);
@@ -366,6 +376,7 @@ final class LlamaTuner {
     String folder,
     String ini,
     String? Function(String folder, String name) modelFile,
+    String? goal,
   ) async {
     final file = modelFile(folder, name);
     if (file == null) return {'name': name, 'reason': 'no model file'};
@@ -431,11 +442,14 @@ final class LlamaTuner {
             .map((r) => (r['avg_ts'] as num).toDouble())
             .firstOrNull ??
         0;
+    // Prefer generation speed for quick replies. For sustained work,
+    // accept a smaller batch within 10 percent of peak prompt throughput.
+    double score(int ub) => rate(ub, prompt: goal != 'fast');
+    final tolerance = goal == 'sustained' ? 1.10 : 1.03;
     var winner = 0;
     for (final ub in tuneUbatches) {
-      if (rate(ub, prompt: true) <= 0) continue;
-      if (winner == 0 ||
-          rate(ub, prompt: true) > rate(winner, prompt: true) * 1.03) {
+      if (score(ub) <= 0 || !score(ub).isFinite) continue;
+      if (winner == 0 || score(ub) > score(winner) * tolerance) {
         winner = ub;
       }
     }
@@ -466,15 +480,27 @@ final class LlamaTuner {
     final used = peak - before;
     // The run held a KV cache for its own tokens; the context gets the rest.
     final tokens = tunePrompt + tuneMemGen;
-    final room = card.$1 - before - tuneMargin - used;
+    final room = card.$1 - before - tuneMargin - used - extraHeadroom(goal);
     var ctx = room > 0 ? room ~/ perToken + tokens : 0;
     ctx = ctx ~/ step * step;
     if (trained is int && trained > 0 && ctx > trained) ctx = trained;
     if (used <= 0 || ctx < minContext) {
       return {'name': name, 'reason': 'it does not fit on the card'};
     }
+    final capacity = ctx;
+    if (goal != null && ctx < guidedMinimum) {
+      return {
+        'name': name,
+        'reason':
+            'Less than 16k tokens fit. Try a smaller model or free GPU memory.',
+      };
+    }
+    final limit = goalLimit(goal);
+    if (limit != null && ctx > limit) ctx = limit;
     return {
       'name': name,
+      'goal': ?goal,
+      'capacity': capacity,
       'ctx': ctx,
       'ubatch': winner,
       'batch': tuneBatch,
@@ -513,6 +539,9 @@ final class LlamaTuner {
 String tunedIniText(String old, Map<String, dynamic> m) {
   final name = m['name'] as String;
   var text = ContextReader.llamaSizedText(old, name, m['ctx'] as int);
+  if (m['goal'] != null) {
+    text = ContextReader.iniText(text, name, 'parallel', '1');
+  }
   text = ContextReader.iniText(text, name, 'ubatch-size', '${m['ubatch']}');
   return ContextReader.iniText(text, name, 'batch-size', '${m['batch']}');
 }
@@ -550,8 +579,9 @@ Map<String, dynamic> withMeasurement(
   for (final m in (measured['models'] as List? ?? const []).cast<Map>()) {
     models['${m['name']}'] = {
       ...common,
-      for (final k in const [
+      for (final k in [
         'ctx',
+        if (m['capacity'] != null) 'capacity',
         'ubatch',
         'pp',
         'tg',
