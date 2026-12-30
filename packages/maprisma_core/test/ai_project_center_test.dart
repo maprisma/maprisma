@@ -267,12 +267,18 @@ void main() {
     return project(plugin, item['id'] as String);
   }
 
+  Directory projectTemp() {
+    final parent = Platform.isWindows
+        ? Directory(Directory.systemTemp.resolveSymbolicLinksSync())
+        : Directory.current;
+    return parent.createTempSync('.project-center-test-');
+  }
+
   setUp(() {
     profilesFail = null;
     // The private-store policy requires ancestors owned by root or this user;
     // some sandbox runners expose /tmp as a third-party-owned mount.
-    temporary = (Platform.isWindows ? Directory.systemTemp : Directory.current)
-        .createTempSync('.project-center-test-');
+    temporary = projectTemp();
     workspace = (Directory(
       p.join(temporary.path, 'workspace'),
     )..createSync()).path;
@@ -5157,9 +5163,7 @@ Future<void> main(List<String> args) async {
       Future<Map<String, dynamic>> attempt(int limit) async {
         await plugin.shutdown();
         temporary.deleteSync(recursive: true);
-        temporary =
-            (Platform.isWindows ? Directory.systemTemp : Directory.current)
-                .createTempSync('.project-center-test-');
+        temporary = projectTemp();
         workspace = (Directory(
           p.join(temporary.path, 'workspace'),
         )..createSync()).path;

@@ -126,3 +126,22 @@ T withPinnedWindowsDirectory<T>(String path, T Function() body) {
     }
   });
 }
+
+final _privateAcl = windowsBridge
+    .lookupFunction<
+      Int32 Function(Pointer<Utf16>),
+      int Function(Pointer<Utf16>)
+    >('maprisma_private_directory_acl');
+
+void protectWindowsStore(String path) {
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid private directory', path);
+  }
+  using((arena) {
+    if (_privateAcl(p.normalize(path).toNativeUtf16(allocator: arena)) == 0) {
+      throw FileSystemException('Unable to restrict Windows folder ACL', path);
+    }
+  });
+}

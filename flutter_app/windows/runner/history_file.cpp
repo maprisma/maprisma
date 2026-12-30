@@ -311,6 +311,48 @@ static bool DownloadOwner(HANDLE file) {
   return same;
 }
 
+// Private stores must not retain explicit grants inherited at creation
+// under an elevated token. Apply the complete protected DACL by handle.
+extern "C" __declspec(dllexport) BOOL maprisma_private_directory_acl(
+    const wchar_t* path) {
+  std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
+      maprisma_history_pin_directory(path)));
+  if (!pin) return FALSE;
+  HANDLE dir = CreateFileW(path, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (dir == INVALID_HANDLE_VALUE) return FALSE;
+  HANDLE token = nullptr;
+  if (!DownloadOwner(dir) ||
+      !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    CloseHandle(dir);
+    return FALSE;
+  }
+  DWORD bytes = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+  std::vector<BYTE> data(bytes);
+  const bool ok = bytes && GetTokenInformation(token, TokenUser, data.data(), bytes, &bytes);
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (!ok || !ConvertSidToStringSidW(
+      reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &sid)) {
+    CloseHandle(dir);
+    return FALSE;
+  }
+  const auto sddl = std::wstring(L"D:P(A;OICI;FA;;;") + sid + L")(A;OICI;FA;;;SY)";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  BOOL applied = FALSE;
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+    applied = SetKernelObjectSecurity(dir, DACL_SECURITY_INFORMATION |
+        PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+    LocalFree(descriptor);
+  }
+  CloseHandle(dir);
+  return applied;
+}
+
 // Hold all existing components through the caller's checked read. Only
 // model directory creation can request missing path components.
 static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,

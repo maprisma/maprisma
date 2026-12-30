@@ -1548,6 +1548,7 @@ class ProjectGit {
     var wtSafe = false;
     try {
       inTree = await _insideWorkTree(repoPath, env);
+      if (strict && !inTree) throw ServiceError('project_git_unavailable');
       if (Directory(repoPath).existsSync()) {
         await _checkSafeFilters(repoPath, env);
       }
@@ -1555,9 +1556,6 @@ class ProjectGit {
     } on ServiceError {
       if (strict) rethrow;
       repoSafe = false;
-    }
-    if (strict && !inTree) {
-      throw ServiceError('project_git_unavailable');
     }
     if (repoSafe &&
         Directory(worktreePath).existsSync() &&
