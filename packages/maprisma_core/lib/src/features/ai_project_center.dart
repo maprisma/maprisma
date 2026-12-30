@@ -26,6 +26,8 @@ import 'project_stage.dart';
 import 'project_supervisor.dart';
 import 'project_usage.dart';
 
+part 'project_prompts.dart';
+
 /// The process boundary deliberately has no agent-specific command knowledge.
 /// Installed, reviewed adapter facts supply the launch profiles.
 typedef ProjectRunner =
@@ -2188,7 +2190,7 @@ final class AiProjectCenterPlugin {
     _idle(item);
     final titleBefore = item['title'];
     final pathBefore = item['path'];
-    final coreBefore = jsonEncode([
+    String approvalInputs() => jsonEncode([
       item['brief'],
       item['path'],
       item['team'],
@@ -2200,6 +2202,7 @@ final class AiProjectCenterPlugin {
       item['escalation_policy'] ?? 'ask',
       item['extra_paths'] ?? const [],
     ]);
+    final coreBefore = approvalInputs();
     final limitsBefore = jsonEncode([
       item['timeout_minutes'],
       item['max_budget_usd'],
@@ -2311,17 +2314,7 @@ final class AiProjectCenterPlugin {
       item['plan_version'] = (item['plan_version'] as int) + 1;
     }
     item['plan'] = plan;
-    final coreChanged =
-        coreBefore !=
-        jsonEncode([
-          item['brief'],
-          item['path'],
-          item['team'],
-          item['plan_team'],
-          item['plan'],
-          item['allow_push'] == true,
-          item['use_worktree'] == true,
-        ]);
+    final coreChanged = coreBefore != approvalInputs();
     final limitsChanged =
         limitsBefore !=
         jsonEncode([item['timeout_minutes'], item['max_budget_usd']]);
@@ -4990,6 +4983,11 @@ final class AiProjectCenterPlugin {
       _dropDisplay();
     }
     switch (operation) {
+      case 'prompts_list':
+      case 'prompts_save':
+      case 'prompts_delete':
+        if (headless) throw ServiceError('feature_operation_unknown');
+        return _promptLibrary(operation, params);
       case 'profiles':
         return {
           'profiles': _profiles().values.toList(),

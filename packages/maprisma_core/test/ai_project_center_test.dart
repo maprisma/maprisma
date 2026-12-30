@@ -329,6 +329,97 @@ void main() {
   });
 
   test(
+    'personal prompts survive restart independently of approvals and project content',
+    () async {
+      final saved = await save(plan: 'Check the outcome');
+      final before = await plugin.call('get', {'id': saved['id']});
+      expect(await plugin.call('prompts_list', {}), {
+        'revision': 0,
+        'prompts': [],
+      });
+      const body = 'Review the GUI.\n\nCheck Übersetzung. 🐦';
+      final answer = await plugin.call('prompts_save', {
+        'revision': 0,
+        'title': 'Review',
+        'text': body,
+        'pinned': true,
+      });
+      final id = answer['prompts'].single['id'];
+      expectPrivateAccess(p.join(plugin.directory, 'prompts.json'), 0x180);
+      expect(await plugin.call('get', {'id': saved['id']}), before);
+      expect(commands, isEmpty);
+      await plugin.shutdown();
+      plugin = AiProjectCenterPlugin(
+        temporary.path,
+        agentProfiles: () => profiles,
+        filesystem: projectTestFilesystem(),
+      );
+      expect(await plugin.call('prompts_list', {}), answer);
+      final edited = await plugin.call('prompts_save', {
+        'revision': 1,
+        'id': id,
+        'title': 'Updated',
+        'text': body,
+        'pinned': false,
+      });
+      expect(edited['prompts'].single['pinned'], false);
+      await expectLater(
+        plugin.call('prompts_delete', {'revision': 1, 'id': id}),
+        throwsA(errorCode('project_changed')),
+      );
+      expect(await plugin.call('prompts_delete', {'revision': 2, 'id': id}), {
+        'revision': 3,
+        'prompts': [],
+      });
+    },
+  );
+
+  test(
+    'prompt library rejects invalid, privileged and headless requests',
+    () async {
+      const valid = {
+        'title': 'Test',
+        'text': 'Review',
+        'pinned': false,
+        'revision': 0,
+      };
+      for (final extra in <Map<String, dynamic>>[
+        {'text': '  '},
+        {'title': 'é' * 61},
+        {'text': '🗺' * 4097},
+        {'pinned': 'yes'},
+        {'team': []},
+        {'allow_push': true},
+      ]) {
+        await expectLater(
+          plugin.call('prompts_save', {...valid, ...extra}),
+          throwsFormatException,
+        );
+      }
+      await expectLater(
+        plugin.call('prompts_list', {}, headless: true),
+        throwsA(errorCode('feature_operation_unknown')),
+      );
+      await expectLater(
+        plugin.call('prompts_save', {...valid, 'id': 'missing'}),
+        throwsA(errorCode('project_changed')),
+      );
+      expect(await plugin.call('prompts_list', {}), {
+        'revision': 0,
+        'prompts': [],
+      });
+      final file = File(p.join(plugin.directory, 'prompts.json'));
+      file.writeAsStringSync('invalid');
+      await expectLater(
+        plugin.call('prompts_save', valid),
+        throwsA(errorCode('project_store_corrupt')),
+      );
+      expect(file.readAsStringSync(), 'invalid');
+      expect((await plugin.call('list', {}))['projects'], isEmpty);
+    },
+  );
+
+  test(
     'projects survive reopen, use private storage, and concurrent owners are refused',
     () async {
       final saved = await save(plan: '1. Implement.\n2. Verify.');

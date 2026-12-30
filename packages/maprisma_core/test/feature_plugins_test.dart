@@ -984,6 +984,7 @@ void main() {
           'acceptance',
           'git',
           'worktree',
+          'prompts',
           'acp',
         ]);
         await host.shutdown();
