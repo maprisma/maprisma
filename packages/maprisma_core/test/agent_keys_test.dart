@@ -3,6 +3,9 @@ import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/agent_keys.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
+import 'support/private_access.dart';
+import 'support/private_fixture.dart';
+import 'support/provider_helper.dart';
 
 Adapter adapter(Map<String, dynamic> key) => Adapter({
   'command': 'fixture',
@@ -18,7 +21,10 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final file = File('${home.path}/.fixture/.env');
     file.parent.createSync();
-    file.writeAsStringSync('KEEP=1\nexport FIXTURE_API_KEY=old\n# a comment\n');
+    writePrivateFixture(
+      file.path,
+      'KEEP=1\nexport FIXTURE_API_KEY=old\n# a comment\n',
+    );
     final result = await storeKey(
       {'key': ' $key '},
       adapter({'var': 'FIXTURE_API_KEY', 'env_file': '~/.fixture/.env'}),
@@ -30,14 +36,28 @@ void main() {
       file.readAsStringSync(),
       'KEEP=1\n# a comment\nFIXTURE_API_KEY=$key\n',
     );
-    expect(file.statSync().mode & 0x1ff, 0x180);
+    expectPrivateAccess(file.path, 0x180);
   });
 
-  test('a link at the .env path is replaced, its target left alone', () {
+  test('a linked environment path never writes through to its target', () {
     final home = Directory.systemTemp.createTempSync('maprisma-key-');
     addTearDown(() => home.deleteSync(recursive: true));
     final target = File('${home.path}/elsewhere')
       ..writeAsStringSync('SECRET=keep\n');
+    if (Platform.isWindows) {
+      final linked = '${home.path}/link.env';
+      Link(linked).createSync(home.createTempSync('junction').path);
+      expect(
+        () => writeEnv(linked, 'FIXTURE_API_KEY', key, Posix()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        () => writeEnv('$linked/.env', 'FIXTURE_API_KEY', key, Posix()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(Directory(linked).listSync(), isEmpty);
+      return;
+    }
     Link('${home.path}/link.env').createSync(target.path);
     writeEnv('${home.path}/link.env', 'FIXTURE_API_KEY', key, Posix());
     expect(target.readAsStringSync(), 'SECRET=keep\n');
@@ -57,11 +77,8 @@ void main() {
       home.path,
       const {},
     );
-    expect(Directory('${home.path}/.new').statSync().mode & 0x1ff, 0x1c0);
-    expect(
-      Directory('${home.path}/.new/deeper').statSync().mode & 0x1ff,
-      0x1c0,
-    );
+    expectPrivateAccess('${home.path}/.new', 0x1c0);
+    expectPrivateAccess('${home.path}/.new/deeper', 0x1c0);
   });
 
   test(
@@ -69,11 +86,21 @@ void main() {
     () async {
       final home = Directory.systemTemp.createTempSync('maprisma-key-');
       addTearDown(() => home.deleteSync(recursive: true));
-      final script = File('${home.path}/fixture-login')
-        ..writeAsStringSync(
-          '#!/bin/sh\nread k\necho "\${CLAUDECODE:-none} \$*" > "\$0.seen"\necho "stored \$k for you"\n',
+      final File script;
+      if (Platform.isWindows) {
+        await buildProviderHelper(
+          home,
+          'fixture-login',
+          sourceName: 'private_worker_helper.dart',
         );
-      Process.runSync('chmod', ['700', script.path]);
+        script = File('${home.path}/fixture-login.exe');
+      } else {
+        script = File('${home.path}/fixture-login')
+          ..writeAsStringSync(
+            '#!/bin/sh\nread k\necho "\${CLAUDECODE:-none} \$*" > "\$0.seen"\necho "stored \$k for you"\n',
+          );
+        Process.runSync('chmod', ['700', script.path]);
+      }
       final result = await storeKey(
         {'key': key},
         adapter({
@@ -81,7 +108,10 @@ void main() {
           'stdin': [script.path, 'login', '--with-api-key'],
         }),
         home.path,
-        {'PATH': '/usr/bin:/bin', 'CLAUDECODE': '1'},
+        {
+          ...helperEnvironment(home),
+          if (Platform.isWindows) 'ClaudeCode': '1' else 'CLAUDECODE': '1',
+        },
       );
       expect(result['ok'], isTrue);
       expect(result['message'], 'stored … for you');

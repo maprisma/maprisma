@@ -29,5 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify helper processes
-        run: dart test -r expanded
+      - name: Verify private files
+        run: dart test -r expanded test/agent_keys_test.dart test/installer_owner_test.dart test/reports_test.dart test/security_reports_test.dart

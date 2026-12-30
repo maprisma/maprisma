@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'windows_install.dart';
+import 'windows_config.dart';
+import 'windows_scan_files.dart';
 import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'context.dart' show bestContext;
@@ -640,10 +642,19 @@ abstract class Installer {
         FileSystemEntityType.notFound) {
       return null;
     }
-    final head = host.posix.readChecked(
+    final reader = Platform.isWindows ? WindowsScanFiles() : host.posix;
+    List<int>? read() => reader.readChecked(
       path,
-      (fd, size) => host.posix.readAt(fd, 0, size < 65536 ? size : 65536),
+      (fd, size) => reader.readAt(fd, 0, size < 65536 ? size : 65536),
     );
+    final List<int>? head;
+    try {
+      head = Platform.isWindows
+          ? withTrustedWindowsConfig(path, (exists) => exists ? read() : null)
+          : read();
+    } on FileSystemException {
+      return false;
+    }
     if (head == null) return false;
     return utf8.decode(head, allowMalformed: true).split('\n').first ==
         ownerLine;
@@ -664,6 +675,18 @@ abstract class Installer {
   /// Write one of ownFiles, starting with ownerLine; never over a foreign
   /// file (checked again right before the write).
   void writeOwn(String path, String text, [int mode = 0x1a4]) {
+    if (Platform.isWindows) {
+      withPinnedWindowsDirectory(p.dirname(path), () {
+        final ours = owns(path);
+        if (ours == false) throw _foreign(path);
+        createWindowsConfig(
+          path,
+          bytes: utf8.encode('$ownerLine\n$text'),
+          replace: ours == true,
+        );
+      });
+      return;
+    }
     if (owns(path) == false) throw _foreign(path);
     host.write(path, '$ownerLine\n$text', mode);
   }

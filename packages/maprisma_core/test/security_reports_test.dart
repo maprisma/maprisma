@@ -11,6 +11,7 @@ import 'package:maprisma_core/src/service_i18n.dart';
 import 'package:maprisma_core/src/settings.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/private_fixture.dart';
 
 void main() {
   late Directory home;
@@ -34,9 +35,7 @@ void main() {
   tearDown(() => home.deleteSync(recursive: true));
 
   void write(String rel, String text) {
-    final file = File(p.join(home.path, rel));
-    file.parent.createSync(recursive: true);
-    file.writeAsStringSync(text);
+    writePrivateFixture(p.join(home.path, rel), text);
   }
 
   test(

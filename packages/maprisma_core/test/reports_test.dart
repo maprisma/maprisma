@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'package:path/path.dart' as p;
 
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/ai_activity_log.dart';
@@ -11,6 +12,9 @@ import 'package:maprisma_core/src/reports_sqlite.dart';
 import 'package:maprisma_core/src/scan_files.dart';
 import 'package:maprisma_core/src/sqlite_numbers.dart' show committedImage;
 import 'package:test/test.dart';
+import 'support/private_access.dart';
+import 'support/private_fixture.dart';
+import 'support/provider_helper.dart';
 
 final _draft = <String, dynamic>{
   'title': 'Résumé de la journée',
@@ -43,7 +47,7 @@ void main() {
     identity = AppIdentity(environment: {'HOME': home.path});
     root = identity.dataDir;
     library = ReportsLibrary(root);
-    path = '${library.directory}/reports.db';
+    path = p.join(library.directory, 'reports.db');
   });
   tearDown(() => home.deleteSync(recursive: true));
 
@@ -59,8 +63,8 @@ void main() {
     expect(library.list('mis à jour', null)['reports'], isEmpty);
     expect(library.update(id, title: 'Rapport', note: '')['note'], isNull);
     expect(library.list('_', null)['reports'], isEmpty);
-    expect(File(path).statSync().mode & 0x1ff, 0x180);
-    expect(Directory(library.directory).statSync().mode & 0x1ff, 0x1c0);
+    expectPrivateAccess(path, 0x180);
+    expectPrivateAccess(library.directory, 0x1c0);
     expect(library.delete(id), isTrue);
     expect(() => library.get(id), _code('report_not_found'));
     expect(() => library.delete(id), _code('report_not_found'));
@@ -212,7 +216,10 @@ void main() {
     final before = Directory(
       library.directory,
     ).listSync().map((f) => f.path).toSet();
-    expect(before, {path});
+    expect(before, {
+      path,
+      if (Platform.isWindows) p.join(library.directory, '.dir.lock'),
+    });
     expect(library.list('', null)['read_only'], isTrue);
     expect(library.list('', null)['schema_version'], 3);
     expect(library.get(report['id'] as int), report);
@@ -402,7 +409,8 @@ void main() {
         ..createSync(recursive: true);
       final rule = File('${config.path}/settings.json');
       void online(bool value) {
-        rule.writeAsStringSync(
+        writePrivateFixture(
+          rule.path,
           jsonEncode({
             'ask_ai': {
               'data': {'maprisma.activity_log_online': value},
@@ -412,8 +420,17 @@ void main() {
       }
 
       final bin = Directory('${home.path}/bin')..createSync();
-      final claude = File('${bin.path}/claude')
-        ..writeAsStringSync(r'''#!/bin/sh
+      final File claude;
+      if (Platform.isWindows) {
+        await buildProviderHelper(
+          bin,
+          'claude',
+          sourceName: 'private_worker_helper.dart',
+        );
+        claude = File(p.join(bin.path, 'claude.exe'));
+      } else {
+        claude = File('${bin.path}/claude')
+          ..writeAsStringSync(r'''#!/bin/sh
 if [ "$1" = "--version" ]; then
   printf '%s\n' '2.0.0 (Claude Code)'
   exit 0
@@ -422,7 +439,8 @@ printf '%s\n' "$@" > "$HOME/report-argv"
 cat > "$HOME/report-prompt"
 cat "$HOME/answer.json"
 ''');
-      File('${home.path}/.claude.json').writeAsStringSync('{}');
+      }
+      writePrivateFixture('${home.path}/.claude.json', '{}');
       final answer = File('${home.path}/answer.json')
         ..writeAsStringSync(
           jsonEncode({
@@ -451,13 +469,18 @@ cat "$HOME/answer.json"
       }
 
       record();
-      final worker = File('${bin.path}/report-worker')
-        ..writeAsStringSync(r'''#!/bin/sh
+      final File worker;
+      if (Platform.isWindows) {
+        worker = claude.copySync(p.join(bin.path, 'report-worker.exe'));
+      } else {
+        worker = File('${bin.path}/report-worker')
+          ..writeAsStringSync(r'''#!/bin/sh
 while [ ! -f "$HOME/release-worker" ]; do sleep 0.02; done
 exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json bin/maprisma-core.dart "$@"
 ''');
-      for (final file in [claude, worker]) {
-        Posix().chmodPath(file.path, 0x1c0);
+        for (final file in [claude, worker]) {
+          Posix().chmodPath(file.path, 0x1c0);
+        }
       }
       final marker = File('${home.path}/release-worker');
       final environment = {
@@ -466,7 +489,8 @@ exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json b
         'XDG_DATA_HOME': '${home.path}/.local/share',
         'XDG_CACHE_HOME': '${home.path}/.cache',
         'XDG_STATE_HOME': '${home.path}/.local/state',
-        'PATH': '${bin.path}:/usr/bin:/bin',
+        if (Platform.isWindows) ...helperEnvironment(home),
+        'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
         'MAPRISMA_DESKTOP': 'generic',
         'MAPRISMA_CORE_WORKER': worker.path,
         'TEST_DART': Platform.resolvedExecutable,
@@ -639,11 +663,12 @@ exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json b
         'bin/maprisma-core.dart',
       ];
       Future<ProcessResult> cli(List<String> rest) async {
-        final result = await Process.run(Platform.resolvedExecutable, [
-          ...args,
-          'reports',
-          ...rest,
-        ], environment: env);
+        final result = await Process.run(
+          Platform.resolvedExecutable,
+          [...args, 'reports', ...rest],
+          environment: env,
+          stdoutEncoding: utf8,
+        );
         expect(result.exitCode, 0, reason: '${result.stderr}');
         return result;
       }

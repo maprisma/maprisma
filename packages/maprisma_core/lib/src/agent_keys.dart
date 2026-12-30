@@ -6,6 +6,8 @@ import 'adapters.dart';
 import 'agent_details.dart' show keyStepOf;
 import 'agent_start.dart' show isAgentSessionVar;
 import 'posix_ffi.dart';
+import 'windows_config.dart';
+import 'features/windows_history_io.dart';
 import 'core_tasks.dart' show HandleMap;
 
 /// An API key put where the agent itself reads it (signin.save_key): handed
@@ -97,7 +99,52 @@ void writeEnv(String path, String variable, String value, Posix posix) {
   if (!_varRe.hasMatch(variable) || !validKey(value)) {
     throw const FormatException('bad variable or value');
   }
+  List<int> updated(String old) {
+    final pattern = RegExp('^\\s*(export\\s+)?${RegExp.escape(variable)}\\s*=');
+    final lines = [
+      for (final line in const LineSplitter().convert(old))
+        if (!pattern.hasMatch(line)) line,
+      '$variable=$value',
+    ];
+    return utf8.encode('${lines.join('\n')}\n');
+  }
+
   final dir = p.dirname(path);
+  if (Platform.isWindows) {
+    if (!p.isAbsolute(path) ||
+        p.split(path).contains('..') ||
+        path.contains('\x00')) {
+      throw FileSystemException('Invalid environment path', path);
+    }
+    final missing = <String>[];
+    for (
+      var folder = dir;
+      !Directory(folder).existsSync();
+      folder = p.dirname(folder)
+    ) {
+      if (p.dirname(folder) == folder) {
+        throw FileSystemException('Missing root', folder);
+      }
+      missing.add(folder);
+    }
+    for (final folder in missing.reversed) {
+      createWindowsConfig(folder);
+    }
+    withPinnedWindowsDirectory(dir, () {
+      final old = withTrustedWindowsConfig(
+        path,
+        (exists) => exists
+            ? utf8.decode(WindowsHistoryIo().readRegular(path, _maxEnvFile))
+            : null,
+      );
+      createWindowsConfig(
+        path,
+        bytes: updated(old ?? ''),
+        replace: old != null,
+      );
+    });
+    return;
+  }
   if (!Directory(dir).existsSync()) {
     // mkdir(mode=0o700, parents=True): the folders made here are private.
     var probe = dir;
@@ -128,15 +175,9 @@ void writeEnv(String path, String variable, String value, Posix posix) {
       posix.close(fd);
     }
   }
-  final pattern = RegExp('^\\s*(export\\s+)?${RegExp.escape(variable)}\\s*=');
-  final lines = [
-    for (final line in const LineSplitter().convert(old))
-      if (!pattern.hasMatch(line)) line,
-    '$variable=$value',
-  ];
   // A new owner-only file beside it, renamed over: a link at the path is
   // replaced, its target left alone.
-  posix.replaceFile(path, utf8.encode('${lines.join('\n')}\n'), 0x180);
+  posix.replaceFile(path, updated(old), 0x180);
 }
 
 /// The worker's part: the agent's own command with the key on stdin, or its
@@ -156,7 +197,10 @@ Future<Map<String, dynamic>> storeKey(
   if (step.stdin.isNotEmpty) {
     final env = {
       for (final e in environment.entries)
-        if (!isAgentSessionVar(e.key)) e.key: e.value,
+        if (!isAgentSessionVar(
+          Platform.isWindows ? e.key.toUpperCase() : e.key,
+        ))
+          e.key: e.value,
     };
     final Process process;
     try {
@@ -207,11 +251,10 @@ Future<Map<String, dynamic>> storeKey(
   if (!_varRe.hasMatch(step.variable) || !step.envFile.startsWith('~/')) {
     throw const FormatException('no way to store the key');
   }
-  writeEnv(
-    p.join(home, step.envFile.substring(2)),
-    step.variable,
-    key,
-    Posix(),
-  );
+  final target = p.join(home, step.envFile.substring(2));
+  if (Platform.isWindows && !p.isWithin(home, target)) {
+    throw const FormatException('Invalid environment path');
+  }
+  writeEnv(target, step.variable, key, Posix());
   return {'ok': true, 'message': ''};
 }
