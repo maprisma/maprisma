@@ -45,6 +45,7 @@ void main() {
       'GIT_COMMITTER_EMAIL': 'test@example.com',
     };
     _git(repo, ['init', '-b', 'main']);
+    if (Platform.isWindows) _git(repo, ['config', 'core.longpaths', 'true']);
     _git(repo, ['config', 'core.autocrlf', 'false']);
     _git(repo, ['config', 'user.name', 'Test User']);
     _git(repo, ['config', 'user.email', 'test@example.com']);
@@ -700,7 +701,7 @@ void main() {
     expect(File('$repo/ours.txt').readAsStringSync(), 'from base\n');
 
     // >240-char branch with --ff overriding merge.ff=false preserves 1-parent fast-forward.
-    final longBranch = 'long-${'a' * 245}';
+    final longBranch = 'long-${'a' * 120}/${'b' * 124}';
     _git(repo, ['checkout', '-b', longBranch]);
     _git(repo, ['config', '--local', 'merge.ff', 'false']);
     _git(repo, [

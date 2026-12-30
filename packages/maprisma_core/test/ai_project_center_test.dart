@@ -63,7 +63,13 @@ $acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($pa
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 $owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
-if ($owners -notcontains $sid -or ($owners | Where-Object { $_ -notin @($sid, 'S-1-5-18') })) { exit 1 }
+if ($owners -notcontains $sid) { throw 'User access missing' }
+foreach ($owner in $owners) {
+  if ($owner -notin @($sid, 'S-1-5-18')) {
+    if ($owner -eq 'S-1-5-32-544') { throw 'Administrators access' }
+    throw 'Unexpected additional access'
+  }
+}
 ''',
     ],
     environment: {'MAPRISMA_TEST_ACL_PATH': path},
@@ -265,7 +271,8 @@ void main() {
     profilesFail = null;
     // The private-store policy requires ancestors owned by root or this user;
     // some sandbox runners expose /tmp as a third-party-owned mount.
-    temporary = Directory.current.createTempSync('.project-center-test-');
+    temporary = (Platform.isWindows ? Directory.systemTemp : Directory.current)
+        .createTempSync('.project-center-test-');
     workspace = (Directory(
       p.join(temporary.path, 'workspace'),
     )..createSync()).path;
@@ -5150,7 +5157,9 @@ Future<void> main(List<String> args) async {
       Future<Map<String, dynamic>> attempt(int limit) async {
         await plugin.shutdown();
         temporary.deleteSync(recursive: true);
-        temporary = Directory.current.createTempSync('.project-center-test-');
+        temporary =
+            (Platform.isWindows ? Directory.systemTemp : Directory.current)
+                .createTempSync('.project-center-test-');
         workspace = (Directory(
           p.join(temporary.path, 'workspace'),
         )..createSync()).path;
