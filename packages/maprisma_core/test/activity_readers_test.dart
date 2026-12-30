@@ -31,6 +31,22 @@ void main() {
     ..createSync(recursive: true)
     ..writeAsStringSync(text);
 
+  void backdate(String directory, int seconds) {
+    final result = Platform.isWindows
+        ? Process.runSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              r"$ErrorActionPreference='Stop'; [IO.Directory]::SetLastWriteTimeUtc($env:FIXTURE_PATH,[DateTime]::UtcNow.AddSeconds(-[int]$env:FIXTURE_AGE))",
+            ],
+            environment: {'FIXTURE_PATH': directory, 'FIXTURE_AGE': '$seconds'},
+          )
+        : Process.runSync('touch', ['-d', '$seconds seconds ago', directory]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+  }
+
   void writeProc(
     int pid,
     String comm,
@@ -45,11 +61,7 @@ void main() {
     ).writeAsStringSync('$pid ($comm) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1\n');
     Directory('${dir.path}/fd').createSync();
     if (startedAgoSeconds > 0) {
-      Process.runSync('touch', [
-        '-d',
-        '$startedAgoSeconds seconds ago',
-        dir.path,
-      ]);
+      backdate(dir.path, startedAgoSeconds);
     }
   }
 
@@ -172,7 +184,7 @@ void main() {
           '${home.path}/.codex/sessions/2026/11',
           '${home.path}/.codex/sessions/2026/11/18',
         ]) {
-          Process.runSync('touch', ['-d', '25 seconds ago', dir]);
+          backdate(dir, 25);
         }
       }
 
@@ -235,7 +247,7 @@ void main() {
         '${home.path}/.claude/projects',
         '${home.path}/.claude/projects/-proj',
       ]) {
-        Process.runSync('touch', ['-d', '40 seconds ago', dir]);
+        backdate(dir, 40);
       }
       var (_, act) = makeReaders().snapshot([claude]);
       expect(act['claude']['instances'], 1);
@@ -256,7 +268,7 @@ void main() {
         '${home.path}/.claude/projects',
         '${home.path}/.claude/projects/-proj',
       ]) {
-        Process.runSync('touch', ['-d', '20 seconds ago', dir]);
+        backdate(dir, 20);
       }
       (_, act) = makeReaders().snapshot([claude]);
       expect(act['claude']['working'], isTrue);
