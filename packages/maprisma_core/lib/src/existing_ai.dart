@@ -47,7 +47,7 @@ StatInfo? statOf(String path, {bool follow = true}) {
       dev: m[1],
       ino: m[2],
       size: m[3],
-      mtimeNs: m[5] * 100,
+      mtimeNs: st.sec * 1000000000 + st.nsec,
       mode: st.mode,
       uid: st.uid,
     );
@@ -1008,11 +1008,13 @@ Map<String, dynamic> _windowsScan(
 ) {
   final watch = Stopwatch()..start();
   final pending = Queue<(String, int)>.of([(path, 0)]);
-  final home = Platform.environment['USERPROFILE'];
+  final deferred = Queue<(String, int)>();
+  final profile = Platform.environment['USERPROFILE'];
+  final home = profile == null ? null : p.normalize(profile);
   if (home != null &&
       p.equals(path, mounted['path']!) &&
       p.isWithin(path, home)) {
-    pending.add((home, 0));
+    pending.addFirst((home, 0));
   }
   final visited = <String>{};
   final records = <Map<String, dynamic>>[];
@@ -1025,8 +1027,9 @@ Map<String, dynamic> _windowsScan(
     return limits.any((x) => x != 'depth');
   }
 
-  while (pending.isNotEmpty && !exhausted()) {
-    final (folder, depth) = pending.removeFirst();
+  while ((pending.isNotEmpty || deferred.isNotEmpty) && !exhausted()) {
+    final (folder, depth) = (pending.isEmpty ? deferred : pending)
+        .removeFirst();
     if (!visited.add(folder.toLowerCase())) continue;
     final stamp = windowsStamp(folder, directory: true);
     if (stamp == null || stamp.first.toString() != mounted['identity']) {
@@ -1050,7 +1053,21 @@ Map<String, dynamic> _windowsScan(
           if (depth >= maxDepth) {
             limits.add('depth');
           } else {
-            pending.add((item, depth + 1));
+            // Keep system trees behind model folders at every depth.
+            final lower = name.toLowerCase();
+            final system =
+                depth == 0 &&
+                const {
+                  'windows',
+                  'program files',
+                  'program files (x86)',
+                  'programdata',
+                  'appdata',
+                  'users',
+                  r'$recycle.bin',
+                  'system volume information',
+                }.contains(lower);
+            (system ? deferred : pending).add((item, depth + 1));
           }
         } else if (name.toLowerCase().endsWith('.gguf')) {
           final file = windowsStamp(item, directory: false);

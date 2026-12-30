@@ -1019,7 +1019,8 @@ final class SystemMapReader {
     }
     final free = <String, int>{
       for (final x in folders)
-        if (space(x) case final size?) x: size.bavail * size.frsize,
+        if (Platform.isWindows || FileSystemEntity.isDirectorySync(x))
+          if (space(x) case final size?) x: size.bavail * size.frsize,
     };
     final health = healthRows(pc, free, runtimes, folders, home, tr, plural);
     final ids = {for (final n in nodes) n['id']};
@@ -1079,7 +1080,7 @@ final class SystemMapReader {
         if (!searched.contains(((r as Map)['mount'] as Map?)?['path'])) r,
     ];
     final limits = <Map<String, dynamic>>[];
-    var failed = false;
+    final failed = <String>{};
     var i = 0;
     for (final mounted in targets.take(16)) {
       progress(
@@ -1096,7 +1097,7 @@ final class SystemMapReader {
             k: found[k],
         });
       } on FormatException {
-        failed = true;
+        failed.add(mounted['path']!);
         limits.add({
           'path': mounted['path'],
           'limits': [],
@@ -1105,7 +1106,7 @@ final class SystemMapReader {
           'foreign': [],
         });
       } on FileSystemException {
-        failed = true;
+        failed.add(mounted['path']!);
         limits.add({
           'path': mounted['path'],
           'limits': [],
@@ -1115,8 +1116,11 @@ final class SystemMapReader {
         });
       }
     }
-    if (Platform.isWindows && failed) {
-      throw const FileSystemException('A local volume could not be scanned');
+    if (Platform.isWindows && failed.isNotEmpty) {
+      if (failed.length == searched.length || records.isEmpty) {
+        throw const FileSystemException('No scan results available');
+      }
+      result['limited'] = true;
     }
     result['records'] = records.take(128).toList();
     result['scan_limits'] = targets.isNotEmpty

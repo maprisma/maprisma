@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/core_tasks.dart';
+import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/existing_ai.dart' as existing;
 import 'package:maprisma_core/src/model_hub.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
@@ -19,7 +20,9 @@ void main() {
   test(
     'real refresh worker discovers local GGUF and reloads private cache',
     () async {
-      final folder = Directory(p.join(home.path, 'model folder'))..createSync();
+      final folder = Directory(
+        p.join(home.path, '.lmstudio', 'models', 'sample', 'model folder'),
+      )..createSync(recursive: true);
       final model = File(p.join(folder.path, 'fixture.gguf'))
         ..writeAsStringSync('sample');
       final cache = p.join(home.path, 'cache', 'system-map.json');
@@ -61,6 +64,12 @@ void main() {
       existing.validate(row as Map);
       saveMapCache(cache, Posix(), result);
       expect(loadMapCache(cache, Posix())['search_done'], true);
+      final settings = p.join(home.path, 'config', 'settings.json');
+      final config = ConfigFiles(Posix(), home.path);
+      final plan = existing.buildPlan(row, null, settings, home.path, config);
+      config.apply(plan, p.join(home.path, 'backups'));
+      expect(jsonDecode(config.read(settings))['model_folders'], [folder.path]);
+      expect(existing.statOf(settings)!.mtimeNs, greaterThan(0));
       model.writeAsStringSync('replacement');
       expect(() => existing.validate(row), throwsFormatException);
     },
@@ -102,6 +111,10 @@ void main() {
     },
   );
   test('live Qwen3 metadata through Windows system curl', () async {
-    expect(await ModelHub().search('Qwen3', limit: 5), isNotEmpty);
+    final hub = ModelHub();
+    final repos = await hub.search('Qwen3', limit: 5);
+    expect(repos, isNotEmpty);
+    final files = await hub.files(repos.first['id'] as String, vram: 1 << 40);
+    expect(files.where((file) => file['recommended'] == true), hasLength(1));
   }, skip: Platform.environment['MAPRISMA_TEST_HUB'] != '1');
 }

@@ -14,7 +14,11 @@ void main() {
   late Directory home;
   late CoreService core;
   setUp(() {
-    home = Directory.systemTemp.createTempSync('skill-reach');
+    home =
+        (Platform.isWindows
+                ? Directory(Directory.systemTemp.resolveSymbolicLinksSync())
+                : Directory.systemTemp)
+            .createTempSync('skill-reach');
     core = CoreService(
       environment: {
         'HOME': home.path,
