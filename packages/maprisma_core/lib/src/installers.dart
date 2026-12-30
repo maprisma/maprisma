@@ -484,6 +484,34 @@ void checkTrusted(String path, [Posix? posix]) {
   }
 }
 
+/// The chooser supplies an existing parent, never a program name. In
+/// particular, don't recreate a missing mount under the system disk.
+String installationChild(String root, String name) {
+  if (!Platform.isLinux ||
+      root.isEmpty ||
+      root != p.normalize(root) ||
+      root.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
+      root.contains(':') ||
+      name.isEmpty ||
+      name == '.' ||
+      name == '..' ||
+      name.contains('/')) {
+    throw const FormatException('Invalid installation folder');
+  }
+  final folder = p.join(root, name);
+  checkEnvValue('$folder/current/models');
+  checkTrusted(root);
+  checkTrusted(folder);
+  for (final path in [root, folder]) {
+    final st = _posix.lstatFull(path);
+    if (st == null && path == folder) continue;
+    if (st == null || st.uid != _posix.uid || st.mode & 0xC0 != 0xC0) {
+      throw StateError('Choose an existing folder you own and can write');
+    }
+  }
+  return folder;
+}
+
 /// install_ctl.open_verified: a downloaded file opened once (no link), this
 /// account's own regular file with one name that no other account can write,
 /// its bytes checked against `digest` through that descriptor. Close the fd.
@@ -614,6 +642,26 @@ abstract class Installer {
 
   String get home => host.home;
   String get defaultFolder => '$home/.local/share/maprisma/$key';
+  bool get canChooseFolder => Platform.isLinux;
+
+  String programFolder(String root) {
+    if (root.isEmpty) return defaultFolder;
+    if (!canChooseFolder) throw const FormatException('Fixed program folder');
+    final path = installationChild(root, key);
+    if (Directory(path).existsSync() &&
+        Directory(path).listSync(followLinks: false).isNotEmpty) {
+      final mark = readMarker(path);
+      if (mark == null ||
+          mark['versions'] is! List ||
+          (mark['versions'] as List).isNotEmpty ||
+          _lexists('$path/current') ||
+          _isLink('$path/models')) {
+        throw StateError('$path is already in use');
+      }
+    }
+    return path;
+  }
+
   String defaultBuild(Gpu gpu) => builds.isEmpty ? '' : builds.first.$1;
   Future<Release> latest(Gpu gpu, String build);
 
@@ -2056,6 +2104,8 @@ Terminal=false
 final class StrataInstaller extends Installer {
   StrataInstaller(super.host);
   @override
+  bool get canChooseFolder => false;
+  @override
   String get key => 'strata';
   @override
   String get name => 'Strata';
@@ -2409,7 +2459,7 @@ final class Installers {
   /// installer(selection): a missing program this app can install.
   Installer installer(Map selection) {
     if (selection.keys.any(
-          (k) => !const {'kind', 'key', 'build'}.contains(k),
+          (k) => !const {'kind', 'key', 'build', 'install_root'}.contains(k),
         ) ||
         !selection.containsKey('kind') ||
         !selection.containsKey('key') ||
@@ -2462,6 +2512,10 @@ final class Installers {
   Future<Map<String, dynamic>> prepare(Map selection) async {
     if (Platform.isWindows) {
       final key = selection['key'];
+      if (selection.containsKey('install_root') &&
+          selection['install_root'] == '') {
+        selection = Map.of(selection)..remove('install_root');
+      }
       if (selection.length != 2 ||
           selection['kind'] != 'runtime' ||
           key is! String) {
@@ -2492,6 +2546,9 @@ final class Installers {
       };
     }
     final inst = installer(selection);
+    final folder = inst.programFolder(
+      selection['install_root'] as String? ?? '',
+    );
     final gpu = inst.usesModels ? await detectGpu() : Gpu();
     final build = (selection['build'] ?? inst.defaultBuild(gpu)) as String;
     if (!{
@@ -2509,7 +2566,6 @@ final class Installers {
         )) {
       throw const FormatException('No complete checksummed release');
     }
-    final folder = inst.defaultFolder;
     final record = <String, dynamic>{
       'version': 1,
       'settings_path': settingsPath.isEmpty ? null : settingsPath,
@@ -2521,6 +2577,8 @@ final class Installers {
       'release': checked.toJson(),
       'gpu': gpu.toJson(),
       'folder': folder,
+      if (selection.containsKey('install_root') && inst.canChooseFolder)
+        'install_folder': folder,
       'models': inst.usesModels ? '$folder/models' : null,
       'source': {
         'type': inst.typeName,
@@ -2654,6 +2712,8 @@ final class InstallerPlans {
         for (final a in release.assets) {'name': a.$1, 'size': a.$3},
       ],
       'folder': record['folder'],
+      if (record.containsKey('install_folder'))
+        'install_folder': record['install_folder'],
       'models': record['models'],
       'gpu': record['gpu'],
       'build': selection['build'],

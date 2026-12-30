@@ -7,6 +7,7 @@ import 'agent_start.dart' show isAgentSessionVar;
 import 'core_tasks.dart' show newHandle, coreHandle, HandleMap;
 import 'desktop.dart';
 import 'identity.dart';
+import 'installers.dart' show installationChild;
 import 'posix_ffi.dart';
 import 'prompt_input.dart';
 import 'pty_sessions.dart';
@@ -60,6 +61,30 @@ final class Recipes {
   Recipes(this.path);
   final String? path; // the PATH programs are looked up on
   bool has(String program) => whichIn(program, path) != null;
+
+  /// Only extend an already runnable, adapter-selected mise install. The
+  /// selected path is a single argv element, including when it has spaces.
+  static Step sharedInstall(Step step, String folder) {
+    final use = step.run?.singleOrNull;
+    if (step.kind != 'mise' ||
+        use == null ||
+        use.length != 5 ||
+        use.take(4).join(' ') != 'mise --yes use -g' ||
+        use.last.startsWith('-') ||
+        !_word.hasMatch(use.last)) {
+      throw const FormatException('Fixed installation folder');
+    }
+    final commands = [
+      ['mise', '--yes', 'install', '--shared', folder, use.last],
+      ['mise', 'settings', 'add', 'shared_install_dirs', folder],
+      use,
+    ];
+    return Step(
+      'mise',
+      commands: commands.map(shellJoin).toList(),
+      run: commands,
+    );
+  }
 
   String manager() => _managers.keys.firstWhere(has, orElse: () => '');
 
@@ -374,7 +399,7 @@ final class AgentActions {
   }
 
   ActionPlan resolve(Map<String, dynamic> params) {
-    const allowed = {'command', 'action', 'login', 'kind'};
+    const allowed = {'command', 'action', 'login', 'kind', 'install_root'};
     if (params.keys.any((k) => !allowed.contains(k)) ||
         !params.containsKey('command') ||
         !params.containsKey('action') ||
@@ -384,6 +409,14 @@ final class AgentActions {
     }
     final env = _env, path = env['PATH'];
     final kind = params['kind'] ?? 'agent';
+    final root = params['install_root'];
+    if (params.containsKey('install_root') &&
+        (root is! String ||
+            kind != 'agent' ||
+            params['action'] != 'install' ||
+            (!Platform.isLinux && root.isNotEmpty))) {
+      throw const FormatException('Invalid installation folder');
+    }
     if (kind != 'agent') {
       if (kind != 'tool' ||
           params['command'] != 'node' ||
@@ -464,7 +497,7 @@ final class AgentActions {
         return _windowsInstall('agent', command, agent.name, agent.installed);
       }
       final found = action == 'update' ? foundUpdate?.call(command) : null;
-      final step = found != null
+      var step = found != null
           ? Step(
               'found',
               commands: [shellJoin(found)],
@@ -476,6 +509,17 @@ final class AgentActions {
               agent.source,
             );
       if (step == null) throw const FormatException('No installation recipe');
+      if (root is String && Platform.isLinux) {
+        if (!agent.installed && step.kind == 'mise' && step.run != null) {
+          final folder = root.isEmpty
+              ? ''
+              : installationChild(root, 'mise-installs');
+          if (folder.isNotEmpty) step = Recipes.sharedInstall(step, folder);
+          public['install_folder'] = folder;
+        } else if (root.isNotEmpty) {
+          throw const FormatException('Fixed installation folder');
+        }
+      }
       public
         ..['commands'] = step.commands
         ..['note'] = step.note

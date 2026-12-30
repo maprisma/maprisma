@@ -3500,7 +3500,9 @@ final class CoreService {
         throw const FormatException('An installation is already running');
       }
       // Only the shape here; the release is looked up in the worker.
-      if (params.keys.any((k) => !const {'kind', 'key', 'build'}.contains(k)) ||
+      if (params.keys.any(
+            (k) => !const {'kind', 'key', 'build', 'install_root'}.contains(k),
+          ) ||
           !params.containsKey('kind') ||
           !params.containsKey('key') ||
           params.values.any((v) => v is! String)) {
