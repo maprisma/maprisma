@@ -60,7 +60,7 @@ truncated record
     },
   );
   test(
-    'live reader resolves a rollout from an agent file descriptor',
+    'live reader requires a verified agent descriptor or working directory',
     () async {
       final home = Directory.systemTemp.createTempSync('maprisma-rollout-');
       addTearDown(() => home.deleteSync(recursive: true));
@@ -79,6 +79,19 @@ truncated record
             },
           }),
         );
+      if (!Platform.isLinux) {
+        final scans = ProviderScans(
+          ScanFiles(AppIdentity(environment: {'HOME': home.path})),
+        );
+        expect(
+          liveSessionActivity(scans, 'fixture', '$pid:1', {
+            'activity_reader': 'codex-jsonl',
+            'activity_dir': '~/sessions',
+          }),
+          unavailableSessionActivity(),
+        );
+        return;
+      }
       final agent = await Process.start('/usr/bin/bash', [
         '-c',
         r'exec 3<"$1"; exec /usr/bin/sleep 30',

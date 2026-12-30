@@ -29,5 +29,24 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify desktop and HTTP checks
-        run: dart test -r expanded test/adapters_test.dart test/help_test.dart test/xdesk_test.dart test/desktop_terminal_test.dart test/http_deadline_test.dart
+      - name: Verify core readiness
+        run: dart test -r expanded test/acp_client_test.dart test/acp_permissions_test.dart test/adapters_test.dart test/agent_activity_report_test.dart test/agent_detect_test.dart test/agent_updates_test.dart test/change_history_test.dart test/claude_skip_test.dart test/core_jobs_test.dart test/desktop_terminal_test.dart test/help_test.dart test/http_deadline_test.dart test/jsonl_session_activity_test.dart test/legacy_move_test.dart test/mcp_updates_test.dart test/pi_radius_map_test.dart test/projects_mcp_test.dart test/retire_test.dart test/skill_reach_bounds_test.dart test/skills_web_test.dart test/xdesk_test.dart test/activity_readers_test.dart
+  app:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --debug --no-pub
+      - run: flutter test -r expanded --no-pub --timeout 90s
+        if: always()

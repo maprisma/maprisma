@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import '../adapter_assets.g.dart' show maprismaAppVersion;
 import '../posix_ffi.dart';
 import '../protocol.dart';
+import '../windows_download_io.dart';
+import '../windows_config.dart';
 import 'acp_permissions.dart';
 import 'project_supervisor.dart';
 import 'project_usage.dart';
@@ -223,6 +225,9 @@ final class AcpClientSession {
     if (type != FileSystemEntityType.file) {
       throw ServiceError('acp_path_forbidden');
     }
+    if (Platform.isWindows && WindowsDownloadIo().lstatOwn(resolved) == null) {
+      throw ServiceError('acp_path_forbidden');
+    }
     if (Platform.isMacOS) {
       final res = Process.runSync('/usr/bin/stat', ['-f', '%l', resolved]);
       if (res.exitCode != 0 || int.tryParse('${res.stdout}'.trim()) != 1) {
@@ -238,6 +243,19 @@ final class AcpClientSession {
         requested,
         write: false,
       );
+      if (Platform.isWindows) {
+        // Keep the checked, single-link file and its parents pinned while reading.
+        final io = WindowsDownloadIo();
+        final fd = io.openAt(-100, resolved, 0);
+        try {
+          final size = io.statFull(fd).size;
+          if (size > acpMaxFileReadBytes)
+            throw const FileSystemException('File exceeds size limit');
+          return utf8.decode(io.readAt(fd, 0, size));
+        } finally {
+          io.close(fd);
+        }
+      }
       final file = File(resolved);
       if (!file.existsSync()) {
         throw const FileSystemException('File not found');
@@ -296,6 +314,13 @@ final class AcpClientSession {
         requested,
         write: true,
       );
+      if (Platform.isWindows) {
+        withPinnedWindowsDirectory(p.dirname(resolved), () {
+          _assertNotHardlinkedNonLinux(resolved);
+          createWindowsConfig(resolved, bytes: bytes, replace: true);
+        });
+        return;
+      }
       _assertNotHardlinkedNonLinux(resolved);
       final file = File(resolved);
       file.parent.createSync(recursive: true);

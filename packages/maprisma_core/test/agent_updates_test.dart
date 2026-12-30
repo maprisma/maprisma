@@ -144,7 +144,9 @@ void main() {
     final bin = Directory('${temp.path}/bin')..createSync();
     for (final command in ['claude', 'mise']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     final core = CoreService(
       environment: {
@@ -180,7 +182,14 @@ void main() {
         command: ['mise', 'upgrade', 'claude'],
       ),
     ];
-    expect(commandsOf(), ['env MISE_USE_VERSIONS_HOST=0 mise upgrade claude']);
+    if (Platform.isWindows) {
+      // The Windows update allowlist excludes Linux mise recipes.
+      expect(commandsOf, throwsFormatException);
+    } else {
+      expect(commandsOf(), [
+        'env MISE_USE_VERSIONS_HOST=0 mise upgrade claude',
+      ]);
+    }
     // A command the check may not run is not taken over.
     core.lastUpdates = [
       update(

@@ -161,6 +161,12 @@ final class WindowsHistoryIo extends PortablePosix {
     return fd;
   }
 
+  /// Stable across appends, unlike a cache key based on the modification time.
+  String sourceIdentity(int fd) {
+    final meta = _sources[fd]!.meta;
+    return [meta[1], meta[2], meta[4]].join(':');
+  }
+
   @override
   ({int mode, int uid, int size}) stat(int fd) {
     final s = _sources[fd];

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'posix_ffi.dart';
+import 'features/windows_history_io.dart';
 import 'scan_files.dart' show listDirectory;
 import 'session_readers.dart' show NumericSession, epoch, projectFolder;
 
@@ -109,7 +110,7 @@ Map<String, dynamic> _plain(NumericSession s) => {
 
 final class ClaudeSessions {
   ClaudeSessions(this.root, this.cacheFile, {Posix? posix})
-    : posix = posix ?? Posix();
+    : posix = posix ?? (Platform.isWindows ? WindowsHistoryIo() : Posix());
   final String root;
   final String? cacheFile;
   final Posix posix;
@@ -124,9 +125,12 @@ final class ClaudeSessions {
       return 0;
     }
     try {
-      final st = posix.statFull(fd);
+      final st = posix.stat(fd);
       if (st.mode & 0xf000 != 0x8000 || st.uid != posix.uid) return 0;
-      final inode = st.identity[2];
+      final inode = switch (posix) {
+        WindowsHistoryIo io => io.sourceIdentity(fd),
+        _ => posix.statFull(fd).identity[2],
+      };
       if (state['inode'] != inode || st.size < (state['offset'] as int? ?? 0)) {
         state.clear(); // a new or rewritten file: from the start
       }
@@ -141,7 +145,10 @@ final class ClaudeSessions {
       void fill() {
         if (eof) return;
         // Never ahead of the budget: only what is left of it after the buffered bytes.
-        final left = budget - read - (buffer.length - at);
+        final left = math.min(
+          st.size - filePos,
+          budget - read - (buffer.length - at),
+        );
         if (left <= 0) {
           eof = true;
           return;
@@ -248,9 +255,10 @@ final class ClaudeSessions {
     try {
       final fd = posix.openAt(-100, path, Posix.noFollow | Posix.nonBlock);
       try {
-        if (posix.statFull(fd).uid != posix.uid) return {};
+        final st = posix.stat(fd);
+        if (st.uid != posix.uid) return {};
         // Over maxCache it is cut, so it no longer parses: none.
-        final bytes = posix.readAt(fd, 0, maxCache + 1);
+        final bytes = posix.readAt(fd, 0, math.min(st.size, maxCache + 1));
         final data = jsonDecode(
           utf8.decode(
             bytes.length > maxCache ? bytes.sublist(0, maxCache) : bytes,
@@ -357,13 +365,13 @@ final class ClaudeSessions {
     try {
       final fd = posix.openAt(-100, meta, Posix.noFollow | Posix.nonBlock);
       try {
-        final st = posix.statFull(fd);
+        final st = posix.stat(fd);
         if (st.mode & 0xf000 != 0x8000 ||
             st.uid != posix.uid ||
             st.size > _maxMeta) {
           return '';
         }
-        final data = jsonDecode(utf8.decode(posix.readAt(fd, 0, _maxMeta)));
+        final data = jsonDecode(utf8.decode(posix.readAt(fd, 0, st.size)));
         final kind = data is Map ? data['agentType'] : null;
         return kind is String && _agentType.hasMatch(kind) ? kind : '';
       } finally {

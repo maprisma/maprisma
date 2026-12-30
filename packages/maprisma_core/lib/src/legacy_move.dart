@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'identity.dart';
 import 'posix_ffi.dart';
+import 'windows_config.dart';
 
 /// The app was called Asterism until 2026-10-30 (docs/plan-naming.md, step
 /// 7). At the first start of Maprisma, while its config folder does not
@@ -11,7 +12,8 @@ import 'posix_ffi.dart';
 /// (settings, the MCP server list, connection backups), the installed
 /// add-ons and the state folder (jobs, notices). The cache is not copied (it
 /// is rebuilt), and nothing of Asterism is changed or deleted. Links are
-/// copied as links, never followed; modes are kept.
+/// copied as links, never followed. Unix modes are kept. Windows copies
+/// belong to the current account and use private access rules.
 
 /// (from, to) pairs of folders, the config folder first.
 List<(String, String)> legacyFolders(AppIdentity identity) {
@@ -45,8 +47,12 @@ void _copyTree(String from, String to, Posix posix) {
     Directory(temp).deleteSync(recursive: true);
   }
   void copy(String source, String target) {
-    Directory(target).createSync();
-    posix.chmodPath(target, Directory(source).statSync().mode & 0xfff);
+    if (Platform.isWindows) {
+      createWindowsConfig(target);
+    } else {
+      Directory(target).createSync();
+      posix.chmodPath(target, Directory(source).statSync().mode & 0xfff);
+    }
     for (final entry in Directory(source).listSync(followLinks: false)) {
       final name = p.basename(entry.path);
       final into = p.join(target, name);
@@ -56,8 +62,12 @@ void _copyTree(String from, String to, Posix posix) {
         case Directory():
           copy(entry.path, into);
         case File():
-          entry.copySync(into);
-          posix.chmodPath(into, entry.statSync().mode & 0xfff);
+          if (Platform.isWindows) {
+            _copyWindowsFile(entry, into);
+          } else {
+            entry.copySync(into);
+            posix.chmodPath(into, entry.statSync().mode & 0xfff);
+          }
       }
     }
   }
@@ -65,6 +75,26 @@ void _copyTree(String from, String to, Posix posix) {
   Directory(p.dirname(to)).createSync(recursive: true);
   copy(from, temp);
   Directory(temp).renameSync(to);
+}
+
+// Copy in bounded chunks into an owner-only file in the unpublished tree.
+void _copyWindowsFile(File source, String target) {
+  createWindowsConfig(target, bytes: const []);
+  final input = source.openSync();
+  try {
+    final output = File(target).openSync(mode: FileMode.writeOnly);
+    try {
+      while (true) {
+        final bytes = input.readSync(64 * 1024);
+        if (bytes.isEmpty) break;
+        output.writeFromSync(bytes);
+      }
+    } finally {
+      output.closeSync();
+    }
+  } finally {
+    input.closeSync();
+  }
 }
 
 /// The copy, when it is due; null when it worked or was not needed, else

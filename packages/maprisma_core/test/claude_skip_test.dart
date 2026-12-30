@@ -1,3 +1,4 @@
+import 'support/private_fixture.dart';
 import 'dart:io';
 
 import 'package:maprisma_core/src/claude_sessions.dart';
@@ -9,9 +10,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/s.jsonl';
     final long = maxLine * 3;
-    File(
-      path,
-    ).writeAsBytesSync(List.filled(long, 120)); // unfinished, > maxLine
+    writePrivateFixture(path, 'x' * long); // unfinished, > maxLine
     final reader = ClaudeSessions(dir.path, null);
     final state = <String, dynamic>{};
     final budget = maxLine + 100;

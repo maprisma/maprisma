@@ -7,6 +7,7 @@ import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/skills_web.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/private_access.dart';
 
 const _commit = 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00';
 final _skillMd = utf8.encode('---\nname: pdf\ndescription: Reads PDFs.\n---\n');
@@ -94,7 +95,7 @@ void main() {
       ['SKILL.md', 'scripts/run.sh'],
     );
     final staged = (result['files'] as List).first[1] as String;
-    expect(File(staged).statSync().mode & 0x1ff, 0x180);
+    expectPrivateAccess(staged, 0x180);
     final backups = p.join(home.path, '.config/maprisma/connection-backups');
     final applied = await applyPlan(
       encodePlan(plan, backups),
@@ -104,7 +105,11 @@ void main() {
     );
     final script = File(p.join(home.path, '.agents/skills/pdf/scripts/run.sh'));
     expect(script.readAsStringSync(), 'echo hi\n');
-    expect(script.statSync().mode & 0x40, 0x40);
+    if (Platform.isWindows) {
+      expectPrivateAccess(script.path, 0x180);
+    } else {
+      expect(script.statSync().mode & 0x40, 0x40);
+    }
     expect(Directory(p.dirname(staged)).existsSync(), isFalse);
     final restored = ConfigFiles(
       posix,
@@ -117,8 +122,8 @@ void main() {
   test('a staged file changed since the review is not written', () async {
     final (plan, result) = await fetched();
     File((result['files'] as List).first[1] as String).writeAsStringSync('x');
-    expect(
-      () => applyPlan(
+    await expectLater(
+      applyPlan(
         encodePlan(plan, p.join(home.path, 'backups')),
         posix,
         home.path,
@@ -140,8 +145,8 @@ void main() {
       'pdf',
       filesStaged: [(p.join(home.path, 'x'), '/etc/hostname', '0' * 64, false)],
     );
-    expect(
-      () => applyPlan(
+    await expectLater(
+      applyPlan(
         encodePlan(outside, p.join(home.path, 'backups')),
         posix,
         home.path,

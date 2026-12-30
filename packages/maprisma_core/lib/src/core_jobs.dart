@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 import 'core_tasks.dart';
 import 'posix_ffi.dart';
+import 'windows_config.dart';
 
 /// jobs.Jobs for the core: model downloads and Ollama pulls that the app
 /// ends before they do (closed, crashed, logged out) are listed at the next
@@ -92,7 +93,12 @@ final class CoreJobs {
       if (keep.isEmpty) {
         if (File(path).existsSync()) File(path).deleteSync();
       } else {
-        posix.atomicWrite(path, utf8.encode(jsonEncode(keep)));
+        final bytes = utf8.encode(jsonEncode(keep));
+        if (Platform.isWindows) {
+          createWindowsConfig(path, bytes: bytes, replace: true);
+        } else {
+          posix.atomicWrite(path, bytes);
+        }
       }
       _saved = DateTime.now();
     } on Object {
