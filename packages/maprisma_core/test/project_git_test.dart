@@ -1424,8 +1424,14 @@ void main() {
       ),
     );
     expect(File(markerLfs).existsSync(), isFalse);
-    _git(repo, ['checkout', '--', 'nested/blob.bin']);
     File(globalCfg).deleteSync();
+    // A system LFS installation still sees ignored attributes after the
+    // fixture config is gone. Remove them before testing other sources.
+    File('$repo/nested/.gitattributes').deleteSync();
+    for (final path in ['nested/blob.bin', 'blob.dat']) {
+      File('$repo/$path').deleteSync();
+      _git(repo, ['checkout', '--', path]);
+    }
 
     // Symlinked core.attributesFile containing filter=lfs fails closed under global LFS.
     if (!Platform.isWindows) {
