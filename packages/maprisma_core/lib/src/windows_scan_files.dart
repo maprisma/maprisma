@@ -10,6 +10,11 @@ final _open = windowsBridge
       Pointer<Void> Function(Pointer<Utf16>, Int32, Pointer<Uint64>),
       Pointer<Void> Function(Pointer<Utf16>, int, Pointer<Uint64>)
     >('owned_open');
+final _openModel = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf16>, Pointer<Int64>),
+      Pointer<Void> Function(Pointer<Utf16>, Pointer<Int64>)
+    >('maprisma_gguf_open');
 final _read = windowsBridge
     .lookupFunction<
       Int32 Function(Pointer<Void>, Int64, Pointer<Uint8>, Uint32),
@@ -61,12 +66,28 @@ class WindowsScanFiles extends PortablePosix {
   @override
   List<int>? signature(String path) => lstatFull(path)?.signature;
 
+  /// Reads only the requested ranges from one checked local model handle.
+  T readModel<T>(String path, T Function(int, int) read) => using((arena) {
+    final size = arena<Int64>();
+    final handle = _openModel(path.toNativeUtf16(allocator: arena), size);
+    if (handle == nullptr) {
+      throw const FormatException('not a local model file');
+    }
+    final id = _next--;
+    _reading[id] = handle;
+    try {
+      return read(id, size.value);
+    } finally {
+      _reading.remove(id);
+      _close(handle);
+    }
+  });
+
   @override
   T? readChecked<T>(
     String path,
     T Function(int, int) read, {
     List<int>? expected,
-    bool follow = false,
   }) => _withFile<T?>(path, true, (handle, m) {
     if (m[5] & 16 != 0 ||
         expected != null &&
@@ -83,7 +104,7 @@ class WindowsScanFiles extends PortablePosix {
     } finally {
       _reading.remove(id);
     }
-  }, follow: follow);
+  });
 
   @override
   Uint8List readAt(int fd, int offset, int length) {

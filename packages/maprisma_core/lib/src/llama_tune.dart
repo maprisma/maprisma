@@ -163,7 +163,9 @@ final class LlamaTuner {
         pid = int.tryParse(line.substring('MainPID='.length).trim()) ?? 0;
       } else if (line.startsWith('EnvironmentFiles=')) {
         for (final file in RegExp(
-          r'(/\S+) \(ignore_errors=\w+\)',
+          Platform.isWindows
+              ? r'([A-Za-z]:[\\/]\S+) \(ignore_errors=\w+\)'
+              : r'(/\S+) \(ignore_errors=\w+\)',
         ).allMatches(line)) {
           env.addAll(envFile(file.group(1)!));
         }
