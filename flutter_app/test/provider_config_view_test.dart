@@ -142,6 +142,76 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'missing model details never look like free memory or a usable draft',
+    (tester) async {
+      facts = configurationFixture('ollama')..['models'] = [];
+      facts.addAll(ConfigMath(facts, '').recommend('balanced'));
+      await mount(tester);
+      expect(find.text('Model weights: Unknown'), findsOneWidget);
+      expect(find.text('KV cache: Unknown'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const ValueKey('config-recommended')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNull,
+      );
+      expect(find.textContaining('No reliable estimate'), findsOneWidget);
+    },
+  );
+  testWidgets('launch-only providers give guidance without unusable goals', (
+    tester,
+  ) async {
+    facts = configurationFixture('strata')
+      ..['writable'] = false
+      ..['snippet'] = 'strata launch';
+    await mount(tester);
+    expect(find.textContaining('Run strata launch'), findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-fast')), findsNothing);
+    expect(find.byKey(const ValueKey('config-ask')), findsNothing);
+    expect(find.text('Model configuration'), findsNothing);
+    expect(find.byKey(const ValueKey('config-apply')), findsNothing);
+  });
+  testWidgets('a provider without batch controls explains equivalent goals', (
+    tester,
+  ) async {
+    facts = configurationFixture('ollama');
+    await mount(tester);
+    await tap(tester, const ValueKey('profile-sustained'));
+    expect(find.textContaining('Different goals'), findsOneWidget);
+    expect(find.textContaining('Use smaller batches'), findsNothing);
+    expect(draft['values']['OLLAMA_CONTEXT_LENGTH'], 131072);
+  });
+  testWidgets('picking a goal fills a local draft without writing it', (
+    tester,
+  ) async {
+    await mount(tester);
+    for (final entry in {
+      'fast': 131072,
+      'sustained': 131072,
+      'long_context': 131072,
+      'balanced': 131072,
+    }.entries) {
+      await tap(tester, ValueKey('profile-${entry.key}'));
+      expect(draft['values']['ctx-size'], entry.value);
+      expect(find.textContaining('Maximum that fits'), findsOneWidget);
+    }
+    expect(
+      calls.where(
+        (c) => ['models.config_preview', 'connections.apply'].contains(c.$1),
+      ),
+      isEmpty,
+    );
+  });
   testWidgets('recommended values, typed edits and reset are validated', (
     tester,
   ) async {
@@ -151,6 +221,7 @@ void main() {
     await tap(tester, const ValueKey('config-recommended'));
     expect(draft['values']['ctx-size'], 131072);
     expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    await tap(tester, const ValueKey('config-advanced'));
     final field = find.byKey(const ValueKey('config-ctx-size'));
     await tester.enterText(field, '2048');
     await tester.pump(const Duration(milliseconds: 300));
@@ -180,6 +251,15 @@ void main() {
         true,
       );
       expect(draft['config_proposal'], 'ai-handle');
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('Your value: 16,384'), findsOneWidget);
+      await tap(tester, const ValueKey('show-shorter'));
+      await tap(tester, const ValueKey('confirm-shorter'));
       await tap(tester, const ValueKey('config-apply'));
       expect(previews.length, 1);
       expect(draft['config_proposal'], 'ai-handle');
@@ -218,6 +298,7 @@ void main() {
     await tester.tap(find.text('Qwen 7B Q4').last);
     await tester.pumpAndSettle();
     expect(draft['model'], 'Qwen 7B Q4');
+    await tap(tester, const ValueKey('config-advanced'));
     await tap(tester, const ValueKey('default-ctx-size'));
     expect(draft['values'].containsKey('ctx-size'), true);
     expect(draft['values']['ctx-size'], isNull);
@@ -228,7 +309,6 @@ void main() {
           .text,
       '',
     );
-    await tap(tester, const ValueKey('config-advanced'));
     expect(find.byKey(const ValueKey('config-threads')), findsOneWidget);
   });
   testWidgets(
@@ -249,6 +329,7 @@ void main() {
     (tester) async {
       await mount(tester);
       await tap(tester, const ValueKey('profile-long_context'));
+      await tap(tester, const ValueKey('config-advanced'));
       await tester.enterText(
         find.byKey(const ValueKey('config-ctx-size')),
         '24576',
@@ -257,6 +338,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       facts = configurationFixture('llamacpp');
       await mount(tester);
+      await tap(tester, const ValueKey('config-advanced'));
       expect(draft['profile'], 'long_context');
       expect(draft['values']['ctx-size'], 24576);
       expect(find.text('q4_0'), findsWidgets);
@@ -281,6 +363,7 @@ void main() {
           : base.transport.call(method, params),
     );
     await mount(tester);
+    await tap(tester, const ValueKey('config-advanced'));
     await tester.enterText(
       find.byKey(const ValueKey('config-ctx-size')),
       '16384',
@@ -421,6 +504,7 @@ void main() {
       await tap(tester, const ValueKey('config-recommended'));
       final apply = find.byKey(const ValueKey('config-apply'));
       expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+      await tap(tester, const ValueKey('config-advanced'));
       final field = find.byKey(const ValueKey('config-ctx-size'));
       await tester.ensureVisible(field);
       await tester.enterText(field, '16384');
@@ -595,6 +679,7 @@ void main() {
     'invalid values block Apply; transient warning stays reviewable',
     (tester) async {
       await mount(tester);
+      await tap(tester, const ValueKey('config-advanced'));
       await tester.enterText(
         find.byKey(const ValueKey('config-ctx-size')),
         '-1',

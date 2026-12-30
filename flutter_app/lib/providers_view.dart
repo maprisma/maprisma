@@ -194,7 +194,7 @@ class ProvidersView extends StatelessWidget {
                                     rt as Map<String, dynamic>,
                                   ),
                             icon: const Icon(Icons.speed),
-                            label: Text(tr('Configure for this PC')),
+                            label: Text(tr('Tune for this PC')),
                           ),
                         if (rt['can_import'] == true)
                           OutlinedButton.icon(

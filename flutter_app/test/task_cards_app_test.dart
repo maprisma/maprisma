@@ -1801,6 +1801,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('performance-fixture')));
     await settleService(tester);
     expect(find.text('A mode'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('config-mode')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('b').last);
@@ -1852,7 +1854,7 @@ void main() {
     await unmountApp(tester);
   }, skip: !Platform.isWindows);
 
-  testWidgets('diagnostics keeps a refused measurement visible', (
+  testWidgets('diagnostics never starts tuning or applies changes', (
     tester,
   ) async {
     final dir = await mountApp(
@@ -1868,17 +1870,16 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await settleService(tester);
-    final test = find.widgetWithText(FilledButton, 'Measure and tune');
-    await tester.ensureVisible(test);
-    await tester.tap(test);
-    await settleService(tester);
+    expect(find.text('Measure and tune'), findsNothing);
+    expect(find.text('Test all models'), findsNothing);
     expect(
-      find.textContaining('a model is loaded in llama.cpp'),
-      findsOneWidget,
-    );
-    expect(test, findsOneWidget);
-    expect(
-      requests(dir).where((q) => q['method'] == 'connections.apply'),
+      requests(dir).where(
+        (q) => [
+          'models.tune',
+          'connections.apply',
+          'models.config_preview',
+        ].contains(q['method']),
+      ),
       isEmpty,
     );
     await unmountApp(tester);
@@ -1936,6 +1937,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('gone-model').last);
         await settleService(tester);
+        await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('config-mode')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('b').last);
@@ -1990,6 +1993,8 @@ void main() {
     await openFromHelp(tester, 'Providers and models');
     await tester.tap(find.byKey(const ValueKey('performance-fixture')));
     await settleService(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('config-mode')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('b').last);
@@ -2175,7 +2180,7 @@ void main() {
     await settleService(tester);
     expect(
       requests(dir).lastWhere((q) => q['method'] == 'models.tune')['params'],
-      {'key': 'llamacpp', 'models': null},
+      {'key': 'llamacpp', 'models': null, 'goal': 'balanced'},
     );
     expect(
       find.textContaining(

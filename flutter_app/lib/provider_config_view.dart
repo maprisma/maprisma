@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:maprisma_core/maprisma_core.dart' show openWebPage, smartSource;
+import 'package:maprisma_core/maprisma_core.dart'
+    show configModel, configInt, openWebPage, smartSource;
 import 'package:maprisma_ui/voice.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
@@ -47,6 +48,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       '${draft['profile'] ?? _facts['profile'] ?? 'balanced'}';
   String get providerKey => '${_facts['key']}';
   String tr(String value) => widget.tr(value);
+  final _confirmation = GlobalKey();
   final _focus = TextEditingController();
   final _focusNode = FocusNode();
   final _editors = <String, TextEditingController>{};
@@ -62,6 +64,23 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Map get helper =>
       helpers.where((h) => h['command'] == _helper).firstOrNull ?? const {};
   Map get current => _facts['current'] as Map? ?? const {};
+  String? get contextId =>
+      schema.where((s) => s['role'] == 'context').firstOrNull?['id'] as String?;
+  bool get needsConsent {
+    final id = contextId;
+    if (id == null ||
+        values[id] is! int ||
+        values[id] == draft['_approvedContext']) {
+      return false;
+    }
+    final next = values[id] as int;
+    final now = current[id];
+    return next > 0 &&
+        (now is int && (now == 0 || next < now) ||
+            draft['config_proposal'] != null &&
+                next < configInt(recommended(id)['recommended']));
+  }
+
   bool get writable => _facts['writable'] == true;
   List get errors => _check['errors'] as List? ?? const [];
   List get warnings => _check['warnings'] as List? ?? const [];
@@ -153,6 +172,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     String nextModel,
     String nextProfile, {
     bool preserveDraft = false,
+    bool fill = false,
   }) async {
     final generation = ++_generation;
     if (!preserveDraft) _dropProposal();
@@ -176,7 +196,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         draft['model'] = facts['model'];
         draft['profile'] = nextProfile;
         if (!preserveDraft) {
-          draft['values'] = <String, dynamic>{};
+          draft['values'] = fill && !_missingModel
+              ? _suggested()
+              : <String, dynamic>{};
           draft.remove('reasons');
         }
         _check = {};
@@ -208,6 +230,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   void _dropProposal() {
+    draft.remove('_approvedContext');
     draft.remove('config_proposal');
     draft.remove('reasons');
     draft.remove('summary');
@@ -218,6 +241,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     setState(() {
       _dropProposal();
       values[id] = value;
+      if (id == contextId && _advanced && needsConsent) {
+        draft['_approvedContext'] = value;
+      }
     });
     _validate();
   }
@@ -283,18 +309,227 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     });
   }
 
+  bool get _hasEstimate =>
+      contextId != null &&
+      recommended(contextId!)['source'] != 'default' &&
+      recommended(contextId!)['recommended'] is int;
+  bool get _hasMemoryData {
+    final target = configModel(_facts, model);
+    return configInt(target['size']) > 0 &&
+        (target['meta'] as Map? ?? const {}).isNotEmpty;
+  }
+
+  Map<String, dynamic> _suggested() => !_hasEstimate
+      ? {}
+      : {
+          for (final r
+              in (_facts['recommended'] as List? ?? const []).cast<Map>())
+            if (schema.any((s) => s['id'] == r['id'] && s['verified'] == true))
+              '${r['id']}': r['recommended'],
+        };
+
   void _recommended() {
     setState(() {
       _dropProposal();
-      draft['values'] = <String, dynamic>{
-        for (final r
-            in (_facts['recommended'] as List? ?? const []).cast<Map>())
-          if (schema.any((s) => s['id'] == r['id'] && s['verified'] == true))
-            '${r['id']}': r['recommended'],
-      };
+      draft['values'] = _suggested();
       _syncEditors();
     });
     _validate();
+  }
+
+  Widget _goals() {
+    const choices = {
+      'balanced': (
+        'Everyday use',
+        'Balance response speed and memory use for everyday work.',
+      ),
+      'fast': (
+        'Quick replies',
+        'Prioritize how quickly the model writes its reply.',
+      ),
+      'sustained': (
+        'Long runs',
+        'Use smaller batches to keep the PC responsive during long tasks.',
+      ),
+      'long_context': (
+        'Large documents',
+        'Compress stored text where supported. More fits, but answers may be less precise.',
+      ),
+      'several_agents': (
+        'Several agents',
+        'Share memory across simultaneous requests. Each agent may have less room.',
+      ),
+    };
+    final field = schema.where((s) => s['role'] == 'context').firstOrNull;
+    final id = field?['id'];
+    final proposed = id == null ? null : recommended('$id')['recommended'];
+    final global = schema.firstOrNull?['scope'] == 'global';
+    final batch = profile == 'several_agents';
+    final target = configModel(_facts, model);
+    final meta = target['meta'] as Map? ?? const {};
+    final trained = configInt(
+      meta['${meta['general.architecture']}.context_length'],
+    );
+    final parallel = schema
+        .where((s) => s['role'] == 'parallel')
+        .firstOrNull?['id'];
+    final slots = configInt(recommended('$parallel')['recommended'], 1);
+    final shared = const {
+      'ini_defaults',
+      'jan_pair',
+    }.contains(schema.firstOrNull?['writer']);
+    final estimate = _facts['fit'] as Map? ?? const {};
+    final fits =
+        configInt(estimate['available']) > 0 &&
+        configInt(estimate['total']) <= configInt(estimate['available']);
+    String number(int n) => MaterialLocalizations.of(context).formatDecimal(n);
+
+    String window(dynamic n) =>
+        n is int && n > 0 ? number(n) : tr('Engine default');
+    final hasBatch = schema.any(
+      (s) => s['role'] == 'ubatch' && s['verified'] == true,
+    );
+    return SectionCard(
+      title: tr('What do you want to do?'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppSpace.sm,
+        children: [
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              for (final e in choices.entries)
+                if (e.key != 'several_agents' ||
+                    schema.any(
+                      (s) => s['role'] == 'parallel' && s['verified'] == true,
+                    ))
+                  ChoiceChip(
+                    key: ValueKey('profile-${e.key}'),
+                    label: Text(tr(e.value.$1)),
+                    selected: profile == e.key,
+                    onSelected: _working
+                        ? null
+                        : (_) => _load(model, e.key, fill: true),
+                  ),
+            ],
+          ),
+          if (!hasBatch && (profile == 'sustained' || profile == 'fast'))
+            Text(
+              tr(
+                'This provider manages its own processing speed. Different goals can give the same settings.',
+              ),
+            )
+          else
+            Text(tr((choices[profile] ?? choices['balanced']!).$2)),
+          if (global)
+            Text(tr('These settings affect every model in this provider.')),
+          if (id != null)
+            Wrap(
+              spacing: AppSpace.lg,
+              children: [
+                Text(
+                  tr(
+                    shared
+                        ? 'Context size (total)'
+                        : 'Context size per request',
+                  ),
+                ),
+                Text('${tr('Current')}: ${window(current[id])}'),
+                if (values.containsKey(id))
+                  Text('${tr('Your value')}: ${window(values[id])}'),
+              ],
+            ),
+          if (proposed is int &&
+              proposed > 0 &&
+              field?['verified'] == true &&
+              recommended('$id')['source'] != 'default' &&
+              fits) ...[
+            Text(
+              tr('Maximum that fits · about {0} tokens per request').replaceAll(
+                '{0}',
+                number(shared && slots > 1 ? proposed ~/ slots : proposed),
+              ),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (trained > 0)
+              Text(
+                tr(
+                  'Model limit · {0} tokens',
+                ).replaceAll('{0}', number(trained)),
+              ),
+            if (slots > 1)
+              Text(
+                tr(
+                  shared
+                      ? 'The total window is divided between {0} requests.'
+                      : 'Each of the {0} requests needs its own memory.',
+                ).replaceAll('{0}', number(slots)),
+              ),
+            if (trained > proposed)
+              Text(
+                tr(
+                  'The model supports more, but its weights and working memory also need space. A smaller model may fit more text.',
+                ),
+              ),
+          ] else
+            Text(
+              tr(
+                'No reliable estimate yet. Check the model details and free memory on this PC.',
+              ),
+            ),
+          Text(
+            tr(
+              'A token is a piece of a word or code. Instructions, files, chat history and the reply all share the window.',
+            ),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(tr('How does this work?')),
+            children: [
+              Text(
+                tr(
+                  'For example, if 24,000 of 32,000 tokens are already in use, about 8,000 remain for the reply and new messages.',
+                ),
+              ),
+              Text(
+                tr(
+                  'A bigger window remembers more. It can use more memory and slow replies. Choose a smaller window in Advanced.',
+                ),
+              ),
+            ],
+          ),
+          if (writable && needsConsent) ...[
+            Text(
+              tr(
+                'The proposed window is smaller. Confirm in Advanced or keep your current setting.',
+              ),
+              style: TextStyle(color: StatusColors.warnFor(context)),
+            ),
+            if (!_advanced)
+              TextButton(
+                key: const ValueKey('show-shorter'),
+                onPressed: () {
+                  setState(() => _advanced = true);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    final target = _confirmation.currentContext;
+                    if (target != null) {
+                      Scrollable.ensureVisible(target, alignment: 0.3);
+                    }
+                  });
+                },
+                child: Text(tr('Advanced')),
+              ),
+          ],
+          if (widget.onTune != null && !batch)
+            Text(
+              tr(
+                'Measure and tune tests one request at a time with the GPU idle. Review the result before applying it.',
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _ask() async {
@@ -328,6 +563,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         return;
       }
       setState(() {
+        draft.remove('_approvedContext');
         draft['values'] = Map<String, dynamic>.from(result['values'] as Map);
         for (final key in [
           'config_proposal',
@@ -374,6 +610,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   Future<void> _apply() async {
+    if (needsConsent) return;
     setState(() => _working = true);
     try {
       final preview = await widget.client.modelsConfigPreview(
@@ -620,6 +857,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           ),
       ],
     );
+    final suggested = s['role'] == 'context' && !_hasEstimate
+        ? tr('Unknown')
+        : display(r['recommended']);
     final recommendation = Tooltip(
       message: tr('$reason'),
       child: Row(
@@ -632,7 +872,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
             size: 16,
           ),
           const SizedBox(width: AppSpace.xs),
-          Flexible(child: Text(display(r['recommended']))),
+          Flexible(child: Text(suggested)),
         ],
       ),
     );
@@ -657,7 +897,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   spacing: AppSpace.lg,
                   children: [
                     Text('${tr('Current')}: ${display(current[id])}'),
-                    Text('${tr('Recommended')}: ${display(r['recommended'])}'),
+                    Text('${tr('Recommended')}: $suggested'),
                   ],
                 ),
                 const SizedBox(height: AppSpace.sm),
@@ -670,7 +910,11 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Widget _fields(bool advanced) => LayoutBuilder(
     builder: (context, box) {
       final fields = schema
-          .where((s) => (s['importance'] == 'advanced') == advanced)
+          .where(
+            (s) =>
+                (s['importance'] == 'advanced' || s['role'] == 'context') ==
+                advanced,
+          )
           .toList();
       final specialCount = fields.fold<int>(0, (count, field) {
         final choices = (field['special'] as List? ?? const []).length;
@@ -712,18 +956,23 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LinearProgressIndicator(
-            value: available > 0 ? (total / available).clamp(0, 1) : 0,
-            color: color,
-            minHeight: 8,
-          ),
+          if (_hasMemoryData && available > 0)
+            LinearProgressIndicator(
+              value: available > 0 ? (total / available).clamp(0, 1) : 0,
+              color: color,
+              minHeight: 8,
+            ),
           const SizedBox(height: AppSpace.sm),
           Wrap(
             spacing: AppSpace.lg,
             runSpacing: AppSpace.sm,
             children: [
-              Text('${tr('Model weights')}: ${gb(fit['weights'])}'),
-              Text('${tr('KV cache')}: ${gb(fit['kv'])}'),
+              Text(
+                '${tr('Model weights')}: ${_hasMemoryData ? gb(fit['weights']) : tr('Unknown')}',
+              ),
+              Text(
+                '${tr('KV cache')}: ${_hasMemoryData ? gb(fit['kv']) : tr('Unknown')}',
+              ),
               Text('${tr('Reserve')}: ${gb(fit['reserve'])}'),
               Text(
                 '${tr(fit['basis'] == 'ram' ? 'RAM available' : 'Video memory available')}: ${gb(available)}',
@@ -870,12 +1119,16 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   @override
   Widget build(BuildContext context) {
     final hardware = _facts['hardware'] as Map? ?? const {};
+    final configurable = schema.any((s) => s['verified'] == true);
+    final hasBasic = schema.any(
+      (s) => s['importance'] != 'advanced' && s['role'] != 'context',
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.goBack): widget.onClose,
       },
       child: TaskReview(
-        title: Text('${tr('Configuration')} · ${_facts['runtime']}'),
+        title: Text('${tr('Tune for this PC')} · ${_facts['runtime']}'),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -902,24 +1155,6 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               ),
             ),
             const SizedBox(height: AppSpace.lg),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              children: [
-                for (final p in const {
-                  'balanced': 'Balanced',
-                  'long_context': 'Long context',
-                  'fast': 'Fast',
-                  'several_agents': 'Several agents',
-                }.entries)
-                  ChoiceChip(
-                    key: ValueKey('profile-${p.key}'),
-                    label: Text(tr(p.value)),
-                    selected: profile == p.key,
-                    onSelected: _working ? null : (_) => _load(model, p.key),
-                  ),
-              ],
-            ),
             if (schema.firstOrNull?['scope'] != 'global')
               Padding(
                 padding: const EdgeInsets.only(top: AppSpace.md),
@@ -941,8 +1176,17 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   onChanged: _working
                       ? null
                       : (v) {
-                          if (v != null) _load(v, profile);
+                          if (v != null) _load(v, profile, fill: true);
                         },
+                ),
+              ),
+            const SizedBox(height: AppSpace.lg),
+            if (configurable)
+              _goals()
+            else
+              Text(
+                tr(
+                  'Run strata launch to choose a model, tune it and save a launch preset.',
                 ),
               ),
             const SizedBox(height: AppSpace.lg),
@@ -955,25 +1199,48 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   ),
                 ),
               ),
-            SectionCard(
-              title: tr('Model configuration'),
-              child: _fields(false),
-            ),
-            const SizedBox(height: AppSpace.lg),
-            SectionCard(
-              title: tr('Advanced'),
-              trailing: IconButton(
-                key: const ValueKey('config-advanced'),
-                tooltip: tr('Advanced'),
-                icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
-                onPressed: () => setState(() => _advanced = !_advanced),
+            if (hasBasic)
+              SectionCard(
+                title: tr('Model configuration'),
+                child: _fields(false),
               ),
-              child: _advanced
-                  ? _fields(true)
-                  : Text(tr('Threads, batches and other settings')),
-            ),
             const SizedBox(height: AppSpace.lg),
-            _fit(),
+            if (configurable)
+              SectionCard(
+                title: tr('Advanced'),
+                trailing: IconButton(
+                  key: const ValueKey('config-advanced'),
+                  tooltip: tr('Advanced'),
+                  icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
+                  onPressed: () => setState(() => _advanced = !_advanced),
+                ),
+                child: _advanced
+                    ? Column(
+                        children: [
+                          if (needsConsent ||
+                              draft['_approvedContext'] != null &&
+                                  values[contextId] ==
+                                      draft['_approvedContext'])
+                            KeyedSubtree(
+                              key: _confirmation,
+                              child: CheckboxListTile(
+                                key: const ValueKey('confirm-shorter'),
+                                title: Text(tr('Allow this smaller window')),
+                                value: !needsConsent,
+                                onChanged: (v) => setState(() {
+                                  draft['_approvedContext'] = v == true
+                                      ? values[contextId]
+                                      : null;
+                                }),
+                              ),
+                            ),
+                          _fields(true),
+                        ],
+                      )
+                    : Text(tr('Threads, batches and other settings')),
+              ),
+            const SizedBox(height: AppSpace.lg),
+            if (configurable) _fit(),
             const SizedBox(height: AppSpace.lg),
             if (!writable && (_check['snippet'] ?? _facts['snippet']) is String)
               SectionCard(
@@ -1019,49 +1286,59 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 ],
               ),
             const SizedBox(height: AppSpace.lg),
-            _ai(),
+            if (configurable) _ai(),
           ],
         ),
         actions: [
-          if (widget.onTune != null)
+          if (widget.onTune != null && profile != 'several_agents')
             TextButton(
               key: const ValueKey('tune-all'),
-              onPressed: _working
+              onPressed: _working || _missingModel
                   ? null
                   : () => widget.onTune!(model == '*' ? null : [model]),
               child: Text(tr('Measure and tune')),
             ),
-          TextButton(
-            key: const ValueKey('config-reset'),
-            onPressed: _working
-                ? null
-                : () {
-                    setState(() {
-                      _dropProposal();
-                      draft['values'] = <String, dynamic>{};
-                      _syncEditors();
-                    });
-                    _validate();
-                  },
-            child: Text(tr('Reset')),
-          ),
-          TextButton(
-            key: const ValueKey('config-undo'),
-            onPressed:
-                _working || draft['_undo'] == null || widget.onUndo == null
-                ? null
-                : _undo,
-            child: Text(tr('Undo')),
-          ),
-          OutlinedButton(
-            key: const ValueKey('config-recommended'),
-            onPressed: _working || _missingModel ? null : _recommended,
-            child: Text(tr('Use recommended')),
-          ),
+          if (configurable)
+            TextButton(
+              key: const ValueKey('config-reset'),
+              onPressed: _working
+                  ? null
+                  : () {
+                      setState(() {
+                        _dropProposal();
+                        draft['values'] = <String, dynamic>{};
+                        _syncEditors();
+                      });
+                      _validate();
+                    },
+              child: Text(tr('Reset')),
+            ),
+          if (configurable)
+            TextButton(
+              key: const ValueKey('config-undo'),
+              onPressed:
+                  _working || draft['_undo'] == null || widget.onUndo == null
+                  ? null
+                  : _undo,
+              child: Text(tr('Undo')),
+            ),
+          if (configurable)
+            OutlinedButton(
+              key: const ValueKey('config-recommended'),
+              onPressed: _working || _missingModel || !_hasEstimate
+                  ? null
+                  : _recommended,
+              child: Text(tr('Use recommended')),
+            ),
           if (writable)
             FilledButton(
               key: const ValueKey('config-apply'),
-              onPressed: _working || _checking || errors.isNotEmpty || !changed
+              onPressed:
+                  _working ||
+                      _checking ||
+                      errors.isNotEmpty ||
+                      !changed ||
+                      needsConsent
                   ? null
                   : _apply,
               child: Text(tr('Apply')),

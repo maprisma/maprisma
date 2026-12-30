@@ -2682,7 +2682,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onTune: _supportsModelTuning && key == 'llamacpp'
           ? (models) => aside(
               () => _reviewAside(() async {
-                if (await _measureAndTune(key, models)) {
+                if (await _measureAndTune(
+                  key,
+                  models,
+                  draft['profile'] as String? ?? 'balanced',
+                )) {
                   _configurationApplied(draft);
                 } else {
                   draft['_reload'] = 'facts';
@@ -2694,13 +2698,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  /// Keep measurement and configuration in their existing review flows.
-  /// Refresh the provider and hardware snapshot after returning from either.
+  /// Diagnostics only reads status and previously recorded measurements.
   Future<void> _providerDiagnostics(Map<String, dynamic> runtime) async {
     if (_busy) return;
     final key = runtime['key'] as String;
     final title = '${tr('Diagnostics')} · ${runtime['name']}';
-    String? selected, refused;
+    String? selected;
     while (mounted && (_backend?.isConnected ?? false)) {
       final facts = <String, dynamic>{'key': key};
       setState(() {
@@ -2749,7 +2752,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         }
         facts['provider'] = runtime;
         facts['selectedModel'] = selected;
-        facts['refused'] = refused;
       } catch (error) {
         if (mounted) {
           setState(() => _card = null);
@@ -2760,8 +2762,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         if (mounted) setState(() => _busy = false);
       }
       if (!mounted) return;
-      var refresh = false, configure = false, measure = false;
-      List<String>? models;
+      var refresh = false;
       await _cardReview(
         title,
         (yes, no) => TaskReview(
@@ -2773,45 +2774,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               refresh = true;
               no();
             },
-            onConfigure:
-                runtime['installed'] == true && runtime['configurable'] == true
-                ? () {
-                    configure = true;
-                    no();
-                  }
-                : null,
-            onTune:
-                Platform.isLinux &&
-                    key == 'llamacpp' &&
-                    runtime['tunable'] == true
-                ? (names) {
-                    models = names;
-                    selected = names?.firstOrNull ?? selected;
-                    measure = true;
-                    no();
-                  }
-                : null,
           ),
           actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
         ),
       );
       if (!mounted) return;
-      refused = null;
-      if (configure) {
-        await _performance(runtime);
-      } else if (measure) {
-        if (!await _reviewAside(
-          () => _measureAndTune(
-            key,
-            models,
-            onRefused: (reason) => refused = reason,
-          ),
-        )) {
-          return;
-        }
-      } else if (!refresh) {
-        return;
-      }
+      if (!refresh) return;
     }
   }
 
@@ -2826,7 +2794,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     setState(() {
       _busy = true;
       _card = TaskCardSpec(
-        title: '${tr('Configuration')} · ${runtime['name']}',
+        title: '${tr('Tune for this PC')} · ${runtime['name']}',
         closable: false,
         child: const Center(child: CircularProgressIndicator()),
       );
@@ -2849,7 +2817,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       var tuneAsked = false;
       draft.remove('_reload');
       await _cardReview(
-        '${tr('Configuration')} · ${runtime['name']}',
+        '${tr('Tune for this PC')} · ${runtime['name']}',
         (yes, no) => PerformanceView(
           facts: facts,
           tr: tr,
@@ -2892,7 +2860,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         refresh = await _undoConnection(token: undo);
       } else if (tuneAsked) {
         await _reviewAside(() async {
-          preserveDraft = !await _measureAndTune(key, tune);
+          preserveDraft = !await _measureAndTune(
+            key,
+            tune,
+            draft['profile'] as String? ?? 'balanced',
+          );
           return null;
         });
         refresh = true;
@@ -5551,22 +5523,26 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     for (final s in (plan['skipped'] as List? ?? const []).cast<Map>())
       tr(
         'Not measured: {0}',
-      ).replaceAll('{0}', '${s['name']} (${s['reason']})'),
+      ).replaceAll('{0}', '${s['name']} (${tr(s['reason'] as String)})'),
   ];
 
   /// Measure and tune, asked for in the Performance view: the measurement
   /// runs with its progress shown, then the preview to apply (backup, Undo).
   Future<bool> _measureAndTune(
     String key,
-    List<String>? models, {
-    ValueChanged<String>? onRefused,
-  }) async {
+    List<String>? models,
+    String goal,
+  ) async {
     if (_busy) return false;
     final title = tr('Measure and tune');
     Map<String, dynamic>? plan;
     setState(() => _busy = true);
     try {
-      final started = await _client.modelsTune(key: key, models: models);
+      final started = await _client.modelsTune(
+        key: key,
+        models: models,
+        goal: goal,
+      );
       if (!mounted) return false;
       plan = await _runTask(
         operation: 'models.tune',
@@ -5584,10 +5560,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     if (!mounted || plan == null) return false;
     if (plan['refused'] is String) {
-      if (onRefused != null) {
-        onRefused(plan['refused'] as String);
-        return false;
-      }
       // Configuration returns to its draft when the user closes the reason.
       final reason = tr(plan['refused'] as String);
       await _cardReview(
@@ -5597,6 +5569,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             key: const ValueKey('tune-refused'),
             child: Text(reason),
           ),
+          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+        ),
+      );
+      return false;
+    }
+    if ((plan['models'] as List? ?? const []).isEmpty &&
+        (plan['skipped'] as List? ?? const []).isNotEmpty) {
+      await _cardReview(
+        title,
+        (yes, no) => TaskReview(
+          content: Text(_tuneLines(plan!).join('\n')),
           actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
         ),
       );

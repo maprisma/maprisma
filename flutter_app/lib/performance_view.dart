@@ -412,25 +412,20 @@ class _PerformanceViewState extends State<PerformanceView> {
   }
 }
 
-/// A snapshot of one provider. Benchmarks only run on explicit request.
-/// The owner runs the existing measurement, review and apply flow.
+/// Read-only snapshot with previously recorded measurements.
 class ProviderDiagnosticsView extends StatefulWidget {
   const ProviderDiagnosticsView({
     super.key,
     required this.facts,
     required this.tr,
-    this.onTune,
     this.onRefresh,
     this.onSelected,
-    this.onConfigure,
   });
 
   final Map<String, dynamic> facts;
   final String Function(String) tr;
-  final void Function(List<String>? models)? onTune;
   final VoidCallback? onRefresh;
   final ValueChanged<String>? onSelected;
-  final VoidCallback? onConfigure;
 
   @override
   State<ProviderDiagnosticsView> createState() =>
@@ -495,7 +490,8 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
     final current = info?['context'] as int? ?? 0;
     final best = info?['best'] as int? ?? 0;
     final trained = info?['trained'] as int? ?? 0;
-    final canTune = key == 'llamacpp' && widget.onTune != null;
+    final showHistory =
+        key == 'llamacpp' && Theme.of(context).platform == TargetPlatform.linux;
     final result = measured[model];
     final measuredBuild = facts['measuredBuild'] ?? '';
     final stale = measuredBuild != '' && measuredBuild != build;
@@ -543,11 +539,6 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
                 tooltip: tr('Refresh'),
                 onPressed: widget.onRefresh,
                 icon: const Icon(Icons.refresh),
-              ),
-            if (widget.onConfigure != null)
-              OutlinedButton(
-                onPressed: widget.onConfigure,
-                child: Text(tr('Settings')),
               ),
           ]),
           if (installed)
@@ -641,7 +632,7 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
         SectionCard(
           title: tr('Tokens per second'),
           child: group([
-            if (!canTune)
+            if (!showHistory)
               Text(
                 tr(
                   'Automatic speed tests are unavailable for this provider on this system.',
@@ -679,22 +670,12 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
                   style: text.bodySmall,
                 ),
               ],
-              Text(
-                tr(
-                  'With the GPU idle, test how fast the model reads and replies. Review suggested settings before applying them.',
-                ),
-              ),
-              actions([
-                FilledButton(
-                  onPressed: () => widget.onTune!([model]),
-                  child: Text(tr('Measure and tune')),
-                ),
-                if (names.length > 1)
-                  OutlinedButton(
-                    onPressed: () => widget.onTune!(null),
-                    child: Text(tr('Test all models')),
+              if (result == null && skipped == null)
+                Text(
+                  tr(
+                    'No test results yet. Use Tune for this PC to measure this model.',
                   ),
-              ]),
+                ),
             ],
           ]),
         ),

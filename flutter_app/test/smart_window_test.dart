@@ -133,6 +133,30 @@ void main() {
       },
     );
 
+    for (final index in smartBuiltinPrompts(
+      'providers',
+    ).where((i) => smartPromptExamples[i].$4.startsWith('Tune '))) {
+      testWidgets(
+        'tuning example $index is editable and not sent on selection',
+        (tester) async {
+          await tester.pumpWidget(central(null, []));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const ValueKey('prompt-search')),
+            smartPromptExamples[index].$3,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('prompt-insert')));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            contains(smartPromptExamples[index].$4),
+          );
+        },
+      );
+    }
     testWidgets('a late client preserves saved suggestions across edits', (
       tester,
     ) async {

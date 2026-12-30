@@ -22,13 +22,10 @@ void main() {
     ],
     'measuredBuild': 'cuda',
   };
-  final requests = <List<String>?>[];
-  setUp(requests.clear);
 
   Widget page(
     Map<String, dynamic> facts, {
     double scale = 1,
-    bool allowTune = true,
     TargetPlatform platform = TargetPlatform.linux,
   }) => MaterialApp(
     theme: ThemeData(platform: platform),
@@ -39,8 +36,6 @@ void main() {
           child: ProviderDiagnosticsView(
             facts: facts,
             tr: (s) => s,
-            onTune: allowTune ? requests.add : null,
-            onConfigure: () {},
             onRefresh: () {},
           ),
         ),
@@ -48,11 +43,10 @@ void main() {
     ),
   );
 
-  testWidgets('measures only on request and keeps results tied to model', (
+  testWidgets('diagnostics is read only and keeps results tied to model', (
     tester,
   ) async {
     await tester.pumpWidget(page(snapshot));
-    expect(requests, isEmpty);
     expect(find.text('Stopped'), findsOneWidget);
     expect(find.text('8.0 GiB'), findsOneWidget);
     expect(find.textContaining('spill into RAM'), findsOneWidget);
@@ -65,16 +59,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('420'), findsNothing);
     expect(find.text('29'), findsNothing);
-    expect(requests, isEmpty);
     for (final label in ['Measure and tune', 'Test all models']) {
-      await tester.ensureVisible(find.text(label));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(label));
+      expect(find.text(label), findsNothing);
     }
-    expect(requests, [
-      ['small'],
-      null,
-    ]);
   });
 
   testWidgets('never reports stale results or makes up memory readings', (
@@ -110,7 +97,8 @@ void main() {
       await tester.pumpWidget(page({...snapshot, 'key': 'ollama'}));
       expect(find.textContaining('ollama ps'), findsOneWidget);
       expect(find.text('Measure and tune'), findsNothing);
-      await tester.pumpWidget(page(snapshot, allowTune: false));
+      await tester.pumpWidget(page(snapshot, platform: TargetPlatform.windows));
+      await tester.pumpAndSettle();
       expect(find.textContaining('unavailable'), findsOneWidget);
       expect(find.text('Test all models'), findsNothing);
     },
