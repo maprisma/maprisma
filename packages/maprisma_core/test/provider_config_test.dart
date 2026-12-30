@@ -79,6 +79,22 @@ void main() {
       );
     },
   );
+  test(
+    'a valid measurement with missing metadata has no artificial goal cap',
+    () {
+      final facts = configFixture();
+      (facts['models'] as List).single['meta'] = <String, dynamic>{};
+      facts['measurements'] = {
+        'model': {'mark': 'build-1', 'ctx': 65536, 'ubatch': 512},
+      };
+      for (final profile in ['fast', 'balanced', 'sustained']) {
+        expect(
+          ConfigMath(facts, 'model').recommend(profile)['values']['ctx-size'],
+          65536,
+        );
+      }
+    },
+  );
   test('schemas include every local provider and carry wire types', () {
     for (final key in [
       'llamacpp',
@@ -149,6 +165,9 @@ void main() {
         ..['measurements'] = {
           'model': {'mark': 'build-1', 'ctx': 8192, 'ubatch': 4096},
         };
+      final sustained = ConfigMath(measured, 'model').recommend('sustained');
+      expect(sustained['values']['ubatch-size'], 256);
+      expect(sustained['values']['ctx-size'], 8192);
       final rec = ConfigMath(measured, 'model').recommend('balanced');
       expect((rec['values'] as Map)['batch-size'], 4096);
       expect(
@@ -246,6 +265,13 @@ void main() {
           as Map)['OLLAMA_CONTEXT_LENGTH'],
       8192,
     );
+    final noSize = configFixture(weights: 0);
+    final rows =
+        ConfigMath(noSize, 'model').recommend('balanced')['recommended']
+            as List;
+    for (final id in ['ctx-size', 'gpu-layers']) {
+      expect(rows.singleWhere((r) => r['id'] == id)['source'], 'default');
+    }
     final unknown = configFixture(key: 'koboldcpp');
     (unknown['models'] as List).single['meta'] = <String, dynamic>{};
     expect(
@@ -457,6 +483,30 @@ void main() {
         RuntimeRecord(key, key)
           ..installed = true
           ..models = [model];
+    test(
+      'a model inherits the explicit default window for shrink protection',
+      () async {
+        write(
+          '${home.path}/.config/llama.cpp/models.ini',
+          '[*]\nctx-size = 131072\n[model]\nthreads = 4\n',
+        );
+        final facts = await store.collect(
+          runtime('llamacpp'),
+          built: LlamaBuild('', {}, 'vulkan', 'fixture'),
+          hardware: Map<String, dynamic>.from(
+            configFixture()['hardware'] as Map,
+          ),
+        );
+        expect(
+          store.view(facts, 'model', 'fast')['current']['ctx-size'],
+          131072,
+        );
+        expect(
+          store.view(facts, 'model', 'fast')['overrides'],
+          isNot(contains('ctx-size')),
+        );
+      },
+    );
     test(
       'llama comments, override removal, own flags, backup and Undo/reload',
       () async {

@@ -552,20 +552,22 @@ final class ConfigMath {
     }
     // Jan -2 means all; Kobold -1 is auto, so full offload stays an explicit count.
     if (configWriter(facts) == 'kobold_json' && blocks > 0) layerValue = layers;
-    put(
-      'gpu_layers',
-      layerValue,
-      layers == 0
-          ? 'Run on the CPU because the weights do not fit'
-          : layers == totalLayers
-          ? 'All model layers fit on the graphics card'
-          : 'Keep the target context with partial GPU offload',
-    );
-    put(
-      'gpu_ratio',
-      ((layers / totalLayers) * 100).floor() / 100,
-      'Fraction of model layers that fits on the graphics card',
-    );
+    if (weights > 0 && blocks > 0) {
+      put(
+        'gpu_layers',
+        layerValue,
+        layers == 0
+            ? 'Run on the CPU because the weights do not fit'
+            : layers == totalLayers
+            ? 'All model layers fit on the graphics card'
+            : 'Keep the target context with partial GPU offload',
+      );
+      put(
+        'gpu_ratio',
+        ((layers / totalLayers) * 100).floor() / 100,
+        'Fraction of model layers that fits on the graphics card',
+      );
+    }
     put(
       'threads',
       layers < totalLayers
@@ -613,10 +615,14 @@ final class ConfigMath {
     }
     final fullWeights = modelWeights;
     if (layers > 0) modelWeights = (modelWeights * layers / totalLayers).ceil();
-    int? maxContext = per > 0
+    int? maxContext = per > 0 && weights > 0
         ? math.max(0, basisAvailable - modelWeights - fixed - reserve) ~/ per
         : null;
-    if (knownGpuCache && layers > 0 && layers < totalLayers && fullPer > per) {
+    if (weights > 0 &&
+        knownGpuCache &&
+        layers > 0 &&
+        layers < totalLayers &&
+        fullPer > per) {
       final cpuRoom =
           configInt(hardware['ram_available']) -
           (fullWeights - modelWeights) -
@@ -640,7 +646,9 @@ final class ConfigMath {
         (measured['cache_v'] ?? 'q8_0') == v;
     final measuredContext = measured.isNotEmpty && parallel == 1 && sameCache;
     if (measuredContext) {
-      context = math.min(context, configInt(measured['ctx'], context));
+      final capacity = configInt(measured['ctx']);
+      context = maxContext == null ? capacity : math.min(context, capacity);
+      if (trained > 0) context = math.min(context, trained);
     }
     if (maxContext != null || measuredContext) {
       put(
@@ -655,7 +663,8 @@ final class ConfigMath {
       // No model metadata means no reliable sizing. Keep the existing value.
       values[key] = current[key] ?? effective(const {})[key];
     }
-    if (measured.isNotEmpty) {
+    if (measuredContext &&
+        (profile != 'sustained' || configInt(measured['ubatch']) <= 256)) {
       put(
         'ubatch',
         measured['ubatch'],
