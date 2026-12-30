@@ -19,7 +19,7 @@ for line in sys.stdin:
 
 Map<String, dynamic> _entry(String script) => {
   'transport': 'stdio',
-  'command': 'python3',
+  'command': Platform.isWindows ? 'python' : 'python3',
   'args': [script],
   'env': {'SECRET_KEY': 'kept-private'},
   'url': '',
@@ -114,11 +114,23 @@ for _ in sys.stdin:
     final pid = int.tryParse(File(pidFile).readAsStringSync().trim());
     expect(pid, isNotNull);
     final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (Directory('/proc/$pid').existsSync() &&
-        DateTime.now().isBefore(deadline)) {
+    bool alive() {
+      if (!Platform.isWindows) return Directory('/proc/$pid').existsSync();
+      final list = Process.runSync('tasklist.exe', [
+        '/fi',
+        'PID eq $pid',
+        '/fo',
+        'csv',
+        '/nh',
+      ]);
+      expect(list.exitCode, 0);
+      return list.stdout.toString().contains(',"$pid",');
+    }
+
+    while (alive() && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    expect(Directory('/proc/$pid').existsSync(), isFalse);
+    expect(alive(), isFalse);
   });
 
   test(

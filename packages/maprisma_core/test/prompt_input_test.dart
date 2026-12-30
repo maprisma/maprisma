@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/prompt_input.dart';
 import 'package:maprisma_core/src/pty_sessions.dart';
+import 'package:maprisma_core/src/features/windows_history_io.dart';
+import 'package:maprisma_core/src/windows_terminal.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -17,7 +19,12 @@ void main() {
       final folder = promptFilesDir({
         'XDG_RUNTIME_DIR': runtime.path,
       }, '${tmp.path}/state');
-      expect(folder, '${runtime.path}/maprisma/prompts');
+      expect(
+        folder,
+        Platform.isWindows
+            ? '${tmp.path}/state'
+            : '${runtime.path}/maprisma/prompts',
+      );
       // No usable runtime folder: the fallback (the app's private state).
       expect(
         promptFilesDir({'XDG_RUNTIME_DIR': 'relative'}, '${tmp.path}/state'),
@@ -31,8 +38,15 @@ void main() {
         File(first).readAsStringSync(),
         'A private question with a secret.',
       );
-      expect(File(first).statSync().mode & 0x1ff, 0x180);
-      expect(Directory(folder).statSync().mode & 0x1ff, 0x1c0);
+      if (Platform.isWindows) {
+        expect(WindowsHistoryIo().lstatFull(first)?.mode, 0x8000);
+        final acl = Process.runSync('icacls.exe', [first]);
+        expect(acl.exitCode, 0);
+        expect(acl.stdout, isNot(contains('(I)')));
+      } else {
+        expect(File(first).statSync().mode & 0x1ff, 0x180);
+        expect(Directory(folder).statSync().mode & 0x1ff, 0x1c0);
+      }
       expect(first.contains('secret'), isFalse);
       final argv = fillPromptFile([
         'agent',
@@ -139,13 +153,15 @@ void main() {
     addTearDown(sessions.close);
     final ident = sessions.start(
       't',
-      [
-        '/bin/sh',
-        '-c',
-        'read line; printf "got:%s tty:" "\$line"; test -t 1 && echo yes',
-      ],
+      Platform.isWindows
+          ? ['$windowsSystemDirectory\\findstr.exe', '.']
+          : [
+              '/bin/sh',
+              '-c',
+              'read line; printf "got:%s tty:" "\$line"; test -t 1 && echo yes',
+            ],
       tmp.path,
-      {'PATH': '/usr/bin:/bin'},
+      Platform.isWindows ? Platform.environment : {'PATH': '/usr/bin:/bin'},
       stdinPath: question.path,
     );
     final out = StringBuffer();
@@ -155,7 +171,14 @@ void main() {
       if (r['ended'] == true) break;
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
-    expect(out.toString(), contains('got:the question 4711 tty:yes'));
+    expect(
+      out.toString(),
+      contains(
+        Platform.isWindows
+            ? 'the question 4711'
+            : 'got:the question 4711 tty:yes',
+      ),
+    );
   });
 
   test('agy stream-json: a line over the cap is left out, never decoded, '
@@ -202,7 +225,7 @@ void main() {
     expect(promptFilesDir({'XDG_RUNTIME_DIR': link.path}, fallback), fallback);
     expect(
       promptFilesDir({'XDG_RUNTIME_DIR': private.path}, fallback),
-      '${private.path}/maprisma/prompts',
+      Platform.isWindows ? fallback : '${private.path}/maprisma/prompts',
     );
   });
 
@@ -226,6 +249,27 @@ void main() {
       () => writePromptFile('p', '$folder/'),
       throwsA(isA<FileSystemException>()),
     );
+    if (Platform.isWindows) {
+      prunePromptFiles(folder);
+      expect(old.existsSync(), isTrue);
+      final nested = '$folder/nested';
+      expect(
+        () => writePromptFile('p', nested, posix: Posix()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(Directory('${elsewhere.path}/nested').existsSync(), isFalse);
+      final real = '${tmp.path}/real';
+      final stale = File(writePromptFile('old', real))
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+      final other = File('$real/notes.md')
+        ..writeAsStringSync('keep')
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+      final fresh = writePromptFile('new', '$real/', posix: Posix());
+      expect(stale.existsSync(), isFalse);
+      expect(other.readAsStringSync(), 'keep');
+      expect(File(fresh).readAsStringSync(), 'new');
+      return;
+    }
     expect(
       () => pinPromptDir('$folder/', Posix()),
       throwsA(isA<FileSystemException>()),

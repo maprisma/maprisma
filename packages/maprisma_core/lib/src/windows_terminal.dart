@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -190,3 +191,46 @@ void openWindowsConsole(
     throw const FileSystemException('Cannot open Windows console');
   }
 });
+
+/// Bounded, newline-based exchanges with a kill-on-close Windows job.
+/// Keep total writes below the 64 KiB pipe even if the child never reads.
+final class WindowsRpc {
+  WindowsRpc(List<String> argv, String cwd, Map<String, String> env)
+    : _handle = startWindowsTerminal(argv, cwd, env, null, rpc: true).$1 {
+    _poll = Timer.periodic(const Duration(milliseconds: 5), (timer) {
+      final count = windowsRead(_handle, _buffer, _capacity);
+      if (count < 0) {
+        timer.cancel();
+        unawaited(_output.close());
+      } else if (count > 0) {
+        _output.add(_buffer.asTypedList(count).toList());
+      }
+    });
+  }
+  static const _capacity = 65536;
+  final Pointer<Void> _handle;
+  late final Pointer<Uint8> _buffer = calloc<Uint8>(_capacity);
+  late final Timer _poll;
+  final _output = StreamController<List<int>>();
+  Stream<List<int>> get stdout => _output.stream;
+  var _written = 0;
+  bool _closed = false;
+  void send(List<int> bytes) {
+    if (_closed || (_written += bytes.length) > 49152) {
+      throw StateError('RPC input unavailable');
+    }
+    _buffer.asTypedList(bytes.length).setAll(0, bytes);
+    if (windowsWrite(_handle, _buffer, bytes.length) != bytes.length) {
+      throw StateError('RPC worker closed');
+    }
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _poll.cancel();
+    unawaited(_output.close());
+    calloc.free(_buffer);
+    windowsStop(_handle);
+  }
+}

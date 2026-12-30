@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ffi';
-import 'package:ffi/ffi.dart';
 import 'windows_terminal.dart';
 import 'process_group.dart' show ProcessGroup;
 
@@ -91,52 +89,26 @@ Future<Map<String, dynamic>?> _windowsLimits(
   Duration total,
   DateTime Function() now,
 ) async {
-  final Pointer<Void> handle;
+  final WindowsRpc job;
   try {
-    handle = startWindowsTerminal(
+    job = WindowsRpc(
       argv,
       env['HOME'] ?? env['USERPROFILE'] ?? p.dirname(argv.first),
       env,
-      null,
-      rpc: true,
-    ).$1;
+    );
   } on FileSystemException {
     return null;
   }
-  final output = StreamController<List<int>>();
-  final buffer = calloc<Uint8>(16384);
-  final poll = Timer.periodic(const Duration(milliseconds: 10), (timer) {
-    final count = windowsRead(handle, buffer, 16384);
-    if (count < 0) {
-      timer.cancel();
-      unawaited(output.close());
-    } else if (count > 0) {
-      output.add(buffer.asTypedList(count).toList());
-    }
-  });
-  var written = 0;
-  final rpcs = _JsonLines(output.stream, (bytes) {
-    written += bytes.length;
-    if (bytes.length > 16384 || written > 32768) {
-      throw StateError('Usage request too large');
-    }
-    buffer.asTypedList(bytes.length).setAll(0, bytes);
-    if (windowsWrite(handle, buffer, bytes.length) != bytes.length) {
-      throw StateError('Usage worker closed');
-    }
-  });
+  final rpcs = _JsonLines(job.stdout, job.send);
   final deadline = Timer(total, rpcs.stop);
   try {
     return await _codexAppServer(rpcs, answer, now);
   } on Object {
     return null;
   } finally {
-    poll.cancel();
     deadline.cancel();
     rpcs.stop();
-    unawaited(output.close());
-    calloc.free(buffer);
-    windowsStop(handle);
+    job.close();
   }
 }
 

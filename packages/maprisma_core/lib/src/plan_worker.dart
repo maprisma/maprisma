@@ -19,6 +19,7 @@ import 'addons.dart';
 import 'agent_halt.dart';
 import 'connect_apply.dart';
 import 'posix_ffi.dart';
+import 'features/windows_history_io.dart';
 import 'identity.dart';
 import 'installers.dart';
 import 'model_removals.dart';
@@ -1256,7 +1257,7 @@ Future<int> runWorker(List<String> args) async {
       }
       final identity = AppIdentity();
       final entry = request['entry'] as Map;
-      final posix = Posix();
+      final posix = Platform.isWindows ? WindowsHistoryIo() : Posix();
       Map<String, dynamic> result;
       if (keep) {
         result = await askAndKeep(
