@@ -11,6 +11,7 @@ void main() {
 
   setUpAll(() async {
     dir = Directory.systemTemp.createTempSync('runner-toggle');
+    if (!Platform.isLinux) return; // This header belongs to the GTK runner.
     final flags = await Process.run('pkg-config', [
       '--cflags',
       '--libs',

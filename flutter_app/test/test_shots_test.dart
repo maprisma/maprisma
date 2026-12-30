@@ -73,12 +73,9 @@ void main() {
       DateTime(2026, 11, 1, 8, 26, 31),
     );
     await shots.note(picture, 'cut off');
-    expect(FileStat.statSync(shots.folder).mode & 0x1ff, 0x1c0);
-    expect(FileStat.statSync(picture).mode & 0x1ff, 0x180);
-    expect(
-      FileStat.statSync(picture.replaceAll('.png', '.txt')).mode & 0x1ff,
-      0x180,
-    );
+    expectPrivateAccess(shots.folder, 0x1c0);
+    expectPrivateAccess(picture, 0x180);
+    expectPrivateAccess(picture.replaceAll('.png', '.txt'), 0x180);
     expect(File(picture).readAsBytesSync(), [1, 2, 3]);
   });
 
@@ -93,6 +90,12 @@ void main() {
       WindowShots('${home.path}/link').save(png, time),
       throwsA(isA<FileSystemException>()),
     );
+    if (Platform.isWindows) {
+      await expectLater(
+        WindowShots('${home.path}/link/subfolder/shots').save(png, time),
+        throwsA(isA<FileSystemException>()),
+      );
+    }
     expect(Directory('${home.path}/real').listSync(), isEmpty);
     File('${home.path}/file').writeAsStringSync('');
     await expectLater(
@@ -100,11 +103,28 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     final open = Directory('${home.path}/open')..createSync();
-    Process.runSync('chmod', ['777', open.path]);
+    if (Platform.isWindows) {
+      expect(
+        Process.runSync('icacls', [
+          open.path,
+          '/grant',
+          '*S-1-1-0:(OI)(CI)M',
+        ]).exitCode,
+        0,
+      );
+    } else {
+      Process.runSync('chmod', ['777', open.path]);
+    }
     await expectLater(
       WindowShots(open.path).save(png, time),
       throwsA(isA<FileSystemException>()),
     );
+    if (Platform.isWindows) {
+      await expectLater(
+        WindowShots('${open.path}/sub/shots').save(png, time),
+        throwsA(isA<FileSystemException>()),
+      );
+    }
     expect(open.listSync(), isEmpty);
   });
 
@@ -113,17 +133,26 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final shots = WindowShots('${home.path}/shots');
     final time = DateTime(2026, 11, 1, 8, 26, 31);
-    Directory(shots.folder).createSync();
-    Process.runSync('chmod', ['700', shots.folder]);
+    // Let the screenshot writer set up its private directory.
+    shots.pathFor(time);
     File(
       '${shots.folder}/maprisma-2026-11-01-08-26-31.txt',
     ).writeAsStringSync('old');
-    Link(
-      '${shots.folder}/maprisma-2026-11-01-08-26-31-2.png',
-    ).createSync('${home.path}/nowhere');
+    final collision = '${shots.folder}/maprisma-2026-11-01-08-26-31-2.png';
+    if (Platform.isWindows) {
+      // Windows directory junctions require an existing target.
+      Directory('${home.path}/target').createSync();
+      Link(collision).createSync('${home.path}/target');
+    } else {
+      Link(collision).createSync('${home.path}/nowhere');
+    }
     final path = await shots.save(Uint8List.fromList([1]), time);
     expect(path, endsWith('-08-26-31-3.png'));
-    expect(File('${home.path}/nowhere').existsSync(), isFalse);
+    if (Platform.isWindows) {
+      expect(Directory('${home.path}/target').listSync(), isEmpty);
+    } else {
+      expect(File('${home.path}/nowhere').existsSync(), isFalse);
+    }
     expect(
       File(
         '${shots.folder}/maprisma-2026-11-01-08-26-31.txt',
@@ -171,6 +200,16 @@ void main() {
       WindowShots.fromEnvironment(env).folder,
       '${home.path}/Pictures/Maprisma',
     );
+    if (Platform.isWindows) {
+      expect(
+        WindowShots.fromEnvironment({
+          'USERPROFILE': home.path,
+          'HOME': '/msys/profile',
+        }).folder,
+        '${home.path}/Pictures/Maprisma',
+      );
+      return;
+    }
     final config = Directory('${home.path}/.config')..createSync();
     final dirs = File('${config.path}/user-dirs.dirs');
     dirs.writeAsStringSync('XDG_PICTURES_DIR="\$HOME/Bilder"\n');
@@ -236,4 +275,33 @@ void main() {
     expect(line['params'], {'file': 'shots/08-26-31.png', 'note': 'white bar'});
     expect(line['time'], time.toIso8601String());
   });
+}
+
+/// Check the permissions the host actually enforces on the stored data.
+void expectPrivateAccess(String path, int unixMode) {
+  if (!Platform.isWindows) {
+    expect(FileStat.statSync(path).mode & 0x1ff, unixMode);
+    return;
+  }
+  final result = Process.runSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'''$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:MAPRISMA_TEST_ACL_PATH
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+$owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
+if ($owners -notcontains $sid -or ($owners | Where-Object { $_ -notin @($sid, 'S-1-5-18') })) { exit 1 }
+''',
+    ],
+    environment: {'MAPRISMA_TEST_ACL_PATH': path},
+  );
+  expect(
+    result.exitCode,
+    0,
+    reason: 'Unexpected ACL on $path: ${result.stderr}',
+  );
 }

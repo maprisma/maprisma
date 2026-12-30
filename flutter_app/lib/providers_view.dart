@@ -589,16 +589,18 @@ class _ModelBrowserState extends State<ModelBrowser> {
                                 ? null
                                 : () async {
                                     setState(() => _busy = true);
-                                    final result = await widget
-                                        .onOperation('models.download', {
-                                          'key': widget.runtime['key'],
-                                          'repo': _repo,
-                                          'file': file['name'],
-                                          'size': file['size'],
-                                          if (_into != null &&
-                                              _into!.isNotEmpty)
-                                            'into': _into,
-                                        }, widget.tr('Download model'));
+                                    final result = await widget.onOperation(
+                                      'models.download',
+                                      {
+                                        'key': widget.runtime['key'],
+                                        'repo': _repo,
+                                        'file': file['name'],
+                                        'size': file['size'],
+                                        if (_into != null && _into!.isNotEmpty)
+                                          'into': _into,
+                                      },
+                                      widget.tr('Download model'),
+                                    );
                                     if (!mounted) return;
                                     setState(() => _busy = false);
                                     if (result?['ok'] == true &&

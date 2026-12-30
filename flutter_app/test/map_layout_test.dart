@@ -581,10 +581,35 @@ void main() {
     // installed local LLM gets an Add model row in 3:model:local.
     final noLocalModels = {
       'nodes': [
-        {'id': 'runtime:ollama', 'kind': 'runtime', 'column': 2, 'label': 'Ollama', 'detail': ''},
-        {'id': 'runtime:llamacpp', 'kind': 'runtime', 'column': 2, 'label': 'llama.cpp', 'detail': ''},
-        {'id': 'cloud:x', 'kind': 'cloud', 'column': 2, 'label': 'X', 'detail': ''},
-        {'id': 'model:cloud:x:y', 'kind': 'model', 'column': 3, 'label': 'y', 'detail': '', 'group': 'online'},
+        {
+          'id': 'runtime:ollama',
+          'kind': 'runtime',
+          'column': 2,
+          'label': 'Ollama',
+          'detail': '',
+        },
+        {
+          'id': 'runtime:llamacpp',
+          'kind': 'runtime',
+          'column': 2,
+          'label': 'llama.cpp',
+          'detail': '',
+        },
+        {
+          'id': 'cloud:x',
+          'kind': 'cloud',
+          'column': 2,
+          'label': 'X',
+          'detail': '',
+        },
+        {
+          'id': 'model:cloud:x:y',
+          'kind': 'model',
+          'column': 3,
+          'label': 'y',
+          'detail': '',
+          'group': 'online',
+        },
       ],
       'edges': [
         {'source': 'cloud:x', 'target': 'model:cloud:x:y', 'kind': 'serves'},

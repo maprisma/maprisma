@@ -43,6 +43,17 @@ class _ClosingTransport implements ServiceTransport {
 }
 
 void main() {
+  setUp(() {
+    // Exercise actual shutdown, independent of the Windows tray preference.
+    const tray = MethodChannel('maprisma/tray');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      tray,
+      (call) async => call.method == 'shouldHideOnClose' ? false : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(tray, null));
+  });
   testWidgets('a disconnected backend cannot trap the app window open', (
     tester,
   ) async {

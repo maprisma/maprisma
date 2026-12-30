@@ -20,6 +20,17 @@ import 'task_cards_app_test.dart'
 /// The Projects and AI Map tabs in the real window (task 086), against the
 /// widget tests' Python service.
 void main() {
+  setUp(() {
+    // Exercise actual shutdown, independent of the Windows tray preference.
+    const tray = MethodChannel('maprisma/tray');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      tray,
+      (call) async => call.method == 'shouldHideOnClose' ? false : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(tray, null));
+  });
   const draft = {
     'id': 'p1',
     'title': 'Website relaunch',

@@ -156,9 +156,7 @@ class MapCardLayout {
     List<(Rect, String, String)>? adds,
     this.missing = const [],
   }) : all = all ?? nodes,
-       adds =
-           adds ??
-           [if (add != null) (add, addKind, addTarget)];
+       adds = adds ?? [if (add != null) (add, addKind, addTarget)];
   final String id, label;
 
   /// The add card last in the card (Add MCP server, Add skills, Add model),

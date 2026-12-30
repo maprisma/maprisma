@@ -57,6 +57,11 @@ void main() {
           ),
         ),
       );
+      // Windows has a tray section above the theme previews.
+      final light = find.byKey(const ValueKey('theme-light'));
+      await tester.scrollUntilVisible(light, 160, scrollable: settingsList);
+      await tester.ensureVisible(light);
+      await tester.pumpAndSettle();
       expect(find.byType(ThemeChoices), findsOneWidget);
       expect(
         find
@@ -70,7 +75,7 @@ void main() {
             .length,
         3,
       );
-      await tester.tap(find.byKey(const ValueKey('theme-light')));
+      await tester.tap(light);
       expect(updates.single, {'flutter_theme_mode': 'light'});
       final rate = find.byKey(const ValueKey('map-light-fps-20'));
       await tester.scrollUntilVisible(rate, 200, scrollable: settingsList);

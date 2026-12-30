@@ -39,7 +39,7 @@ class PythonTransport implements ServiceTransport {
         Platform.isWindows ? 'python.exe' : '/usr/bin/python3',
         ['-u', '$root/flutter_backend.py'],
         workingDirectory: root,
-        environment: const {'MAPRISMA_FLUTTER_DEVEL': '1'},
+        environment: const {'MAPRISMA_FLUTTER_DEVEL': '1', 'PYTHONUTF8': '1'},
       ),
     );
   }

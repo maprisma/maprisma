@@ -559,6 +559,7 @@ class MapSmartCard extends StatefulWidget {
     this.onCheckHelpers,
     this.onHelperSettings,
     this.onDefaultHelper,
+    this.voiceAvailability,
     this.client,
     this.initialPrompt,
     this.onMoveToColumn,
@@ -571,6 +572,9 @@ class MapSmartCard extends StatefulWidget {
 
   /// A column whose helper is not built yet says so before anyone types.
   final bool takesRequests;
+
+  /// A host can supply dictation status without a local command-line client.
+  final Future<VoiceStatus> Function()? voiceAvailability;
 
   /// Whether the per-column bar is shown on the canvas; false when hosted
   /// centrally from the header bar.
@@ -702,7 +706,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
 
   Future<void> _refreshVoice() async {
     if (widget.showBar || !widget.open) return;
-    final status = await VoiceInput.available(fresh: true);
+    final status =
+        await (widget.voiceAvailability?.call() ??
+            VoiceInput.available(fresh: true));
     if (mounted && widget.open) setState(() => _voiceStatus = status);
   }
 

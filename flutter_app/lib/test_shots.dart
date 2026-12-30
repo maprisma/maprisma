@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:maprisma_core/maprisma_core.dart' show Posix;
+import 'package:maprisma_core/maprisma_core.dart' show PortablePosix, Posix;
 
 /// Characters of a note: a few sentences, not a document.
 const screenshotNoteLimit = 4000;
@@ -28,6 +28,10 @@ final class WindowShots {
   /// link), else ~/Pictures.
   static String picturesFolder(Map<String, String> environment) {
     final home = environment['HOME'] ?? '';
+    if (Platform.isWindows) {
+      final profile = environment['USERPROFILE'] ?? '';
+      return '${profile.isEmpty ? home : profile}/Pictures';
+    }
     final xdg = environment['XDG_CONFIG_HOME'] ?? '';
     final config = xdg.startsWith('/') ? xdg : '$home/.config';
     var pictures = '$home/Pictures';
@@ -122,7 +126,9 @@ final class _PrivateFolder {
   _PrivateFolder._(this.path, this._posix, this._fd);
 
   factory _PrivateFolder.open(String path) {
-    if (!path.startsWith('/')) {
+    if (Platform.isWindows
+        ? !RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path)
+        : !path.startsWith('/')) {
       throw FileSystemException('not an absolute folder', path);
     }
     final there = FileSystemEntity.typeSync(path, followLinks: false);
@@ -136,7 +142,36 @@ final class _PrivateFolder {
       );
     }
     if (there == FileSystemEntityType.notFound) {
+      if (Platform.isWindows) {
+        var parent = Directory(path).parent;
+        while (FileSystemEntity.typeSync(parent.path, followLinks: false) ==
+            FileSystemEntityType.notFound) {
+          if (parent.path == parent.parent.path) {
+            throw FileSystemException(
+              'No existing parent for screenshots',
+              path,
+            );
+          }
+          parent = parent.parent;
+        }
+        _checkWindowsFolder(parent.path, ancestorsOnly: true);
+      }
       Directory(path).parent.createSync(recursive: true);
+    }
+    if (Platform.isWindows) {
+      final io = PortablePosix();
+      // Never change permissions of an existing user-selected directory.
+      // Refuse shared destinations. New folders use the core's private ACL.
+      final fd = there == FileSystemEntityType.notFound
+          ? io.privateDirectory(path)
+          : io.existingDirectory(path);
+      try {
+        _checkWindowsFolder(path);
+        return _PrivateFolder._(path, io, fd);
+      } catch (_) {
+        io.close(fd);
+        rethrow;
+      }
     }
     final posix = Posix();
     // Every folder on the way trusted, the last one made 0700 when missing.
@@ -156,11 +191,65 @@ final class _PrivateFolder {
     return _PrivateFolder._(path, posix, fd);
   }
 
+  static void _checkWindowsFolder(String folder, {bool ancestorsOnly = false}) {
+    final result = Process.runSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'''$ErrorActionPreference = 'Stop'
+$dir = Get-Item -Force -LiteralPath $env:MAPRISMA_SHOT_DIR
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trusted = @($sid,'S-1-5-18','S-1-5-32-544')
+# Windows system folders can also be owned by TrustedInstaller.
+$systemOwners = $trusted + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$creating = $env:MAPRISMA_SHOT_ANCESTORS -eq '1'
+$first = $true
+while ($dir) {
+  if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+  $acl = Get-Acl -LiteralPath $dir.FullName
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $systemOwners) { exit 1 }
+  if ($first) { $leaf = $acl }
+  # Delete, delete-child, change permissions or take ownership permit substitution.
+  # Windows drive roots can allow creating children without those rights.
+  # Include raw GENERIC_ALL and, on the creation parent, GENERIC_WRITE.
+  $unsafe = 0x100D0040
+  if ($first -and $creating) { $unsafe = $unsafe -bor 0x40000006 }
+  foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+    if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $systemOwners -and ([int]$rule.FileSystemRights -band $unsafe)) { exit 1 }
+  }
+  $first = $false
+  $dir = $dir.Parent
+}
+if ($creating) { exit 0 }
+$acl = $leaf
+$rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+foreach ($rule in $rules) {
+  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted) { exit 1 }
+}
+if (-not ($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -eq $sid -and ($_.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit) })) { exit 1 }
+''',
+      ],
+      environment: {
+        'MAPRISMA_SHOT_DIR': folder,
+        'MAPRISMA_SHOT_ANCESTORS': ancestorsOnly ? '1' : '0',
+      },
+    );
+    if (result.exitCode != 0) {
+      throw FileSystemException('Screenshot folder is not private', folder);
+    }
+  }
+
   final String path;
   final Posix _posix;
   int _fd;
 
-  bool _taken(String name) => _posix.statAt(_fd, name) != null;
+  bool _taken(String name) => Platform.isWindows
+      ? FileSystemEntity.typeSync('$path/$name', followLinks: false) !=
+            FileSystemEntityType.notFound
+      : _posix.statAt(_fd, name) != null;
 
   String freeName(String stem) {
     var name = stem;
@@ -173,7 +262,11 @@ final class _PrivateFolder {
   /// O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0600 from the first byte; short
   /// writes continued, a write of nothing fails; synced, or removed again.
   void writeNew(String name, List<int> bytes) {
-    if (name.isEmpty || name == '.' || name == '..' || name.contains('/')) {
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        (Platform.isWindows && (name.contains(r'\') || name.contains(':')))) {
       throw ArgumentError.value(name, 'name', 'not a plain file name');
     }
     final out = _posix.openAt(

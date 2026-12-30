@@ -163,30 +163,34 @@ void main() {
     ));
   });
 
-  testWidgets('ModelBrowser shows target folder and Choose folder button for GGUF', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ModelBrowser(
-            onClose: () {},
-            runtime: const {
-              'key': 'llamacpp',
-              'name': 'llama.cpp',
-              'download': 'file',
-              'models_dir': '/mnt/Data/Ai/Models/llama.cpp-router',
-            },
-            tr: (key) => key,
-            onOperation: (op, params, title) async => {},
+  testWidgets(
+    'ModelBrowser shows target folder and Choose folder button for GGUF',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ModelBrowser(
+              onClose: () {},
+              runtime: const {
+                'key': 'llamacpp',
+                'name': 'llama.cpp',
+                'download': 'file',
+                'models_dir': '/mnt/Data/Ai/Models/llama.cpp-router',
+              },
+              tr: (key) => key,
+              onOperation: (op, params, title) async => {},
+            ),
           ),
         ),
-      ),
-    );
-    expect(
-      find.text('Model folder: /mnt/Data/Ai/Models/llama.cpp-router'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('model-browser-folder')), findsOneWidget);
-  });
+      );
+      expect(
+        find.text('Model folder: /mnt/Data/Ai/Models/llama.cpp-router'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('model-browser-folder')),
+        findsOneWidget,
+      );
+    },
+  );
 }

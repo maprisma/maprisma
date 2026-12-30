@@ -110,18 +110,32 @@ void main() {
         'maprisma-isolate-failure-',
       );
       try {
-        final outside = Directory('${home.path}/outside/maprisma')
-          ..createSync(recursive: true);
-        File(
-          '${outside.path}/settings.json',
-        ).writeAsStringSync('{"animate_lines":false}');
-        Link('${home.path}/.config').createSync('${home.path}/outside');
-        final unsafe = Posix();
-        final fd = unsafe.openAt(-100, '${home.path}/outside', Posix.directory);
-        try {
-          unsafe.chmod(fd, 0x1ff);
-        } finally {
-          unsafe.close(fd);
+        if (Platform.isWindows) {
+          // A directory cannot serve as the migration's regular lock file.
+          final config = Directory('${home.path}/.config/maprisma')
+            ..createSync(recursive: true);
+          File(
+            '${config.path}/settings.json',
+          ).writeAsStringSync('{"animate_lines":false}');
+          Directory('${config.path}/settings.json.lock').createSync();
+        } else {
+          final outside = Directory('${home.path}/outside/maprisma')
+            ..createSync(recursive: true);
+          File(
+            '${outside.path}/settings.json',
+          ).writeAsStringSync('{"animate_lines":false}');
+          Link('${home.path}/.config').createSync('${home.path}/outside');
+          final unsafe = Posix();
+          final fd = unsafe.openAt(
+            -100,
+            '${home.path}/outside',
+            Posix.directory,
+          );
+          try {
+            unsafe.chmod(fd, 0x1ff);
+          } finally {
+            unsafe.close(fd);
+          }
         }
         await expectLater(
           IsolateTransport.start(environment: {'HOME': home.path}),

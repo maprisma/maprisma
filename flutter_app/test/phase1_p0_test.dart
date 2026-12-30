@@ -88,46 +88,47 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-    'Git diff truncation shows line cap and expands on Show more',
-    (tester) async {
-      final rawDiff = List.generate(450, (i) => '+line $i').join('\n');
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ProjectGitPanel(
-                project: const {'id': 'p1'},
-                diff: {
-                  'is_git_repo': true,
-                  'branch': 'main',
-                  'base_commit': 'abcdef12',
-                  'files': [
-                    {'status': 'M', 'path': 'lib/a.dart'},
-                  ],
-                  'commits_since_base': const [],
-                  'diff': rawDiff,
-                },
-                loading: false,
-                busy: false,
-                tr: _tr,
-                onRefreshDiff: () {},
-              ),
+  testWidgets('Git diff truncation shows line cap and expands on Show more', (
+    tester,
+  ) async {
+    final rawDiff = List.generate(450, (i) => '+line $i').join('\n');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectGitPanel(
+              project: const {'id': 'p1'},
+              diff: {
+                'is_git_repo': true,
+                'branch': 'main',
+                'base_commit': 'abcdef12',
+                'files': [
+                  {'status': 'M', 'path': 'lib/a.dart'},
+                ],
+                'commits_since_base': const [],
+                'diff': rawDiff,
+              },
+              loading: false,
+              busy: false,
+              tr: _tr,
+              onRefreshDiff: () {},
             ),
           ),
         ),
-      );
-      await tester.tap(find.byKey(const ValueKey('git-toggle-diff')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('git-diff-line-cap')), findsOneWidget);
-      expect(find.text('Showing 400 of 450 lines'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const ValueKey('git-diff-show-more')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('git-diff-show-more')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('git-diff-line-cap')), findsNothing);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('git-toggle-diff')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('git-diff-line-cap')), findsOneWidget);
+    expect(find.text('Showing 400 of 450 lines'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('git-diff-show-more')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('git-diff-show-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('git-diff-line-cap')), findsNothing);
+  });
 
   testWidgets(
     'showProjectTextDialog disables empty confirm button and supports Ctrl+Enter',
@@ -222,7 +223,10 @@ void main() {
       find.byKey(const ValueKey('tab-projects-dot')),
     );
     expect(needs.icon, Icons.front_hand_outlined);
-    expect(needs.color, StatusColors.warnFor(tester.element(find.byType(MainTabs))));
+    expect(
+      needs.color,
+      StatusColors.warnFor(tester.element(find.byType(MainTabs))),
+    );
   });
 
   testWidgets(
@@ -254,8 +258,10 @@ void main() {
                       OverlayWindow(
                         child: CallbackShortcuts(
                           bindings: {
-                            const SingleActivator(LogicalKeyboardKey.escape):
-                                () => setHostState(() => open = false),
+                            const SingleActivator(
+                              LogicalKeyboardKey.escape,
+                            ): () =>
+                                setHostState(() => open = false),
                           },
                           child: Column(
                             mainAxisSize: MainAxisSize.min,

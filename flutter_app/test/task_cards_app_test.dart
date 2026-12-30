@@ -3,6 +3,7 @@ import 'support/python_transport.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma/backend.dart';
+import 'package:maprisma_core/maprisma_core.dart' show windowsInstallAvailable;
 import 'package:maprisma/first_agent_view.dart';
 import 'package:maprisma/action_rules_window.dart';
 import 'package:maprisma/overlay_window.dart';
@@ -252,7 +253,9 @@ Future<void> settleService(
       continue;
     }
     final sent = transport?.requestsSent ?? 0;
-    quiet = transport?.awaitingReply != true && sent == lastSent ? quiet + 1 : 0;
+    quiet = transport?.awaitingReply != true && sent == lastSent
+        ? quiet + 1
+        : 0;
     lastSent = sent;
     if (i >= 11 && quiet >= 3) break;
   }
@@ -290,7 +293,9 @@ Future<Directory> mountApp(
           'interrupted=${interrupted ? 'True' : 'False'}',
         ),
   );
-  final transport = (await tester.runAsync(() => PythonTransport.start(dir.path)))!;
+  final transport = (await tester.runAsync(
+    () => PythonTransport.start(dir.path),
+  ))!;
   _fixtureTransport[tester] = transport;
   final backend = Backend.fromTransport(transport);
   tester.view.physicalSize = const Size(1600, 900);
@@ -356,13 +361,20 @@ Future<void> openFromHelp(WidgetTester tester, String tab) async {
   Future<void> waitUntil(bool Function() ready) async {
     final limit = Stopwatch()..start();
     while (!ready() && limit.elapsed < const Duration(seconds: 5)) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(ready(), isTrue, reason: 'Help did not become ready for $tab');
   }
+
   final help = find.byKey(const ValueKey('help-open'));
-  await waitUntil(() => help.evaluate().isNotEmpty && tester.widget<IconButton>(help).onPressed != null);
+  await waitUntil(
+    () =>
+        help.evaluate().isNotEmpty &&
+        tester.widget<IconButton>(help).onPressed != null,
+  );
   await tester.tap(help);
   final target = find.byKey(ValueKey('help-tab-$tab'));
   await waitUntil(() => target.evaluate().isNotEmpty);
@@ -484,6 +496,15 @@ void main() {
         beforeStart: (dir) => File('${dir.path}/missing_runtime').createSync(),
       );
       await settleService(tester);
+      if (Platform.isWindows && !windowsInstallAvailable('runtime', 'vllm')) {
+        expect(find.byKey(const ValueKey('card-missing-vllm')), findsNothing);
+        expect(
+          requests(dir).where((q) => q['method'] == 'installers.preview'),
+          isEmpty,
+        );
+        await unmountApp(tester);
+        return;
+      }
       expect(find.byKey(const ValueKey('card-missing-vllm')), findsOneWidget);
       // Installed (a box on the map) or no installer: no such card.
       expect(find.byKey(const ValueKey('card-missing-fixture')), findsNothing);
@@ -511,6 +532,15 @@ void main() {
         beforeStart: (dir) => File('${dir.path}/missing_program').createSync(),
       );
       await settleService(tester);
+      if (Platform.isWindows && !windowsInstallAvailable('agent', 'codex')) {
+        expect(find.byKey(const ValueKey('card-missing-codex')), findsNothing);
+        expect(
+          requests(dir).where((q) => q['method'] == 'agents.action_preview'),
+          isEmpty,
+        );
+        await unmountApp(tester);
+        return;
+      }
       final card = find.byKey(const ValueKey('card-missing-codex'));
       expect(card, findsOneWidget);
       // The installed agent and add-ons that are off get no such card.

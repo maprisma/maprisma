@@ -21,7 +21,11 @@ void main() {
 
   test('hyprctl is asked only in a Hyprland session', () async {
     final run = FakeProcessRunner()
-      ..on(['hyprctl', '-j', 'clients'], RunOutput(exitCode: 0, stdout: clients));
+      ..on([
+        'hyprctl',
+        '-j',
+        'clients',
+      ], RunOutput(exitCode: 0, stdout: clients));
     int asked() => run.calls.length;
 
     expect(

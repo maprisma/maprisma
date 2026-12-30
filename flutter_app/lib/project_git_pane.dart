@@ -49,7 +49,9 @@ class ProjectAcceptanceBanner extends StatelessWidget {
     final colors = theme.colorScheme;
     final overall = project['review_verdict'] as String?;
     final blocked = overall == 'blocked' || overall == 'changes_requested';
-    final borderColor = blocked ? StatusColors.warnFor(context) : colors.primary;
+    final borderColor = blocked
+        ? StatusColors.warnFor(context)
+        : colors.primary;
 
     return Padding(
       key: const ValueKey('acceptance-banner'),
@@ -180,7 +182,9 @@ class _ProjectGitPanelState extends State<ProjectGitPanel> {
     final okColor = StatusColors.okFor(context);
     final mono = monoFont(context);
     final lines = rawDiff.split('\n');
-    final shown = lines.length > _lineLimit ? lines.take(_lineLimit).toList() : lines;
+    final shown = lines.length > _lineLimit
+        ? lines.take(_lineLimit).toList()
+        : lines;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

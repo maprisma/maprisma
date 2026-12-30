@@ -232,22 +232,14 @@ class _ProjectCounts extends StatelessWidget {
     } else if (compact) {
       if (counts.anything) {
         final (icon, color, label) = counts.attention > 0
-            ? (
-                Icons.error_outline,
-                colors.error,
-                tr('Attention'),
-              )
+            ? (Icons.error_outline, colors.error, tr('Attention'))
             : counts.needsYou > 0
             ? (
                 Icons.front_hand_outlined,
                 StatusColors.warnFor(context),
                 tr('Needs you'),
               )
-            : (
-                Icons.play_arrow,
-                colors.primary,
-                tr('Running'),
-              );
+            : (Icons.play_arrow, colors.primary, tr('Running'));
         items.add(
           Icon(
             key: const ValueKey('tab-projects-dot'),

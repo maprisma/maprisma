@@ -136,9 +136,7 @@ class _McpCatalogViewState extends State<McpCatalogView> {
       if (mounted && ref.isNotEmpty) {
         setState(() {
           ctrl.text = ref;
-          _keyringNote = tr(
-            'Saved to keyring: {0}',
-          ).replaceAll('{0}', ref);
+          _keyringNote = tr('Saved to keyring: {0}').replaceAll('{0}', ref);
         });
       }
     } catch (e) {
@@ -662,9 +660,7 @@ class _McpCatalogViewState extends State<McpCatalogView> {
                   padding: const EdgeInsets.only(top: 8),
                   child: TextButton(
                     key: ValueKey('mcp-need-save-keyring-${need['name']}'),
-                    onPressed: widget.busy
-                        ? null
-                        : () => _storeInKeyring(need),
+                    onPressed: widget.busy ? null : () => _storeInKeyring(need),
                     child: Text(tr('Save to keyring')),
                   ),
                 ),

@@ -94,7 +94,11 @@ void main() {
   });
 
   group('the central Ask AI window (no bar)', () {
-    Widget central(CoreClient? client, List<String> changes) => MaterialApp(
+    Widget central(
+      CoreClient? client,
+      List<String> changes, {
+      Future<VoiceStatus> Function()? voice,
+    }) => MaterialApp(
       home: Scaffold(
         body: MapSmartCard(
           showBar: false,
@@ -103,6 +107,7 @@ void main() {
           open: true,
           onToggle: () {},
           onColumnChanged: changes.add,
+          voiceAvailability: voice,
           tr: (s) => s,
           helpers: helpers,
           client: client,
@@ -708,6 +713,33 @@ void main() {
     testWidgets('online voice readiness and cost appear before recording', (
       tester,
     ) async {
+      if (Platform.isWindows) {
+        // The shared voice client's executable discovery is POSIX-only.
+        var checks = 0;
+        await tester.pumpWidget(
+          central(
+            null,
+            [],
+            voice: () async {
+              checks++;
+              return const VoiceStatus(
+                installed: true,
+                enabled: true,
+                ready: true,
+                engine: 'online',
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(checks, greaterThan(0));
+        expect(
+          find.textContaining('Online dictation may use API credit.'),
+          findsOneWidget,
+        );
+        expect(find.byType(MicButton), findsOneWidget);
+        return;
+      }
       final home = Directory.systemTemp.createTempSync('ask-voice');
       final calls = File('${home.path}/calls');
       final voice = File('${home.path}/maprisma-voice')
