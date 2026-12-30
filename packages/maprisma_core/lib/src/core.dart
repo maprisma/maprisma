@@ -76,7 +76,8 @@ import 'mcp_catalog.dart';
 import 'skills_web.dart';
 import 'llm_tuning.dart';
 import 'local_llm.dart' show LocalLlm;
-import 'llama_tune.dart' show readTuningRecord, tunedIniText, withMeasurement;
+import 'llama_tune.dart'
+    show readTuningRecord, tunedIniText, withMeasurement, wouldShrinkContext;
 import 'core_jobs.dart';
 import 'setup_checks.dart';
 import 'health_report.dart';
@@ -2506,6 +2507,15 @@ final class CoreService {
       for (final m in measured['models'] as List? ?? const [])
         Map<String, dynamic>.from(m as Map),
     ];
+    final skipped = [...measured['skipped'] as List? ?? const []];
+    rows.removeWhere((m) {
+      if (!wouldShrinkContext(before, m)) return false;
+      skipped.add({
+        'name': m['name'],
+        'reason': 'Current context kept. To shorten it, use Advanced.',
+      });
+      return true;
+    });
     var ini = before;
     for (final m in rows) {
       ini = tunedIniText(ini, m);
@@ -2557,7 +2567,7 @@ final class CoreService {
       'build_path': measured['build_path'],
       'version': measured['version'],
       'models': rows,
-      'skipped': measured['skipped'] ?? const [],
+      'skipped': skipped,
       'notes': [
         'Changes apply when the runtime next starts. Running services are not restarted.',
       ],

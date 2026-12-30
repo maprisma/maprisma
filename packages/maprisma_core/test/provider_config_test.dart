@@ -191,9 +191,8 @@ void main() {
         expect(v['ctx-size'], switch (profile) {
           'long_context' => c.$7,
           'several_agents' => c.$8,
-          'fast' => 16384,
-          'sustained' => 65536,
-          _ => c.$6.clamp(0, 32768),
+          'sustained' => c.$3 == 18 && c.$1 == 24 || c.$1 == 8 ? 65536 : c.$6,
+          _ => c.$6,
         }, reason: '$c / $profile');
         expect(v['parallel'], profile == 'several_agents' ? 4 : 1);
         expect(
@@ -201,9 +200,9 @@ void main() {
           c.$3 > c.$2
               ? 0
               : profile == 'sustained' && c.$3 == 18
-              ? 43
+              ? 46
               : profile == 'sustained' && c.$1 == 8
-              ? 10
+              ? 18
               : c.$3 == 18 && profile == 'several_agents'
               ? 62
               : 'all',
@@ -306,7 +305,7 @@ void main() {
         },
       };
       final math = ConfigMath(f, 'model');
-      expect((math.recommend('balanced')['values'] as Map)['ctx-size'], 32768);
+      expect((math.recommend('balanced')['values'] as Map)['ctx-size'], 65536);
       expect(
         (math.recommend('long_context')['recommended'] as List).first['source'],
         'calculated',

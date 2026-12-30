@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'tuning_goals.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'provider_ops.dart' show withHttpDeadline;
@@ -480,27 +479,16 @@ final class LlamaTuner {
     final used = peak - before;
     // The run held a KV cache for its own tokens; the context gets the rest.
     final tokens = tunePrompt + tuneMemGen;
-    final room = card.$1 - before - tuneMargin - used - extraHeadroom(goal);
+    final room = card.$1 - before - tuneMargin - used;
     var ctx = room > 0 ? room ~/ perToken + tokens : 0;
     ctx = ctx ~/ step * step;
     if (trained is int && trained > 0 && ctx > trained) ctx = trained;
     if (used <= 0 || ctx < minContext) {
       return {'name': name, 'reason': 'it does not fit on the card'};
     }
-    final capacity = ctx;
-    if (goal != null && ctx < guidedMinimum) {
-      return {
-        'name': name,
-        'reason':
-            'Less than 16k tokens fit. Try a smaller model or free GPU memory.',
-      };
-    }
-    final limit = goalLimit(goal);
-    if (limit != null && ctx > limit) ctx = limit;
     return {
       'name': name,
       'goal': ?goal,
-      'capacity': capacity,
       'ctx': ctx,
       'ubatch': winner,
       'batch': tuneBatch,
@@ -532,6 +520,13 @@ final class LlamaTuner {
       return const [];
     }
   }
+}
+
+/// A transient memory shortage must never silently shorten a saved window.
+bool wouldShrinkContext(String ini, Map model) {
+  final have = ContextReader.llamaEffective(ini, model['name'] as String);
+  final current = int.tryParse(have['ctx-size'] ?? '');
+  return current != null && (current == 0 || current > (model['ctx'] as int));
 }
 
 /// models.ini with a measured model's section: ctx-size, the batch sizes,
@@ -579,9 +574,8 @@ Map<String, dynamic> withMeasurement(
   for (final m in (measured['models'] as List? ?? const []).cast<Map>()) {
     models['${m['name']}'] = {
       ...common,
-      for (final k in [
+      for (final k in const [
         'ctx',
-        if (m['capacity'] != null) 'capacity',
         'ubatch',
         'pp',
         'tg',

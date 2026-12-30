@@ -145,11 +145,11 @@ void main() {
   test(
     'guided tuning selects a measured batch and bounds context for one request',
     () async {
-      for (final (goal, limit, batch) in [
-        ('fast', 16384, 512),
-        ('balanced', 32768, 1024),
-        ('sustained', 65536, 512),
-        ('long_context', 0, 1024),
+      for (final (goal, batch) in [
+        ('fast', 512),
+        ('balanced', 1024),
+        ('sustained', 512),
+        ('long_context', 1024),
       ]) {
         final result = await tuner().measure(
           ['Big'],
@@ -160,7 +160,9 @@ void main() {
           goal: goal,
         );
         final model = (result['models'] as List).single as Map<String, dynamic>;
-        expect(model['ctx'], limit == 0 ? model['capacity'] : limit);
+        expect(model['ctx'], greaterThan(65536));
+        expect(wouldShrinkContext('[*]\nctx-size = 1048576\n', model), isTrue);
+        expect(wouldShrinkContext('[*]\nctx-size = 8192\n', model), isFalse);
         expect(model['ubatch'], batch);
         expect(
           tunedIniText('[*]\nparallel = 4\n', model),
@@ -176,8 +178,7 @@ void main() {
         (folder, name) => '$folder/$name.gguf',
         goal: 'sustained',
       );
-      expect(result['models'], isEmpty);
-      expect((result['skipped'] as List).single['reason'], contains('16k'));
+      expect((result['models'] as List).single['ctx'], 8192);
     },
   );
   test('the build the service runs, with its environment', () async {
