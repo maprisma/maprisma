@@ -253,7 +253,9 @@ print(json.dumps({'type':'result','result':{'status':'answer','summary':'Fixture
     addTearDown(() => home.deleteSync(recursive: true));
     final helper = File('${home.path}/claude')
       ..writeAsStringSync('#!/bin/sh\necho 1.0\n');
-    Process.runSync('chmod', ['+x', helper.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', helper.path]);
+    }
     final service = CoreService(
       environment: {
         'HOME': home.path,

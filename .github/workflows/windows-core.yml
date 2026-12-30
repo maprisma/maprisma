@@ -32,4 +32,8 @@ jobs:
       - name: Verify core readiness
         env:
           MAPRISMA_TEST_HUB: "1"
-        run: dart test -r expanded test/windows_discovery_test.dart test/map_chain_test.dart test/model_browser_test.dart test/skill_reach_bounds_test.dart
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'chmod.exe')) }) -join ';'
+          if (Get-Command chmod -ErrorAction SilentlyContinue) { throw 'chmod remains available' }
+          git --version
+          dart test -j 4 -r expanded

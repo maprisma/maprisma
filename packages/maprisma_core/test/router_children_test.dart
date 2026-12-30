@@ -14,7 +14,9 @@ void main() {
       addTearDown(() => temp.deleteSync(recursive: true));
       Directory('${temp.path}/bin').createSync();
       File('${temp.path}/bin/llama-server').writeAsStringSync('#!/bin/sh\n');
-      Process.runSync('chmod', ['+x', '${temp.path}/bin/llama-server']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${temp.path}/bin/llama-server']);
+      }
       void process(int pid, int parent, List<String> argv) {
         final dir = Directory('${temp.path}/proc/$pid')
           ..createSync(recursive: true);

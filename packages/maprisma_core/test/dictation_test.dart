@@ -18,7 +18,9 @@ void main() {
   File writeExecutable(String dir, String name, String script) {
     Directory(dir).createSync(recursive: true);
     final file = File(p.join(dir, name))..writeAsStringSync(script);
-    Process.runSync('chmod', ['+x', file.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', file.path]);
+    }
     return file;
   }
 
