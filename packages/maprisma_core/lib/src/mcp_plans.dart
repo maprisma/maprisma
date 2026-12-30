@@ -13,8 +13,8 @@ import 'keyring.dart';
 import 'local_llm.dart';
 import 'py_values.dart';
 import 'scan_files.dart';
-import 'windows_config.dart';
 import 'skill_plans.dart' show AgentProfiles;
+import 'windows_config.dart';
 
 /// Python mcp_ctl: copy an MCP server from an agent that has it into another
 /// agent's own format (or the app's list of known servers), or remove it.
@@ -286,7 +286,12 @@ final class McpPlans {
               (exists) => exists ? config.read(libraryFile) : '{}',
             )
           : config.read(libraryFile);
-      final parsed = jsonDecode(text.isEmpty ? '{}' : text);
+      if (!Platform.isWindows &&
+          text.isEmpty &&
+          !File(libraryFile).existsSync()) {
+        return {};
+      }
+      final parsed = jsonDecode(text);
       if (forUpdate &&
           (parsed is! Map ||
               (parsed.containsKey('servers') && parsed['servers'] is! Map))) {
@@ -311,6 +316,9 @@ final class McpPlans {
         continue;
       }
     }
+    if (forUpdate && found.length != servers.length) {
+      throw const FormatException('Incomplete MCP library');
+    }
     return found;
   }
 
@@ -328,7 +336,7 @@ final class McpPlans {
   ) {
     if (remember && serverAgents.isNotEmpty) {
       void save() {
-        final servers = library(forUpdate: Platform.isWindows);
+        final servers = library(forUpdate: true);
         final merged = {...servers};
         final claimed = <String>{};
         final pending = <(String, String, Map<String, dynamic>)>[];
@@ -371,12 +379,15 @@ final class McpPlans {
             config.posix.chmodPath(folder, 0x1c0);
           }
           final keys = merged.keys.take(200).toList()..sort(pyCompare);
-          config.write(
-            libraryFile,
-            '${pyJsonDumps({
-              'servers': {for (final k in keys) k: merged[k]},
-            }, indent: 2, ensureAscii: false)}\n',
-          );
+          final text =
+              '${pyJsonDumps({
+                'servers': {for (final k in keys) k: merged[k]},
+              }, indent: 2, ensureAscii: false)}\n';
+          if (Platform.isWindows &&
+              utf8.encode(text).length > ConfigFiles.maxBytes) {
+            return;
+          }
+          config.write(libraryFile, text);
         }
       }
 
@@ -386,6 +397,9 @@ final class McpPlans {
         } else {
           save();
         }
+      } on ArgumentError {
+        // DynamicLibrary.open and symbol lookup can fail in a partial bundle.
+        if (!Platform.isWindows) rethrow;
       } on FormatException {
         // Leave an unreadable library intact.
       } on FileSystemException {

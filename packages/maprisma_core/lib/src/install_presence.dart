@@ -30,7 +30,12 @@ enum InstanceLockState {
 
 /// Takes the shared instance lock of the bundle [bundleDir] (the folder of the executable). The
 /// descriptor stays open (and the lock held) for the rest of the process.
-InstanceLockState takeInstanceLock(String bundleDir, {Posix? posix}) {
+/// A caller supplying [windowsLocks] owns those handles for its lifetime.
+InstanceLockState takeInstanceLock(
+  String bundleDir, {
+  Posix? posix,
+  List<RandomAccessFile>? windowsLocks,
+}) {
   final path = p.join(bundleDir, 'data', 'instance.lock');
   if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.file) {
@@ -41,7 +46,7 @@ InstanceLockState takeInstanceLock(String bundleDir, {Posix? posix}) {
     try {
       file = File(path).openSync();
       file.lockSync(FileLock.shared, 0, 1);
-      _windowsHeld.add(file);
+      (windowsLocks ?? _windowsHeld).add(file);
       return InstanceLockState.held;
     } on FileSystemException {
       file?.closeSync();
@@ -87,7 +92,7 @@ final _held = <int>[];
 }
 
 /// Writes `launch.json` atomically as a 0600 file in `$XDG_STATE_HOME/maprisma` (folder 0700 when it
-/// is made here). Errors are swallowed: Control then falls back to its other places.
+/// is made here). Windows refreshes a private file in the app state folder. Errors are swallowed: Control then falls back to its other places.
 void writeLaunchRecord(
   Map<String, String> env,
   String executable, {

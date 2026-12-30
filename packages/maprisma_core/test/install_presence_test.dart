@@ -12,8 +12,17 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   group('instance lock', () {
+    final handles = <RandomAccessFile>[];
+    InstanceLockState acquire() =>
+        takeInstanceLock(dir.path, windowsLocks: handles);
+    tearDown(() {
+      for (final handle in handles) {
+        handle.closeSync();
+      }
+      handles.clear();
+    });
     test('no lock file: nothing to coordinate', () {
-      expect(takeInstanceLock(dir.path), InstanceLockState.none);
+      expect(acquire(), InstanceLockState.none);
     });
 
     test(
@@ -21,11 +30,8 @@ void main() {
       () {
         File('${dir.path}/data/instance.lock').createSync(recursive: true);
         final px = Posix();
-        expect(takeInstanceLock(dir.path), InstanceLockState.held);
-        expect(
-          takeInstanceLock(dir.path),
-          InstanceLockState.held,
-        ); // a second user's Maprisma
+        expect(acquire(), InstanceLockState.held);
+        expect(acquire(), InstanceLockState.held); // a second user's Maprisma
         // the installer: exclusive is refused while a Maprisma runs
         if (Platform.isWindows) {
           final lock = File('${dir.path}/data/instance.lock').openSync();
@@ -51,7 +57,7 @@ void main() {
         final lock = File('${dir.path}/data/instance.lock').openSync();
         try {
           lock.lockSync(FileLock.exclusive, 0, 1);
-          expect(takeInstanceLock(dir.path), InstanceLockState.busy);
+          expect(acquire(), InstanceLockState.busy);
         } finally {
           lock.closeSync();
         }
@@ -60,7 +66,7 @@ void main() {
       final px = Posix();
       final installer = px.openAt(-100, '${dir.path}/data/instance.lock', 0);
       expect(px.tryFlock(installer, shared: false), isTrue);
-      expect(takeInstanceLock(dir.path), InstanceLockState.busy);
+      expect(acquire(), InstanceLockState.busy);
       px.close(installer);
     });
 
@@ -84,7 +90,7 @@ void main() {
       } else {
         Process.runSync('chmod', ['0444', f.path]);
       }
-      expect(takeInstanceLock(dir.path), InstanceLockState.held);
+      expect(acquire(), InstanceLockState.held);
     });
   });
 
@@ -182,6 +188,13 @@ void main() {
       final f = File('${dir.path}/state/maprisma/launch.json');
       if (Platform.isWindows) {
         final path = f.path.replaceAll('/', r'\');
+        String permissions() {
+          final acl = Process.runSync('icacls.exe', [path]);
+          expect(acl.exitCode, 0, reason: acl.stderr.toString());
+          return acl.stdout.toString();
+        }
+
+        final original = permissions();
         expect(
           Process.runSync('icacls.exe', [
             path,
@@ -190,19 +203,9 @@ void main() {
           ]).exitCode,
           0,
         );
+        expect(permissions(), isNot(original));
         writeLaunchRecord(env, '/opt/m/maprisma');
-        final acl = Process.runSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            r'(Get-Acl -LiteralPath $env:RECORD).Sddl',
-          ],
-          environment: {'RECORD': path},
-        );
-        expect(acl.exitCode, 0);
-        expect(acl.stdout, contains('D:P'));
-        expect(acl.stdout, isNot(contains(';;;WD)')));
+        expect(permissions(), original);
       } else {
         Process.runSync('chmod', ['0666', f.path]);
         Process.runSync('chmod', ['0777', '${dir.path}/state/maprisma']);
@@ -231,7 +234,13 @@ void main() {
       Directory('${dir.path}/state/maprisma').createSync(recursive: true);
       final link = Link('${dir.path}/state/maprisma/launch.json');
       if (Platform.isWindows) {
-        link.createSync(dir.createTempSync('junction').path);
+        final result = Process.runSync('fsutil.exe', [
+          'hardlink',
+          'create',
+          link.path.replaceAll('/', r'\'),
+          target.path.replaceAll('/', r'\'),
+        ]);
+        expect(result.exitCode, 0, reason: result.stderr.toString());
       } else {
         link.createSync(target.path);
       }
@@ -240,11 +249,10 @@ void main() {
         'XDG_STATE_HOME': '${dir.path}/state',
       }, '/opt/m/maprisma');
       expect(target.readAsStringSync(), 'keep');
-      if (Platform.isWindows) {
-        expect(link.existsSync(), isTrue);
-        expect(Directory(link.targetSync()).listSync(), isEmpty);
-        return;
-      }
+      expect(
+        jsonDecode(File(link.path).readAsStringSync())['exec'],
+        '/opt/m/maprisma',
+      );
       expect(
         FileSystemEntity.isLinkSync('${dir.path}/state/maprisma/launch.json'),
         isFalse,

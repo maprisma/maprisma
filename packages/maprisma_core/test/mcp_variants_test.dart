@@ -167,6 +167,22 @@ void main() {
     });
   });
 
+  test('Discovery preserves unreadable or incomplete libraries', () {
+    claudeAndCodex();
+    const path = '.config/maprisma/mcp-servers.json';
+    for (final broken in [
+      '',
+      '{',
+      '{"servers":[]}',
+      '{"servers":{"old":null}}',
+    ]) {
+      write(path, broken);
+      final inventory = core.reads.inventory.collect(core.reads.catalog.scan());
+      expect(inventory.mcp.map((s) => s['id']), contains('filesystem~2'));
+      expect(read(path), broken);
+    }
+  });
+
   test('#3: tools of filesystem~2 are its own, never the first server\'s', () {
     claudeAndCodex();
     final inventory = core.reads.inventory.collect(
