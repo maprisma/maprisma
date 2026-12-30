@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:maprisma_core/src/installers.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
+import 'support/private_access.dart';
+import 'support/private_fixture.dart';
 
 // HANCORE #14694 Medium 3: the installer writes its service and settings
 // files only where none is or one with its owner line is; a file of the
@@ -17,9 +19,7 @@ void main() {
   });
   tearDown(() => home.deleteSync(recursive: true));
 
-  File file(String path, String text) => File(path)
-    ..parent.createSync(recursive: true)
-    ..writeAsStringSync(text);
+  File file(String path, String text) => writePrivateFixture(path, text);
 
   test('its files: the settings file and the user unit', () {
     expect(ollama.ownFiles, [
@@ -65,7 +65,7 @@ void main() {
       File(env).readAsStringSync(),
       '${ollama.ownerLine}\nOLLAMA_HOST=127.0.0.1:11434\n',
     );
-    expect(File(env).statSync().mode & 0x1ff, 0x180);
+    expectPrivateAccess(env, 0x180);
     ollama.writeOwn(env, 'OLLAMA_HOST=127.0.0.1:11435\n', 0x180);
     expect(File(env).readAsStringSync(), contains('11435'));
     file(env, 'OLLAMA_HOST=0.0.0.0\n');
@@ -80,6 +80,14 @@ void main() {
       ),
     );
     expect(File(env).readAsStringSync(), 'OLLAMA_HOST=0.0.0.0\n');
+  });
+
+  test("invalid service text is refused before writing", () {
+    expect(
+      () => ollama.writeOwn(ollama.unitFile!, "ExecStart=bad%path"),
+      throwsStateError,
+    );
+    expect(File(ollama.unitFile!).existsSync(), isFalse);
   });
 
   for (final which in ['unit', 'settings']) {

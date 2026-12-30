@@ -12,13 +12,9 @@ import 'package:maprisma_core/src/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/private_access.dart';
 import 'ai_project_center_test.dart'
-    show
-        FakeProjectProcess,
-        projectTestFilesystem,
-        expectPrivateAccess,
-        errorCode,
-        waitUntil;
+    show FakeProjectProcess, projectTestFilesystem, errorCode, waitUntil;
 
 /// Central European time: UTC+1, UTC+2 from the last Sunday of March to the
 /// last Sunday of October (both at 01:00 UTC), as in Berlin.
