@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../posix_ffi.dart';
 import '../windows_terminal.dart' show windowsBridge;
+import '../windows_config.dart';
 import 'portable_posix.dart';
 
 /// Activity import reads metadata and data from owner-checked Windows handles.
@@ -117,6 +118,33 @@ final class WindowsHistoryIo extends PortablePosix {
       _unpin(pin);
       rethrow;
     }
+  }
+
+  @override
+  void createReadWriteFile(File file) {
+    // A competing importer may win creation. Never replace a live lock.
+    try {
+      createWindowsConfig(file.path, bytes: const []);
+    } on FileSystemException {
+      final meta = _metadata(file.path);
+      if (meta == null || meta[0] & 16 != 0) rethrow;
+    }
+  }
+
+  // The reader accepts only this account's files. Keep that owner when
+  // replacing a day log or import state even under an elevated token.
+  @override
+  void atomicWrite(String path, List<int> bytes) {
+    final type = FileSystemEntity.typeSync(path, followLinks: false);
+    if (type != FileSystemEntityType.notFound &&
+        (type != FileSystemEntityType.file || _metadata(path) == null)) {
+      throw FileSystemException('Unsafe history target', path);
+    }
+    createWindowsConfig(
+      path,
+      bytes: bytes,
+      replace: type == FileSystemEntityType.file,
+    );
   }
 
   @override
