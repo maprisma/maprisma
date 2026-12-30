@@ -666,7 +666,10 @@ void main() {
         'auto': true,
       });
       Map status = {};
-      for (var i = 0; i < 200; i++) {
+      // A cold Dart VM on a busy Windows runner can take several seconds
+      // just to start the child. Bound the wait by time, not poll count.
+      final elapsed = Stopwatch()..start();
+      for (var i = 0; elapsed.elapsed < const Duration(seconds: 30); i++) {
         status = await call(process, lines, i + 2, 'tasks.status', {
           'task': started['task'],
         });
@@ -689,6 +692,7 @@ void main() {
         ),
       );
     },
+    timeout: const Timeout(Duration(seconds: 75)),
   );
   test(
     'the guarded SQLite loader distinguishes missing, corrupt and unavailable',
