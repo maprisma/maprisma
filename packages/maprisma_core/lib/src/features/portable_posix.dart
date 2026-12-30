@@ -225,6 +225,9 @@ class PortablePosix implements Posix {
   }
 
   @override
+  void closeLockedDirectory(int fd) => close(fd);
+
+  @override
   bool tryFlock(int fd, {required bool shared}) {
     final h = _handles[fd];
     if (h == null) return false;

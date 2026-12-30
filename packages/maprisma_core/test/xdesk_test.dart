@@ -86,7 +86,8 @@ void main() {
       expect(WindowRounding(kde).value, 8);
       expect(placePopup(kde, 1, 100, 100)['reason'], 'not Hyprland');
       final unset = {...kde}..remove('XDG_CURRENT_DESKTOP');
-      expect(hyprlandSession(unset), isTrue, reason: 'its socket is there');
+      // Hyprland runtime sockets require an absolute Unix runtime path.
+      expect(hyprlandSession(unset), !Platform.isWindows);
       File('${dir.path}/run/hypr/abc/.socket.sock').deleteSync();
       expect(hyprlandSession(unset), isFalse);
       expect(

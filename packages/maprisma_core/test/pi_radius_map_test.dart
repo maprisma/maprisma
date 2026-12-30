@@ -1,3 +1,4 @@
+import 'support/private_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,17 +15,19 @@ void main() {
       final bin = Directory('${home.path}/bin')..createSync();
       final piBin = File('${bin.path}/pi')
         ..writeAsStringSync('#!/bin/sh\necho 1.9.0\n');
-      Process.runSync('chmod', ['+x', piBin.path]);
+      if (!Platform.isWindows) Process.runSync('chmod', ['+x', piBin.path]);
 
       final piDir = Directory('${home.path}/.pi/agent')
         ..createSync(recursive: true);
-      File('${piDir.path}/settings.json').writeAsStringSync(
+      writePrivateFixture(
+        '${piDir.path}/settings.json',
         jsonEncode({
           'defaultProvider': 'llama-local',
           'defaultModel': 'Qwen4-35B',
         }),
       );
-      File('${piDir.path}/models.json').writeAsStringSync(
+      writePrivateFixture(
+        '${piDir.path}/models.json',
         jsonEncode({
           'providers': {
             'llama-local': {
@@ -36,7 +39,8 @@ void main() {
           },
         }),
       );
-      File('${piDir.path}/models-store.json').writeAsStringSync(
+      writePrivateFixture(
+        '${piDir.path}/models-store.json',
         jsonEncode({
           'radius': {
             'models': [
@@ -59,6 +63,7 @@ void main() {
           'MAPRISMA_SCAN_SYSTEM_ROOT': home.path,
         },
       );
+      addTearDown(core.dispose);
       var graph = core.dispatch('map.snapshot', {'force': true});
       for (var i = 0; i < 100 && graph['pending'] == true; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -121,7 +126,7 @@ void main() {
       expect(preview['empty'], isFalse);
 
       // Corrupt models-store.json must not drop valid models.json choices.
-      File('${piDir.path}/models-store.json').writeAsStringSync('{not-json');
+      writePrivateFixture('${piDir.path}/models-store.json', '{not-json');
       final graphCorrupt = core.dispatch('map.snapshot', {'force': true});
       expect(graphCorrupt['error'], isNull);
     },

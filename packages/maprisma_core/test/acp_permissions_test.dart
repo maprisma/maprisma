@@ -10,6 +10,7 @@ import 'package:maprisma_core/src/features/projects_mcp.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/test_link.dart';
 
 final class _FakeInteractiveProcess implements InteractiveProjectProcess {
   _FakeInteractiveProcess();
@@ -129,12 +130,12 @@ void main() {
       final root = Directory(p.join(temp.path, 'repo'))..createSync();
       final outside = Directory(p.join(temp.path, 'outside'))..createSync();
       File(p.join(outside.path, 'secret.txt')).writeAsStringSync('secret');
-      Link(p.join(root.path, 'escape')).createSync(outside.path);
+      createTestLink(p.join(root.path, 'escape'), outside.path);
       Directory(p.join(root.path, '.git/hooks')).createSync(recursive: true);
 
       expect(
         resolveConfinedPath(root.path, 'lib/main.dart', write: true),
-        p.join(root.path, 'lib/main.dart'),
+        p.join(root.resolveSymbolicLinksSync(), 'lib', 'main.dart'),
       );
       expect(
         () => resolveConfinedPath(

@@ -5,6 +5,7 @@ import 'package:maprisma_core/src/core_tasks.dart' show encodePlan;
 import 'package:maprisma_core/src/plan_worker.dart' show decodePlan;
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
+import 'support/private_fixture.dart';
 
 void main() {
   late Directory home;
@@ -15,7 +16,7 @@ void main() {
     final old = Directory('${home.path}/Applications/app-1.0/usr/bin')
       ..createSync(recursive: true);
     File('${old.path}/app').writeAsStringSync('x');
-    final config = File('${home.path}/.claude.json')..writeAsStringSync('{}');
+    final config = writePrivateFixture('${home.path}/.claude.json', '{}');
     final files = ConfigFiles(Posix(), home.path);
     final plan = Plan(
       'claude',

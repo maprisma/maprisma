@@ -150,7 +150,7 @@ final class AiProjectCenterPlugin {
           }) {
             if (refresh) _onRefresh?.call();
             return call(operation, params, headless: true);
-          }).then((server) {
+          }, stillOwner: () => _directoryFd != null).then((server) {
             if (_closed) {
               unawaited(server?.close());
             } else {
@@ -6271,8 +6271,9 @@ final class AiProjectCenterPlugin {
       }
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 
@@ -6315,8 +6316,9 @@ final class AiProjectCenterPlugin {
       _ipcServer = null;
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 }

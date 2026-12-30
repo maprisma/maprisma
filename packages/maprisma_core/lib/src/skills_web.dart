@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'mcp_catalog.dart' show quoteUrl, urlencode;
 import 'model_hub.dart' show netFetch, FetchError;
 import 'posix_ffi.dart';
+import 'windows_config.dart';
+import 'windows_scan_files.dart';
 import 'line_diff.dart' show pySplitlines;
 import 'py_values.dart';
 import 'core_tasks.dart' show HandleMap;
@@ -272,7 +274,12 @@ Future<Map<String, dynamic>> fetchSkill(
       );
     }
     final file = p.join(folder, '$index');
-    posix.atomicWrite(file, data);
+    if (Platform.isWindows) {
+      if (index == 0) createWindowsConfig(folder);
+      createWindowsConfig(file, bytes: data);
+    } else {
+      posix.atomicWrite(file, data);
+    }
     staged.add([inner, file, sha256.convert(data).toString(), executable]);
     if (inner == 'SKILL.md') {
       description = skillDescription(
@@ -315,6 +322,7 @@ List<(String, List<int>, bool)> readStaged(
   Posix posix,
 ) {
   final root = p.normalize(stagingRoot);
+  final reader = Platform.isWindows ? WindowsScanFiles() : posix;
   var total = 0;
   return [
     for (final (target, file, digest, executable) in staged)
@@ -322,9 +330,9 @@ List<(String, List<int>, bool)> readStaged(
         if (!p.isWithin(root, p.normalize(file))) {
           throw StateError('A fetched file is not where it was staged');
         }
-        final data = posix.readChecked(
-          file,
-          (fd, size) => size > maxFile ? null : posix.readAt(fd, 0, size),
+        final data = reader.readChecked(
+          Platform.isWindows ? p.normalize(file) : file,
+          (fd, size) => size > maxFile ? null : reader.readAt(fd, 0, size),
         );
         if (data == null || sha256.convert(data).toString() != digest) {
           throw StateError('A fetched file changed; fetch it again');

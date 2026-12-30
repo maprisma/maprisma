@@ -545,7 +545,15 @@ final class AgentCatalog {
     } on FileSystemException {
       return false; // gone, or a link to nothing
     }
-    if (wanted.any(real.contains)) return true;
+    // Adapter marks use forward slashes even in Windows paths and npm shims.
+    bool includesMark(String source, List<String> marks) {
+      if (!Platform.isWindows) return marks.any(source.contains);
+      String normalized(String text) =>
+          text.replaceAll(r'\', '/').toLowerCase();
+      return marks.map(normalized).any(normalized(source).contains);
+    }
+
+    if (includesMark(real, wanted)) return true;
     if (FileSystemEntity.typeSync(real) != FileSystemEntityType.file ||
         File(real).lengthSync() > 4096) {
       return false;
@@ -553,7 +561,7 @@ final class AgentCatalog {
     final text = files.text(real, limit: 4096, allowRootOwned: true);
     return text != null &&
         !_runsMise.hasMatch(text) &&
-        spelled.any(text.contains);
+        includesMark(text, spelled);
   }
 
   /// Python agents.detect(): (installed, version, source) for one agent.

@@ -1,3 +1,5 @@
+import 'support/provider_helper.dart';
+import 'package:path/path.dart' as p;
 import 'dart:convert';
 import 'dart:io';
 
@@ -31,18 +33,37 @@ void main() {
     'closed': {'background': <String>[]},
   });
 
+  late File helper;
+  if (Platform.isWindows) {
+    setUpAll(() async {
+      final dir = Directory.systemTemp.createTempSync('mcp-update-helper-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      await buildProviderHelper(dir, 'fake');
+      helper = File(p.join(dir.path, 'fake.exe'));
+    });
+  }
   setUp(() {
     home = Directory.systemTemp.createTempSync('mcp-updates-');
     Directory('${home.path}/bin').createSync();
     env = {
-      'HOME': home.path,
-      'PATH': '${home.path}/bin:/usr/bin:/bin',
+      ...helperEnvironment(home),
+      if (!Platform.isWindows) 'PATH': '${home.path}/bin:/usr/bin:/bin',
       'XDG_STATE_HOME': '${home.path}/.local/state',
     };
   });
   tearDown(() => home.deleteSync(recursive: true));
 
-  void agent(String script) {
+  void agent(String? response) {
+    if (Platform.isWindows) {
+      helper.copySync(p.join(home.path, 'fake.exe'));
+      if (response != null) {
+        File(p.join(home.path, 'reply')).writeAsStringSync(response);
+      }
+      return;
+    }
+    final script = response == null
+        ? 'echo "not signed in" >&2; exit 1'
+        : 'cat > "\$HOME/prompt"\necho \'$response\'';
     final file = File('${home.path}/bin/fake')
       ..writeAsStringSync('#!/bin/sh\n$script\n');
     Process.runSync('chmod', ['755', file.path]);
@@ -50,11 +71,10 @@ void main() {
 
   test('asks, checks and caches the answer', () async {
     agent(
-      'cat > "\$HOME/asked.txt"\n'
-      'echo \'Sure: {"servers": [{"name": "fetch", "latest": "1.5.0", '
+      'Sure: {"servers": [{"name": "fetch", "latest": "1.5.0", '
       '"release_url": "https://www.npmjs.com/package/@acme/fetch-mcp", '
       '"notes": "Faster."}, {"name": "evil", "latest": "9.0", '
-      '"release_url": "https://x.org", "notes": ""}]}\'',
+      '"release_url": "https://x.org", "notes": ""}]}',
     );
     final cache = '${home.path}/.cache/maprisma/mcp-updates.json';
     final found = await checkNow(
@@ -69,7 +89,7 @@ void main() {
     );
     expect(found.map((f) => (f.name, f.latest)), [('fetch', '1.5.0')]);
     expect(
-      File('${home.path}/asked.txt').readAsStringSync(),
+      File('${home.path}/prompt').readAsStringSync(),
       contains('- fetch: @acme/fetch-mcp 1.4.2 (npm package)'),
     );
     final saved = jsonDecode(File(cache).readAsStringSync()) as Map;
@@ -78,6 +98,20 @@ void main() {
     expect(cached(cache).single.url, contains('npmjs.com'));
     expect(due(1000.0 + checkEvery - 1, cache), isFalse);
     expect(due(1000.0 + checkEvery, cache), isTrue);
+    // The Omarchy token log is only maintained on Linux.
+    if (!Platform.isLinux) {
+      if (Platform.isWindows) {
+        expect(
+          File('${home.path}/args').readAsStringSync(),
+          isNot(contains('fetch-mcp')),
+        );
+      }
+      expect(
+        Directory('${home.path}/.local/state/omarchy-plugin-ai').existsSync(),
+        isFalse,
+      );
+      return;
+    }
     final log = Directory('${home.path}/.local/state')
         .listSync(recursive: true)
         .whereType<File>()
@@ -109,7 +143,7 @@ void main() {
           ],
         }),
       );
-    agent('echo "not signed in" >&2; exit 1');
+    agent(null);
     final found = await checkNow(
       adapter,
       'fake',

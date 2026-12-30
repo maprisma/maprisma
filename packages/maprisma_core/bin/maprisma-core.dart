@@ -196,7 +196,10 @@ Future<void> _projectsMcp(List<String> args) async {
   }
 
   final signals = <StreamSubscription<ProcessSignal>>[];
-  for (final sig in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
+  for (final sig in [
+    ProcessSignal.sigint,
+    if (!Platform.isWindows) ProcessSignal.sigterm,
+  ]) {
     try {
       signals.add(
         sig.watch().listen((_) {

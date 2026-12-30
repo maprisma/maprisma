@@ -81,11 +81,37 @@ void main() {
   test('an unreadable folder gives nothing; headEntries says so', () {
     final own = ownDir();
     final dir = Directory(own)..createSync(recursive: true);
-    Process.runSync('chmod', ['000', dir.path]);
-    addTearDown(() => Process.runSync('chmod', ['700', dir.path]));
-    if (Process.runSync('id', ['-u']).stdout.toString().trim() == '0') {
-      markTestSkipped('root reads every folder');
-      return;
+    if (Platform.isWindows) {
+      // Deny only directory enumeration so the test can restore access.
+      final sid = Process.runSync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+      ]);
+      expect(sid.exitCode, 0, reason: sid.stderr.toString());
+      final account = '*${sid.stdout.toString().trim()}';
+      final denied = Process.runSync('icacls.exe', [
+        dir.path,
+        '/deny',
+        '$account:(RD)',
+      ]);
+      expect(denied.exitCode, 0, reason: denied.stderr.toString());
+      addTearDown(() {
+        final reset = Process.runSync('icacls.exe', [
+          dir.path,
+          '/remove:d',
+          account,
+        ]);
+        expect(reset.exitCode, 0, reason: reset.stderr.toString());
+      });
+    } else {
+      Process.runSync('chmod', ['000', dir.path]);
+      addTearDown(() => Process.runSync('chmod', ['700', dir.path]));
+      if (Process.runSync('id', ['-u']).stdout.toString().trim() == '0') {
+        markTestSkipped('root reads every folder');
+        return;
+      }
     }
     final (through, _, links) = core.skills.reach(
       'claude',
