@@ -613,6 +613,10 @@ class CoreClient {
     'values': values,
   });
 
+  Future<Map<String, dynamic>> modelsHardware([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('models.hardware', params);
+
   Future<Map<String, dynamic>> modelsRemoveApply({required Object? removal}) =>
       transport.call('models.remove_apply', {'removal': removal});
 
@@ -679,7 +683,7 @@ class CoreClient {
       transport.call('providers.restart', {'key': key});
 
   Future<Map<String, dynamic>> providersRun({
-    required Object? operation,
+    required String operation,
     required Object? params,
   }) => transport.call('providers.run', {
     'operation': operation,
