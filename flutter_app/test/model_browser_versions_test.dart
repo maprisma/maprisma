@@ -85,6 +85,7 @@ void main() {
         tester,
         hardware: {'ram_available': 8 << 30},
         files: [
+          {'name': 'Base-7B-IQ1_M', 'quant': 'IQ1_M', 'size': 2 << 30},
           {'name': 'Chat-7B-Q4_K_M', 'quant': 'Q4_K_M', 'size': 4 << 30},
           {'name': 'Chat-7B-Q8_0', 'quant': 'Q8_0', 'size': 7 << 30},
         ],
@@ -94,7 +95,7 @@ void main() {
       expect(calls.single.$2, {'repo': 'owner/repo'});
       expect(find.text('Chat-7B'), findsOneWidget);
       expect(find.textContaining('Recommended'), findsOneWidget);
-      expect(find.text('Likely fits in available RAM'), findsOneWidget);
+      expect(find.text('Likely fits in available RAM'), findsNWidgets(2));
       expect(find.text('Little headroom or too large'), findsOneWidget);
       await tester.tap(find.byTooltip('Download').first);
       expect(calls.last.$1, 'models.download');
@@ -176,12 +177,14 @@ void main() {
           .widgetList<IconButton>(find.byType(IconButton))
           .where((b) => b.tooltip == 'Download');
       expect(buttons.map((b) => b.onPressed != null), [
-        false,
-        false,
-        false,
         true,
+        false,
+        false,
+        false,
       ]);
-      expect(calls, hasLength(1));
+      await tester.tap(find.byTooltip('Download').first);
+      expect(calls.last.$1, 'models.download');
+      expect(calls.last.$2['file'], 'model-Q8');
     },
   );
 

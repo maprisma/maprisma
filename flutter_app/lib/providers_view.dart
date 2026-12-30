@@ -923,9 +923,19 @@ class _ModelBrowserState extends State<ModelBrowser> {
     for (final file in _files) {
       groups.putIfAbsent(_version(file), () => []).add(file);
     }
-    final suggested = {
-      for (final entry in groups.entries) entry.key: _suggested(entry.value),
-    };
+    // One choice across the repository. Keep the remaining versions grouped
+    // and retain the explanations for blocked files.
+    final suggested = _suggested(_files);
+    final first = suggested == null ? null : _version(suggested);
+    if (suggested != null && first != null) {
+      final versions = groups[first]!;
+      versions.remove(suggested);
+      versions.insert(0, suggested);
+    }
+    final ordered = [
+      if (first != null) MapEntry(first, groups[first]!),
+      ...groups.entries.where((entry) => entry.key != first),
+    ];
     return [
       if (!wide)
         Align(
@@ -959,12 +969,11 @@ class _ModelBrowserState extends State<ModelBrowser> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
-        for (final group in groups.entries) ...[
+        for (final group in ordered) ...[
           if (group.key.isNotEmpty &&
               (group.value.length > 1 || groups.length > 1))
             _heading(context, group.key),
-          for (final file in group.value)
-            _variant(context, file, suggested[group.key]),
+          for (final file in group.value) _variant(context, file, suggested),
         ],
       ],
     ];
