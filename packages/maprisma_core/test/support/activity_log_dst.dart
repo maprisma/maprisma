@@ -6,8 +6,11 @@ import 'package:maprisma_core/src/ai_activity_log.dart';
 import 'package:maprisma_core/src/scan_files.dart';
 
 Future<void> main(List<String> args) async {
-  if (DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) !=
-      const Duration(hours: 23)) {
+  // The Windows VM uses the system time zone and ignores a process TZ.
+  // Keep the 23-hour assertion on systems that implement the override.
+  if (!Platform.isWindows &&
+      DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) !=
+          const Duration(hours: 23)) {
     throw StateError('The fixture must run with TZ=Europe/Berlin');
   }
   final identity = AppIdentity(environment: {'HOME': args.single});

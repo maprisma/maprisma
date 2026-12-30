@@ -113,6 +113,11 @@ class PortablePosix implements Posix {
     return _alloc(_Handle(norm, isDir: true));
   }
 
+  /// Subclasses can set ownership before the new file becomes visible.
+  void createReadWriteFile(File file) {
+    file.createSync(recursive: true);
+  }
+
   @override
   int openAt(int dir, String path, int flags, [int mode = 0]) {
     final target = path.isEmpty && dir != -100
@@ -153,7 +158,7 @@ class PortablePosix implements Posix {
       raf = f.openSync(mode: FileMode.writeOnly);
     } else if (readWrite || create) {
       if (!f.existsSync()) {
-        f.createSync(recursive: true);
+        createReadWriteFile(f);
         if (mode != 0) _chmodNative(target, mode);
       }
       raf = f.openSync(mode: FileMode.append);

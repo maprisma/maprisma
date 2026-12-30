@@ -1074,7 +1074,9 @@ void main() {
     },
   );
   test(
-    'observe finds the previous calendar day after the Berlin spring DST change',
+    Platform.isWindows
+        ? 'observe finds the previous calendar day in the Windows local zone'
+        : 'observe finds the previous calendar day after the Berlin spring DST change',
     () async {
       final result = await Process.run(
         Platform.resolvedExecutable,

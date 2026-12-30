@@ -120,6 +120,17 @@ final class WindowsHistoryIo extends PortablePosix {
     }
   }
 
+  @override
+  void createReadWriteFile(File file) {
+    // A competing importer may win creation. Never replace a live lock.
+    try {
+      createWindowsConfig(file.path, bytes: const []);
+    } on FileSystemException {
+      final meta = _metadata(file.path);
+      if (meta == null || meta[0] & 16 != 0) rethrow;
+    }
+  }
+
   // The reader accepts only this account's files. Keep that owner when
   // replacing a day log or import state even under an elevated token.
   @override
