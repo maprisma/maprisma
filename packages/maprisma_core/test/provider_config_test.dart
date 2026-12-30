@@ -2,6 +2,8 @@ import 'support/provider_config_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'support/private_fixture.dart';
+import 'support/test_link.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:maprisma_core/src/provider_config.dart';
 import 'package:maprisma_core/src/provider_config_files.dart';
@@ -837,6 +839,36 @@ void main() {
             target = '${home.path}/target';
         write(target, 'private');
         Directory(parent).createSync(recursive: true);
+        if (Platform.isWindows) {
+          void grantWrite(String name) {
+            final result = Process.runSync('icacls.exe', [
+              p.normalize(name),
+              '/grant',
+              '*S-1-1-0:(W)',
+            ]);
+            expect(result.exitCode, 0, reason: result.stderr.toString());
+          }
+
+          void rejected() => expect(
+            () => store.read(path, anchor: true),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(() => store.read(path, anchor: true), throwsFormatException);
+          write(path, 'private');
+          expect(store.read(path, anchor: true), 'private');
+          grantWrite(path);
+          rejected();
+          File(path).deleteSync();
+          write(path, 'private');
+          grantWrite(parent);
+          rejected();
+          Directory(parent).deleteSync(recursive: true);
+          final real = privateFixtureDirectory('${home.path}/real');
+          write('${real.path}/models.ini', 'private');
+          createTestLink(parent, real.path);
+          rejected();
+          return;
+        }
         Link(path).createSync(target);
         expect(
           () => store.changes(runtime('llamacpp'), '*', {'ctx-size': 8192}),
@@ -1043,20 +1075,35 @@ void main() {
             }),
           }),
         );
-        final helper = File('${home.path}/claude')
-          ..writeAsStringSync(r'''#!/bin/sh
+        if (Platform.isWindows) {
+          File('${home.path}/claude.cmd').writeAsStringSync(r'''@echo off
+"%SystemRoot%\System32\more.com" > "%HOME%\prompt"
+echo %* > "%HOME%\args"
+type "%HOME%\reply"
+''');
+        } else {
+          final helper = File('${home.path}/claude')
+            ..writeAsStringSync(r'''#!/bin/sh
 cat > "$HOME/prompt"
 printf '%s\n' "$@" > "$HOME/args"
 cat "$HOME/reply"
 ''');
-        Process.runSync('chmod', ['+x', helper.path]);
+          Process.runSync('chmod', ['+x', helper.path]);
+        }
         final adapter = builtinAdapters().firstWhere(
           (a) => a.command == 'claude',
         );
         final run = smartLookup(
           {'command': 'claude'},
           adapter,
-          {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+          {
+            'HOME': home.path,
+            'PATH': Platform.isWindows
+                ? home.path
+                : '${home.path}:/usr/bin:/bin',
+            if (Platform.isWindows)
+              'SystemRoot': Platform.environment['SystemRoot']!,
+          },
           home.path,
           'test',
           responseSchema: configProposalSchema(configFixture()),

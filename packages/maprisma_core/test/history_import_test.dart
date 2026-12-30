@@ -38,6 +38,13 @@ void main() {
       'activity_dir': '${home.path}/sessions',
     },
   });
+  ReportsSqlite fixtureDatabase(String path) {
+    if (Platform.isWindows && !File(path).existsSync()) {
+      writePrivateFixture(path, '');
+    }
+    return ReportsSqlite(path);
+  }
+
   File session(List<Map> rows, {String name = 'session.jsonl'}) {
     final f = writePrivateFixture(
       '${home.path}/sessions/$name',
@@ -327,7 +334,7 @@ void main() {
         (await importer('other-form').run())['sources'].single['status'],
         'unsupported',
       );
-      final db = ReportsSqlite('${home.path}/sessions/conversation.db');
+      final db = fixtureDatabase('${home.path}/sessions/conversation.db');
       db.exec(
         'CREATE TABLE steps (idx INTEGER,step_type INTEGER,status INTEGER,step_format INTEGER,step_payload BLOB)',
       );
@@ -601,18 +608,17 @@ void main() {
     'the real private worker imports and throttles across service restarts',
     () async {
       final workAt = DateTime.now().toUtc().subtract(const Duration(hours: 1));
-      final folder = Directory('${home.path}/.claude/projects/p')
-        ..createSync(recursive: true);
-      final file = File('${folder.path}/session.jsonl')
-        ..writeAsStringSync(
-          [
-            user(workAt.toIso8601String(), 'Worker span'),
-            assistant(
-              workAt.add(const Duration(minutes: 5)).toIso8601String(),
-              10,
-            ),
-          ].map(jsonEncode).join('\n'),
-        );
+      final folder = privateFixtureDirectory('${home.path}/.claude/projects/p');
+      final file = writePrivateFixture(
+        '${folder.path}/session.jsonl',
+        [
+          user(workAt.toIso8601String(), 'Worker span'),
+          assistant(
+            workAt.add(const Duration(minutes: 5)).toIso8601String(),
+            10,
+          ),
+        ].map(jsonEncode).join('\n'),
+      );
       file.setLastModifiedSync(DateTime.now());
       Future<Map<String, dynamic>> call(
         Process process,
@@ -689,7 +695,7 @@ void main() {
     () {
       final path = '${home.path}/conversation.db';
       expect(openHistoryDatabase(log.files, path).status, 'missing');
-      final db = ReportsSqlite(path);
+      final db = fixtureDatabase(path);
       db.exec('CREATE TABLE steps (idx INTEGER)');
       db.close();
       final loaded = openHistoryDatabase(log.files, path);
@@ -703,13 +709,13 @@ void main() {
         ).status,
         'unavailable',
       );
-      File('$path-wal').writeAsStringSync('broken');
+      writePrivateFixture('$path-wal', 'broken');
       expect(openHistoryDatabase(log.files, path).status, 'corrupt');
     },
   );
   test('history SQLite interrupts an excessive query within its budget', () {
     final path = '${home.path}/budget.db';
-    final fixture = ReportsSqlite(path);
+    final fixture = fixtureDatabase(path);
     fixture.exec('CREATE TABLE fixture (id INTEGER)');
     fixture.close();
     final result = openHistoryDatabase(
@@ -1011,9 +1017,11 @@ void main() {
   });
 
   test('review: malformed trajectory steps keep a partial timing span', () async {
-    final file = File('${home.path}/sessions/conversation.db')
-      ..createSync(recursive: true);
-    final db = ReportsSqlite(file.path);
+    final file = writePrivateFixture(
+      '${home.path}/sessions/conversation.db',
+      '',
+    );
+    final db = fixtureDatabase(file.path);
     db.exec(
       'CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)',
     );
@@ -1090,19 +1098,20 @@ void main() {
     test(
       'source errors cannot be downgraded by older files, corrupt=$includeCorrupt',
       () async {
-        final root = Directory('${home.path}/sessions')..createSync();
+        final root = privateFixtureDirectory('${home.path}/sessions');
         if (includeCorrupt) {
-          File('${root.path}/newest.db')
-            ..writeAsStringSync('broken SQLite file')
-            ..setLastModifiedSync(now);
+          writePrivateFixture(
+            '${root.path}/newest.db',
+            'broken SQLite file',
+          ).setLastModifiedSync(now);
         }
-        final unavailable = ReportsSqlite('${root.path}/unavailable.db');
+        final unavailable = fixtureDatabase('${root.path}/unavailable.db');
         unavailable.exec('CREATE TABLE unrelated (value INTEGER)');
         unavailable.close();
         File(
           '${root.path}/unavailable.db',
         ).setLastModifiedSync(now.subtract(const Duration(minutes: 1)));
-        final partial = ReportsSqlite('${root.path}/partial.db');
+        final partial = fixtureDatabase('${root.path}/partial.db');
         partial.exec(
           'CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)',
         );

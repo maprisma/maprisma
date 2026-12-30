@@ -31,7 +31,7 @@ void main() {
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 foreach ($path in @($env:FIXTURE_DIR,$env:FIXTURE_FILE)) {
-  $acl = Get-Acl -LiteralPath $path
+  $acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
   if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user) { throw 'Incorrect owner' }
   if (!$acl.AreAccessRulesProtected) { throw 'ACL inherited' }
 }
