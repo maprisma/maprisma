@@ -16,6 +16,7 @@ import 'provider_scans.dart';
 import 'py_values.dart' show pyJsonDumps, pyCompare;
 import 'scan_files.dart';
 import 'system_map_cache.dart';
+import 'windows_discovery.dart';
 
 /// flutter_system_map: the System Map — this PC's hardware, disks, local
 /// LLMs, agents, supporting tools and model folders, from files only (no
@@ -65,6 +66,7 @@ bool _within(String path, String root) =>
 
 /// system_tools.hardware.
 Map<String, dynamic> hardware() {
+  if (Platform.isWindows) return windowsHardware();
   final ram = RegExp(
     r'^MemTotal:\s*(\d+)',
     multiLine: true,
@@ -131,7 +133,7 @@ List<Map<String, dynamic>> detectTools(
     if (path.isEmpty) continue;
     final real = _realpath(path);
     var version = '';
-    if (search) {
+    if (search && !Platform.isWindows) {
       if (key == 'python') {
         version =
             RegExp(
@@ -739,8 +741,8 @@ final class SystemMapReader {
       'cpus': cpus,
     };
     final machine = switch (Abi.current()) {
-      Abi.linuxX64 => 'x86_64',
-      Abi.linuxArm64 => 'aarch64',
+      Abi.linuxX64 || Abi.windowsX64 => 'x86_64',
+      Abi.linuxArm64 || Abi.windowsArm64 => 'aarch64',
       _ => '',
     };
     final pcInfo = '${pc['gpu']}'.isNotEmpty ? pc['gpu'] : pc['vendor'];
@@ -748,7 +750,8 @@ final class SystemMapReader {
       {
         'id': 'pc',
         'label': 'This PC',
-        'detail': 'Linux $machine · $cpus CPU · ${ram ~/ _gib} GiB RAM',
+        'detail':
+            '${Platform.isWindows ? 'Windows' : 'Linux'} $machine · $cpus CPU · ${ram ~/ _gib} GiB RAM',
         'column': 0,
         'kind': 'hardware',
         'status': '',
@@ -813,17 +816,18 @@ final class SystemMapReader {
       edge('pc', 'gpu:$index');
     }
     final posix = Posix();
+    final space = Platform.isWindows ? windowsSpace : posix.statvfs;
     for (final (path, label, fs) in [
       (home, 'Home folder', ''),
       for (final m in mounts) (m['path']!, 'Mounted disk', m['filesystem']!),
     ]) {
-      final size = posix.statvfs(path);
+      final size = space(path);
       final detail = size == null
           ? ''
           : '${size.bavail * size.frsize ~/ _gib} / ${size.blocks * size.frsize ~/ _gib} GiB';
       final ident = 'disk:$path';
       node(ident, path, detail, 1, 'disk', path: path, info: fs);
-      if (label == 'Mounted disk') {
+      if (!Platform.isWindows && label == 'Mounted disk') {
         nodes.firstWhere((n) => n['id'] == ident)['fstab'] = fstabHint(path);
       }
       byPath[path] = ident;
@@ -979,10 +983,12 @@ final class SystemMapReader {
         }
       }
     }
-    final stack = gpuStack('${pc['vendor']}', env, home);
-    final gpuNode = nodes.firstWhere((n) => n['id'] == 'gpu');
-    gpuNode['info'] = (stack['summary'] as List).join(' · ');
-    gpuNode['stack'] = stack['stack'];
+    if (!Platform.isWindows) {
+      final stack = gpuStack('${pc['vendor']}', env, home);
+      final gpuNode = nodes.firstWhere((n) => n['id'] == 'gpu');
+      gpuNode['info'] = (stack['summary'] as List).join(' · ');
+      gpuNode['stack'] = stack['stack'];
+    }
     final settingsFile = settingsPath ?? files.identity.settingsPath;
     Map saved = {};
     try {
@@ -1013,8 +1019,7 @@ final class SystemMapReader {
     }
     final free = <String, int>{
       for (final x in folders)
-        if (FileSystemEntity.isDirectorySync(x) && posix.statvfs(x) != null)
-          x: posix.statvfs(x)!.bavail * posix.statvfs(x)!.frsize,
+        if (space(x) case final size?) x: size.bavail * size.frsize,
     };
     final health = healthRows(pc, free, runtimes, folders, home, tr, plural);
     final ids = {for (final n in nodes) n['id']};
@@ -1074,6 +1079,7 @@ final class SystemMapReader {
         if (!searched.contains(((r as Map)['mount'] as Map?)?['path'])) r,
     ];
     final limits = <Map<String, dynamic>>[];
+    var failed = false;
     var i = 0;
     for (final mounted in targets.take(16)) {
       progress(
@@ -1090,6 +1096,7 @@ final class SystemMapReader {
             k: found[k],
         });
       } on FormatException {
+        failed = true;
         limits.add({
           'path': mounted['path'],
           'limits': [],
@@ -1098,6 +1105,7 @@ final class SystemMapReader {
           'foreign': [],
         });
       } on FileSystemException {
+        failed = true;
         limits.add({
           'path': mounted['path'],
           'limits': [],
@@ -1106,6 +1114,9 @@ final class SystemMapReader {
           'foreign': [],
         });
       }
+    }
+    if (Platform.isWindows && failed) {
+      throw const FileSystemException('A local volume could not be scanned');
     }
     result['records'] = records.take(128).toList();
     result['scan_limits'] = targets.isNotEmpty
@@ -1184,7 +1195,7 @@ final class SystemMapReader {
       });
       currentIds.add(ident);
     }
-    if (search) {
+    if (search && !Platform.isWindows) {
       _measure(resultNodes.cast<Map<String, dynamic>>());
     } else {
       final previous = {for (final n in oldNodes) n['id']: n};

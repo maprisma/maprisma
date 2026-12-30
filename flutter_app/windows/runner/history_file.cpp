@@ -538,3 +538,105 @@ extern "C" __declspec(dllexport) DWORD maprisma_model_publish(
   return SetFileInformationByHandle(file, FileRenameInfo, rename,
       static_cast<DWORD>(buffer.size())) ? ERROR_SUCCESS : GetLastError();
 }
+
+// Read-only local model discovery. Hold every ancestor without delete sharing
+// during enumeration. Never create missing directories or follow a junction.
+namespace {
+struct ModelDirectory {
+  PinnedDirectories pins;
+  HANDLE search = INVALID_HANDLE_VALUE;
+  WIN32_FIND_DATAW entry{};
+  bool first = true;
+  ~ModelDirectory() { if (search != INVALID_HANDLE_VALUE) FindClose(search); }
+};
+bool ModelPath(const wchar_t* path, PinnedDirectories& pins, bool directory,
+               int64_t* stamp) {
+  if (!LocalPath(path)) return false;
+  std::wstring name(path);
+  if (name.find_first_of(L"/*?") != std::wstring::npos) return false;
+  size_t start = 3;
+  for (;;) {
+    const auto end = name.find(L'\\', start);
+    const auto part = name.substr(start, end - start);
+    if (name.size() > 3 && (part.empty() || part.back() == L'.' || part.back() == L' '))
+      return false;
+    HANDLE h = CreateFileW(name.substr(0, end).c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    pins.handles.push_back(h);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) !=
+            (directory || end != std::wstring::npos)) return false;
+    if (end == std::wstring::npos) {
+      stamp[0] = info.dwVolumeSerialNumber;
+      stamp[1] = (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+      stamp[2] = (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+      stamp[3] = (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) |
+                 info.ftLastWriteTime.dwLowDateTime;
+      return true;
+    }
+    start = end + 1;
+  }
+}
+}
+#define MAP_API extern "C" __declspec(dllexport)
+MAP_API BOOL model_stamp(const wchar_t* path, BOOL directory, int64_t* stamp) {
+  PinnedDirectories pins;
+  return ModelPath(path, pins, directory != FALSE, stamp);
+}
+MAP_API ModelDirectory* model_directory(const wchar_t* path, int64_t* stamp) {
+  auto dir = std::make_unique<ModelDirectory>();
+  if (!ModelPath(path, dir->pins, true, stamp)) return nullptr;
+  std::wstring pattern(path);
+  if (pattern.back() != L'\\') pattern += L'\\';
+  dir->search = FindFirstFileW((pattern + L"*").c_str(), &dir->entry);
+  if (dir->search == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_NOT_FOUND)
+    return nullptr;
+  return dir.release();
+}
+MAP_API int model_next(ModelDirectory* dir, wchar_t* name) {
+  if (dir->search == INVALID_HANDLE_VALUE) return 0;
+  if (!dir->first && !FindNextFileW(dir->search, &dir->entry))
+    return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+  dir->first = false;
+  const auto attrs = dir->entry.dwFileAttributes;
+  if (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_OFFLINE))
+    return 3;
+  wcscpy_s(name, MAX_PATH, dir->entry.cFileName);
+  return attrs & FILE_ATTRIBUTE_DIRECTORY ? 2 : 1;
+}
+MAP_API void model_close(ModelDirectory* dir) { delete dir; }
+MAP_API BOOL model_volume(const wchar_t* path, DWORD* serial, wchar_t* fs) {
+  return LocalPath(path) && GetVolumeInformationW(path, nullptr, 0, serial,
+      nullptr, nullptr, fs, MAX_PATH);
+}
+MAP_API BOOL model_space(const wchar_t* path, int64_t* values) {
+  PinnedDirectories pins;
+  int64_t stamp[4];
+  ULARGE_INTEGER available{}, total{};
+  if (!ModelPath(path, pins, true, stamp) ||
+      !GetDiskFreeSpaceExW(path, &available, &total, nullptr)) return FALSE;
+  values[0] = available.QuadPart;
+  values[1] = total.QuadPart;
+  return TRUE;
+}
+
+#include <dxgi.h>
+MAP_API int model_gpu(UINT index, wchar_t* name, int64_t* vram) {
+  IDXGIFactory1* factory = nullptr;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return -1;
+  IDXGIAdapter1* adapter = nullptr;
+  HRESULT hr = factory->EnumAdapters1(index, &adapter);
+  factory->Release();
+  if (FAILED(hr)) return -1;
+  DXGI_ADAPTER_DESC1 desc{};
+  hr = adapter->GetDesc1(&desc);
+  adapter->Release();
+  if (FAILED(hr) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return 0;
+  wcscpy_s(name, 128, desc.Description);
+  *vram = desc.DedicatedVideoMemory;
+  return static_cast<int>(desc.VendorId);
+}

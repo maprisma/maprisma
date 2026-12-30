@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'identity.dart';
+import 'desktop.dart' show whichIn;
 
 final _getSystemDirectory = DynamicLibrary.open('kernel32.dll')
     .lookupFunction<
@@ -158,6 +159,7 @@ String _quote(String arg) {
   Map<String, String> env,
   String? stdinFile, {
   bool rpc = false,
+  bool merge = false,
 }) => using((arena) {
   final keys = env.keys.toList()
     ..sort((a, b) => a.toUpperCase().compareTo(b.toUpperCase()));
@@ -165,14 +167,19 @@ String _quote(String arg) {
   final id = arena<Uint32>();
   _String native(String s) => s.toNativeUtf16(allocator: arena);
   final (program, command) = _windowsCommand(argv);
-  final handle = (rpc ? _rpcStart : _start)(
-    native(program),
-    native(command),
-    native(cwd),
-    native('$block\x00'),
-    stdinFile == null ? nullptr : native(stdinFile),
-    id,
-  );
+  final handle =
+      (merge
+      ? _lookupStart('merged_start')
+      : rpc
+      ? _rpcStart
+      : _start)(
+        native(program),
+        native(command),
+        native(cwd),
+        native('$block\x00'),
+        stdinFile == null ? nullptr : native(stdinFile),
+        id,
+      );
   if (handle == nullptr) {
     throw const FileSystemException('Cannot start Windows terminal');
   }
@@ -245,5 +252,78 @@ final class WindowsRpc {
     unawaited(_output.close());
     calloc.free(_buffer);
     windowsStop(_handle);
+  }
+}
+
+// One-shot byte transport. The child starts suspended in a kill-on-close job.
+// The input fits in the 64 KiB pipe even if the child never consumes it.
+Future<(List<int>, bool)> windowsBoundedOutput(
+  List<String> argv,
+  int limit,
+  Duration timeout,
+  List<int>? input,
+  bool merge,
+  Map<String, String> environment,
+) async {
+  const failed = (<int>[], false);
+  if (argv.isEmpty ||
+      (input?.length ?? 0) > 49152 ||
+      argv.any((arg) => arg.contains('\x00'))) {
+    return failed;
+  }
+  final clock = Stopwatch()..start();
+  final env = {
+    for (final e in environment.entries) e.key.toUpperCase(): e.value,
+  };
+  final name = argv.first;
+  final exe = name == 'curl' || name == 'curl.exe'
+      ? p.join(windowsSystemDirectory, 'curl.exe')
+      : p.isAbsolute(name)
+      ? name
+      : whichIn(name, env['PATH'], absoluteOnly: true);
+  if (exe == null || p.extension(exe).toLowerCase() != '.exe') return failed;
+  final buffer = calloc<Uint8>(65536);
+  try {
+    final (job, _) = startWindowsTerminal(
+      [exe, ...argv.skip(1)],
+      Directory.current.path,
+      env,
+      null,
+      rpc: true,
+      merge: merge,
+    );
+    try {
+      if (input != null && input.isNotEmpty) {
+        buffer.asTypedList(input.length).setAll(0, input);
+        if (windowsWrite(job, buffer, input.length) != input.length) {
+          return failed;
+        }
+      }
+      windowsBridge.lookupFunction<
+        Void Function(Pointer<Void>),
+        void Function(Pointer<Void>)
+      >('terminal_eof')(job);
+      final output = <int>[];
+      while (clock.elapsed < timeout) {
+        final count = windowsRead(job, buffer, 65536);
+        if (count > 0) {
+          if (output.length + count > limit) return failed;
+          output.addAll(buffer.asTypedList(count));
+          continue;
+        }
+        if (count < 0) {
+          final code = windowsPoll(job);
+          if (code >= 0) return (output, code == 0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 4));
+      }
+      return failed;
+    } finally {
+      windowsStop(job);
+    }
+  } on FileSystemException {
+    return failed;
+  } finally {
+    calloc.free(buffer);
   }
 }

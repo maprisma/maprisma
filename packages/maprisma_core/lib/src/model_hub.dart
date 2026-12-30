@@ -4,6 +4,7 @@ import 'dart:io';
 import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'py_time.dart';
+import 'windows_terminal.dart';
 
 /// ai_core.read_bounded_output: argv (no shell), stdout with a byte cap and
 /// one deadline; ok only for exit 0 within both.
@@ -16,6 +17,12 @@ Future<(List<int>, bool)> boundedOutput(
   Map<String, String>? environment,
   bool inheritEnvironment = true,
 }) async {
+  if (Platform.isWindows) {
+    return windowsBoundedOutput(argv, maxBytes, timeout, stdin, mergeStderr, {
+      if (inheritEnvironment) ...Platform.environment,
+      ...?environment,
+    });
+  }
   // A session of its own (setsid, no fork: Dart's child is no group leader),
   // so everything it starts is ended with it afterwards — on success too
   // (a child with output streams of its own outlives the program's EOF).
@@ -162,6 +169,7 @@ Future<List<int>> netFetch(
   }
   final argv = [
     'curl',
+    '--disable',
     '--config',
     '-',
     '--silent',

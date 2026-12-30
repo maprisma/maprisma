@@ -32,7 +32,7 @@ struct Attributes {
 };
 
 static Terminal* start_session(const wchar_t* exe, wchar_t* command,
-    const wchar_t* cwd, wchar_t* environment, const wchar_t* stdin_file, DWORD* pid, bool rpc) {
+    const wchar_t* cwd, wchar_t* environment, const wchar_t* stdin_file, DWORD* pid, bool rpc, bool merge = false) {
   auto t = std::make_unique<Terminal>();
   Handle in, out, errors;
   const bool redirected = stdin_file || rpc;
@@ -80,8 +80,8 @@ static Terminal* start_session(const wchar_t* exe, wchar_t* command,
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = in.h;
     si.StartupInfo.hStdOutput = out.h;
-    si.StartupInfo.hStdError = rpc ? errors.h : out.h;
-    if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,(rpc ? 3 : 2) * sizeof(HANDLE),nullptr,nullptr)) return nullptr;
+    si.StartupInfo.hStdError = rpc && !merge ? errors.h : out.h;
+    if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,(rpc && !merge ? 3 : 2) * sizeof(HANDLE),nullptr,nullptr)) return nullptr;
   } else if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,t->console,sizeof(HPCON),nullptr,nullptr)) return nullptr;
   t->job.h = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -121,6 +121,10 @@ API Terminal* terminal_start(const wchar_t* exe, wchar_t* command,
 API Terminal* rpc_start(const wchar_t* exe, wchar_t* command,
     const wchar_t* cwd, wchar_t* environment, const wchar_t*, DWORD* pid) {
   return start_session(exe, command, cwd, environment, nullptr, pid, true);
+}
+API Terminal* merged_start(const wchar_t* exe, wchar_t* command,
+    const wchar_t* cwd, wchar_t* environment, const wchar_t*, DWORD* pid) {
+  return start_session(exe, command, cwd, environment, nullptr, pid, true, true);
 }
 API int terminal_poll(Terminal* t) {
   if (WaitForSingleObject(t->process.h,0) != WAIT_OBJECT_0) return -1;
@@ -298,3 +302,5 @@ API int terminal_external(const wchar_t* exe,wchar_t* command,const wchar_t* cwd
                      env,cwd,&si,&pi)) return 0;
   CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return 1;
 }
+
+API void terminal_eof(Terminal* t) { t->input.reset(); }
