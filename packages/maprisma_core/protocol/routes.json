@@ -1883,7 +1883,7 @@
   "models.config": {
    "area": "models",
    "kind": "read",
-   "note": "Read-only job. Result: schema[], scope_models[], current{}, recommended[{id,current,recommended,reason,source}], fit{weights,kv,reserve,total,available,basis}, hardware{}, models[] (at most 40), helpers[], can_control, running, untuned[], focus, writable, read_only_reason?, snippet?, restart, notes[]. Fills the configuration facts cache for 10 minutes; profiles balanced, long_context, fast, several_agents. model * is only a shared-default scope. Unset current values are null (engine defaults, not invented live values); overrides lists only the selected model’s explicit keys. No-model per-model providers return an empty selection with a clear read-only reason.",
+   "note": "Read-only job. Result: schema[], scope_models[], current{}, recommended[{id,current,recommended,reason,source}], fit{weights,kv,reserve,total,available,basis}, hardware{}, models[] (at most 40), helpers[], can_control, running, untuned[], focus, writable, read_only_reason?, snippet?, restart, notes[]. Fills the configuration facts cache for 10 minutes; profiles balanced, long_context, fast, sustained, several_agents. model * is only a shared-default scope. Unset current values are null (engine defaults, not invented live values); overrides lists only the selected model’s explicit keys. No-model per-model providers return an empty selection with a clear read-only reason.",
    "optional": [
     "model",
     "profile"
@@ -2073,8 +2073,12 @@
   "models.tune": {
    "area": "models",
    "kind": "read",
-   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench in the worker); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Each measurement is kept in llm-tuning.json (state folder, owner only).",
+   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench in the worker); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only).",
+   "optional": [
+    "goal"
+   ],
    "params": {
+    "goal": "string",
     "key": "string",
     "models": "null|[string]"
    },

@@ -644,9 +644,14 @@ class CoreClient {
   });
 
   Future<Map<String, dynamic>> modelsTune({
+    String? goal,
     required String key,
     required Object? models,
-  }) => transport.call('models.tune', {'key': key, 'models': models});
+  }) => transport.call('models.tune', {
+    'goal': ?goal,
+    'key': key,
+    'models': models,
+  });
 
   Future<Map<String, dynamic>> modelsTuning({required String key}) =>
       transport.call('models.tuning', {'key': key});
