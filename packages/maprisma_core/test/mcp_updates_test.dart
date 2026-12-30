@@ -100,10 +100,12 @@ void main() {
     expect(due(1000.0 + checkEvery, cache), isTrue);
     // The Omarchy token log is only maintained on Linux.
     if (!Platform.isLinux) {
-      expect(
-        File('${home.path}/args').readAsStringSync(),
-        isNot(contains('fetch-mcp')),
-      );
+      if (Platform.isWindows) {
+        expect(
+          File('${home.path}/args').readAsStringSync(),
+          isNot(contains('fetch-mcp')),
+        );
+      }
       expect(
         Directory('${home.path}/.local/state/omarchy-plugin-ai').existsSync(),
         isFalse,

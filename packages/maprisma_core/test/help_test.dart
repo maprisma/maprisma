@@ -39,7 +39,8 @@ void main() {
     File(p.join(data.path, 'user-manual.de.pdf')).deleteSync();
     createTestLink(
       p.join(data.path, 'user-manual.de.pdf'),
-      (Directory(p.join(temp.path, 'elsewhere'))..createSync()).path,
+      p.join(data.path, 'user-manual.pdf'),
+      symbolic: true,
     );
     expect(german.manualPath(), p.join(data.path, 'user-manual.pdf'));
     expect(

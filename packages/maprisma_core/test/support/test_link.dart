@@ -1,9 +1,14 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
 
-/// Exercise a real reparse point or additional file name without requiring
-/// Developer Mode or the Windows symbolic-link privilege.
-void createTestLink(String path, String target, {bool file = false}) {
+/// Junctions and hard links work without special privileges. A symbolic
+/// file link requires Windows Developer Mode or link creation privileges.
+void createTestLink(
+  String path,
+  String target, {
+  bool file = false,
+  bool symbolic = false,
+}) {
   if (!Platform.isWindows) {
     Link(path).createSync(target);
     return;
@@ -17,7 +22,11 @@ void createTestLink(String path, String target, {bool file = false}) {
       r"$ErrorActionPreference='Stop'; New-Item -ItemType $env:FIXTURE_KIND -Path $env:FIXTURE_PATH -Target $env:FIXTURE_TARGET | Out-Null",
     ],
     environment: {
-      'FIXTURE_KIND': file ? 'HardLink' : 'Junction',
+      'FIXTURE_KIND': symbolic
+          ? 'SymbolicLink'
+          : file
+          ? 'HardLink'
+          : 'Junction',
       'FIXTURE_PATH': p.normalize(path),
       'FIXTURE_TARGET': p.normalize(target),
     },

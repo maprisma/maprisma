@@ -413,12 +413,7 @@ void main() {
           'command="x"\nname="X"',
         );
         expect(Adapter.load(file.path).command, 'x');
-        createTestLink(
-          '${home.path}/link.toml',
-          Platform.isWindows
-              ? (Directory('${home.path}/folder')..createSync()).path
-              : file.path,
-        );
+        createTestLink('${home.path}/link.toml', file.path, symbolic: true);
         expect(
           () => Adapter.load('${home.path}/link.toml'),
           throwsA(isA<FileSystemException>()),
