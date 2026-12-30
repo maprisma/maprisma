@@ -4,6 +4,7 @@ export 'src/desktop.dart';
 export 'src/windows_install.dart' show windowsInstallAvailable;
 export 'src/identity.dart';
 export 'src/posix_ffi.dart';
+export 'src/features/portable_posix.dart' show PortablePosix;
 export 'src/install_presence.dart';
 export 'src/protocol.dart';
 export 'src/service_i18n.dart';

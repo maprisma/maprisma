@@ -147,8 +147,11 @@ def oracle():
                         os.close(fd)
                 else:
                     facts = params['facts']
+                # Match Adapter's legacy import and compare every excluded table too.
+                refused = adapter_data.argv_prompt_tables(facts)
+                facts = adapter_data.without_argv_prompts(facts)
                 adapter_data.check(facts, 'fixture')
-                response = {'id':ident, 'result':{'command':facts['command'], 'name':facts['name']}}
+                response = {'id':ident, 'result':{'command':facts['command'], 'name':facts['name'], 'refused':refused}}
             except Exception:
                 response = {'id':ident, 'error':{'code':'invalid_request'}}
             print(json.dumps(response), flush=True)

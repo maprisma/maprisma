@@ -4322,7 +4322,11 @@ Future<void> main(List<String> args) async {
         'id': item['id'],
         'revision': item['revision'],
       });
-      await waitUntil(() => processes.length == 1);
+      await waitUntil(
+        () =>
+            processes.length == 1 &&
+            (startGate != null || processes.single.outputReads > 0),
+      );
       return project(plugin, item['id'] as String);
     }
 
@@ -6325,7 +6329,9 @@ Future<void> main(List<String> args) async {
           await plugin.shutdown();
           final runtime = Directory('${temporary.path}/run')..createSync();
           // A real XDG runtime folder: this account's, 0700.
-          Process.runSync('chmod', ['0700', runtime.path]);
+          if (Platform.isLinux) {
+            projectTestFilesystem().chmodPath(runtime.path, 0x1c0);
+          }
           profiles.single
             ..remove('stdin')
             ..['plan_argv'] = [
@@ -6334,24 +6340,20 @@ Future<void> main(List<String> args) async {
               '-i',
               placeholder,
             ];
-          final seen = <(List<String>, String?, String, int, int)>[];
+          final seen = <(List<String>, String?, String, String)>[];
           plugin = AiProjectCenterPlugin(
             temporary.path,
             agentProfiles: () => profiles,
             filesystem: projectTestFilesystem(),
             environment: {'XDG_RUNTIME_DIR': runtime.path, 'PATH': '/usr/bin'},
             runner: (argv, cwd, environment, input, _, _) async {
-              final folder = '${runtime.path}/maprisma/prompts';
+              final folder = Platform.isLinux
+                  ? p.join(runtime.path, 'maprisma', 'prompts')
+                  : p.join(plugin.directory, 'prompts');
               final files = Directory(folder).listSync();
               expect(files, hasLength(1));
               final file = files.single.path;
-              seen.add((
-                argv,
-                input,
-                File(file).readAsStringSync(),
-                File(file).statSync().mode & 0x1ff,
-                Directory(folder).statSync().mode & 0x1ff,
-              ));
+              seen.add((argv, input, File(file).readAsStringSync(), file));
               final process = FakeProjectProcess();
               processes.add(process);
               return process;
@@ -6363,15 +6365,12 @@ Future<void> main(List<String> args) async {
             'revision': item['revision'],
           });
           await waitUntil(() => processes.length == 1);
-          final (argv, input, text, fileMode, folderMode) = seen.single;
+          final (argv, input, text, path) = seen.single;
           expect(input, isNull);
           expect(text, contains('A private goal 4711.'));
-          expect(fileMode, 0x180);
-          expect(folderMode, 0x1c0);
+          expectPrivateAccess(path, 0x180);
+          expectPrivateAccess(p.dirname(path), 0x1c0);
           expect(argv.take(3), ['/fixture/agent', 'read-only', '-i']);
-          final path = Directory(
-            '${runtime.path}/maprisma/prompts',
-          ).listSync().single.path;
           expect(
             argv[3],
             placeholder == '{prompt_file}'

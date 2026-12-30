@@ -101,9 +101,11 @@ class DartSystemMovesParityTest(unittest.TestCase):
             home, source, disk = disk_root / side / 'home', source_root / side / 'models', disk_root / side / 'dest'
             seed(home, source)
             disk.mkdir(parents=True)
+            # Ignore running model servers on the host.
+            (home / 'proc').mkdir(exist_ok=True)
             env = {**os.environ, 'HOME': str(home), 'PATH': f'{home}/.local/bin:/usr/bin:/bin',
                    'XDG_CONFIG_HOME': str(home / '.config'), 'XDG_CACHE_HOME': str(home / '.cache'),
-                   'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic',
+                   'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic', 'MAPRISMA_SCAN_PROC': str(home / 'proc'),
                    'MAPRISMA_FLUTTER_DEVEL': '1'}
             settings = str(home / '.config/maprisma/settings.json')
             selection = {'source': str(source), 'disk': str(disk),

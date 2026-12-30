@@ -68,9 +68,11 @@ class DartSetupGuideParityTest(unittest.TestCase):
                 home = Path(temp) / side
                 home.mkdir()
                 path = seed(home)
+                # Ignore running model servers on the host.
+                (home / 'proc').mkdir(exist_ok=True)
                 env = {'HOME': str(home), 'PATH': path, 'LANG': 'C.UTF-8',
                        'XDG_CONFIG_HOME': str(home / '.config'), 'XDG_CACHE_HOME': str(home / '.cache'),
-                       'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic',
+                       'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic', 'MAPRISMA_SCAN_PROC': str(home / 'proc'),
                        'MAPRISMA_FLUTTER_DEVEL': '1'}
                 runner = (Side([sys.executable, '-c', SERVICE, str(ROOT)], ROOT, env) if side == 'python' else
                           Side([DART, '--disable-dart-dev', '--packages=.dart_tool/package_config.json',

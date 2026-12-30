@@ -7,6 +7,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
+def agent_acp(agent):
+    """Derive ACP facts from the reference harness and fixture PATH only."""
+    import harnesses
+    import shutil
+    harness = harnesses.get(agent.command)
+    acp = harness.acp if harness else {}
+    if not acp:
+        return {'supported': False, 'ready': False}
+    companion = acp.get('companion')
+    ready = agent.installed and bool(acp['argv']) and (not companion or shutil.which(companion) is not None)
+    return {**acp, 'argv': list(acp['argv']), 'supported': True, 'ready': ready,
+            'project_enforced': acp.get('project_enforced', False)}
+
+
 def service():
     import agents
     import inventory
@@ -56,7 +70,14 @@ def service():
     class MapTasks(flutter_tasks.Tasks):
         # Map scans finish at once in fixtures; commits run the real private worker.
         def start_snapshot(self,settings_path,owned,force=False):
-            self.maps={'fixture':result.build_map()}
+            snapshot = result.build_map()
+            facts = {'agent:' + agent.command: agent_acp(agent) for agent in agents.list_agents() if agent.installed}
+            for node in snapshot['nodes']:
+                acp = facts.get(node['id'], {})
+                for field in ('supported', 'ready'):
+                    if acp.get(field):
+                        node['acp_' + field] = True
+            self.maps={'fixture':snapshot}
             self.items['fixture']=SimpleNamespace(state='done',operation='map.snapshot',process=SimpleNamespace(poll=lambda:0))
             return {'task':'fixture'}
         def status(self,handle):
@@ -69,6 +90,11 @@ def service():
 
 def dispatch(current,method,params):
     import agents,agent_details,harnesses,inventory,agent_security,agent_status
+    if method == 'agents.details':
+        details = current.dispatch(method, params)
+        # These isolated homes have no ACP client editor installations.
+        details['acp'] = {**agent_acp(current.agent(params['command'])), 'clients': []}
+        return details
     if method=='scan.catalog':
         if params:raise ValueError('Unexpected fields')
         return {'agents':[asdict(a) for a in agents.list_agents()]}

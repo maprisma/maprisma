@@ -874,11 +874,12 @@ class Installer:
         os.replace(partial, version_dir)
         self.make_room(folder, downloads, models)
         self.switch(folder, release.version)
+        owner = f"# Written by Maprisma for {self.key}: it replaces or removes only files that start with this line.\n"
         if self.env_file != HOME:
-            _write(self.env_file, self.env_text(models, gpu), 0o600)
+            _write(self.env_file, owner + self.env_text(models, gpu), 0o600)
         self.configure(models)
         if self.has_service:
-            _write(UNIT_DIR / f"{self.service}.service", self.unit_text(models))
+            _write(UNIT_DIR / f"{self.service}.service", owner + self.unit_text(models))
             _systemctl("daemon-reload")
             _systemctl("enable" if start_at_login else "disable", f"{self.service}.service")
             if start_now:

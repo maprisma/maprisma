@@ -31,7 +31,15 @@ Stream<List<int>> _decompressed(String archive) async* {
       head[1] == 0xb5 &&
       head[2] == 0x2f &&
       head[3] == 0xfd) {
-    final process = await Process.start('zstd', ['-dc', '--', archive]);
+    // zstd otherwise skips the procfs link to the installer's verified
+    // descriptor. Only follow our own pinned fd, never an arbitrary link.
+    final pinned = RegExp('^/proc/$pid/fd/[0-9]+\$').hasMatch(archive);
+    final process = await Process.start('zstd', [
+      '-dc',
+      if (pinned) '--force',
+      '--',
+      archive,
+    ]);
     unawaited(process.stdin.close());
     unawaited(process.stderr.drain<void>());
     yield* process.stdout;

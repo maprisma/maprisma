@@ -71,11 +71,12 @@ final class FakeScheduler implements ProjectScheduler {
   ServiceError? failInstall;
   ServiceError? failRemove;
   ServiceError? failInstalled;
+  Completer<void>? installGate;
   Duration installDelay = Duration.zero;
   Duration removeDelay = Duration.zero;
   @override
   Future<void> install(String id, List<String> calendar) async {
-    await Future<void>.delayed(installDelay);
+    await (installGate?.future ?? Future<void>.delayed(installDelay));
     if (failInstall != null) throw failInstall!;
     installs[id] = calendar;
   }
@@ -1354,19 +1355,29 @@ void main() {
         );
         // The owner's start keeps the schedule chain busy; it closes before
         // the request's turn comes.
-        scheduler.installDelay = const Duration(milliseconds: 200);
+        final gate = scheduler.installGate = Completer<void>();
         plugin = open();
-        final taking = plugin.takeScheduleRequests();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await plugin.shutdown();
-        expect(await taking, 0);
         final spool = p.join(plugin.directory, 'schedule');
+        final taking = plugin.takeScheduleRequests();
+        late Future<void> closing;
+        try {
+          await waitUntil(
+            () => Directory(
+              spool,
+            ).listSync().any((e) => e.path.endsWith('.taken')),
+          );
+          closing = plugin.shutdown();
+        } finally {
+          gate.complete();
+          scheduler.installGate = null;
+        }
+        await closing;
+        expect(await taking, 0);
         expect(Directory(spool).listSync().map((e) => p.basename(e.path)), [
           matches(RegExp('^$id\\.[0-9a-f]{16}\\.taken\$')),
         ]);
         expect(commands, isEmpty);
         // The next owner runs it, once.
-        scheduler.installDelay = Duration.zero;
         plugin = open();
         expect(await plugin.takeScheduleRequests(), 1);
         expect(commands, hasLength(1));

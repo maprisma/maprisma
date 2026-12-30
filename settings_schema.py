@@ -118,6 +118,8 @@ class Setting:
 SCHEMA: dict[str, Setting] = {
     # Look and language
     "language": Setting("auto", _text, "Settings › Language: \"auto\" (the system's) or a language code"),
+    "skin": Setting("follow", _one_of("follow", "native", "synthwave", "cozy", "terminal", "disco", "zen"),
+                    "Flutter Settings › Skin"),
     "flutter_theme_mode": Setting("system", _one_of("system", "light", "dark"), "Flutter Settings › Theme"),
     "main_tab": Setting(None, lambda v: v is None or v in ("projects", "map"),
                         "the main tab last used: projects or map; null until the user picked one"),

@@ -123,9 +123,11 @@ class DartModelFilesParityTest(unittest.TestCase):
                     home = Path(temp) / side
                     home.mkdir()
                     seed(home, port)
+                    # Ignore running model servers on the host.
+                    (home / 'proc').mkdir(exist_ok=True)
                     env = {'HOME': str(home), 'PATH': f'{home}/.local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
                            'XDG_CONFIG_HOME': str(home / '.config'), 'XDG_CACHE_HOME': str(home / '.cache'),
-                           'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic'}
+                           'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic', 'MAPRISMA_SCAN_PROC': str(home / 'proc')}
                     src = home / 'src'
                     operations = [
                         ('model.import', {'key': 'llamacpp', 'path': str(src / 'a.gguf')}),

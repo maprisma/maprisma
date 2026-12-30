@@ -75,7 +75,11 @@ Future<void> main() async {
         } else {
           adapter = Adapter(Map<String, dynamic>.from(params['facts'] as Map));
         }
-        result = {'command': adapter.command, 'name': adapter.name};
+        result = {
+          'command': adapter.command,
+          'name': adapter.name,
+          'refused': adapter.refused,
+        };
       } else if (request.method == 'dev.linechanges') {
         final (added, removed) = lineChanges(
           params['old'] as String,

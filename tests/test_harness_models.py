@@ -109,12 +109,23 @@ class MapTest(unittest.TestCase):
         agent = mock.Mock(command="dsh")
         found = ["llama-local/qwen", "deepseek-official/deepseek-flash"]
         with mock.patch.object(online_models, "choices", lambda *a, **k: found):
-            graph.online_choices(g, agent, "agent:dsh", "qwen", "llama-local", {"llama-local": "llamacpp"}, {})
+            offered = {}
+            graph.online_choices(g, agent, "agent:dsh", "qwen", "llama-local", {"llama-local": "llamacpp"}, offered)
+            graph.add_offered_models(g, offered, lambda n: f"+{n} more")
         ids = {n.id for n in g.nodes}
         self.assertIn("cloud:deepseek", ids)
         self.assertIn("model:cloud:deepseek:deepseek-flash", ids)
         self.assertNotIn("model:cloud:llama-local:qwen", ids)            # the local LLM's box shows it
         self.assertIn(("agent:dsh", "cloud:deepseek", "offer"), {(e.source, e.target, e.kind) for e in g.edges})
+
+    def test_defaults_use_a_slot_in_the_combined_provider_list(self):
+        g = graph.Graph()
+        g.add(graph.Node("model:cloud:test:chosen", 3, "Chosen", "", "model"))
+        offered = {"cloud:test": {"chosen": "Chosen", "a": "A", "b": "B", "c": "C"}}
+        with mock.patch.object(graph, "MAX_MODELS_PER_PROVIDER", 2):
+            graph.add_offered_models(g, offered, lambda n: f"+{n} more")
+        self.assertEqual([n.id for n in g.nodes], ["model:cloud:test:chosen", "model:cloud:test:a", "more:cloud:test"])
+        self.assertEqual(g.nodes[-1].label, "+2 more")
 
 
 if __name__ == "__main__":

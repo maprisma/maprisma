@@ -211,7 +211,7 @@ def provider_name(raw: str) -> str:
     return PROVIDER_NAMES.get(raw.lower(), raw)
 
 
-def online_choices(graph, agent, aid: str, model: str, model_provider: str, local_names: dict, runtimes: dict):
+def online_choices(graph, agent, aid: str, model: str, model_provider: str, local_names: dict, offered: dict):
     """A harness with several providers (Hermes, DeepSeek Harness, Pi, …): each online provider its
     own settings (or its own built-in routes) offer, with those models, joined to it by an "offer" line
     while it uses another provider: not a connection (nothing to disconnect), only what it can switch
@@ -229,10 +229,22 @@ def online_choices(graph, agent, aid: str, model: str, model_provider: str, loca
         graph.add(Node(cid, 2, service, "", "cloud"))
         if not any(e.source == aid and e.target == cid for e in graph.edges):
             graph.link(aid, cid, "offer")
-        mid = f"model:{cid}:{name.lower()}"
-        graph.add(Node(mid, 3, name, "", "model"))
-        if not any(e.source == cid and e.target == mid for e in graph.edges):
-            graph.link(cid, mid, "serves")
+        offered.setdefault(cid, {}).setdefault(name.lower(), name)
+
+
+def add_offered_models(graph: Graph, offered: dict, more):
+    # Apply the limit once per cloud after defaults and running models are known.
+    for cid, choices in offered.items():
+        prefix = f"model:{cid}:"
+        shown = {n.id[len(prefix):] for n in graph.nodes if n.kind == "model" and n.id.startswith(prefix)}
+        available = [(key, name) for key, name in choices.items() if key not in shown]
+        slots = max(0, MAX_MODELS_PER_PROVIDER - len(shown))
+        for key, name in available[:slots]:
+            graph.add(Node(prefix + key, 3, name, "", "model"))
+            graph.link(cid, prefix + key, "serves")
+        if len(available) > slots:
+            graph.add(Node(f"more:{cid}", 3, more(len(available) - slots), "", "more", dim=True))
+            graph.link(cid, f"more:{cid}", "serves")
 
 
 def split_model(model: str) -> tuple[str, str]:
@@ -265,6 +277,7 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
     live = {}                # model node id -> names of the agents running with it now
     model_labels = {}        # a local model an agent is set to -> its name as the agent has it
 
+    offered: dict[str, dict[str, str]] = {}
     for agent in agent_list:
         if not agent.installed:
             continue
@@ -377,7 +390,7 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
             mid = f"model:runtime:{rt.key}:{model.lower()}"
             model_labels[mid] = model
             graph.link(aid, mid, "default")
-        online_choices(graph, agent, aid, model, model_provider, local_names | {n: rt.name for n, rt in stale.items()}, runtimes)
+        online_choices(graph, agent, aid, model, model_provider, local_names | {n: rt.name for n, rt in stale.items()}, offered)
 
         # The model each open instance runs with: its own --model, else the settings'.
         for chosen in instances:
@@ -424,6 +437,8 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
             server = next((s for s in inventory.mcp if s.name == ident), None) if kind == "mcp" else None
             graph.add(Node(f"{kind}:{ident}", 0, label, detail, kind, dim=True,
                            group="online" if server and server.kind == "url" else ""))
+
+    add_offered_models(graph, offered, labels["more"])
 
     # A known server without agents stays, to draw a line to it again.
     for server in inventory.mcp:
