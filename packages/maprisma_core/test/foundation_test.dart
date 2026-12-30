@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'support/test_link.dart';
 import 'package:test/test.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/core_assets.g.dart' show defaults;
@@ -229,6 +231,7 @@ void main() {
       }
       expect(safe.listSync(), isEmpty);
     },
+    testOn: 'linux',
   );
   test('foreign-owned directories refuse writes even if sticky', () {
     expect(
@@ -236,7 +239,7 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     expect(temp.listSync(), isEmpty);
-  });
+  }, testOn: 'linux');
   test('swap between resolution and pinned walk fails closed', () {
     final chosen = Directory('${temp.path}/chosen')..createSync();
     final outside = Directory('${temp.path}/outside')..createSync();
@@ -247,7 +250,23 @@ void main() {
     );
     expect(outside.listSync(), isEmpty);
     expect(Directory('${chosen.path}-old').listSync(), isEmpty);
-  });
+  }, testOn: 'linux');
+  test(
+    'Windows refuses a redirected settings directory without writing outside',
+    () {
+      final outside = Directory(p.join(temp.path, 'outside'))..createSync();
+      Directory(core.identity.configDir).parent.createSync(recursive: true);
+      createTestLink(core.identity.configDir, outside.path);
+      expect(
+        () => core.settings.update({
+          'values': {'map_light_fps': 30},
+        }),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(outside.listSync(), isEmpty);
+    },
+    testOn: 'windows',
+  );
   test('identity uses absolute XDG paths, ignores relative overrides', () {
     expect(core.identity.appId, 'com.maprisma.Maprisma');
     final id = AppIdentity(
@@ -257,8 +276,22 @@ void main() {
         'XDG_CACHE_HOME': '/tmp/cache',
       },
     );
-    expect(id.configDir, '${temp.path}/.config/maprisma');
-    expect(id.cacheDir, '/tmp/cache/maprisma');
+    expect(id.configDir, p.join(temp.path, '.config', 'maprisma'));
+    expect(id.cacheDir, p.join('/tmp/cache', 'maprisma'));
+    if (Platform.isWindows) {
+      final native = AppIdentity(
+        environment: {
+          'USERPROFILE': temp.path,
+          'XDG_CONFIG_HOME': 'relative',
+          'XDG_CACHE_HOME': p.join(temp.path, 'cache'),
+        },
+      );
+      expect(
+        native.configDir,
+        p.join(temp.path, 'AppData', 'Roaming', 'maprisma'),
+      );
+      expect(native.cacheDir, p.join(temp.path, 'cache', 'maprisma'));
+    }
   });
   test(
     'defaults; strict atomic validation; nullable deletion; unknown keys retained',
@@ -373,6 +406,28 @@ void main() {
       });
       expect(core.settings.snapshot()['addons_online'], true);
       expect(core.i18n.language, 'pl');
+      if (Platform.isWindows) {
+        final result = Process.runSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'''
+$ErrorActionPreference='Stop'
+$acl=[IO.File]::GetAccessControl($env:SETTINGS_FIXTURE)
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user) { exit 1 }
+foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($user.Value,'S-1-3-4','S-1-5-18')) {exit 2}
+}
+''',
+          ],
+          environment: {'SETTINGS_FIXTURE': core.identity.settingsPath},
+        );
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+        return;
+      }
       final fd = Posix().openAt(
         -100,
         core.identity.settingsPath,
@@ -512,6 +567,16 @@ void main() {
         ..writeAsStringSync('{"language":"pl"}');
       Link(core.identity.settingsPath).createSync(outside.path);
       expect(core.settings.load(), isEmpty);
+      if (Platform.isWindows) {
+        expect(
+          () => core.settings.update({
+            'values': {'map_light_fps': 30},
+          }),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(outside.readAsStringSync(), '{"language":"pl"}');
+        Link(core.identity.settingsPath).deleteSync();
+      }
       core.settings.update({
         'values': {'map_light_fps': 30},
       });
@@ -528,12 +593,16 @@ void main() {
       ).writeAsStringSync('x' * (settingsMaxBytes + 1));
       expect(core.settings.load(), isEmpty);
       File(core.identity.settingsPath).deleteSync();
-      expect(
-        Process.runSync('/usr/bin/mkfifo', [
-          core.identity.settingsPath,
-        ]).exitCode,
-        0,
-      );
+      if (Platform.isLinux) {
+        expect(
+          Process.runSync('/usr/bin/mkfifo', [
+            core.identity.settingsPath,
+          ]).exitCode,
+          0,
+        );
+      } else {
+        File(core.identity.settingsPath).writeAsStringSync('{broken');
+      }
       expect(core.settings.load(), isEmpty);
     },
   );
@@ -575,7 +644,7 @@ void main() {
     } finally {
       posix.close(fd);
     }
-  });
+  }, testOn: 'linux');
   test(
     'pidfd checks start-time and UID and never signals mismatched identity',
     () async {
@@ -601,6 +670,7 @@ void main() {
         child.kill();
       }
     },
+    testOn: 'linux',
   );
   test(
     'theme bounded TOML filtering, nested tables, look gating, bad syntax',
@@ -757,6 +827,7 @@ void main() {
       );
       expect(pangoFamily('Hack'), 'Hack');
     },
+    testOn: 'linux',
   );
 }
 

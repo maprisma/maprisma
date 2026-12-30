@@ -97,3 +97,51 @@ T withTrustedWindowsConfig<T>(String path, T Function(bool exists) read) {
     }
   });
 }
+
+final _pinDirectory = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf16>),
+      Pointer<Void> Function(Pointer<Utf16>)
+    >('maprisma_history_pin_directory');
+
+/// Create missing directories one component at a time. Hold each component
+/// against replacement until the synchronous settings transaction completes.
+T withPinnedWindowsDirectory<T>(String path, T Function() body) {
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid settings directory', path);
+  }
+  return using((arena) {
+    final pin = _pinDirectory(
+      p.normalize(path).toNativeUtf16(allocator: arena),
+    );
+    if (pin == nullptr) {
+      throw FileSystemException('Unsafe settings directory', path);
+    }
+    try {
+      return body();
+    } finally {
+      _unpinRead(pin);
+    }
+  });
+}
+
+final _privateAcl = windowsBridge
+    .lookupFunction<
+      Int32 Function(Pointer<Utf16>),
+      int Function(Pointer<Utf16>)
+    >('maprisma_private_directory_acl');
+
+void protectWindowsStore(String path) {
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid private directory', path);
+  }
+  using((arena) {
+    if (_privateAcl(p.normalize(path).toNativeUtf16(allocator: arena)) == 0) {
+      throw FileSystemException('Unable to restrict Windows folder ACL', path);
+    }
+  });
+}
