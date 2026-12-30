@@ -224,6 +224,7 @@ void main() {
       writeExecutable('${temp.path}/bin', 'lms', '#!/bin/sh\n');
       final core = CoreService(
         environment: {
+          'MAPRISMA_SCAN_PROC': '${temp.path}/empty-proc',
           'HOME': temp.path,
           'PATH': '${temp.path}/bin',
           'MAPRISMA_DESKTOP': 'generic',
@@ -309,8 +310,32 @@ void main() {
         ollamaProc.kill(ProcessSignal.sigkill);
       });
 
+      // Scan only our fixture servers. A real server on the developer's
+      // desktop must not become a fallback when the fixture exits.
+      final proc = Directory('${temp.path}/proc')..createSync();
+      void fixtureProcess(int pid, String name, List<String> argv, String env) {
+        final root = Directory('${proc.path}/$pid')..createSync();
+        File('${root.path}/comm').writeAsStringSync(name);
+        File('${root.path}/cmdline').writeAsStringSync(argv.join('\x00'));
+        File('${root.path}/environ').writeAsStringSync(env);
+      }
+
+      fixtureProcess(llamaProc.pid, 'llama-server', [
+        llamaBin.path,
+        '--host',
+        '127.0.0.1',
+        '--port',
+        '$llamaPort',
+        '-m',
+        llamaModel.path,
+      ], '');
+      fixtureProcess(ollamaProc.pid, 'ollama', [
+        ollamaBin.path,
+        'serve',
+      ], 'OLLAMA_HOST=127.0.0.1:$ollamaPort');
       final core = CoreService(
         environment: {
+          'MAPRISMA_SCAN_PROC': proc.path,
           'HOME': temp.path,
           'PATH': '$binDir:/usr/bin:/bin',
           'MAPRISMA_DESKTOP': 'generic',
@@ -334,6 +359,7 @@ void main() {
       // MUST still hit the pinned llama.cpp endpoint, never switch to Ollama.
       llamaProc.kill(ProcessSignal.sigkill);
       await llamaProc.exitCode;
+      Directory('${proc.path}/${llamaProc.pid}').deleteSync(recursive: true);
       final snapAfter = await core.dispatchAsync('dictation.snapshot', {});
       expect(
         snapAfter['active_label'],

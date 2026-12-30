@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:maprisma_core/src/agent_progress.dart';
 import 'package:maprisma_core/src/ai_activity_log.dart';
 import 'package:maprisma_core/src/identity.dart';
+import 'package:maprisma_core/src/core.dart' show CoreService;
+import 'package:maprisma_core/src/history_import.dart' show historySources;
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/pty_sessions.dart' show processIdentity;
 import 'package:maprisma_core/src/scan_files.dart';
@@ -244,9 +246,21 @@ void main() {
         }),
       );
       final log = AiActivityLog(ScanFiles(identity), settings);
+      // A system-wide agent can be discoverable even with an empty HOME
+      // and PATH. Compare both frontends to the same local source inventory.
+      final service = CoreService(
+        environment: identity.environment,
+        migrate: false,
+      );
+      addTearDown(service.dispose);
+      final importer = service.historyImporter();
       final expected = {
         ...log.report({'from_day': day, 'through_day': day}),
-        'import_sources': <Object>[],
+        'import_sources': historySources(
+          importer.adapters,
+          ScanFiles(identity),
+          importer.installed,
+        ),
       };
       expect(expected['entries'].single['topic'], 'editing');
       Future<String> cli(String format) async {

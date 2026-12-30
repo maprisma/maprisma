@@ -650,6 +650,7 @@ void main() {
         }),
       );
       environment = {
+        'MAPRISMA_SCAN_PROC': '${home.path}/empty-proc',
         'HOME': home.path,
         'PATH': bin.path,
         'MAPRISMA_DESKTOP': 'generic',
