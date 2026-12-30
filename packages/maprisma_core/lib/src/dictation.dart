@@ -10,6 +10,8 @@ import 'protocol.dart' show ServiceError;
 import 'read_service.dart';
 import 'service_i18n.dart';
 import 'settings.dart';
+import 'windows_dictation.dart';
+import 'windows_config.dart';
 
 const whisperStarterModels = <Map<String, dynamic>>[
   {
@@ -59,8 +61,12 @@ final class DictationService {
     this.settings,
     this.desktop,
     this.i18n,
-    this.reads,
-  );
+    this.reads, {
+    this.microphone,
+  });
+
+  final MicrophoneInput Function()? microphone;
+  WindowsRecording? _windowsRecording;
 
   final AppIdentity identity;
   final SettingsStore settings;
@@ -401,7 +407,7 @@ final class DictationService {
         }
       }
     }
-    final recorder = _recorderBinary() != null;
+    final recorder = _hasRecorder;
     final dirs = <String>{
       _managedWhisperDir,
       p.join(identity.home, '.local', 'share', 'voxtype', 'models'),
@@ -605,7 +611,7 @@ final class DictationService {
         }
       }
     }
-    final recorder = _recorderBinary() != null;
+    final recorder = _hasRecorder;
     // The one server the audio goes to: the first running one on a loopback
     // address. Its name and address are shown before a recording; nothing
     // else is tried when it fails (no other server, no Whisper instead).
@@ -653,7 +659,7 @@ final class DictationService {
     }
     final found = _findOnlineKey();
     final provider = found.$1;
-    final ready = provider.isNotEmpty && _recorderBinary() != null;
+    final ready = provider.isNotEmpty && _hasRecorder;
     final hint = _onlineCostHint(provider);
     return {
       'provider': provider,
@@ -708,6 +714,12 @@ final class DictationService {
     return ('', '', '', '');
   }
 
+  bool get _hasRecorder => Platform.isWindows
+      ? microphone != null ||
+            _windowsRecording != null ||
+            windowsMicrophoneAvailable()
+      : _recorderBinary() != null;
+
   String? _recorderBinary() =>
       _which('pw-record') ?? _which('arecord') ?? _which('ffmpeg');
 
@@ -728,6 +740,9 @@ final class DictationService {
   }
 
   Map<String, dynamic> _prepareStart() {
+    if (_transcribing) {
+      throw ServiceError('action_refused', i18n.text('Transcribing…'));
+    }
     final snap = snapshot();
     if (snap['enabled'] != true) {
       throw ServiceError(
@@ -817,6 +832,29 @@ final class DictationService {
       return {'recording': id, 'engine': 'omarchy', 'mode': 'omarchy'};
     }
 
+    if (Platform.isWindows) {
+      final dir = Directory.systemTemp.createTempSync('maprisma-dictation-');
+      final path = p.join(dir.path, 'capture.wav');
+      try {
+        protectWindowsStore(dir.path);
+        _windowsRecording = WindowsRecording.start(path, microphone);
+      } on Object {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        throw ServiceError(
+          'action_refused',
+          i18n.text(
+            'No speech was recorded. Check your microphone and try again.',
+          ),
+        );
+      }
+      _recordingId = id;
+      _activeEngine = active;
+      _pinnedLocalTarget = pinnedTarget;
+      _recordingMode = 'wav';
+      _recordingDir = dir;
+      _recordingWav = path;
+      return {'recording': id, 'engine': active, 'mode': 'wav'};
+    }
     final recorder = _recorderBinary();
     if (recorder == null) {
       throw ServiceError(
@@ -1083,6 +1121,22 @@ final class DictationService {
     _transcribing = true;
 
     try {
+      final windows = _windowsRecording;
+      _windowsRecording = null;
+      if (windows != null) {
+        try {
+          if (!windows.finish()) {
+            throw const FileSystemException('Empty capture');
+          }
+        } on FileSystemException {
+          throw ServiceError(
+            'action_refused',
+            i18n.text(
+              'No speech was recorded. Check your microphone and try again.',
+            ),
+          );
+        }
+      }
       // Wait briefly if the WAV header is still being created, then close the
       // watchdog pipe so `/bin/sh` sends SIGINT to pw-record and waits for it.
       if (wavPath != null) {
@@ -1158,9 +1212,16 @@ final class DictationService {
   }) async {
     Process process;
     try {
+      final curl = Platform.isWindows && executable == 'curl';
+      final binary = curl
+          ? whichIn('curl', identity.environment['PATH'], absoluteOnly: true)
+          : executable;
+      if (binary == null || (curl && !binary.endsWith('.exe'))) {
+        return (127, '', '');
+      }
       process = await Process.start(
-        executable,
-        args,
+        binary,
+        curl ? ['-q', ...args] : args,
         environment: identity.environment,
       );
     } on ProcessException {
@@ -1326,6 +1387,8 @@ final class DictationService {
   }
 
   void _abortRecording() {
+    _windowsRecording?.cancel();
+    _windowsRecording = null;
     final pid = _recordingPid;
     final proc = _recorderProcess;
     final dir = _recordingDir;

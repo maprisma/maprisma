@@ -336,6 +336,39 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
   io.close(file);
 }
 
+/// Windows task tabs reuse their preview name. Other prompts use fresh names.
+String writeWindowsPrompt(String prompt, String dir, {String? taskName}) {
+  final norm = p.normalize(dir);
+  if (taskName != null && !_windowsName.hasMatch(taskName)) {
+    throw const FormatException('Invalid task name');
+  }
+  if (p.split(dir).contains('..')) {
+    throw FileSystemException('Unsafe prompt folder', dir);
+  }
+  // Create a dedicated private leaf without changing existing directory ACLs.
+  if (!Directory(norm).existsSync()) {
+    try {
+      createWindowsConfig(norm);
+    } on FileSystemException {
+      if (!Directory(norm).existsSync()) rethrow;
+    }
+  }
+  return withPinnedWindowsDirectory(dir, () {
+    _pruneWindows(norm, const Duration(hours: 24));
+    final random = Random.secure();
+    final name =
+        taskName ??
+        "${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}.md";
+    final path = p.join(norm, name);
+    createWindowsConfig(
+      path,
+      replace: taskName != null,
+      bytes: utf8.encode(prompt.replaceAll('\x00', '')),
+    );
+    return path;
+  });
+}
+
 /// The prompt in a fresh file (0600, random name, never through a link) in
 /// [dir] (pinned with [pinPromptDir], old prompt files pruned first); its
 /// path. The caller deletes it with [deletePromptFile] when the run has
@@ -343,31 +376,7 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
   final norm = p.normalize(dir);
   if (Platform.isWindows) {
-    if (p.split(dir).contains('..')) {
-      throw FileSystemException('Unsafe prompt folder', dir);
-    }
-    // Create a dedicated private leaf without changing existing directory ACLs.
-    if (!Directory(norm).existsSync()) {
-      try {
-        createWindowsConfig(norm);
-      } on FileSystemException {
-        if (!Directory(norm).existsSync()) rethrow;
-      }
-    }
-    return withPinnedWindowsDirectory(dir, () {
-      _pruneWindows(norm, const Duration(hours: 24));
-      final random = Random.secure();
-      final name = List.generate(
-        16,
-        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-      ).join();
-      final path = p.join(norm, '$name.md');
-      createWindowsConfig(
-        path,
-        bytes: utf8.encode(prompt.replaceAll('\x00', '')),
-      );
-      return path;
-    });
+    return writeWindowsPrompt(prompt, dir);
   }
   final io = posix ?? (Platform.isLinux ? Posix() : PortablePosix());
   if (!Platform.isLinux && posix == null) {
