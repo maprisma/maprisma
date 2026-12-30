@@ -29,4 +29,4 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - run: dart test --reporter expanded test/gguf_regular_test.dart test/agent_readers_test.dart
+      - run: dart test --reporter expanded test/gguf_regular_test.dart test/agent_readers_test.dart test/llama_tune_test.dart

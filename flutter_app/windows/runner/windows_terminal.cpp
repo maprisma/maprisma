@@ -132,7 +132,7 @@ API HANDLE owned_open(const wchar_t* path, int flags, unsigned long long* values
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | ((flags & 2) ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), nullptr);
   BY_HANDLE_FILE_INFORMATION info{};
-  if (!GetFileInformationByHandle(file.h,&info) ||
+  if (GetFileType(file.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(file.h,&info) ||
       (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
       !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.h)) return nullptr;
   DWORD bytes=0;

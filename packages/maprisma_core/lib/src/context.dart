@@ -65,7 +65,18 @@ RandomAccessFile _openRegular(String path) {
 Map<String, dynamic> readGguf(String path) {
   if (Platform.isWindows) {
     final io = WindowsScanFiles();
-    final target = File(path).resolveSymbolicLinksSync();
+    // Reject device namespaces, UNC paths and alternate streams before
+    // opening anything. Inspect and read the same native disk handle.
+    final target = p.normalize(path);
+    if (!RegExp(r'^[A-Za-z]:\\').hasMatch(target) ||
+        target.contains(':', 2) ||
+        target.contains('\x00') ||
+        RegExp(
+          r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[. ]|$)',
+          caseSensitive: false,
+        ).hasMatch(p.basename(target))) {
+      throw const FormatException('not a local model file');
+    }
     final result = io.readChecked(target, (fd, size) {
       var offset = 0;
       void advance(int count) {
@@ -80,7 +91,7 @@ Map<String, dynamic> readGguf(String path) {
         advance(count);
         return io.readAt(fd, start, count);
       }, advance);
-    });
+    }, follow: true);
     if (result == null) throw const FormatException('not a regular file');
     return result;
   }

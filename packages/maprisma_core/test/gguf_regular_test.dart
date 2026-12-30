@@ -67,6 +67,17 @@ void main() {
     },
   );
 
+  test('device and network names are refused before opening', () {
+    for (final path in [
+      r'\\.\pipe\model.gguf',
+      r'\\host\share\m.gguf',
+      r'C:\NUL.gguf',
+      r'C:\m.gguf:stream',
+    ]) {
+      expect(() => readGguf(path), throwsFormatException);
+    }
+  }, testOn: 'windows');
+
   test('a regular file and a link to one still read', () {
     File('${dir.path}/m.gguf').writeAsBytesSync([
       ...'GGUF'.codeUnits,
@@ -76,7 +87,15 @@ void main() {
       0,
       ...List.filled(16, 0),
     ]);
-    Link('${dir.path}/l.gguf').createSync('${dir.path}/m.gguf');
+    try {
+      Link('${dir.path}/l.gguf').createSync('${dir.path}/m.gguf');
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+      markTestSkipped(
+        'Creating file links requires Windows Developer Mode or the symlink privilege.',
+      );
+      return;
+    }
     for (final path in ['${dir.path}/m.gguf', '${dir.path}/l.gguf']) {
       expect(readGguf(path), isEmpty);
     }
