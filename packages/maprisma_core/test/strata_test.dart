@@ -1,6 +1,7 @@
 // Review 064: Strata's rules in the Dart core (provider_strata twins).
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/model_guard.dart' show GpuUsage;
@@ -122,9 +123,9 @@ void main() {
           ..writeAsStringSync('');
       }
       final insideLink = '${home.path}/link-python';
-      Link(insideLink).createSync(python);
+      if (!fixtureSymlink(insideLink, python)) return;
       final outsideLink = '$data/terminal/0.1.57/python/bin/evil';
-      Link(outsideLink).createSync(elsewhere);
+      if (!fixtureSymlink(outsideLink, elsewhere)) return;
       const server = ['-m', 'serve.server', '--config', '/x'];
       expect(strata.owns(python), isTrue);
       expect(strata.owns(binary), isTrue);

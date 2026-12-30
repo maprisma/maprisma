@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'windows_install.dart';
+import 'windows_config.dart';
+import 'windows_scan_files.dart';
 import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'context.dart' show bestContext;
@@ -532,8 +534,7 @@ final class InstallHost {
   String get binDir => '$home/.local/bin';
   String get unitDir => '$home/.config/systemd/user';
 
-  /// _write: a new file beside it, its mode set, then renamed over.
-  void write(String path, String text, [int mode = 0x1a4]) {
+  static void _validateText(String path, String text) {
     if ((path.endsWith('.service') || path.endsWith('.desktop')) &&
         (text.replaceAll(' %U', '').contains('%') ||
             text.codeUnits.any((c) => c < 32 && c != 10))) {
@@ -541,6 +542,11 @@ final class InstallHost {
         '${p.basename(path)}: a path holds characters a service file cannot have',
       );
     }
+  }
+
+  /// _write: a new file beside it, its mode set, then renamed over.
+  void write(String path, String text, [int mode = 0x1a4]) {
+    _validateText(path, text);
     Directory(p.dirname(path)).createSync(recursive: true);
     posix.replaceFile(path, utf8.encode(text), mode);
   }
@@ -640,10 +646,19 @@ abstract class Installer {
         FileSystemEntityType.notFound) {
       return null;
     }
-    final head = host.posix.readChecked(
+    final reader = Platform.isWindows ? WindowsScanFiles() : host.posix;
+    List<int>? read() => reader.readChecked(
       path,
-      (fd, size) => host.posix.readAt(fd, 0, size < 65536 ? size : 65536),
+      (fd, size) => reader.readAt(fd, 0, size < 65536 ? size : 65536),
     );
+    final List<int>? head;
+    try {
+      head = Platform.isWindows
+          ? withTrustedWindowsConfig(path, (exists) => exists ? read() : null)
+          : read();
+    } on FileSystemException {
+      return false;
+    }
     if (head == null) return false;
     return utf8.decode(head, allowMalformed: true).split('\n').first ==
         ownerLine;
@@ -664,6 +679,19 @@ abstract class Installer {
   /// Write one of ownFiles, starting with ownerLine; never over a foreign
   /// file (checked again right before the write).
   void writeOwn(String path, String text, [int mode = 0x1a4]) {
+    if (Platform.isWindows) {
+      InstallHost._validateText(path, text);
+      withPinnedWindowsDirectory(p.dirname(path), () {
+        final ours = owns(path);
+        if (ours == false) throw _foreign(path);
+        createWindowsConfig(
+          path,
+          bytes: utf8.encode('$ownerLine\n$text'),
+          replace: ours == true,
+        );
+      });
+      return;
+    }
     if (owns(path) == false) throw _foreign(path);
     host.write(path, '$ownerLine\n$text', mode);
   }
@@ -1453,6 +1481,7 @@ _LlamaUnitSnapshot? _readAndPatchLlamaUnit(
   Posix posix, {
   String? expectedOld,
 }) {
+  if (!Platform.isLinux) return null;
   try {
     checkTrusted(p.dirname(path), posix);
   } on Object {

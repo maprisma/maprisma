@@ -5,6 +5,7 @@ import 'package:maprisma_core/src/change_history.dart';
 import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
+import 'support/private_fixture.dart';
 
 /// The changes kept on disk: listed newest first with what Undo would still
 /// put back; Undo by id after a restart; a change edited again since is left
@@ -29,8 +30,8 @@ void main() {
       );
 
   test('listed newest first, undone by id, edited ones left alone', () {
-    final a = File('${home.path}/a.json')..writeAsStringSync('{}');
-    final b = File('${home.path}/b.json')..writeAsStringSync('{}');
+    final a = writePrivateFixture('${home.path}/a.json', '{}');
+    final b = writePrivateFixture('${home.path}/b.json', '{}');
     apply(a.path, '{}', '{"x": 1}', DateTime(2026, 10, 30, 9));
     apply(b.path, '{}', '{"y": 1}', DateTime(2026, 10, 30, 10));
     var history = changeHistory(files, backups);
@@ -55,8 +56,8 @@ void main() {
   });
 
   test('an apply that stopped after its manifest', () {
-    final a = File('${home.path}/a.json')..writeAsStringSync('{}');
-    final b = File('${home.path}/b.json')..writeAsStringSync('{}');
+    final a = writePrivateFixture('${home.path}/a.json', '{}');
+    final b = writePrivateFixture('${home.path}/b.json', '{}');
     final folder = files.apply(
       Plan(
         'claude',

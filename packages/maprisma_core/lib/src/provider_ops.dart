@@ -10,48 +10,14 @@ import 'model_capacity.dart';
 import 'model_hub.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
+import 'local_server.dart' show checkOwnPeer, loopbackListeners, ownPort;
+export 'local_server.dart' show loopbackListeners, ownPort;
 
 /// llm_engine.MODEL_KEY (Python's \w is Unicode).
 final modelKey = RegExp(
   r'^[A-Za-z0-9][\p{L}\p{N}_.:/@+-]{0,199}$',
   unicode: true,
 );
-
-/// loopback.loopback_listeners: owners of the sockets listening on a
-/// loopback-reachable address on this TCP port (/proc/net/tcp and tcp6).
-List<int> loopbackListeners(int port, {String proc = '/proc/net'}) {
-  final owners = <int>[];
-  for (final name in ['tcp', 'tcp6']) {
-    final String text;
-    try {
-      text = File('$proc/$name').readAsStringSync();
-    } on FileSystemException {
-      continue;
-    }
-    for (final line in const LineSplitter().convert(text).skip(1)) {
-      final f = line.trim().split(RegExp(r'\s+'));
-      if (f.length < 8 || f[3] != '0A') continue;
-      final at = f[1].indexOf(':');
-      if (at < 0 || int.tryParse(f[1].substring(at + 1), radix: 16) != port) {
-        continue;
-      }
-      final address = f[1].substring(0, at);
-      final reachable = name == 'tcp'
-          ? address == '00000000' || address.endsWith('7F')
-          : address == '0' * 32 ||
-                address == '${'0' * 24}01000000' ||
-                address.startsWith('${'0' * 16}FFFF0000') &&
-                    address.endsWith('7F');
-      if (reachable) owners.add(int.parse(f[7]));
-    }
-  }
-  return owners;
-}
-
-bool ownPort(int port, int uid, {String proc = '/proc/net'}) {
-  final owners = loopbackListeners(port, proc: proc);
-  return owners.isNotEmpty && owners.every((o) => o == uid);
-}
 
 int portOf(RuntimeRecord rt) {
   final at = rt.address.lastIndexOf(':');
@@ -82,6 +48,35 @@ Future<T?> withHttpDeadline<T>(
   }
 }
 
+/// Direct loopback only. Callers must also check the listener before opening
+/// a request and disable redirects on the request.
+HttpClient localProviderClient(int port, Duration timeout) {
+  final client = HttpClient()
+    ..connectionTimeout = timeout
+    ..findProxy = (_) => 'DIRECT';
+  if (Platform.isWindows) {
+    client.connectionFactory = (_, _, _) async {
+      final task = await Socket.startConnect(
+        InternetAddress.loopbackIPv4,
+        port,
+      );
+      return ConnectionTask.fromSocket(
+        task.socket.then((socket) async {
+          try {
+            await checkOwnPeer(socket, port, uid: null);
+            return socket;
+          } catch (_) {
+            socket.destroy();
+            rethrow;
+          }
+        }),
+        task.cancel,
+      );
+    };
+  }
+  return client;
+}
+
 /// gpu_usage.http_json: a JSON reply from our own server on 127.0.0.1, or null.
 /// `timeout` is the budget for the whole exchange (withHttpDeadline).
 Future<dynamic> httpJson(
@@ -92,14 +87,20 @@ Future<dynamic> httpJson(
   Map? body,
   Duration timeout = const Duration(milliseconds: 1500),
 }) async {
-  if (port == 0 || !ownPort(port, uid)) return null;
-  final client = HttpClient()..connectionTimeout = timeout;
+  if (port < 1 ||
+      port > 65535 ||
+      !path.startsWith('/') ||
+      !ownPort(port, uid)) {
+    return null;
+  }
+  final client = localProviderClient(port, timeout);
   try {
     return await withHttpDeadline<dynamic>(client, timeout, () async {
       final request = await client.openUrl(
         method,
         Uri.parse('http://127.0.0.1:$port$path'),
       );
+      request.followRedirects = false;
       if (body != null) {
         // One body with its length, as http.client sends it (no chunked encoding).
         final data = utf8.encode(jsonEncode(body));
@@ -113,7 +114,7 @@ Future<dynamic> httpJson(
         bytes.addAll(chunk);
         if (bytes.length > 1024 * 1024) return null;
       }
-      if (response.statusCode >= 400) return null;
+      if (response.statusCode >= 300) return null;
       return bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes));
     });
   } finally {

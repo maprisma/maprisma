@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/core_tasks.dart';
+import 'package:maprisma_core/src/features/windows_history_io.dart';
 import 'package:maprisma_core/src/mcp_tools.dart';
 import 'package:test/test.dart';
 
@@ -19,7 +20,7 @@ for line in sys.stdin:
 
 Map<String, dynamic> _entry(String script) => {
   'transport': 'stdio',
-  'command': 'python3',
+  'command': Platform.isWindows ? 'python' : 'python3',
   'args': [script],
   'env': {'SECRET_KEY': 'kept-private'},
   'url': '',
@@ -35,6 +36,74 @@ void main() {
     File(script).writeAsStringSync(_server);
   });
   tearDown(() => home.deleteSync(recursive: true));
+  test('Windows cache persists only the public tools response', () async {
+    final io = WindowsHistoryIo();
+    final result = await askAndKeep(
+      'fixture',
+      _entry(script),
+      home: home.path,
+      environment: Platform.environment,
+      write: io.atomicWrite,
+    );
+    expect(result['status'], 'ok');
+    final path = toolsCacheFile(home.path, 'fixture');
+    final text = utf8.decode(io.readRegular(path, maxLine));
+    expect(text, isNot(contains('kept-private')));
+    expect(jsonDecode(text)['tools'], result['tools']);
+  }, testOn: 'windows');
+
+  test('Windows refuses embedded NULs before starting a server', () async {
+    final entry = _entry(script);
+    final marker = File("${home.path}/started");
+    File(script).writeAsStringSync("open('started', 'w').close()\n$_server");
+    final executable =
+        (Process.runSync("python", [
+                  "-c",
+                  "import sys; print(sys.executable)",
+                ]).stdout
+                as String)
+            .trim();
+    expect(File(executable).existsSync(), isTrue);
+    for (final change in [
+      {'command': '$executable\x00.exe'},
+      {
+        'args': ['$script\x00.py'],
+      },
+      {
+        'env': {'VALUE': 'x\x00OTHER=y'},
+      },
+    ]) {
+      await expectLater(
+        askTools(
+          {...entry, ...change},
+          home: home.path,
+          environment: Platform.environment,
+        ),
+        throwsA(isA<AskError>()),
+      );
+      expect(marker.existsSync(), isFalse);
+    }
+    for (final name in ['BAD=KEY', 'BAD\x00KEY']) {
+      await expectLater(
+        askTools(
+          {
+            ...entry,
+            'env': {name: 'v'},
+          },
+          home: home.path,
+          environment: Platform.environment,
+        ),
+        throwsFormatException,
+      );
+      expect(marker.existsSync(), isFalse);
+    }
+    await askTools(
+      {...entry, 'command': executable},
+      home: home.path,
+      environment: Platform.environment,
+    );
+    expect(marker.existsSync(), isTrue);
+  }, testOn: 'windows');
 
   test('a set-up server asked through the private worker', () async {
     final tasks = CoreTasks([
@@ -114,11 +183,23 @@ for _ in sys.stdin:
     final pid = int.tryParse(File(pidFile).readAsStringSync().trim());
     expect(pid, isNotNull);
     final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (Directory('/proc/$pid').existsSync() &&
-        DateTime.now().isBefore(deadline)) {
+    bool alive() {
+      if (!Platform.isWindows) return Directory('/proc/$pid').existsSync();
+      final list = Process.runSync('tasklist.exe', [
+        '/fi',
+        'PID eq $pid',
+        '/fo',
+        'csv',
+        '/nh',
+      ]);
+      expect(list.exitCode, 0);
+      return list.stdout.toString().contains(',"$pid",');
+    }
+
+    while (alive() && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    expect(Directory('/proc/$pid').existsSync(), isFalse);
+    expect(alive(), isFalse);
   });
 
   test(

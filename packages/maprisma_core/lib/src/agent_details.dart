@@ -344,7 +344,7 @@ final class DetailReaders {
     }
     final path = seen.file;
     if (path == null) return '';
-    final stat = files.posix.lstatFull(path);
+    final stat = files.metadata.lstatFull(path);
     if (stat == null) {
       _claudeSeen = (root: root, at: now, file: null); // gone: look again
       return '';
@@ -380,7 +380,7 @@ final class DetailReaders {
   }
 
   bool _isFolder(String path) {
-    final stat = files.posix.lstatFull(path);
+    final stat = files.metadata.lstatFull(path);
     return stat != null && stat.mode & 0xF000 == 0x4000;
   }
 
@@ -397,7 +397,7 @@ final class DetailReaders {
     while (todo.isNotEmpty) {
       final (folder, depth) = todo.removeLast();
       for (final path in files.list(folder, limit: 2000)) {
-        final stat = files.posix.lstatFull(path);
+        final stat = files.metadata.lstatFull(path);
         if (stat == null) continue;
         final kind = stat.mode & 0xF000;
         if (depth < levels && kind == 0x4000) {

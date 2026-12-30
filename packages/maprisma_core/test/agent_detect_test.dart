@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/addons.dart';
@@ -17,7 +18,7 @@ void main() {
     final file = File(p.join(folder, name))
       ..createSync(recursive: true)
       ..writeAsStringSync(text);
-    Process.runSync('chmod', ['+x', file.path]);
+    if (!Platform.isWindows) Process.runSync('chmod', ['+x', file.path]);
   }
 
   (bool, String, String) detect(String path) {
@@ -56,7 +57,10 @@ void main() {
     final version = Directory(
       p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
     )..createSync(recursive: true);
-    Link(p.join(version.parent.path, 'latest')).createSync('./1.4.11');
+    createTestLink(
+      p.join(version.parent.path, 'latest'),
+      Platform.isWindows ? version.path : './1.4.11',
+    );
     final identity = AppIdentity(
       environment: {'HOME': home.path, 'PATH': system},
     );
@@ -85,7 +89,10 @@ void main() {
     final version = Directory(
       p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
     )..createSync(recursive: true);
-    Link(p.join(version.parent.path, 'latest')).createSync('./1.4.11');
+    createTestLink(
+      p.join(version.parent.path, 'latest'),
+      Platform.isWindows ? version.path : './1.4.11',
+    );
     final identity = AppIdentity(
       environment: {
         'HOME': home.path,
@@ -159,6 +166,22 @@ void main() {
     made(p.join(system, 'hermes')); // the Hermes JavaScript engine
     expect(of('openclaw'), (false, '', ''));
     expect(of('hermes'), (false, '', ''));
+    if (Platform.isWindows) {
+      // npm and pipx launchers use backslashes. No script is executed.
+      made(
+        p.join(system, 'openclaw.cmd'),
+        r'@node "%~dp0\node_modules\openclaw\openclaw.mjs" %*',
+      );
+      expect(of('openclaw'), (true, '', 'system'));
+      made(p.join(system, 'hermes.cmd'), r'@mise x hermes-agent -- hermes %*');
+      expect(of('hermes'), (false, '', ''));
+      made(
+        p.join(system, 'hermes.cmd'),
+        r'@"C:\tools\hermes-agent\Scripts\hermes.exe" %*',
+      );
+      expect(of('hermes'), (true, '', 'system'));
+      return;
+    }
     File(p.join(system, 'openclaw')).deleteSync(); // npm -g: a link into it
     Link(p.join(system, 'openclaw')).createSync(
       made(p.join(home.path, 'npm/lib/node_modules/openclaw/openclaw.mjs')),
@@ -305,7 +328,11 @@ void main() {
   });
 
   test('xdg-terminal-exec without a terminal entry is passed over', () {
-    program(system, 'xdg-terminal-exec', '#!/bin/sh\nexit 1\n');
+    program(
+      system,
+      Platform.isWindows ? 'xdg-terminal-exec.cmd' : 'xdg-terminal-exec',
+      Platform.isWindows ? '@exit /b 1' : '#!/bin/sh\nexit 1\n',
+    );
     program(system, 'cosmic-term');
     expect(GenericDesktop({'PATH': system}).terminal(), [
       p.join(system, 'cosmic-term'),
@@ -314,10 +341,17 @@ void main() {
   });
 
   test('a working xdg-terminal-exec comes first', () {
-    program(system, 'xdg-terminal-exec', '#!/bin/sh\nexit 0\n');
+    final launcher = Platform.isWindows
+        ? 'xdg-terminal-exec.cmd'
+        : 'xdg-terminal-exec';
+    program(
+      system,
+      launcher,
+      Platform.isWindows ? '@exit /b 0' : '#!/bin/sh\nexit 0\n',
+    );
     program(system, 'cosmic-term');
     expect(GenericDesktop({'PATH': system}).terminal(), [
-      p.join(system, 'xdg-terminal-exec'),
+      p.join(system, launcher),
     ]);
   });
 }

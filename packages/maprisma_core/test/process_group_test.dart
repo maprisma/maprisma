@@ -1,3 +1,7 @@
+// These fixtures use Linux sessions, signals and /proc to verify descendants.
+@TestOn('linux')
+library;
+
 import 'dart:io';
 
 import 'package:maprisma_core/src/model_hub.dart' show boundedOutput;

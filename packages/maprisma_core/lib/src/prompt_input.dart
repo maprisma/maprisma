@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import 'features/portable_posix.dart';
 import 'posix_ffi.dart';
+import 'features/windows_history_io.dart';
+import 'windows_config.dart';
 
 /// How a prompt reaches an agent (Maprisma 2.2.4): never in its process
 /// arguments, which every local account can read in `/proc/<pid>/cmdline`.
@@ -334,12 +336,48 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
   io.close(file);
 }
 
+/// Windows task tabs reuse their preview name. Other prompts use fresh names.
+String writeWindowsPrompt(String prompt, String dir, {String? taskName}) {
+  final norm = p.normalize(dir);
+  if (taskName != null && !_windowsName.hasMatch(taskName)) {
+    throw const FormatException('Invalid task name');
+  }
+  if (p.split(dir).contains('..')) {
+    throw FileSystemException('Unsafe prompt folder', dir);
+  }
+  // Create a dedicated private leaf without changing existing directory ACLs.
+  if (!Directory(norm).existsSync()) {
+    try {
+      createWindowsConfig(norm);
+    } on FileSystemException {
+      if (!Directory(norm).existsSync()) rethrow;
+    }
+  }
+  return withPinnedWindowsDirectory(dir, () {
+    _pruneWindows(norm, const Duration(hours: 24));
+    final random = Random.secure();
+    final name =
+        taskName ??
+        "${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}.md";
+    final path = p.join(norm, name);
+    createWindowsConfig(
+      path,
+      replace: taskName != null,
+      bytes: utf8.encode(prompt.replaceAll('\x00', '')),
+    );
+    return path;
+  });
+}
+
 /// The prompt in a fresh file (0600, random name, never through a link) in
 /// [dir] (pinned with [pinPromptDir], old prompt files pruned first); its
 /// path. The caller deletes it with [deletePromptFile] when the run has
 /// ended.
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
   final norm = p.normalize(dir);
+  if (Platform.isWindows) {
+    return writeWindowsPrompt(prompt, dir);
+  }
   final io = posix ?? (Platform.isLinux ? Posix() : PortablePosix());
   if (!Platform.isLinux && posix == null) {
     final folder = Directory(norm);
@@ -373,10 +411,46 @@ String writePromptFile(String prompt, String dir, {Posix? posix}) {
 void deletePromptFile(String? path) {
   if (path == null) return;
   try {
+    if (Platform.isWindows) {
+      final folder = p.dirname(path);
+      if (Directory(folder).existsSync()) {
+        withPinnedWindowsDirectory(
+          folder,
+          () => _removeWindowsPrompt(path, null),
+        );
+      }
+      return;
+    }
     final type = FileSystemEntity.typeSync(path, followLinks: false);
     if (type == FileSystemEntityType.file) File(path).deleteSync();
   } on FileSystemException {
     // gone already
+  }
+}
+
+// Restrict cleanup to Maprisma's random prompt names and owned regular files.
+final _windowsName = RegExp(r"^[0-9a-f]{32}\.md$");
+void _removeWindowsPrompt(String path, DateTime? cutoff) {
+  if (!_windowsName.hasMatch(p.basename(path))) return;
+  final info = WindowsHistoryIo().lstatFull(path);
+  if (info == null || info.mode != 0x8000) return;
+  if (cutoff != null &&
+      info.sec * 1000000 + info.nsec ~/ 1000 >= cutoff.microsecondsSinceEpoch) {
+    return;
+  }
+  File(path).deleteSync();
+}
+
+void _pruneWindows(String dir, Duration age) {
+  final cutoff = DateTime.now().subtract(age);
+  for (final entry in Directory(
+    dir,
+  ).listSync(followLinks: false).whereType<File>()) {
+    try {
+      _removeWindowsPrompt(entry.path, cutoff);
+    } on FileSystemException {
+      // A prompt may still be open.
+    }
   }
 }
 
@@ -420,6 +494,16 @@ void prunePromptFiles(
   Posix? posix,
 }) {
   final norm = p.normalize(dir);
+  if (Platform.isWindows) {
+    try {
+      if (Directory(norm).existsSync()) {
+        withPinnedWindowsDirectory(dir, () => _pruneWindows(norm, age));
+      }
+    } on FileSystemException {
+      // Missing or unsafe prompt folder.
+    }
+    return;
+  }
   if (!Platform.isLinux && posix == null) {
     final d = Directory(norm);
     if (!d.existsSync() ||

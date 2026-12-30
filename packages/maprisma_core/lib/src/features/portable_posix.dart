@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../posix_ffi.dart';
+import '../windows_config.dart';
 
 final class _Handle {
   _Handle(this.path, {this.isDir = false, this.file});
@@ -69,37 +70,17 @@ class PortablePosix implements Posix {
     return FileStat.statSync(path).mode & 0xfff;
   }
 
-  void _hardenWindowsDir(String path) {
-    if (!Platform.isWindows) return;
-    final whoami = Process.runSync('whoami', ['/user'], runInShell: false);
-    if (whoami.exitCode != 0) {
-      throw FileSystemException('Unable to resolve Windows user SID', path);
-    }
-    final sidMatch = RegExp(r'S-1-\d+(?:-\d+)+').firstMatch('${whoami.stdout}');
-    if (sidMatch == null) {
-      throw FileSystemException('Unable to parse Windows user SID', path);
-    }
-    final sid = sidMatch.group(0)!;
-    final acl = Process.runSync('icacls', [
-      path,
-      '/inheritance:r',
-      '/grant:r',
-      '*$sid:(OI)(CI)F',
-      '*S-1-5-18:(OI)(CI)F',
-    ], runInShell: false);
-    if (acl.exitCode != 0) {
-      throw FileSystemException('Unable to restrict Windows folder ACL', path);
-    }
-  }
-
   @override
   int privateDirectory(String absolute) {
     final norm = p.normalize(p.absolute(absolute));
-    _rejectLink(norm);
-    Directory(norm).createSync(recursive: true);
-    _rejectLink(norm);
-    _chmodNative(norm, 0x1c0);
-    _hardenWindowsDir(norm);
+    if (Platform.isWindows) {
+      protectWindowsStore(norm);
+    } else {
+      _rejectLink(norm);
+      Directory(norm).createSync(recursive: true);
+      _rejectLink(norm);
+      _chmodNative(norm, 0x1c0);
+    }
     return _alloc(_Handle(norm, isDir: true));
   }
 
@@ -111,6 +92,11 @@ class PortablePosix implements Posix {
       throw FileSystemException('Directory not found', norm);
     }
     return _alloc(_Handle(norm, isDir: true));
+  }
+
+  /// Subclasses can set ownership before the new file becomes visible.
+  void createReadWriteFile(File file) {
+    file.createSync(recursive: true);
   }
 
   @override
@@ -153,7 +139,7 @@ class PortablePosix implements Posix {
       raf = f.openSync(mode: FileMode.writeOnly);
     } else if (readWrite || create) {
       if (!f.existsSync()) {
-        f.createSync(recursive: true);
+        createReadWriteFile(f);
         if (mode != 0) _chmodNative(target, mode);
       }
       raf = f.openSync(mode: FileMode.append);
@@ -237,6 +223,9 @@ class PortablePosix implements Posix {
       rethrow;
     }
   }
+
+  @override
+  void closeLockedDirectory(int fd) => close(fd);
 
   @override
   bool tryFlock(int fd, {required bool shared}) {

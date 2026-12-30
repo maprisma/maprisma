@@ -27,6 +27,9 @@ Map<String, dynamic> liveSessionActivity(
   String instance,
   Map<String, dynamic> sessionFacts,
 ) {
+  // Only Linux exposes the process descriptors and cwd used for attribution.
+  // Never guess a transcript by its timestamp alone.
+  if (!Platform.isLinux) return unavailableSessionActivity();
   final match = RegExp(
     r'^([1-9][0-9]{0,9}):([0-9]{1,20})$',
   ).firstMatch(instance);

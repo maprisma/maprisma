@@ -15,6 +15,7 @@ import '../desktop_schedules.dart' show ProjectScheduler;
 import '../posix_ffi.dart';
 import '../prompt_input.dart';
 import '../protocol.dart';
+import '../windows_download_io.dart' show trustedWindowsDirectory;
 import 'acp_client.dart';
 import 'acp_permissions.dart';
 import 'portable_posix.dart';
@@ -149,7 +150,7 @@ final class AiProjectCenterPlugin {
           }) {
             if (refresh) _onRefresh?.call();
             return call(operation, params, headless: true);
-          }).then((server) {
+          }, stillOwner: () => _directoryFd != null).then((server) {
             if (_closed) {
               unawaited(server?.close());
             } else {
@@ -1539,6 +1540,15 @@ final class AiProjectCenterPlugin {
     var rootChecked = false;
     void checkRootWritable() {
       if (rootChecked) return;
+      if (Platform.isWindows) {
+        try {
+          if (!trustedWindowsDirectory(root)) {
+            throw ServiceError('project_folder_changed');
+          }
+        } on StateError {
+          throw ServiceError('project_folder_changed');
+        }
+      }
       if (!Platform.isLinux) {
         rootChecked = true;
         return;
@@ -6261,8 +6271,9 @@ final class AiProjectCenterPlugin {
       }
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 
@@ -6305,8 +6316,9 @@ final class AiProjectCenterPlugin {
       _ipcServer = null;
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 }

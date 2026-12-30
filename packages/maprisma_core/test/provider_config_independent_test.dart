@@ -1,3 +1,4 @@
+import 'support/provider_helper.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -67,6 +68,10 @@ void main() {
     }
 
     for (final command in ['claude', 'llama-server']) {
+      if (Platform.isWindows) {
+        write('bin/$command.cmd', '@echo fixture');
+        continue;
+      }
       write('bin/$command', '#!/bin/sh\necho fixture\n');
       Process.runSync('chmod', ['+x', '${home.path}/bin/$command']);
     }
@@ -75,7 +80,10 @@ void main() {
     }
     write('.cache/llama.cpp/nomic-embed.gguf', 'fixture');
     write('.cache/llama.cpp/whisper-small.gguf', 'fixture');
-    write('worker', '''#!/usr/bin/python3
+    if (Platform.isWindows) {
+      await buildProviderHelper(home, 'worker');
+    } else {
+      write('worker', '''#!/usr/bin/python3
 import json, pathlib, sys
 request = json.loads(sys.stdin.buffer.readline())
 size = int(sys.stdin.buffer.readline())
@@ -83,15 +91,17 @@ body = sys.stdin.buffer.read(size)
 pathlib.Path(__file__).with_name('captured.json').write_bytes(body)
 print(json.dumps({'type':'result','result':{'status':'answer','summary':'Fixture answer','helper':'claude','local':False}}))
 ''');
-    Process.runSync('chmod', ['+x', '${home.path}/worker']);
+      Process.runSync('chmod', ['+x', '${home.path}/worker']);
+    }
     final service = CoreService(
       environment: {
-        'HOME': home.path,
+        ...helperEnvironment(home),
         'PATH': '${home.path}/bin',
         'MAPRISMA_DESKTOP': 'generic',
         'MAPRISMA_SCAN_GPU': '${home.path}/gpu',
         'MAPRISMA_SCAN_PROC': '${home.path}/proc',
-        'MAPRISMA_CORE_WORKER': '${home.path}/worker',
+        'MAPRISMA_CORE_WORKER':
+            '${home.path}/worker${Platform.isWindows ? '.exe' : ''}',
         'ANTHROPIC_API_KEY': 'fixture',
       },
       migrate: false,
@@ -243,7 +253,9 @@ print(json.dumps({'type':'result','result':{'status':'answer','summary':'Fixture
     addTearDown(() => home.deleteSync(recursive: true));
     final helper = File('${home.path}/claude')
       ..writeAsStringSync('#!/bin/sh\necho 1.0\n');
-    Process.runSync('chmod', ['+x', helper.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', helper.path]);
+    }
     final service = CoreService(
       environment: {
         'HOME': home.path,
@@ -282,13 +294,20 @@ print(json.dumps({'type':'result','result':{'status':'answer','summary':'Fixture
         'config-worker-empty-research',
       );
       addTearDown(() => home.deleteSync(recursive: true));
-      final helper = File('${home.path}/claude')
-        ..writeAsStringSync('''#!/bin/sh
+      if (Platform.isWindows) {
+        File('${home.path}/decision').writeAsStringSync(
+          '{"action":"provider_config","provider":"llamacpp"}',
+        );
+        await buildProviderHelper(home, 'claude');
+      } else {
+        final helper = File('${home.path}/claude')
+          ..writeAsStringSync('''#!/bin/sh
 cat > "\$HOME/prompt"
 echo call >> "\$HOME/calls"
 echo '{"action":"provider_config","provider":"llamacpp"}'
 ''');
-      Process.runSync('chmod', ['+x', helper.path]);
+        Process.runSync('chmod', ['+x', helper.path]);
+      }
       final original = builtinAdapters().firstWhere(
         (a) => a.command == 'claude',
       );
@@ -324,7 +343,7 @@ echo '{"action":"provider_config","provider":"llamacpp"}'
           ],
         },
         adapter,
-        {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+        helperEnvironment(home),
         home.path,
         'test',
         configFacts: (key, model, profile) async {

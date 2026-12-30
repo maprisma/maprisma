@@ -46,6 +46,40 @@ bool OwnedByUser(HANDLE file) {
 }
 }
 
+// Model weights can belong to a service. Pin existing local directories
+// without creating any, and never follow a reparse point to another host.
+extern "C" __declspec(dllexport) HANDLE maprisma_gguf_open(
+    const wchar_t* path, int64_t* size) {
+  if (!size || !LocalPath(path)) return nullptr;
+  const std::wstring name(path);
+  PinnedDirectories parents;
+  for (size_t end = name.find(L'\\', 3); end != std::wstring::npos;
+       end = name.find(L'\\', end + 1)) {
+    HANDLE dir = CreateFileW(name.substr(0, end).c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (dir == INVALID_HANDLE_VALUE) return nullptr;
+    parents.handles.push_back(dir);
+    BY_HANDLE_FILE_INFORMATION part{};
+    if (!GetFileInformationByHandle(dir, &part) ||
+        !(part.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (part.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return nullptr;
+  }
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_RANDOM_ACCESS, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return nullptr;
+  BY_HANDLE_FILE_INFORMATION info{};
+  LARGE_INTEGER length{};
+  if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
+      (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+      !GetFileSizeEx(file, &length)) {
+    CloseHandle(file);
+    return nullptr;
+  }
+  *size = length.QuadPart;
+  return file;
+}
+
 // Metadata fields: attributes, volume, file ID, size, creation, modification, change.
 // Timestamps are in Windows FILETIME units.
 extern "C" __declspec(dllexport) HANDLE maprisma_history_open(
@@ -133,9 +167,9 @@ extern "C" __declspec(dllexport) void maprisma_history_unpin_directory(void* pin
 
 // A new config file or backup directory starts with a protected ACL. Its
 // owner and LocalSystem retain full access, including for backup children.
-extern "C" __declspec(dllexport) DWORD maprisma_config_create(
+static DWORD CreatePrivateConfig(
     const wchar_t* path, const wchar_t* temporary, const BYTE* bytes,
-    DWORD size, BOOL directory, BOOL replace) {
+    DWORD size, BOOL directory, BOOL replace, bool inherit_user) {
   if (!LocalPath(path)) return ERROR_INVALID_NAME;
   const std::wstring name(path);
   const auto separator = name.rfind(L'\\');
@@ -143,10 +177,30 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
       maprisma_history_pin_directory(name.substr(0, separator).c_str())));
   if (!pin) return ERROR_ACCESS_DENIED;
+  // An elevated process can default to the Administrators group as owner.
+  // Our private reader requires the account SID, including after replacement.
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return GetLastError();
+  DWORD needed = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+  std::vector<BYTE> user(needed);
+  if (!needed || !GetTokenInformation(token, TokenUser, user.data(), needed, &needed)) {
+    const DWORD error = GetLastError();
+    CloseHandle(token);
+    return error;
+  }
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid,
+                             &sid)) return GetLastError();
+  // Screenshot files inherit the account SID, even when the process token
+  // would otherwise assign ownership of each child to Administrators.
+  const std::wstring sddl = std::wstring(L"O:") + sid + L"D:P(A;OICI;FA;;;" +
+                            (inherit_user ? sid : L"OW") + L")(A;OICI;FA;;;SY)";
+  LocalFree(sid);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)", SDDL_REVISION_1,
-          &descriptor, nullptr)) return GetLastError();
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) return GetLastError();
   SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
   if (directory) {
     const DWORD error = CreateDirectoryW(path, &security) ? ERROR_SUCCESS : GetLastError();
@@ -186,6 +240,12 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   return error;
 }
 
+extern "C" __declspec(dllexport) DWORD maprisma_config_create(
+    const wchar_t* path, const wchar_t* temporary, const BYTE* bytes,
+    DWORD size, BOOL directory, BOOL replace) {
+  return CreatePrivateConfig(path, temporary, bytes, size, directory, replace, false);
+}
+
 namespace {
 // The Windows equivalents of the user and root may administer this path.
 bool TrustedPrincipal(PSID sid, PSID user) {
@@ -206,7 +266,8 @@ bool TrustedPrincipal(PSID sid, PSID user) {
          IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
 }
 
-bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
+bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation,
+                   bool private_children = false) {
   PSID owner = nullptr;
   PACL acl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -220,22 +281,33 @@ bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
   DWORD unsafe = DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD |
                  FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
   if (!allow_child_creation) unsafe |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+  bool private_inheritance = false;
   for (DWORD i = 0; safe && i < acl->AceCount; ++i) {
     void* raw = nullptr;
     if (!GetAce(acl, i, &raw)) { safe = false; break; }
     const auto header = static_cast<ACE_HEADER*>(raw);
-    if ((header->AceFlags & INHERIT_ONLY_ACE) ||
+    if ((!private_children && (header->AceFlags & INHERIT_ONLY_ACE)) ||
         header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { safe = false; break; }
     const auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
     DWORD mask = ace->Mask;
     MapGenericMask(&mask, &mapping);
     PSID trustee = &ace->SidStart;
+    if (private_children) {
+      // Screenshots and notes inherit only user and system grants. Reject
+      // other readers too, including grants that apply only to new files.
+      if (EqualSid(trustee, user)) {
+        if (header->AceFlags & OBJECT_INHERIT_ACE) private_inheritance = true;
+      } else if (!IsWellKnownSid(trustee, WinLocalSystemSid) &&
+                 !IsWellKnownSid(trustee, WinBuiltinAdministratorsSid)) {
+        safe = false;
+      }
+    }
     if ((mask & unsafe) && !TrustedPrincipal(trustee, user) &&
         !IsWellKnownSid(trustee, WinCreatorOwnerRightsSid)) safe = false;
   }
   LocalFree(descriptor);
-  return safe;
+  return safe && (!private_children || private_inheritance);
 }
 }
 
@@ -260,10 +332,64 @@ static bool DownloadOwner(HANDLE file) {
   return same;
 }
 
+// Private stores must not retain explicit grants inherited at creation
+// under an elevated token. Apply the complete protected DACL by handle.
+extern "C" __declspec(dllexport) BOOL maprisma_private_directory_acl(
+    const wchar_t* path) {
+  if (!LocalPath(path) || wcslen(path) <= 3) return FALSE;
+  std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
+      maprisma_history_pin_directory(path)));
+  if (!pin) return FALSE;
+  HANDLE dir = CreateFileW(path, READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (dir == INVALID_HANDLE_VALUE) return FALSE;
+  HANDLE token = nullptr;
+  if (!DownloadOwner(dir) ||
+      !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    CloseHandle(dir);
+    return FALSE;
+  }
+  DWORD bytes = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+  std::vector<BYTE> data(bytes);
+  const bool ok = bytes && GetTokenInformation(token, TokenUser, data.data(), bytes, &bytes);
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (!ok || !ConvertSidToStringSidW(
+      reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &sid)) {
+    CloseHandle(dir);
+    return FALSE;
+  }
+  const auto sddl = std::wstring(L"D:P(A;OICI;FA;;;") + sid + L")(A;OICI;FA;;;SY)";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  BOOL applied = FALSE;
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+    PACL acl = nullptr;
+    BOOL present = FALSE, defaulted = FALSE;
+    if (GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) &&
+        present && acl) {
+      // Preserve access across elevated and ordinary sessions. Propagate
+      // inherited permissions to existing store entries as well.
+      applied = SetSecurityInfo(dir, SE_FILE_OBJECT,
+          OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+          PROTECTED_DACL_SECURITY_INFORMATION,
+          reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid,
+          nullptr, acl, nullptr) == ERROR_SUCCESS;
+    }
+    LocalFree(descriptor);
+  }
+  CloseHandle(dir);
+  return applied;
+}
+
 // Hold all existing components through the caller's checked read. Only
 // model directory creation can request missing path components.
 static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,
-                                          bool directory, bool create) {
+                                          bool directory, bool create,
+                                          bool private_children = false) {
   if (!LocalPath(path) || !exists) return nullptr;
   *exists = FALSE;
   HANDLE token = nullptr;
@@ -302,7 +428,8 @@ static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         ((!leaf || directory) != !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
         (directory && leaf && !DownloadOwner(h)) ||
-        !SafeConfigAcl(h, user, !leaf && (directory || end != parent_end))) return nullptr;
+        !SafeConfigAcl(h, user, !leaf && (directory || end != parent_end),
+                       leaf && private_children)) return nullptr;
     if (leaf) { *exists = TRUE; return pinned.release(); }
     end = name.find(L'\\', end + 1);
   }
@@ -316,6 +443,23 @@ extern "C" __declspec(dllexport) void* maprisma_config_pin_read(
 extern "C" __declspec(dllexport) void* maprisma_model_directory(
     const wchar_t* path, BOOL create, BOOL* exists) {
   return PinTrustedPath(path, exists, true, create != FALSE);
+}
+
+// Check the complete parent chain before creating a destination. Supply
+// the private DACL at creation, never modify an existing directory, and
+// hold all components against substitution until the picture or note closes.
+extern "C" __declspec(dllexport) void* maprisma_screenshot_directory(
+    const wchar_t* path) {
+  BOOL exists = FALSE;
+  std::unique_ptr<PinnedDirectories> pin(
+      PinTrustedPath(path, &exists, true, false, true));
+  if (!pin) return nullptr;
+  if (exists) return pin.release();
+  if (CreatePrivateConfig(path, nullptr, nullptr, 0, TRUE, FALSE, true) != ERROR_SUCCESS)
+    return nullptr;
+  std::unique_ptr<PinnedDirectories> created(
+      PinTrustedPath(path, &exists, true, false, true));
+  return exists ? created.release() : nullptr;
 }
 
 // The parent chain stays pinned until the download closes. A writer opens
@@ -393,4 +537,106 @@ extern "C" __declspec(dllexport) DWORD maprisma_model_publish(
   memcpy(rename->FileName, target, bytes);
   return SetFileInformationByHandle(file, FileRenameInfo, rename,
       static_cast<DWORD>(buffer.size())) ? ERROR_SUCCESS : GetLastError();
+}
+
+// Read-only local model discovery. Hold every ancestor without delete sharing
+// during enumeration. Never create missing directories or follow a junction.
+namespace {
+struct ModelDirectory {
+  PinnedDirectories pins;
+  HANDLE search = INVALID_HANDLE_VALUE;
+  WIN32_FIND_DATAW entry{};
+  bool first = true;
+  ~ModelDirectory() { if (search != INVALID_HANDLE_VALUE) FindClose(search); }
+};
+bool ModelPath(const wchar_t* path, PinnedDirectories& pins, bool directory,
+               int64_t* stamp) {
+  if (!LocalPath(path)) return false;
+  std::wstring name(path);
+  if (name.find_first_of(L"/*?") != std::wstring::npos) return false;
+  size_t start = 3;
+  for (;;) {
+    const auto end = name.find(L'\\', start);
+    const auto part = name.substr(start, end - start);
+    if (name.size() > 3 && (part.empty() || part.back() == L'.' || part.back() == L' '))
+      return false;
+    HANDLE h = CreateFileW(name.substr(0, end).c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    pins.handles.push_back(h);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) !=
+            (directory || end != std::wstring::npos)) return false;
+    if (end == std::wstring::npos) {
+      stamp[0] = info.dwVolumeSerialNumber;
+      stamp[1] = (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+      stamp[2] = (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+      stamp[3] = (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) |
+                 info.ftLastWriteTime.dwLowDateTime;
+      return true;
+    }
+    start = end + 1;
+  }
+}
+}
+#define MAP_API extern "C" __declspec(dllexport)
+MAP_API BOOL model_stamp(const wchar_t* path, BOOL directory, int64_t* stamp) {
+  PinnedDirectories pins;
+  return ModelPath(path, pins, directory != FALSE, stamp);
+}
+MAP_API ModelDirectory* model_directory(const wchar_t* path, int64_t* stamp) {
+  auto dir = std::make_unique<ModelDirectory>();
+  if (!ModelPath(path, dir->pins, true, stamp)) return nullptr;
+  std::wstring pattern(path);
+  if (pattern.back() != L'\\') pattern += L'\\';
+  dir->search = FindFirstFileW((pattern + L"*").c_str(), &dir->entry);
+  if (dir->search == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_NOT_FOUND)
+    return nullptr;
+  return dir.release();
+}
+MAP_API int model_next(ModelDirectory* dir, wchar_t* name) {
+  if (dir->search == INVALID_HANDLE_VALUE) return 0;
+  if (!dir->first && !FindNextFileW(dir->search, &dir->entry))
+    return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+  dir->first = false;
+  const auto attrs = dir->entry.dwFileAttributes;
+  if (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_OFFLINE))
+    return 3;
+  wcscpy_s(name, MAX_PATH, dir->entry.cFileName);
+  return attrs & FILE_ATTRIBUTE_DIRECTORY ? 2 : 1;
+}
+MAP_API void model_close(ModelDirectory* dir) { delete dir; }
+MAP_API BOOL model_volume(const wchar_t* path, DWORD* serial, wchar_t* fs) {
+  return LocalPath(path) && GetVolumeInformationW(path, nullptr, 0, serial,
+      nullptr, nullptr, fs, MAX_PATH);
+}
+MAP_API BOOL model_space(const wchar_t* path, int64_t* values) {
+  PinnedDirectories pins;
+  int64_t stamp[4];
+  ULARGE_INTEGER available{}, total{};
+  if (!ModelPath(path, pins, true, stamp) ||
+      !GetDiskFreeSpaceExW(path, &available, &total, nullptr)) return FALSE;
+  values[0] = available.QuadPart;
+  values[1] = total.QuadPart;
+  return TRUE;
+}
+
+#include <dxgi.h>
+MAP_API int model_gpu(UINT index, wchar_t* name, int64_t* vram) {
+  IDXGIFactory1* factory = nullptr;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return -1;
+  IDXGIAdapter1* adapter = nullptr;
+  HRESULT hr = factory->EnumAdapters1(index, &adapter);
+  factory->Release();
+  if (FAILED(hr)) return -1;
+  DXGI_ADAPTER_DESC1 desc{};
+  hr = adapter->GetDesc1(&desc);
+  adapter->Release();
+  if (FAILED(hr) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return 0;
+  wcscpy_s(name, 128, desc.Description);
+  *vram = desc.DedicatedVideoMemory;
+  return static_cast<int>(desc.VendorId);
 }

@@ -8,3 +8,21 @@ Directory screenshotHome(String prefix) {
       : Directory.systemTemp;
   return parent.createTempSync(prefix);
 }
+
+void createShotLink(String path, String target) {
+  if (!Platform.isWindows) {
+    Link(path).createSync(target);
+    return;
+  }
+  final result = Process.runSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r"$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:FIXTURE_PATH -Target $env:FIXTURE_TARGET | Out-Null",
+    ],
+    environment: {'FIXTURE_PATH': path, 'FIXTURE_TARGET': target},
+  );
+  if (result.exitCode != 0) throw FileSystemException('${result.stderr}', path);
+}

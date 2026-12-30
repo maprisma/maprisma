@@ -6,12 +6,14 @@ import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/scan_files.dart';
 import 'package:test/test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   test('timeline orders changes, groups tests and skips generated files', () {
     final home = Directory.systemTemp.createTempSync('maprisma-timeline-');
     addTearDown(() => home.deleteSync(recursive: true));
-    final work = Directory('${home.path}/work')..createSync();
+    final work = Directory(p.join(home.resolveSymbolicLinksSync(), 'work'))
+      ..createSync();
     final generated = Directory('${work.path}/build')..createSync();
     final now = DateTime.now();
     final scan = ScanFiles(AppIdentity(environment: {'HOME': home.path}));

@@ -2,6 +2,15 @@
 cmake_minimum_required(VERSION 3.14)
 project(maprisma LANGUAGES CXX)
 
+# Source tests need the same DLLs as the app, even without a Flutter build.
+option(MAPRISMA_CORE_ONLY "Build native dependencies for Dart tests" OFF)
+if(MAPRISMA_CORE_ONLY)
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runner")
+  include(core_libraries.cmake)
+  return()
+endif()
+
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
 set(BINARY_NAME "maprisma")
@@ -147,21 +156,6 @@ if(NOT unpack EQUAL 0)
 endif()
 install(DIRECTORY "${PACK_DIR}/" DESTINATION "${CMAKE_INSTALL_PREFIX}/addons" COMPONENT Runtime)
 
-# Reports and the read-only agent database reader require deserialize, JSON
-# and progress callbacks on every supported Windows build.
-enable_language(C)
-include(FetchContent)
-FetchContent_Declare(maprisma_sqlite_source
-  URL "https://sqlite.org/2026/sqlite-autoconf-3520000.tar.gz"
-  URL_HASH SHA256=f6b50b0c103392af32a8be15b2b9d25959de9a00a70c3979128aafeaa5338b3f)
-FetchContent_MakeAvailable(maprisma_sqlite_source)
-add_library(maprisma_sqlite SHARED "${maprisma_sqlite_source_SOURCE_DIR}/sqlite3.c")
-set_target_properties(maprisma_sqlite PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-add_dependencies(${BINARY_NAME} maprisma_sqlite)
-install(TARGETS maprisma_sqlite RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-
-add_library(maprisma_windows SHARED runner/windows_terminal.cpp runner/history_file.cpp runner/loopback_owner.cpp)
-target_compile_definitions(maprisma_windows PRIVATE _WIN32_WINNT=0x0A00)
-add_dependencies(${BINARY_NAME} maprisma_windows)
-install(TARGETS maprisma_windows RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-target_link_libraries(maprisma_windows PRIVATE advapi32 shell32 iphlpapi ws2_32)
+include(core_libraries.cmake)
+add_dependencies(${BINARY_NAME} maprisma_sqlite maprisma_windows)
+install(TARGETS maprisma_sqlite maprisma_windows RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)

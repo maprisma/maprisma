@@ -18,7 +18,9 @@ void main() {
   File writeExecutable(String dir, String name, String script) {
     Directory(dir).createSync(recursive: true);
     final file = File(p.join(dir, name))..writeAsStringSync(script);
-    Process.runSync('chmod', ['+x', file.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', file.path]);
+    }
     return file;
   }
 
@@ -383,6 +385,7 @@ void main() {
       expect(fsIdx, greaterThan(-1));
       expect(args[fsIdx + 1], 'model=@whisper-small');
     },
+    testOn: "linux",
   );
 
   test(
@@ -599,6 +602,7 @@ void main() {
       expect(baseFile.existsSync(), isFalse);
       expect(turboFile.existsSync(), isTrue);
     },
+    testOn: "linux",
   );
 
   test(
@@ -738,5 +742,6 @@ void main() {
       expect(termLines, contains('ggml-small.bin.part'));
       expect(termLines, contains('yay -S whisper.cpp'));
     },
+    testOn: "linux",
   );
 }

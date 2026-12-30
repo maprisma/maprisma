@@ -8,6 +8,7 @@ import 'package:maprisma_core/src/features/project_supervisor.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/test_link.dart';
 
 final class _MockAcpProcess implements InteractiveProjectProcess {
   _MockAcpProcess({this.onFrame});
@@ -288,12 +289,17 @@ void main() {
       final temp = Directory.systemTemp.createTempSync('acp-link-test-');
       addTearDown(() => temp.deleteSync(recursive: true));
       final rootDir = Directory(p.join(temp.path, 'ws'))..createSync();
-      final outside = File(p.join(temp.path, 'secret.txt'))
+      final other = Directory(p.join(temp.path, 'other'))..createSync();
+      final outside = File(p.join(other.path, 'secret.txt'))
         ..writeAsStringSync('outside-secret');
       final hardLinkPath = p.join(rootDir.path, 'hard.txt');
-      Process.runSync('ln', [outside.path, hardLinkPath]);
+      if (Platform.isWindows) {
+        createTestLink(hardLinkPath, outside.path, file: true);
+      } else {
+        expect(Process.runSync('ln', [outside.path, hardLinkPath]).exitCode, 0);
+      }
       final symPath = p.join(rootDir.path, 'sym.txt');
-      Link(symPath).createSync(outside.path);
+      createTestLink(symPath, other.path);
       final hugeFile = File(p.join(rootDir.path, 'huge.txt'))
         ..writeAsBytesSync(List<int>.filled(acpMaxFileReadBytes + 16, 65));
 
@@ -334,7 +340,7 @@ void main() {
               'jsonrpc': '2.0',
               'id': 22,
               'method': 'fs/read_text_file',
-              'params': {'sessionId': 's-link', 'path': 'sym.txt'},
+              'params': {'sessionId': 's-link', 'path': 'sym.txt/secret.txt'},
             });
             proc.emitJson({
               'jsonrpc': '2.0',

@@ -5,6 +5,9 @@ import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/agent_catalog.dart' show resolveAgentBinary;
 import 'package:maprisma_core/src/model_hub.dart' show ModelHub;
 import 'package:maprisma_core/src/smart_card.dart';
+import 'package:path/path.dart' as p;
+import 'support/private_fixture.dart';
+import 'support/provider_helper.dart';
 import 'package:test/test.dart';
 
 const gib = 1024 * 1024 * 1024;
@@ -62,6 +65,15 @@ Map facts() => {
 };
 
 void main() {
+  late File windowsHelper;
+  if (Platform.isWindows) {
+    setUpAll(() async {
+      final dir = Directory.systemTemp.createTempSync('smart-fixture');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      await buildProviderHelper(dir, 'smart', sourceName: 'smart_helper.dart');
+      windowsHelper = File(p.join(dir.path, 'smart.exe'));
+    });
+  }
   test(
     'model review keeps paths local and uses runner disk and real evidence',
     () async {
@@ -1144,11 +1156,17 @@ void main() {
     () async {
       final home = Directory.systemTemp.createTempSync('smart-auto');
       addTearDown(() => home.deleteSync(recursive: true));
-      final helper = File('${home.path}/claude')
-        ..writeAsStringSync(
-          '#!/bin/sh\ncat >> "\$HOME/prompts"\necho called >> "\$HOME/calls"\ncat "\$HOME/reply"\n',
-        );
-      Process.runSync('chmod', ['+x', helper.path]);
+      if (Platform.isWindows) {
+        windowsHelper.copySync(p.join(home.path, 'claude.exe'));
+      } else {
+        final helper = File('${home.path}/claude')
+          ..writeAsStringSync(
+            '#!/bin/sh\ncat >> "\$HOME/prompts"\necho called >> "\$HOME/calls"\ncat "\$HOME/reply"\n',
+          );
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', ['+x', helper.path]);
+        }
+      }
       final adapter = builtinAdapters().firstWhere(
         (a) => a.command == 'claude',
       );
@@ -1285,7 +1303,7 @@ void main() {
         final result = await smartAsk(
           data,
           adapter,
-          {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+          helperEnvironment(home),
           home.path,
           'test',
           hub: hub,
@@ -1309,6 +1327,10 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     for (final name in ['claude', 'codex']) {
+      if (Platform.isWindows) {
+        windowsHelper.copySync(p.join(bin.path, '$name.exe'));
+        continue;
+      }
       final program = File('${bin.path}/$name')
         ..writeAsStringSync(
           '#!/bin/sh\n'
@@ -1320,9 +1342,14 @@ void main() {
           'done\n'
           'printf "from stdout"\n',
         );
-      Process.runSync('chmod', ['+x', program.path]);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', program.path]);
+      }
     }
-    final env = {'HOME': home.path, 'PATH': '${bin.path}:/usr/bin:/bin'};
+    final env = {
+      ...helperEnvironment(home),
+      'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
+    };
     Adapter adapter(String c) =>
         builtinAdapters().firstWhere((a) => a.command == c);
     final claude = smartAgent(
@@ -1540,17 +1567,19 @@ void main() {
     File('${bin.path}/claude')
       ..writeAsStringSync('#!/bin/sh\necho 1.0.0\n')
       ..setLastModifiedSync(DateTime(2026));
-    Process.runSync('chmod', ['+x', '${bin.path}/claude']);
-    final config = File('${home.path}/.claude.json')
-      ..writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert({
-          'mcpServers': {
-            'one': {'command': 'one-cli'},
-            'two': {'command': 'two-cli'},
-            'three': {'command': 'three-cli'},
-          },
-        }),
-      );
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    }
+    final config = writePrivateFixture(
+      '${home.path}/.claude.json',
+      const JsonEncoder.withIndent('  ').convert({
+        'mcpServers': {
+          'one': {'command': 'one-cli'},
+          'two': {'command': 'two-cli'},
+          'three': {'command': 'three-cli'},
+        },
+      }),
+    );
     final before = config.readAsStringSync();
     final core = CoreService(
       environment: {
@@ -1611,7 +1640,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['claude', 'pi']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     final core = CoreService(
       environment: {
@@ -1637,7 +1668,9 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/agy').writeAsStringSync('#!/bin/sh\necho 1.4.12\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/agy']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/agy']);
+    }
     final core = CoreService(
       environment: {
         'HOME': home.path,
@@ -1662,7 +1695,7 @@ void main() {
       'action': 'login',
     });
     expect(login['runnable'], isTrue);
-    expect(login['commands'], [endsWith('/bin/agy')]);
+    expect(login['commands'], [shellQuote(p.join(bin.path, 'agy'))]);
   });
 
   test('Codex and Antigravity show the model they start with', () async {
@@ -1671,7 +1704,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['agy', 'codex']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     File('${home.path}/.codex/config.toml')
       ..createSync(recursive: true)
@@ -1717,7 +1752,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['gemini', 'grok', 'crush', 'claude']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     void write(String path, String text) => File('${home.path}/$path')
       ..createSync(recursive: true)
@@ -1775,7 +1812,9 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/codex').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/codex']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/codex']);
+    }
     final config = File('${home.path}/.codex/config.toml')
       ..createSync(recursive: true)
       ..writeAsStringSync('[tui]\n');
@@ -1813,11 +1852,14 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/claude').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/claude']);
-    File('${home.path}/.claude.json').writeAsStringSync('{}');
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    }
+    writePrivateFixture('${home.path}/.claude.json', '{}');
     final config = Directory('${home.path}/.config/maprisma')
       ..createSync(recursive: true);
-    File('${config.path}/mcp-servers.json').writeAsStringSync(
+    writePrivateFixture(
+      '${config.path}/mcp-servers.json',
       jsonEncode({
         'servers': {
           'kept': {

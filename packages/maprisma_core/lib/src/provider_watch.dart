@@ -309,7 +309,7 @@ final class WatchSystem {
   Future<bool> unload(Map entry, int port) async {
     if (port == 0 || !ownListener(port)) return false;
     final request = entry['unload'] as Map;
-    final client = HttpClient()..connectionTimeout = unloadTotal;
+    final client = localProviderClient(port, unloadTotal);
     try {
       // One deadline for the whole request (a trickling reply would hold the
       // watcher's tick otherwise).
@@ -318,6 +318,7 @@ final class WatchSystem {
               Uri.parse('http://127.0.0.1:$port${request['path']}'),
             );
             final body = utf8.encode(pyJsonDumps(request['body']));
+            call.followRedirects = false;
             call.headers.contentType = ContentType.json;
             call.contentLength = body.length;
             call.add(body);
@@ -327,7 +328,7 @@ final class WatchSystem {
               read += chunk.length;
               if (read > 64 * 1024) break;
             }
-            return response.statusCode < 400;
+            return response.statusCode < 300;
           }) ??
           false;
     } finally {

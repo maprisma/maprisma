@@ -2,12 +2,14 @@ import 'package:crypto/crypto.dart';
 
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/core_tasks.dart';
 import 'package:maprisma_core/src/feature_plugins.dart';
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/protocol.dart';
+import 'package:maprisma_core/src/windows_project_scheduler.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -406,17 +408,21 @@ void main() {
       host.call('reports', 'garbage', {}, () => {}),
       code('feature_disconnected'),
     );
-    // Past the pause, not yet at the kill.
+    // Windows terminates a failed process immediately. POSIX workers
+    // can hold SIGTERM until the test releases them.
     now = now.add(const Duration(seconds: 5));
-    for (var i = 0; i < 5; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      await expectLater(
-        host.call('reports', 'list', {}, () => {}),
-        code('feature_disconnected'),
-      );
+    if (!Platform.isWindows) {
+      // Past the pause, not yet at the kill.
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await expectLater(
+          host.call('reports', 'list', {}, () => {}),
+          code('feature_disconnected'),
+        );
+      }
+      expect(host.tracked('reports'), isTrue);
+      expect(File(launches).readAsLinesSync(), hasLength(1));
     }
-    expect(host.tracked('reports'), isTrue);
-    expect(File(launches).readAsLinesSync(), hasLength(1));
     File('$launches.release').writeAsStringSync('');
     Map<String, dynamic>? again;
     for (var i = 0; i < 100 && again == null; i++) {
@@ -503,12 +509,12 @@ void main() {
   });
 
   test('a backend that could not start is tried again later', () async {
-    final script = File('${temporary.path}/reports-plugin');
+    final commands = {
+      'reports': ['${temporary.path}/missing-plugin'],
+    };
     final host = FeaturePluginHost(
       identity,
-      commands: {
-        'reports': [script.path],
-      },
+      commands: commands,
       restartDelay: const Duration(milliseconds: 100),
     );
     addTearDown(host.dispose);
@@ -516,9 +522,7 @@ void main() {
       host.call('reports', 'list', {}, () => {}),
       code('feature_disconnected'),
     );
-    final command = fixture().map((word) => "'$word'").join(' ');
-    script.writeAsStringSync('#!/bin/sh\nexec $command\n');
-    await Process.run('chmod', ['+x', script.path]);
+    commands['reports'] = fixture();
     await Future<void>.delayed(const Duration(milliseconds: 200));
     final result = await host.call('reports', 'list', {'ok': 1}, () => {});
     expect(result['echo'], {'ok': 1});
@@ -545,7 +549,9 @@ void main() {
     // Calling it surfaces the rejection; the bundled backend does not stand in.
     await expectLater(
       host.call('reports', 'list', {}, () => {'local': true}),
-      code('feature_signature_invalid'),
+      code(
+        Platform.isLinux ? 'feature_signature_invalid' : 'feature_incompatible',
+      ),
     );
   });
 
@@ -553,7 +559,7 @@ void main() {
     'an update under a linked data folder is read; a linked update is not',
     () async {
       final real = Directory('${temporary.path}/real')..createSync();
-      Link('${temporary.path}/linked').createSync(real.path);
+      createTestLink('${temporary.path}/linked', real.path);
       final linked = AppIdentity(
         environment: {
           ...identity.environment,
@@ -572,15 +578,19 @@ void main() {
       final host = FeaturePluginHost(linked);
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_too_large'),
+        code(Platform.isLinux ? 'feature_too_large' : 'feature_incompatible'),
       );
       // The update folder itself as a link is refused before reading.
       final elsewhere = Directory('${temporary.path}/elsewhere')..createSync();
       directory.renameSync('${elsewhere.path}/reports');
-      Link(directory.path).createSync('${elsewhere.path}/reports');
+      createTestLink(directory.path, '${elsewhere.path}/reports');
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_signature_invalid'),
+        code(
+          Platform.isLinux
+              ? 'feature_signature_invalid'
+              : 'feature_incompatible',
+        ),
       );
     },
   );
@@ -835,7 +845,11 @@ void main() {
       final host = FeaturePluginHost(identity);
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_signature_invalid'),
+        code(
+          Platform.isLinux
+              ? 'feature_signature_invalid'
+              : 'feature_incompatible',
+        ),
       );
     },
   );
@@ -1114,10 +1128,19 @@ void main() {
       File('${manifest.path}.sig').renameSync('${dir.path}/SIGNATURE');
     }
 
-    test('a signed api-1 update runs and reports no capabilities', () async {
+    test('signed api-1 update runs only on supported hosts', () async {
       installUpdate(1);
       final host = FeaturePluginHost(identity, trustedKey: key);
       addTearDown(host.dispose);
+      if (!Platform.isLinux) {
+        // Even a valid signature cannot authorize a Unix executable here.
+        await expectLater(
+          host.call('ai-project-center', 'list', {}, () => {}),
+          code('feature_incompatible'),
+        );
+        expect(host.negotiatedApi('ai-project-center'), isNull);
+        return;
+      }
       await host.call('ai-project-center', 'list', {}, () => {});
       expect(host.negotiatedApi('ai-project-center'), 1);
       expect(host.capabilities('ai-project-center'), isEmpty);
@@ -1137,14 +1160,26 @@ void main() {
       },
     );
 
-    test('a signed api-2 update with capabilities', () async {
-      installUpdate(2, 'api2');
-      final host = FeaturePluginHost(identity, trustedKey: key);
-      addTearDown(host.dispose);
-      await host.call('ai-project-center', 'list', {}, () => {});
-      expect(host.capabilities('ai-project-center'), ['summary2']);
-      await host.shutdown();
-    });
+    test(
+      'signed api-2 update negotiates capabilities only on supported hosts',
+      () async {
+        installUpdate(2, 'api2');
+        final host = FeaturePluginHost(identity, trustedKey: key);
+        addTearDown(host.dispose);
+        if (!Platform.isLinux) {
+          // Even a valid signature cannot authorize a Unix executable here.
+          await expectLater(
+            host.call('ai-project-center', 'list', {}, () => {}),
+            code('feature_incompatible'),
+          );
+          expect(host.negotiatedApi('ai-project-center'), isNull);
+          return;
+        }
+        await host.call('ai-project-center', 'list', {}, () => {});
+        expect(host.capabilities('ai-project-center'), ['summary2']);
+        await host.shutdown();
+      },
+    );
 
     test('explicit null or empty capability names are refused', () async {
       for (final mode in ['nullcaps', 'emptycap']) {
@@ -1232,13 +1267,16 @@ void main() {
         final bin = Directory('${temporary.path}/bin')..createSync();
         final claude = File('${bin.path}/claude')
           ..writeAsStringSync('#!/bin/sh\necho "2.1.0 (Claude Code)"\n');
-        Process.runSync('chmod', ['755', claude.path]);
+
         // A stand-in for systemctl (task 101): the user's real systemd is
         // never asked.
         final systemctl = File('${bin.path}/systemctl')
           ..writeAsStringSync('#!/bin/sh\necho "\$@" >> "\$0.log"\n');
-        Process.runSync('chmod', ['755', systemctl.path]);
-        Link('${bin.path}/setsid').createSync('/usr/bin/setsid');
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', ['755', claude.path]);
+          Process.runSync('chmod', ['755', systemctl.path]);
+          Link('${bin.path}/setsid').createSync('/usr/bin/setsid');
+        }
         final folder = Directory('${temporary.path}/work')..createSync();
         final environment = {
           ...identity.environment,
@@ -1351,6 +1389,26 @@ void main() {
         expect((marked['project'] as Map)['importance'], 'high');
         // A schedule (task 101) passes the host; its timer is written.
         expect(listed['capabilities'], contains('schedule'));
+        if (Platform.isWindows) {
+          // A Dart SDK test bundle has no packaged scheduler worker. Check
+          // conversion and refusal without registering a real Windows task.
+          expect(windowsTriggers(['*-*-* 05:00:00']), [
+            {'kind': 2, 'time': '05:00:00'},
+          ]);
+          expect(
+            File('${appFolder()}/lib/maprisma-core.exe').existsSync(),
+            isFalse,
+          );
+          await expectLater(
+            call('set_schedule', {
+              'id': item['id'],
+              'schedule': {'repeat': 'daily', 'time': '05:00'},
+            }),
+            code('project_schedule_unavailable'),
+          );
+          await service.shutdownFeatures();
+          return;
+        }
         final timed = await call('set_schedule', {
           'id': item['id'],
           'schedule': {'repeat': 'daily', 'time': '05:00'},

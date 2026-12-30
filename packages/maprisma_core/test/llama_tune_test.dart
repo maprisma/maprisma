@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/context.dart';
 import 'package:maprisma_core/src/llama_tune.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 const gib = 1024 * 1024 * 1024;
@@ -53,9 +55,13 @@ void main() {
   var memoryRunFails = false;
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('llama-tune-');
+    root = Directory(
+      Directory.systemTemp
+          .createTempSync(Platform.isWindows ? 'llama tune-' : 'llama-tune-')
+          .resolveSymbolicLinksSync(),
+    );
     Directory('${root.path}/llama').createSync();
-    binary = '${root.path}/llama/llama-server';
+    binary = p.join(root.path, 'llama', 'llama-server');
     File(binary).writeAsStringSync('');
     File('${root.path}/llama/llama-bench').writeAsStringSync('');
     File('${root.path}/server.env').writeAsStringSync(
@@ -143,14 +149,14 @@ void main() {
     expect(built.version, 'b12078');
     expect(built.environment['LD_LIBRARY_PATH'], '/opt/rocm/lib');
     expect(built.environment['GGML_VK_VISIBLE_DEVICES'], '0');
-    expect(built.mark, 'vulkan ${root.path}/llama b12078');
+    expect(built.mark, 'vulkan ${p.dirname(binary)} b12078');
     expect(built.script, isFalse);
   });
 
   test('a link in ExecStart: llama-bench next to the real binary', () async {
     Directory('${root.path}/bin').createSync();
     execPath = '${root.path}/bin/llama-server';
-    Link(execPath).createSync(binary);
+    if (!fixtureSymlink(execPath, binary)) return;
     final built = (await tuner().build())!;
     expect(built.binary, binary);
     expect(built.script, isFalse);
@@ -186,7 +192,7 @@ void main() {
       // Running: the script exec'd the real binary, with its exports.
       mainPid = 4242;
       Directory('${root.path}/proc/4242').createSync(recursive: true);
-      Link('${root.path}/proc/4242/exe').createSync(binary);
+      if (!fixtureSymlink('${root.path}/proc/4242/exe', binary)) return;
       File('${root.path}/proc/4242/environ').writeAsStringSync(
         'PATH=/usr/bin\x00LD_LIBRARY_PATH=/rocm/lib\x00ROCM_PATH=/rocm\x00',
       );

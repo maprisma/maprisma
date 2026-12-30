@@ -1,4 +1,6 @@
 import 'dart:collection';
+import 'windows_discovery.dart';
+import 'features/windows_history_io.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'process_group.dart' show ProcessGroup;
@@ -37,6 +39,19 @@ int _makedev(int major, int minor) =>
     (minor & 0xff);
 
 StatInfo? statOf(String path, {bool follow = true}) {
+  if (Platform.isWindows) {
+    final st = WindowsHistoryIo().lstatFull(path);
+    if (st == null) return null;
+    final m = st.signature;
+    return (
+      dev: m[1],
+      ino: m[2],
+      size: m[3],
+      mtimeNs: st.sec * 1000000000 + st.nsec,
+      mode: st.mode,
+      uid: st.uid,
+    );
+  }
   final st = _posix.lstatFull(path, follow: follow);
   if (st == null) return null;
   final s = st.signature;
@@ -57,12 +72,27 @@ bool _within(String path, String root) =>
     path == root || p.isWithin(root, path);
 
 List<Map<String, String>> mounts([String? text]) =>
-    localMounts(text ?? File('/proc/self/mountinfo').readAsStringSync());
+    Platform.isWindows && text == null
+    ? windowsMounts()
+    : localMounts(text ?? File('/proc/self/mountinfo').readAsStringSync());
 
 /// root_for: a real absolute folder on one of the mounts (the innermost).
 Map<String, String> rootFor(String path, List<Map<String, String>> available) {
   if (path.isEmpty || path.length > 4096 || path.codeUnits.any((c) => c < 32)) {
     throw const FormatException('Choose a mounted data folder');
+  }
+  if (Platform.isWindows) {
+    final volume = available
+        .where(
+          (m) => p.equals(path, m['path']!) || p.isWithin(m['path']!, path),
+        )
+        .firstOrNull;
+    if (volume == null ||
+        windowsStamp(path, directory: true)?.first.toString() !=
+            volume['identity']) {
+      throw const FormatException('Choose a mounted data folder');
+    }
+    return volume;
   }
   String? real;
   try {
@@ -333,6 +363,7 @@ List<Map<String, dynamic>> discover(
 Map<String, dynamic> scan(String path, void Function(double, String) progress) {
   final available = mounts();
   final mounted = rootFor(path, available);
+  if (Platform.isWindows) return _windowsScan(path, mounted, progress);
   final mount = mounted['path']!;
   final device = statOf(mount)!.dev;
   final programNames = {for (final v in providerPrograms.values) ...v};
@@ -495,6 +526,27 @@ void validate(Map record) {
   );
   if (!_sameJson(mounted, record['mount'])) {
     throw const FormatException('The mount changed; scan again');
+  }
+  if (Platform.isWindows) {
+    final folder = record['path'] as String;
+    final dependencies = (record['dependencies'] as List).cast<String>();
+    final stamps = record['stamps'] as Map;
+    if (kind != 'models' ||
+        dependencies.isEmpty ||
+        dependencies.any(
+          (x) => p.dirname(x) != folder || !x.toLowerCase().endsWith('.gguf'),
+        )) {
+      throw const FormatException('Invalid model folder');
+    }
+    for (final path in [folder, ...dependencies]) {
+      final now = windowsStamp(path, directory: path == folder);
+      if (now == null || !_sameJson(now, stamps[path])) {
+        throw const FormatException(
+          'The discovered installation changed; scan again',
+        );
+      }
+    }
+    return;
   }
   final mount = mounted['path']!;
   final device = statOf(mount)!.dev;
@@ -945,4 +997,140 @@ Future<Map<String, dynamic>> checkProgram(
   } finally {
     folder.deleteSync(recursive: true);
   }
+}
+
+// Windows discovery offers model folders only. Never propose Unix service
+// wrappers for a Windows executable. Prioritize the user's profile over OS files.
+Map<String, dynamic> _windowsScan(
+  String path,
+  Map<String, String> mounted,
+  void Function(double, String) progress,
+) {
+  final watch = Stopwatch()..start();
+  final pending = Queue<(String, int)>.of([(path, 0)]);
+  final preferred = Queue<(String, int)>();
+  final deferred = Queue<(String, int)>();
+  final profile = Platform.environment['USERPROFILE'];
+  final home = profile == null ? null : p.normalize(profile);
+  if (home != null &&
+      p.equals(path, mounted['path']!) &&
+      p.isWithin(path, home)) {
+    preferred.add((home, 0));
+  }
+  final visited = <String>{};
+  final records = <Map<String, dynamic>>[];
+  final limits = <String>{}, notices = <String>{};
+  var count = 0, bytes = 0;
+  bool exhausted() {
+    if (count >= maxEntries) limits.add('entries');
+    if (watch.elapsedMicroseconds >= maxSeconds * 1e6) limits.add('time');
+    if (records.length >= maxResults) limits.add('results');
+    return limits.any((x) => x != 'depth');
+  }
+
+  while ((preferred.isNotEmpty || pending.isNotEmpty || deferred.isNotEmpty) &&
+      !exhausted()) {
+    final queue = preferred.isNotEmpty
+        ? preferred
+        : pending.isNotEmpty
+        ? pending
+        : deferred;
+    final (folder, depth) = queue.removeFirst();
+    if (!visited.add(folder.toLowerCase())) continue;
+    final stamp = windowsStamp(folder, directory: true);
+    if (stamp == null || stamp.first.toString() != mounted['identity']) {
+      if (folder == path) {
+        throw FileSystemException('Cannot scan directory', folder);
+      }
+      continue;
+    }
+    final files = <String, List<int>>{};
+    try {
+      windowsEntries(folder, (name, dir) {
+        if (exhausted()) return false;
+        count++;
+        if (name.isEmpty || name == '.' || name == '..') return true;
+        final item = p.join(folder, name);
+        if (dir) {
+          final lower = name.toLowerCase();
+          if (lower.startsWith('.') &&
+              !const {'.cache', '.lmstudio', '.ollama'}.contains(lower)) {
+            return true;
+          }
+          if (depth >= maxDepth) {
+            limits.add('depth');
+          } else {
+            // Keep system trees behind model folders at every depth.
+            final system =
+                depth == 0 &&
+                const {
+                  'windows',
+                  'program files',
+                  'program files (x86)',
+                  'programdata',
+                  'appdata',
+                  'users',
+                  r'$recycle.bin',
+                  'system volume information',
+                }.contains(lower);
+            // Breadth-first traversal of a whole drive can consume the
+            // budget before even a small nested model repository is reached.
+            final modelTree =
+                const {
+                  '.lmstudio',
+                  '.ollama',
+                  'models',
+                  'gguf',
+                  'huggingface',
+                }.contains(lower) ||
+                (queue == preferred && depth > 0);
+            final next = modelTree
+                ? preferred
+                : system || queue == deferred
+                ? deferred
+                : pending;
+            next.add((item, depth + 1));
+          }
+        } else if (name.toLowerCase().endsWith('.gguf')) {
+          final file = windowsStamp(item, directory: false);
+          if (file != null && file.first == stamp.first) files[item] = file;
+        }
+        return true;
+      });
+    } on FileSystemException {
+      if (folder == path) rethrow;
+      notices.add('unavailable');
+      continue;
+    }
+    if (files.isNotEmpty) {
+      final row = <String, dynamic>{
+        'kind': 'models',
+        'name': 'GGUF',
+        'provider': '',
+        'models': '',
+        'path': folder,
+        'mount': mounted,
+        'count': files.length,
+        'dependencies': files.keys.toList()..sort(),
+        'environment': <String, String>{},
+        'stamps': {folder: stamp, ...files},
+      };
+      bytes += utf8.encode(pyJsonDumps(row)).length;
+      if (bytes > 700 * 1024) {
+        limits.add('response');
+        break;
+      }
+      records.add(row);
+    }
+    if (visited.length % 64 == 0) progress(count / maxEntries, folder);
+  }
+  return {
+    'records': records,
+    'limited': limits.isNotEmpty,
+    'visited': count,
+    'limits': limits.toList(),
+    'depth': maxDepth,
+    'notices': notices.toList(),
+    'foreign': <String>[],
+  };
 }

@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:maprisma_core/src/core_jobs.dart';
 import 'package:maprisma_core/src/core_tasks.dart';
-import 'package:maprisma_core/src/model_downloads.dart' show DownloadError;
+import 'package:maprisma_core/src/model_downloads.dart'
+    show DownloadError, ModelFiles;
 import 'package:maprisma_core/src/plan_worker.dart' show withRetries;
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
+import 'support/private_access.dart';
 
 void main() {
   late Directory dir;
@@ -33,7 +36,7 @@ void main() {
         'size': 10,
       }, 'm.gguf · llama.cpp');
       jobs.record('t2', 'models.search', {'query': 'x'}, 'not durable');
-      expect(File(path).statSync().mode & 0x1ff, 0x180);
+      expectPrivateAccess(path, 0x180);
       expect(jobs.list().single['state'], 'running');
       expect(jobs.list().single['fraction'], 0.42);
 
@@ -103,12 +106,24 @@ void main() {
     expect(jobs.list(), isEmpty);
     expect(File(path).existsSync(), isFalse);
 
-    Link(path).createSync('/etc/hostname');
+    if (!fixtureSymlink(path, '/etc/hostname')) return;
     expect(CoreJobs(path, tasks(), posix).list(), isEmpty);
   });
 
   test('one download per .part file', () {
     final part = '${dir.path}/m.gguf.part';
+    if (Platform.isWindows) {
+      // Windows holds an exclusive handle for the duration of a download.
+      final first = ModelFiles(posix), second = ModelFiles(posix);
+      final fd = first.openStaging(part);
+      try {
+        expect(() => second.openStaging(part), throwsStateError);
+      } finally {
+        first.posix.close(fd);
+      }
+      second.posix.close(second.openStaging(part));
+      return;
+    }
     final a = posix.openAt(-100, part, 0x2 | 0x40, 0x1a4);
     final b = posix.openAt(-100, part, 0x2);
     expect(posix.tryLockExclusive(a), isTrue);

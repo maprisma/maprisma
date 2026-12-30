@@ -87,7 +87,7 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final png = Uint8List.fromList([1]), time = DateTime(2026, 11, 1);
     Directory('${home.path}/real').createSync();
-    Link('${home.path}/link').createSync('${home.path}/real');
+    createShotLink('${home.path}/link', '${home.path}/real');
     await expectLater(
       WindowShots('${home.path}/link').save(png, time),
       throwsA(isA<FileSystemException>()),
@@ -130,6 +130,32 @@ void main() {
     expect(open.listSync(), isEmpty);
   });
 
+  test(
+    'Windows refuses inherited access for other screenshot readers',
+    () async {
+      final home = screenshotHome('shots-home');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final shots = WindowShots('${home.path}/shots');
+      final time = DateTime(2026, 11, 1);
+      shots.pathFor(time);
+      final folder = Directory(shots.folder).resolveSymbolicLinksSync();
+      // This grant does not allow changes to the folder itself. It would
+      // allow everyone to read each new screenshot file.
+      final grant = Process.runSync('icacls.exe', [
+        folder,
+        '/grant',
+        '*S-1-1-0:(OI)(IO)R',
+      ]);
+      expect(grant.exitCode, 0, reason: grant.stderr.toString());
+      await expectLater(
+        shots.save(Uint8List.fromList([1]), time),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(Directory(folder).listSync(), isEmpty);
+    },
+    testOn: 'windows',
+  );
+
   test('a name with a picture, a note or a dangling link is taken', () async {
     final home = screenshotHome('shots-home');
     addTearDown(() => home.deleteSync(recursive: true));
@@ -144,7 +170,7 @@ void main() {
     if (Platform.isWindows) {
       // Windows directory junctions require an existing target.
       Directory('${home.path}/target').createSync();
-      Link(collision).createSync('${home.path}/target');
+      createShotLink(collision, '${home.path}/target');
     } else {
       Link(collision).createSync('${home.path}/nowhere');
     }
@@ -292,8 +318,10 @@ void expectPrivateAccess(String path, int unixMode) {
       '-NonInteractive',
       '-Command',
       r'''$ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:MAPRISMA_TEST_ACL_PATH
+$path = $env:MAPRISMA_TEST_ACL_PATH
+$acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ([IO.Directory]::Exists($path) -and (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid)) { throw 'Incorrect directory owner or inherited permissions' }
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 $owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
 if ($owners -notcontains $sid -or ($owners | Where-Object { $_ -notin @($sid, 'S-1-5-18') })) { exit 1 }

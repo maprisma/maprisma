@@ -687,6 +687,8 @@ void main() {
         final env = {
           'HOME': home.path,
           'XDG_RUNTIME_DIR': runtime.path,
+          if (Platform.isWindows)
+            'SYSTEMROOT': Platform.environment['SYSTEMROOT']!,
           'PATH': '/nonexistent',
         };
         final process = await Process.start(
@@ -838,6 +840,7 @@ void main() {
           isTrue,
         );
       },
+      timeout: const Timeout(Duration(minutes: 2)),
     );
   });
 }

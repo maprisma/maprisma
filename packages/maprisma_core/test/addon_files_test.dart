@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:maprisma_core/src/addon_store.dart';
 import 'package:maprisma_core/src/addons.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
@@ -72,7 +73,7 @@ void main() {
       throwsA(isA<InstallError>()),
     );
     // A link at the path, a non-zip name, garbage, too large.
-    Link('${temp.path}/link.zip').createSync(goose.path);
+    if (!fixtureSymlink('${temp.path}/link.zip', goose.path)) return;
     expect(
       () => files.preview('${temp.path}/link.zip', store, [user]),
       throwsA(isA<InstallError>()),

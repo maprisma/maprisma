@@ -44,9 +44,13 @@ final class ActivityReaders {
         ({double at, double activityMtime, List<(String, double)> files})
       >{};
   final elapsed = Stopwatch()..start();
-  static final ticks = DynamicLibrary.open(
-    'libc.so.6',
-  ).lookupFunction<IntPtr Function(Int), int Function(int)>('sysconf')(2);
+  // Only synthetic procfs snapshots use Linux clock ticks on Windows.
+  // Native Windows process times are already in 100 ns units.
+  static final ticks = Platform.isLinux
+      ? DynamicLibrary.open(
+          'libc.so.6',
+        ).lookupFunction<IntPtr Function(Int), int Function(int)>('sysconf')(2)
+      : 100;
   double? written(String path) {
     final data = files.bytes(path, limit: 1, portion: 'head');
     if (data == null) return null;

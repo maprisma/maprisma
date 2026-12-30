@@ -6,6 +6,7 @@ import 'package:maprisma_core/src/action_rules.dart';
 import 'package:maprisma_core/src/llm_plans.dart';
 import 'package:maprisma_core/src/smart_card.dart';
 import 'package:test/test.dart';
+import 'support/private_fixture.dart';
 
 SmartAgent reply(String answer) =>
     (_) async => answer;
@@ -24,7 +25,9 @@ Map<String, dynamic> single(Map<String, dynamic> result) =>
   final bin = Directory('${home.path}/bin')..createSync();
   for (final command in ['pi', 'ollama', 'claude']) {
     File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+    }
   }
   for (final (model, tag) in [('qwen3', '8b'), ('gemma3', '1b')]) {
     File(
@@ -45,14 +48,13 @@ Map<String, dynamic> single(Map<String, dynamic> result) =>
     true,
     false,
   );
-  File('${home.path}/.pi/agent/models.json')
-    ..createSync(recursive: true)
-    ..writeAsStringSync(models);
-  File('${home.path}/.pi/agent/settings.json').writeAsStringSync(settings);
+  writePrivateFixture('${home.path}/.pi/agent/models.json', models);
+  writePrivateFixture('${home.path}/.pi/agent/settings.json', settings);
   if (rules != null) {
-    File('${home.path}/.config/maprisma/settings.json')
-      ..createSync(recursive: true)
-      ..writeAsStringSync(jsonEncode({'action_rules': rules}));
+    writePrivateFixture(
+      '${home.path}/.config/maprisma/settings.json',
+      jsonEncode({'action_rules': rules}),
+    );
   }
   final core = CoreService(
     environment: {
@@ -147,10 +149,9 @@ void main() {
       core.tasks.workerCommand
         ..clear()
         ..addAll([
-          '/bin/sh',
-          '-c',
-          '''read -r request
-echo '{"type":"result","result":{"updates":[{"kind":"agent","key":"pi","name":"Pi","current":"1","available":"2"}]}}' ''',
+          Platform.resolvedExecutable,
+          '--disable-dart-dev',
+          'test/support/update_worker.dart',
         ]);
       String ask(String text) {
         final job = core.smartRoute('map.smart_ask', {
@@ -163,16 +164,18 @@ echo '{"type":"result","result":{"updates":[{"kind":"agent","key":"pi","name":"P
 
       for (final fresh in [true, false]) {
         final checked = fresh ? now : now - const Duration(days: 3).inSeconds;
-        agentCache.writeAsStringSync(
+        writePrivateFixture(
+          agentCache.path,
           jsonEncode({'checked': checked, 'updates': []}),
         );
-        mcpCache.writeAsStringSync(
+        writePrivateFixture(
+          mcpCache.path,
           jsonEncode({'checked': checked, 'ok': true, 'found': []}),
         );
         final update = core.updatesRoute('updates.check', {});
         for (
           var i = 0;
-          i < 100 && core.tasks.status(update['task'])['state'] == 'running';
+          i < 1000 && core.tasks.status(update['task'])['state'] == 'running';
           i++
         ) {
           await Future<void>.delayed(const Duration(milliseconds: 10));

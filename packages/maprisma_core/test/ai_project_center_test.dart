@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
+import 'dart:ffi';
 
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
@@ -11,6 +13,7 @@ import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/private_access.dart';
 
 mixin TestStoreWrites on Posix {
   bool fail = false;
@@ -31,6 +34,20 @@ final class _PortableTestFilesystem extends PortablePosix
 /// The execution sandbox represents host root-owned ancestors as nobody.
 /// Normalize only these three Linux ancestors in the test fixture.
 final class _LinuxTestFilesystem extends Posix with TestStoreWrites {
+  bool duplicateOnShutdown = false;
+
+  @override
+  void closeLockedDirectory(int fd) {
+    if (duplicateOnShutdown) {
+      // Model a forked process that has not reached exec yet.
+      final duplicate = DynamicLibrary.process()
+          .lookupFunction<Int Function(Int), int Function(int)>('dup')(fd);
+      expect(duplicate, isNonNegative);
+      addTearDown(() => close(duplicate));
+    }
+    super.closeLockedDirectory(fd);
+  }
+
   @override
   ({int mode, int uid, int size}) stat(int fd) {
     final info = super.stat(fd);
@@ -43,35 +60,6 @@ final class _LinuxTestFilesystem extends Posix with TestStoreWrites {
       size: info.size,
     );
   }
-}
-
-/// Check the permissions the host actually enforces on the stored data.
-void expectPrivateAccess(String path, int unixMode) {
-  if (!Platform.isWindows) {
-    expect(FileStat.statSync(path).mode & 0x1ff, unixMode);
-    return;
-  }
-  final result = Process.runSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      r'''$ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:MAPRISMA_TEST_ACL_PATH
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
-$owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
-if ($owners -notcontains $sid -or ($owners | Where-Object { $_ -notin @($sid, 'S-1-5-18') })) { exit 1 }
-''',
-    ],
-    environment: {'MAPRISMA_TEST_ACL_PATH': path},
-  );
-  expect(
-    result.exitCode,
-    0,
-    reason: 'Unexpected ACL on $path: ${result.stderr}',
-  );
 }
 
 final class FakeProjectProcess implements ProjectProcess {
@@ -146,6 +134,7 @@ void main() {
   late List<Map<String, dynamic>> profiles;
   late List<Map<String, dynamic>> runtimes;
   late AiProjectCenterPlugin plugin;
+  late TestStoreWrites store;
   // When set, reading the agent profiles fails through it (task 085).
   List<Map<String, dynamic>> Function()? profilesFail;
   // When set, what the next started agents answer (task 096).
@@ -259,11 +248,18 @@ void main() {
     return project(plugin, item['id'] as String);
   }
 
+  Directory projectTemp() {
+    final parent = Platform.isWindows
+        ? Directory(Directory.systemTemp.resolveSymbolicLinksSync())
+        : Directory.current;
+    return parent.createTempSync('.project-center-test-');
+  }
+
   setUp(() {
     profilesFail = null;
     // The private-store policy requires ancestors owned by root or this user;
     // some sandbox runners expose /tmp as a third-party-owned mount.
-    temporary = Directory.current.createTempSync('.project-center-test-');
+    temporary = projectTemp();
     workspace = (Directory(
       p.join(temporary.path, 'workspace'),
     )..createSync()).path;
@@ -307,7 +303,7 @@ void main() {
         return profiles;
       },
       runtimeProfiles: () => runtimes,
-      filesystem: projectTestFilesystem(),
+      filesystem: store = projectTestFilesystem(),
       runner: (argv, cwd, environment, input, _, _) async {
         commands.add([...argv, ?input]);
         directories.add(cwd);
@@ -433,6 +429,9 @@ void main() {
         ),
         throwsA(errorCode('project_center_busy')),
       );
+      if (store case final _LinuxTestFilesystem linux) {
+        linux.duplicateOnShutdown = true;
+      }
       await plugin.shutdown();
       plugin = AiProjectCenterPlugin(
         temporary.path,
@@ -835,7 +834,7 @@ void main() {
       var item = await approve(await save(plan: 'The plan.'));
       Directory(workspace).deleteSync();
       final elsewhere = Directory('${temporary.path}/elsewhere')..createSync();
-      Link(workspace).createSync(elsewhere.path);
+      createTestLink(workspace, elsewhere.path);
       await expectLater(
         plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
         throwsA(errorCode('project_folder_changed')),
@@ -2798,12 +2797,10 @@ Future<void> main(List<String> args) async {
 
     test('a store fault is in error, not in the project counts', () async {
       await save(title: 'Saved first');
-      // The store's folder becomes unwritable: the next write fails.
-      final folder = Directory(plugin.directory);
-      Process.runSync('chmod', ['0500', folder.path]);
-      addTearDown(() => Process.runSync('chmod', ['0700', folder.path]));
+      // Inject the same failed write even with elevated filesystem privileges.
+      store.fail = true;
       await expectLater(save(title: 'Not written'), throwsA(anything));
-      Process.runSync('chmod', ['0700', folder.path]);
+      store.fail = false;
       final small = plugin;
       final summary = small.summary();
       expect(summary['error'], isA<String>());
@@ -3424,7 +3421,7 @@ Future<void> main(List<String> args) async {
       final item = await save(path: linked.path, plan: 'A saved plan.');
       // The saved folder now leads somewhere else.
       linked.deleteSync();
-      Link(linked.path).createSync(real.path);
+      createTestLink(linked.path, real.path);
       final empty =
           (await plugin.call('save', {
                 'title': 'No goal',
@@ -5150,7 +5147,7 @@ Future<void> main(List<String> args) async {
       Future<Map<String, dynamic>> attempt(int limit) async {
         await plugin.shutdown();
         temporary.deleteSync(recursive: true);
-        temporary = Directory.current.createTempSync('.project-center-test-');
+        temporary = projectTemp();
         workspace = (Directory(
           p.join(temporary.path, 'workspace'),
         )..createSync()).path;
@@ -5914,7 +5911,7 @@ Future<void> main(List<String> args) async {
       test('a .git symlink to outside the project is refused', () async {
         final item = await commandsRun();
         final outside = Directory('${temporary.path}/outside')..createSync();
-        Link('$workspace/.git').createSync(outside.path);
+        createTestLink('$workspace/.git', outside.path);
         await expectLater(
           run(item),
           throwsA(errorCode('project_folder_changed')),
@@ -5933,7 +5930,7 @@ Future<void> main(List<String> args) async {
             git.deleteSync();
             final outside = Directory('${temporary.path}/outside')
               ..createSync();
-            Link(git.path).createSync(outside.path);
+            createTestLink(git.path, outside.path);
             if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
             commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
@@ -6060,7 +6057,7 @@ Future<void> main(List<String> args) async {
                 ..createSync();
               Directory('${outside.path}/.git').createSync();
               Directory(workspace).deleteSync(recursive: true);
-              Link(workspace).createSync(outside.path);
+              createTestLink(workspace, outside.path);
               if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
               commands.add([...argv, ?input]);
               final process = FakeProjectProcess();
@@ -6094,9 +6091,18 @@ Future<void> main(List<String> args) async {
           '--add-dir',
           '.git',
         ];
-        final chmod = Process.runSync('chmod', ['0777', workspace]);
-        expect(chmod.exitCode, 0);
-        addTearDown(() => Process.runSync('chmod', ['0755', workspace]));
+        if (Platform.isWindows) {
+          final grant = Process.runSync('icacls.exe', [
+            workspace,
+            '/grant',
+            '*S-1-1-0:(W)',
+          ]);
+          expect(grant.exitCode, 0, reason: grant.stderr.toString());
+        } else {
+          final chmod = Process.runSync('chmod', ['0777', workspace]);
+          expect(chmod.exitCode, 0);
+          addTearDown(() => Process.runSync('chmod', ['0755', workspace]));
+        }
         final item = await save(
           plan: 'Commit it.\n```needs\nedit\ncommit\n```',
           team: [
@@ -7031,6 +7037,9 @@ Future<void> main(List<String> args) async {
         }
 
         runGit(['init', '-b', 'main']);
+        runGit(['config', 'core.autocrlf', 'false']);
+        runGit(['config', 'user.name', 'Test']);
+        runGit(['config', 'user.email', 'test@example.com']);
         File('$repoDir/app.txt').writeAsStringSync('base\n');
         runGit(['add', '.']);
         runGit(['commit', '-m', 'Initial']);
@@ -7060,7 +7069,10 @@ Future<void> main(List<String> args) async {
         await waitUntil(() => processes.length == 1);
         final wtCwd = directories.single;
         expect(wtCwd, isNot(repoDir));
-        expect(wtCwd, startsWith('${plugin.directory}/worktrees/'));
+        expect(
+          p.isWithin(p.join(plugin.directory, 'worktrees'), wtCwd),
+          isTrue,
+        );
         File('$wtCwd/app.txt').writeAsStringSync('updated in worktree\n');
         expect(File('$repoDir/app.txt').readAsStringSync(), 'base\n');
 
@@ -7290,6 +7302,9 @@ Future<void> main(List<String> args) async {
         }
 
         runGit(['init', '-b', 'main']);
+        runGit(['config', 'core.autocrlf', 'false']);
+        runGit(['config', 'user.name', 'Test']);
+        runGit(['config', 'user.email', 'test@example.com']);
         File('$repoDir/file.txt').writeAsStringSync('base\n');
         runGit(['add', '.']);
         runGit(['commit', '-m', 'Initial']);
@@ -7399,7 +7414,12 @@ Future<void> main(List<String> args) async {
           ..createSync();
         final secretTarget = File('${lockProbeDir.path}/victim.txt')
           ..writeAsStringSync('keep-me');
-        Link('${lockProbeDir.path}/.dir.lock').createSync(secretTarget.path);
+        if (!fixtureSymlink(
+          '${lockProbeDir.path}/.dir.lock',
+          secretTarget.path,
+        )) {
+          return;
+        }
         final portableFs = PortablePosix();
         final probeFd = portableFs.existingDirectory(lockProbeDir.path);
         expect(portableFs.tryFlock(probeFd, shared: false), isFalse);

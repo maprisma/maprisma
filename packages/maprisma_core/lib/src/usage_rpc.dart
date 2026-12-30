@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'windows_terminal.dart';
 import 'process_group.dart' show ProcessGroup;
 
 import 'package:path/path.dart' as p;
@@ -29,10 +30,17 @@ Future<Map<String, dynamic>?> askPlanLimits(
   if (rpc != 'codex-app-server' ||
       argv.isEmpty ||
       program == null ||
-      p.basename(program) != argv.first) {
+      (Platform.isWindows
+          ? !p.isAbsolute(program) ||
+                p.basename(program).toLowerCase() != 'codex.exe' ||
+                argv.first != 'codex'
+          : p.basename(program) != argv.first)) {
     return null;
   }
   final binary = program;
+  if (Platform.isWindows) {
+    return _windowsLimits([binary, ...argv.skip(1)], env, answer, total, now);
+  }
   final Process process;
   try {
     process = await Process.start(
@@ -46,7 +54,9 @@ Future<Map<String, dynamic>?> askPlanLimits(
     return null;
   }
   final group = ProcessGroup(process.pid)..watch(); // never by number
-  final rpcs = _JsonLines(process);
+  final rpcs = _JsonLines(process.stdout, process.stdin.add);
+  unawaited(process.stderr.drain<void>().catchError((_) {}));
+  unawaited(process.stdin.done.catchError((_) {}));
   final deadline = Timer(total, rpcs.stop);
   try {
     return await _codexAppServer(rpcs, answer, now);
@@ -55,6 +65,7 @@ Future<Map<String, dynamic>?> askPlanLimits(
   } finally {
     deadline.cancel();
     rpcs.stop();
+    unawaited(process.stdin.close().catchError((_) {}));
     process.kill(ProcessSignal.sigterm);
     group.signal(9);
     group.close();
@@ -65,6 +76,39 @@ Future<Map<String, dynamic>?> askPlanLimits(
         return -1;
       },
     );
+  }
+}
+
+/// The native launcher assigns the suspended program to a kill-on-close
+/// job before it can create children. All requests together fit in the
+/// 64 KiB input pipe, even if the server never reads a byte.
+Future<Map<String, dynamic>?> _windowsLimits(
+  List<String> argv,
+  Map<String, String> env,
+  Duration answer,
+  Duration total,
+  DateTime Function() now,
+) async {
+  final WindowsRpc job;
+  try {
+    job = WindowsRpc(
+      argv,
+      env['HOME'] ?? env['USERPROFILE'] ?? p.dirname(argv.first),
+      env,
+    );
+  } on FileSystemException {
+    return null;
+  }
+  final rpcs = _JsonLines(job.stdout, job.send);
+  final deadline = Timer(total, rpcs.stop);
+  try {
+    return await _codexAppServer(rpcs, answer, now);
+  } on Object {
+    return null;
+  } finally {
+    deadline.cancel();
+    rpcs.stop();
+    job.close();
   }
 }
 
@@ -186,8 +230,8 @@ Map<String, dynamic>? _spend(dynamic snapshot) {
 
 /// One JSON object per line both ways; at most a mebibyte is read.
 final class _JsonLines {
-  _JsonLines(this.process) {
-    _out = process.stdout.listen(
+  _JsonLines(Stream<List<int>> output, this.write) {
+    _out = output.listen(
       (chunk) {
         _read += chunk.length;
         if (_read > 1024 * 1024) return stop();
@@ -210,10 +254,8 @@ final class _JsonLines {
       onDone: stop,
       cancelOnError: true,
     );
-    unawaited(process.stderr.drain<void>().catchError((_) {}));
-    unawaited(process.stdin.done.catchError((_) {})); // gone: no answer
   }
-  final Process process;
+  final void Function(List<int>) write;
   late final StreamSubscription<List<int>> _out;
   final _buffer = <int>[];
   final _waiting = <int, Completer<Map>>{};
@@ -221,12 +263,13 @@ final class _JsonLines {
 
   void send(Map message) {
     if (_stopped) throw StateError('stopped');
-    process.stdin.add(utf8.encode('${jsonEncode(message)}\n'));
+    write(utf8.encode('${jsonEncode(message)}\n'));
   }
 
   Future<Map> request(int id, String method, Map params, Duration answer) {
-    final waiting = _waiting[id] = Completer<Map>();
+    final waiting = Completer<Map>();
     send({'id': id, 'method': method, 'params': params});
+    _waiting[id] = waiting;
     return waiting.future.timeout(answer);
   }
 
@@ -238,6 +281,5 @@ final class _JsonLines {
       if (!waiting.isCompleted) waiting.completeError(StateError('stopped'));
     }
     _waiting.clear();
-    unawaited(process.stdin.close().catchError((_) {}));
   }
 }
