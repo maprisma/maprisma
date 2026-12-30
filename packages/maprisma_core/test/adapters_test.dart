@@ -401,47 +401,53 @@ void main() {
       }
     },
   );
-  test(
-    'bounded adapter read refuses links FIFOs malformed UTF8 and huge files',
-    () {
-      final home = Directory.systemTemp.createTempSync(
-        'maprisma-adapter-test-',
+  test('adapter reader rejects a symbolic link to a valid file', () {
+    final home = Directory.systemTemp.createTempSync('adapter-link-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final file = writePrivateFixture(
+      '${home.path}/a.toml',
+      'command="x"\nname="X"',
+    );
+    final link = '${home.path}/link.toml';
+    if (!createTestFileSymlink(link, file.path)) {
+      markTestSkipped('Windows symbolic-link privilege unavailable');
+      return;
+    }
+    expect(Adapter.load(file.path).command, 'x');
+    expect(() => Adapter.load(link), throwsA(isA<FileSystemException>()));
+  });
+
+  test('bounded adapter read refuses FIFOs malformed UTF8 and huge files', () {
+    final home = Directory.systemTemp.createTempSync('maprisma-adapter-test-');
+    try {
+      final file = writePrivateFixture(
+        '${home.path}/a.toml',
+        'command="x"\nname="X"',
       );
-      try {
-        final file = writePrivateFixture(
-          '${home.path}/a.toml',
-          'command="x"\nname="X"',
-        );
-        expect(Adapter.load(file.path).command, 'x');
-        createTestLink('${home.path}/link.toml', file.path, symbolic: true);
+      expect(Adapter.load(file.path).command, 'x');
+      if (!Platform.isWindows) {
         expect(
-          () => Adapter.load('${home.path}/link.toml'),
+          Process.runSync('/usr/bin/mkfifo', [
+            '${home.path}/fifo.toml',
+          ]).exitCode,
+          0,
+        );
+        expect(
+          () => Adapter.load('${home.path}/fifo.toml'),
           throwsA(isA<FileSystemException>()),
         );
-        if (!Platform.isWindows) {
-          expect(
-            Process.runSync('/usr/bin/mkfifo', [
-              '${home.path}/fifo.toml',
-            ]).exitCode,
-            0,
-          );
-          expect(
-            () => Adapter.load('${home.path}/fifo.toml'),
-            throwsA(isA<FileSystemException>()),
-          );
-        }
-        file.writeAsBytesSync([255, 254]);
-        expect(() => Adapter.load(file.path), throwsFormatException);
-        file.writeAsStringSync('x' * (adapterMaxBytes + 1));
-        expect(
-          () => Adapter.load(file.path),
-          throwsA(isA<FileSystemException>()),
-        );
-      } finally {
-        home.deleteSync(recursive: true);
       }
-    },
-  );
+      file.writeAsBytesSync([255, 254]);
+      expect(() => Adapter.load(file.path), throwsFormatException);
+      file.writeAsStringSync('x' * (adapterMaxBytes + 1));
+      expect(
+        () => Adapter.load(file.path),
+        throwsA(isA<FileSystemException>()),
+      );
+    } finally {
+      home.deleteSync(recursive: true);
+    }
+  });
   test(
     'scan files cap reads and directory enumeration without creating files',
     () {

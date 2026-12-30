@@ -35,18 +35,25 @@ void main() {
     File(p.join(data.path, 'user-manual.de.pdf')).writeAsStringSync('%PDF de');
     expect(german.manualPath(), p.join(data.path, 'user-manual.de.pdf'));
     expect(core('fr_FR').manualPath(), p.join(data.path, 'user-manual.pdf'));
-    // A link in place of the file is not opened.
-    File(p.join(data.path, 'user-manual.de.pdf')).deleteSync();
-    createTestLink(
-      p.join(data.path, 'user-manual.de.pdf'),
-      p.join(data.path, 'user-manual.pdf'),
-      symbolic: true,
-    );
-    expect(german.manualPath(), p.join(data.path, 'user-manual.pdf'));
+
     expect(
       () => german.dispatch('help.snapshot', {'x': 1}),
       throwsFormatException,
     );
+  });
+
+  test('a linked manual is ignored in favor of a regular file', () {
+    final data = Directory(p.join(temp.path, 'data'))..createSync();
+    final manual = File(p.join(data.path, 'user-manual.pdf'))
+      ..writeAsStringSync('%PDF en');
+    if (!createTestFileSymlink(
+      p.join(data.path, 'user-manual.de.pdf'),
+      manual.path,
+    )) {
+      markTestSkipped('Windows symbolic-link privilege unavailable');
+      return;
+    }
+    expect(core('de_DE').manualPath(), manual.path);
   });
 
   test(

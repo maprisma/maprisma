@@ -173,12 +173,13 @@ void main() {
         try {
           client.writeln('0' * 64);
           await client.flush();
-          received.complete(
-            await client.fold<List<int>>(
-              [],
-              (bytes, chunk) => bytes..addAll(chunk),
-            ),
-          );
+          final bytes = <int>[];
+          try {
+            await client.forEach(bytes.addAll);
+          } on SocketException catch (error) {
+            if (error.osError?.errorCode != 10054) rethrow;
+          }
+          received.complete(bytes);
         } finally {
           client.destroy();
         }
