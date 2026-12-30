@@ -46,6 +46,28 @@ bool OwnedByUser(HANDLE file) {
 }
 }
 
+// Model weights may be installed by a service. Unlike private session files,
+// they only require read access. Reject non-local targets after resolving links.
+extern "C" __declspec(dllexport) HANDLE maprisma_gguf_open(
+    const wchar_t* path, int64_t* size) {
+  if (!size || !LocalPath(path)) return nullptr;
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return nullptr;
+  LARGE_INTEGER length{};
+  std::vector<wchar_t> target(32768);
+  const DWORD n = GetFinalPathNameByHandleW(file, target.data(),
+      static_cast<DWORD>(target.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  if (GetFileType(file) != FILE_TYPE_DISK || !GetFileSizeEx(file, &length) ||
+      n < 7 || n >= target.size() || std::wstring(target.data(), 4) != L"\\\\?\\" ||
+      !LocalPath(target.data() + 4)) {
+    CloseHandle(file);
+    return nullptr;
+  }
+  *size = length.QuadPart;
+  return file;
+}
+
 // Metadata fields: attributes, volume, file ID, size, creation, modification, change.
 // Timestamps are in Windows FILETIME units.
 extern "C" __declspec(dllexport) HANDLE maprisma_history_open(

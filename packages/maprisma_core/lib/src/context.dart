@@ -67,7 +67,7 @@ Map<String, dynamic> readGguf(String path) {
     final io = WindowsScanFiles();
     // Reject device namespaces, UNC paths and alternate streams before
     // opening anything. Inspect and read the same native disk handle.
-    final target = p.normalize(path);
+    final target = p.normalize(p.absolute(path));
     if (!RegExp(r'^[A-Za-z]:\\').hasMatch(target) ||
         target.contains(':', 2) ||
         target.contains('\x00') ||
@@ -77,7 +77,7 @@ Map<String, dynamic> readGguf(String path) {
         ).hasMatch(p.basename(target))) {
       throw const FormatException('not a local model file');
     }
-    final result = io.readChecked(target, (fd, size) {
+    return io.readModel(target, (fd, size) {
       var offset = 0;
       void advance(int count) {
         if (count < 0 || count > size - offset) {
@@ -91,9 +91,7 @@ Map<String, dynamic> readGguf(String path) {
         advance(count);
         return io.readAt(fd, start, count);
       }, advance);
-    }, follow: true);
-    if (result == null) throw const FormatException('not a regular file');
-    return result;
+    });
   }
   final file = _openRegular(path);
   try {
