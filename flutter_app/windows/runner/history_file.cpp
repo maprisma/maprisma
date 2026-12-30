@@ -46,6 +46,40 @@ bool OwnedByUser(HANDLE file) {
 }
 }
 
+// Model weights can belong to a service. Pin existing local directories
+// without creating any, and never follow a reparse point to another host.
+extern "C" __declspec(dllexport) HANDLE maprisma_gguf_open(
+    const wchar_t* path, int64_t* size) {
+  if (!size || !LocalPath(path)) return nullptr;
+  const std::wstring name(path);
+  PinnedDirectories parents;
+  for (size_t end = name.find(L'\\', 3); end != std::wstring::npos;
+       end = name.find(L'\\', end + 1)) {
+    HANDLE dir = CreateFileW(name.substr(0, end).c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (dir == INVALID_HANDLE_VALUE) return nullptr;
+    parents.handles.push_back(dir);
+    BY_HANDLE_FILE_INFORMATION part{};
+    if (!GetFileInformationByHandle(dir, &part) ||
+        !(part.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (part.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return nullptr;
+  }
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_RANDOM_ACCESS, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return nullptr;
+  BY_HANDLE_FILE_INFORMATION info{};
+  LARGE_INTEGER length{};
+  if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
+      (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+      !GetFileSizeEx(file, &length)) {
+    CloseHandle(file);
+    return nullptr;
+  }
+  *size = length.QuadPart;
+  return file;
+}
+
 // Metadata fields: attributes, volume, file ID, size, creation, modification, change.
 // Timestamps are in Windows FILETIME units.
 extern "C" __declspec(dllexport) HANDLE maprisma_history_open(

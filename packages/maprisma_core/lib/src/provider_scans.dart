@@ -23,7 +23,7 @@ String cleanName(dynamic value) {
 String tilde(ScanFiles files, String path) => path == files.identity.home
     ? '~'
     : p.isWithin(files.identity.home, path)
-    ? '~/${p.relative(path, from: files.identity.home)}'
+    ? '~/${p.split(p.relative(path, from: files.identity.home)).join('/')}'
     : path;
 
 final class ProcessRecord {

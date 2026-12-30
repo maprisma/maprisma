@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/context.dart';
 import 'package:maprisma_core/src/llama_tune.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 const gib = 1024 * 1024 * 1024;
@@ -53,9 +54,13 @@ void main() {
   var memoryRunFails = false;
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('llama-tune-');
+    root = Directory(
+      Directory.systemTemp
+          .createTempSync(Platform.isWindows ? 'llama tune-' : 'llama-tune-')
+          .resolveSymbolicLinksSync(),
+    );
     Directory('${root.path}/llama').createSync();
-    binary = '${root.path}/llama/llama-server';
+    binary = p.join(root.path, 'llama', 'llama-server');
     File(binary).writeAsStringSync('');
     File('${root.path}/llama/llama-bench').writeAsStringSync('');
     File('${root.path}/server.env').writeAsStringSync(
@@ -143,7 +148,7 @@ void main() {
     expect(built.version, 'b12078');
     expect(built.environment['LD_LIBRARY_PATH'], '/opt/rocm/lib');
     expect(built.environment['GGML_VK_VISIBLE_DEVICES'], '0');
-    expect(built.mark, 'vulkan ${root.path}/llama b12078');
+    expect(built.mark, 'vulkan ${p.dirname(binary)} b12078');
     expect(built.script, isFalse);
   });
 

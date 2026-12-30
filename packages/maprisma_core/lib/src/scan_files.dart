@@ -5,11 +5,17 @@ import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'identity.dart';
 import 'posix_ffi.dart';
+import 'windows_scan_files.dart';
 
 /// Bounded, own-UID, nonblocking metadata/config reads. Credentials are never
 /// decoded, including when a caller accidentally names one as a normal config.
 final class ScanFiles {
-  ScanFiles(this.identity, {Posix? posix}) : posix = posix ?? Posix();
+  ScanFiles(this.identity, {Posix? posix})
+    : posix = posix ?? Posix(),
+      _provided = posix;
+  final Posix? _provided;
+  late final Posix metadata =
+      _provided ?? (Platform.isWindows ? WindowsScanFiles() : posix);
   final AppIdentity identity;
   final Posix posix;
   static const credentialNames = {

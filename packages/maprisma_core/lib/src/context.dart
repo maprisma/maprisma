@@ -7,6 +7,7 @@ import 'provider_scans.dart' show RuntimeRecord;
 import 'posix_ffi.dart';
 import 'py_values.dart';
 import 'scan_files.dart';
+import 'windows_scan_files.dart';
 
 /// Python context_ctl: the best context per model for this graphics card, and
 /// how llama.cpp, LM Studio and Ollama keep it.
@@ -46,7 +47,7 @@ const _wanted = [
 /// device) with a .gguf name returns at once instead of waiting for a writer,
 /// and checked on that descriptor (no race with a replaced name). Links to a
 /// regular file are fine. FormatException for anything else.
-RandomAccessFile openRegular(String path) {
+RandomAccessFile _openRegular(String path) {
   final posix = Posix();
   final fd = posix.openAt(-100, path, Posix.nonBlock);
   try {
@@ -62,112 +63,152 @@ RandomAccessFile openRegular(String path) {
 
 /// context_ctl.read_gguf: the header values needed here (bounded).
 Map<String, dynamic> readGguf(String path) {
-  final file = openRegular(path);
+  if (Platform.isWindows) {
+    final io = WindowsScanFiles();
+    // Reject device namespaces, UNC paths and alternate streams before
+    // opening anything. Inspect and read the same native disk handle.
+    final target = p.normalize(p.absolute(path));
+    if (!RegExp(r'^[A-Za-z]:\\').hasMatch(target) ||
+        target.contains(':', 2) ||
+        target.contains('\x00') ||
+        RegExp(
+          r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[. ]|$)',
+          caseSensitive: false,
+        ).hasMatch(p.basename(target))) {
+      throw const FormatException('not a local model file');
+    }
+    return io.readModel(target, (fd, size) {
+      var offset = 0;
+      void advance(int count) {
+        if (count < 0 || count > size - offset) {
+          throw const FormatException('short GGUF');
+        }
+        offset += count;
+      }
+
+      return _parseGguf((count) {
+        final start = offset;
+        advance(count);
+        return io.readAt(fd, start, count);
+      }, advance);
+    });
+  }
+  final file = _openRegular(path);
   try {
-    Uint8List take(int n) {
-      final data = file.readSync(n);
-      if (data.length != n) throw const FormatException('short GGUF');
-      return data;
-    }
-
-    ByteData bytes(int n) => ByteData.sublistView(take(n));
-    int u32() => bytes(4).getUint32(0, Endian.little);
-    int u64() => bytes(8).getUint64(0, Endian.little);
-    if (ascii.decode(take(4), allowInvalid: true) != 'GGUF') {
-      throw const FormatException('not a GGUF file');
-    }
-    final version = u32();
-    final count = version >= 2 ? (u64(), u64()).$2 : (u32(), u32()).$2;
-    if (count > _maxKv) throw const FormatException('implausible header');
-    String? string({bool keep = true, int limit = 1 << 20}) {
-      final length = u64();
-      if (length > limit) throw const FormatException('implausible string');
-      if (!keep) {
-        file.setPositionSync(file.positionSync() + length);
-        return null;
-      }
-      return utf8.decode(take(length), allowMalformed: true);
-    }
-
-    const sizes = {
-      0: 1,
-      1: 1,
-      2: 2,
-      3: 2,
-      4: 4,
-      5: 4,
-      6: 4,
-      7: 1,
-      10: 8,
-      11: 8,
-      12: 8,
-    };
-    dynamic scalar(int kind) {
-      final b = bytes(sizes[kind]!);
-      return switch (kind) {
-        0 => b.getUint8(0),
-        1 => b.getInt8(0),
-        2 => b.getUint16(0, Endian.little),
-        3 => b.getInt16(0, Endian.little),
-        4 => b.getUint32(0, Endian.little),
-        5 => b.getInt32(0, Endian.little),
-        6 => b.getFloat32(0, Endian.little),
-        7 => b.getUint8(0) != 0,
-        10 => b.getUint64(0, Endian.little),
-        11 => b.getInt64(0, Endian.little),
-        _ => b.getFloat64(0, Endian.little),
-      };
-    }
-
-    dynamic value(int kind, {bool keep = true, int depth = 0}) {
-      if (sizes.containsKey(kind)) return scalar(kind);
-      if (kind == 8) return string(keep: false);
-      if (kind == 9) {
-        final sub = u32(), length = u64();
-        if (keep) {
-          if (!sizes.containsKey(sub) || length > _maxArray) {
-            throw const FormatException('implausible array');
-          }
-          return [for (var i = 0; i < length; i++) scalar(sub)];
-        }
-        if (sizes.containsKey(sub)) {
-          file.setPositionSync(file.positionSync() + sizes[sub]! * length);
-          return null;
-        }
-        if (depth >= _maxDepth) {
-          throw const FormatException('implausible array');
-        }
-        for (var i = 0; i < length; i++) {
-          value(sub, keep: false, depth: depth + 1);
-        }
-        return null;
-      }
-      throw FormatException('unknown value type $kind');
-    }
-
-    final meta = <String, dynamic>{};
-    for (var i = 0; i < count; i++) {
-      final key = string()!;
-      final kind = u32();
-      if (key == 'general.architecture' && kind == 8) {
-        meta[key] = string(limit: _maxArch);
-        continue;
-      }
-      final keep =
-          (key == 'general.file_type' || _wanted.any(key.endsWith)) &&
-          (sizes.containsKey(kind) || kind == 9);
-      final result = value(kind, keep: keep);
-      if (keep) {
-        if (meta.length >= _maxKept) {
-          throw const FormatException('implausible header');
-        }
-        meta[key] = result;
-      }
-    }
-    return meta;
+    return _parseGguf(
+      file.readSync,
+      (n) => file.setPositionSync(file.positionSync() + n),
+    );
   } finally {
     file.closeSync();
   }
+}
+
+Map<String, dynamic> _parseGguf(
+  Uint8List Function(int) read,
+  void Function(int) skip,
+) {
+  Uint8List take(int n) {
+    final data = read(n);
+    if (data.length != n) throw const FormatException('short GGUF');
+    return data;
+  }
+
+  ByteData bytes(int n) => ByteData.sublistView(take(n));
+  int u32() => bytes(4).getUint32(0, Endian.little);
+  int u64() => bytes(8).getUint64(0, Endian.little);
+  if (ascii.decode(take(4), allowInvalid: true) != 'GGUF') {
+    throw const FormatException('not a GGUF file');
+  }
+  final version = u32();
+  final count = version >= 2 ? (u64(), u64()).$2 : (u32(), u32()).$2;
+  if (count > _maxKv) throw const FormatException('implausible header');
+  String? string({bool keep = true, int limit = 1 << 20}) {
+    final length = u64();
+    if (length > limit) throw const FormatException('implausible string');
+    if (!keep) {
+      skip(length);
+      return null;
+    }
+    return utf8.decode(take(length), allowMalformed: true);
+  }
+
+  const sizes = {
+    0: 1,
+    1: 1,
+    2: 2,
+    3: 2,
+    4: 4,
+    5: 4,
+    6: 4,
+    7: 1,
+    10: 8,
+    11: 8,
+    12: 8,
+  };
+  dynamic scalar(int kind) {
+    final b = bytes(sizes[kind]!);
+    return switch (kind) {
+      0 => b.getUint8(0),
+      1 => b.getInt8(0),
+      2 => b.getUint16(0, Endian.little),
+      3 => b.getInt16(0, Endian.little),
+      4 => b.getUint32(0, Endian.little),
+      5 => b.getInt32(0, Endian.little),
+      6 => b.getFloat32(0, Endian.little),
+      7 => b.getUint8(0) != 0,
+      10 => b.getUint64(0, Endian.little),
+      11 => b.getInt64(0, Endian.little),
+      _ => b.getFloat64(0, Endian.little),
+    };
+  }
+
+  dynamic value(int kind, {bool keep = true, int depth = 0}) {
+    if (sizes.containsKey(kind)) return scalar(kind);
+    if (kind == 8) return string(keep: false);
+    if (kind == 9) {
+      final sub = u32(), length = u64();
+      if (keep) {
+        if (!sizes.containsKey(sub) || length > _maxArray) {
+          throw const FormatException('implausible array');
+        }
+        return [for (var i = 0; i < length; i++) scalar(sub)];
+      }
+      if (sizes.containsKey(sub)) {
+        skip(sizes[sub]! * length);
+        return null;
+      }
+      if (depth >= _maxDepth) {
+        throw const FormatException('implausible array');
+      }
+      for (var i = 0; i < length; i++) {
+        value(sub, keep: false, depth: depth + 1);
+      }
+      return null;
+    }
+    throw FormatException('unknown value type $kind');
+  }
+
+  final meta = <String, dynamic>{};
+  for (var i = 0; i < count; i++) {
+    final key = string()!;
+    final kind = u32();
+    if (key == 'general.architecture' && kind == 8) {
+      meta[key] = string(limit: _maxArch);
+      continue;
+    }
+    final keep =
+        (key == 'general.file_type' || _wanted.any(key.endsWith)) &&
+        (sizes.containsKey(kind) || kind == 9);
+    final result = value(kind, keep: keep);
+    if (keep) {
+      if (meta.length >= _maxKept) {
+        throw const FormatException('implausible header');
+      }
+      meta[key] = result;
+    }
+  }
+  return meta;
 }
 
 int _int(dynamic v) => v is bool
