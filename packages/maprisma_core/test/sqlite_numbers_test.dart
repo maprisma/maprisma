@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/scan_files.dart';
+import 'package:maprisma_core/src/reports_sqlite.dart';
 import 'package:maprisma_core/src/sqlite_numbers.dart';
 
 void main() {
@@ -15,32 +16,24 @@ void main() {
   });
   tearDown(() => home.deleteSync(recursive: true));
   void fixture({bool wal = false}) {
-    final result = Process.runSync(
-      Platform.isWindows ? 'python.exe' : '/usr/bin/python3',
-      [
-        '-I',
-        '-c',
-        r'''
-import sqlite3,sys,pathlib,shutil
-root=pathlib.Path(sys.argv[1])
-con=sqlite3.connect(root/'source.db')
-if sys.argv[2]=='wal':
- con.execute('PRAGMA journal_mode=WAL')
- con.execute('PRAGMA wal_autocheckpoint=0')
-con.execute('CREATE TABLE sessions(id TEXT, tokens INTEGER, model TEXT, transcript TEXT)')
-con.execute('INSERT INTO sessions VALUES (?,?,?,?)',('one',123,'test-model','DO_NOT_SELECT_TRANSCRIPT'))
-con.commit()
-for suffix in ('','-wal'):
- path=root/('source.db'+suffix)
- if path.exists(): shutil.copyfile(path,root/('read.db'+suffix))
-con.close()
-''',
-        home.path,
-        wal ? 'wal' : 'delete',
-      ],
-      environment: {'HOME': home.path},
-    );
-    expect(result.exitCode, 0, reason: result.stderr.toString());
+    final source = '${home.path}/source.db';
+    final database = ReportsSqlite(source);
+    try {
+      if (wal) {
+        database.exec('PRAGMA journal_mode=WAL');
+        database.exec('PRAGMA wal_autocheckpoint=0');
+      }
+      database.exec(
+        'CREATE TABLE sessions(id TEXT, tokens INTEGER, model TEXT, transcript TEXT);'
+        "INSERT INTO sessions VALUES ('one',123,'test-model','DO_NOT_SELECT_TRANSCRIPT');",
+      );
+      // Copy before close so the committed frames are still in the WAL.
+      for (final suffix in ['', if (wal) '-wal']) {
+        File('$source$suffix').copySync('${home.path}/read.db$suffix');
+      }
+    } finally {
+      database.close();
+    }
   }
 
   test('readonly numeric SELECT creates no files and refuses SQL writes', () {

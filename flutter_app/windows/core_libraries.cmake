@@ -10,5 +10,5 @@ add_library(maprisma_sqlite SHARED "${maprisma_sqlite_source_SOURCE_DIR}/sqlite3
 set_target_properties(maprisma_sqlite PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 add_library(maprisma_windows SHARED runner/windows_terminal.cpp runner/history_file.cpp runner/loopback_owner.cpp)
-target_compile_definitions(maprisma_windows PRIVATE _WIN32_WINNT=0x0A00)
+target_compile_definitions(maprisma_windows PRIVATE _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
 target_link_libraries(maprisma_windows PRIVATE advapi32 shell32 iphlpapi ws2_32)
