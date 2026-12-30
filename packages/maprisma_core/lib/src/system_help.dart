@@ -236,6 +236,10 @@ String taskInstruction(String prompt, Map<String, String> env, String home) =>
 /// removed here first (the agent read its file when its tab started).
 void writeTaskPrompt(String prompt, Map<String, String> env, String home) {
   final path = taskPromptPath(prompt, env, home);
+  if (Platform.isWindows) {
+    writeWindowsPrompt(prompt, p.dirname(path), taskName: p.basename(path));
+    return;
+  }
   final posix = Posix();
   final dir = pinPromptDir(p.dirname(path), posix);
   try {

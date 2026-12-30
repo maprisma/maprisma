@@ -8,6 +8,9 @@ import 'package:maprisma_core/src/system_help.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/private_access.dart';
+import 'support/private_fixture.dart';
+
 void main() {
   test('the command line only points to a private task file', () {
     final tmp = Directory.systemTemp.createTempSync('maprisma-task-');
@@ -25,13 +28,15 @@ void main() {
     // Without XDG_CACHE_HOME: ~/.cache, inside the home the session starts in.
     expect(
       taskPromptPath(prompt, const {}, '/home/x'),
-      startsWith('/home/x/.cache/maprisma/tasks/'),
+      startsWith(
+        p.join('/home/x', '.cache', 'maprisma', 'tasks') + p.separator,
+      ),
     );
     writeTaskPrompt(prompt, env, '/home/x');
     final file = File(path);
     expect(file.readAsStringSync(), prompt);
-    expect(file.statSync().mode & 0x1ff, 0x180);
-    expect(Directory(p.dirname(path)).statSync().mode & 0x1ff, 0x1c0);
+    expectPrivateAccess(path, 0x180);
+    expectPrivateAccess(p.dirname(path), 0x1c0);
     // Written again (a second start): still one private file.
     writeTaskPrompt(prompt, env, '/home/x');
     expect(Directory(p.dirname(path)).listSync(), hasLength(1));
@@ -45,7 +50,9 @@ void main() {
     File('${bin.path}/x')
       ..writeAsStringSync('#!/bin/sh\n')
       ..setLastModifiedSync(DateTime.now());
-    Process.runSync('chmod', ['0700', '${bin.path}/x']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['0700', '${bin.path}/x']);
+    }
     final env = {'XDG_CACHE_HOME': tmp.path, 'PATH': bin.path};
     const prompt = 'Fix this: secret path /home/x/.ssh';
     final path = taskPromptPath(prompt, env, '/home/x');
@@ -66,7 +73,7 @@ void main() {
         },
       });
       final argv = taskArgv(adapter, 'x', prompt, env, '/home/x')!;
-      expect(argv.first, '${bin.path}/x');
+      expect(argv.first, p.join(bin.path, 'x'));
       expect(argv, containsAllInOrder(['--ask', '-i', expected]));
       expect(argv.join(' '), isNot(contains('secret')));
     }
@@ -75,10 +82,11 @@ void main() {
       'Your task is in $path. Read that file and follow it.',
     );
     // A day-old task file goes when the next task is written.
-    final folder = Directory(p.dirname(path))..createSync(recursive: true);
-    final old = File('${folder.path}/old.md')
-      ..writeAsStringSync('old task')
-      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
+    Directory(p.dirname(path)).createSync(recursive: true);
+    final old = writePrivateFixture(
+      taskPromptPath('old task', env, '/home/x'),
+      'old task',
+    )..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
     writeTaskPrompt(prompt, env, '/home/x');
     expect(old.existsSync(), isFalse);
     expect(File(path).existsSync(), isTrue);
@@ -101,7 +109,7 @@ void main() {
     // that folder is neither made 0700 nor pruned.
     final env2 = {'XDG_CACHE_HOME': '${tmp.path}/other'};
     final target = Directory('${tmp.path}/target')..createSync();
-    Process.runSync('chmod', ['0755', target.path]);
+    if (!Platform.isWindows) Process.runSync('chmod', ['0755', target.path]);
     final old = File('${target.path}/old.md')
       ..writeAsStringSync('mine')
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
@@ -112,6 +120,6 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     expect(old.existsSync(), isTrue);
-    expect(target.statSync().mode & 0x1ff, 0x1ed);
+    if (!Platform.isWindows) expect(target.statSync().mode & 0x1ff, 0x1ed);
   });
 }

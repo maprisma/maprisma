@@ -383,6 +383,7 @@ void main() {
       expect(fsIdx, greaterThan(-1));
       expect(args[fsIdx + 1], 'model=@whisper-small');
     },
+    testOn: "linux",
   );
 
   test(
@@ -599,6 +600,7 @@ void main() {
       expect(baseFile.existsSync(), isFalse);
       expect(turboFile.existsSync(), isTrue);
     },
+    testOn: "linux",
   );
 
   test(
@@ -738,5 +740,6 @@ void main() {
       expect(termLines, contains('ggml-small.bin.part'));
       expect(termLines, contains('yay -S whisper.cpp'));
     },
+    testOn: "linux",
   );
 }

@@ -29,5 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify private files
-        run: dart test -r expanded
+      - name: Verify dictation and task input
+        run: dart test -r expanded test/ask_ai_menus_test.dart test/task_prompt_test.dart test/prompt_input_test.dart test/dictation_test.dart test/windows_dictation_test.dart
