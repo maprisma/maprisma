@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
 
-void main() {
+Future<void> main() async {
   final names = (jsonDecode(stdin.readLineSync()!) as List).cast<String>();
   final home = Directory.systemTemp.createTempSync('route-probe');
   Directory('${home.path}/bin').createSync();
@@ -23,7 +23,8 @@ void main() {
   final served = <String>[];
   for (final name in names) {
     try {
-      core.dispatch(name, {'__contract_probe__': true});
+      // Exercise the production dispatcher, including asynchronous-only routes.
+      await core.dispatchAsync(name, {'__contract_probe__': true});
       served.add(name);
     } on ServiceError catch (e) {
       if (e.code != 'unported_route') served.add(name);
