@@ -316,7 +316,15 @@ final class McpPlans {
         continue;
       }
     }
-    if (forUpdate && found.length != servers.length) {
+    // Invalid names are ignored by the reference. Never discard an unreadable
+    // definition under a valid key when refreshing the library.
+    if (forUpdate &&
+        (servers.length > 200 ||
+            servers.keys.any(
+              (key) =>
+                  libraryKeyPattern.hasMatch(pyStr(key)) &&
+                  !found.containsKey(key),
+            ))) {
       throw const FormatException('Incomplete MCP library');
     }
     return found;

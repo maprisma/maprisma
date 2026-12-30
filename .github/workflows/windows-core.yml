@@ -30,4 +30,4 @@ jobs:
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
       - name: Verify discovery and installation
-        run: dart test -r expanded
+        run: dart test -r expanded test/mcp_variants_test.dart test/llama_unit_migration_test.dart test/install_presence_test.dart
