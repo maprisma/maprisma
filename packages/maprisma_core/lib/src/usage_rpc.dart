@@ -29,15 +29,19 @@ Future<Map<String, dynamic>?> askPlanLimits(
   if (rpc != 'codex-app-server' ||
       argv.isEmpty ||
       program == null ||
-      p.basename(program) != argv.first) {
+      (Platform.isWindows
+          ? !p.isAbsolute(program) ||
+                p.basename(program).toLowerCase() != 'codex.exe' ||
+                argv.first != 'codex'
+          : p.basename(program) != argv.first)) {
     return null;
   }
   final binary = program;
   final Process process;
   try {
     process = await Process.start(
-      'setsid',
-      [binary, ...argv.skip(1)],
+      Platform.isWindows ? binary : 'setsid',
+      [if (!Platform.isWindows) binary, ...argv.skip(1)],
       environment: env,
       includeParentEnvironment: false,
       workingDirectory: env['HOME'],
@@ -45,7 +49,9 @@ Future<Map<String, dynamic>?> askPlanLimits(
   } on ProcessException {
     return null;
   }
-  final group = ProcessGroup(process.pid)..watch(); // never by number
+  final group = Platform.isWindows
+      ? null
+      : (ProcessGroup(process.pid)..watch()); // never by number
   final rpcs = _JsonLines(process);
   final deadline = Timer(total, rpcs.stop);
   try {
@@ -56,8 +62,8 @@ Future<Map<String, dynamic>?> askPlanLimits(
     deadline.cancel();
     rpcs.stop();
     process.kill(ProcessSignal.sigterm);
-    group.signal(9);
-    group.close();
+    group?.signal(9);
+    group?.close();
     await process.exitCode.timeout(
       const Duration(seconds: 2),
       onTimeout: () {

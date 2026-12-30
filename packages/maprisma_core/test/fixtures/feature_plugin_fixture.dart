@@ -27,7 +27,7 @@ Future<void> main(List<String> args) async {
   if (args.length > 2) {
     File(args[2]).writeAsStringSync('start\n', mode: FileMode.append);
   }
-  if (modes.contains('barrier-exit')) {
+  if (!Platform.isWindows && modes.contains('barrier-exit')) {
     // Like a worker still cleaning up: SIGTERM ends it only when released.
     ProcessSignal.sigterm.watch().listen((_) => leave());
   }

@@ -406,17 +406,21 @@ void main() {
       host.call('reports', 'garbage', {}, () => {}),
       code('feature_disconnected'),
     );
-    // Past the pause, not yet at the kill.
+    // Windows terminates a failed process immediately. POSIX workers
+    // can hold SIGTERM until the test releases them.
     now = now.add(const Duration(seconds: 5));
-    for (var i = 0; i < 5; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      await expectLater(
-        host.call('reports', 'list', {}, () => {}),
-        code('feature_disconnected'),
-      );
+    if (!Platform.isWindows) {
+      // Past the pause, not yet at the kill.
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await expectLater(
+          host.call('reports', 'list', {}, () => {}),
+          code('feature_disconnected'),
+        );
+      }
+      expect(host.tracked('reports'), isTrue);
+      expect(File(launches).readAsLinesSync(), hasLength(1));
     }
-    expect(host.tracked('reports'), isTrue);
-    expect(File(launches).readAsLinesSync(), hasLength(1));
     File('$launches.release').writeAsStringSync('');
     Map<String, dynamic>? again;
     for (var i = 0; i < 100 && again == null; i++) {
@@ -503,12 +507,12 @@ void main() {
   });
 
   test('a backend that could not start is tried again later', () async {
-    final script = File('${temporary.path}/reports-plugin');
+    final commands = {
+      'reports': ['${temporary.path}/missing-plugin'],
+    };
     final host = FeaturePluginHost(
       identity,
-      commands: {
-        'reports': [script.path],
-      },
+      commands: commands,
       restartDelay: const Duration(milliseconds: 100),
     );
     addTearDown(host.dispose);
@@ -516,9 +520,7 @@ void main() {
       host.call('reports', 'list', {}, () => {}),
       code('feature_disconnected'),
     );
-    final command = fixture().map((word) => "'$word'").join(' ');
-    script.writeAsStringSync('#!/bin/sh\nexec $command\n');
-    await Process.run('chmod', ['+x', script.path]);
+    commands['reports'] = fixture();
     await Future<void>.delayed(const Duration(milliseconds: 200));
     final result = await host.call('reports', 'list', {'ok': 1}, () => {});
     expect(result['echo'], {'ok': 1});
@@ -545,7 +547,9 @@ void main() {
     // Calling it surfaces the rejection; the bundled backend does not stand in.
     await expectLater(
       host.call('reports', 'list', {}, () => {'local': true}),
-      code('feature_signature_invalid'),
+      code(
+        Platform.isLinux ? 'feature_signature_invalid' : 'feature_incompatible',
+      ),
     );
   });
 
@@ -572,7 +576,7 @@ void main() {
       final host = FeaturePluginHost(linked);
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_too_large'),
+        code(Platform.isLinux ? 'feature_too_large' : 'feature_incompatible'),
       );
       // The update folder itself as a link is refused before reading.
       final elsewhere = Directory('${temporary.path}/elsewhere')..createSync();
@@ -580,7 +584,11 @@ void main() {
       Link(directory.path).createSync('${elsewhere.path}/reports');
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_signature_invalid'),
+        code(
+          Platform.isLinux
+              ? 'feature_signature_invalid'
+              : 'feature_incompatible',
+        ),
       );
     },
   );
@@ -835,7 +843,11 @@ void main() {
       final host = FeaturePluginHost(identity);
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
-        code('feature_signature_invalid'),
+        code(
+          Platform.isLinux
+              ? 'feature_signature_invalid'
+              : 'feature_incompatible',
+        ),
       );
     },
   );
@@ -1114,10 +1126,19 @@ void main() {
       File('${manifest.path}.sig').renameSync('${dir.path}/SIGNATURE');
     }
 
-    test('a signed api-1 update runs and reports no capabilities', () async {
+    test('signed api-1 update runs only on supported hosts', () async {
       installUpdate(1);
       final host = FeaturePluginHost(identity, trustedKey: key);
       addTearDown(host.dispose);
+      if (!Platform.isLinux) {
+        // Even a valid signature cannot authorize a Unix executable here.
+        await expectLater(
+          host.call('ai-project-center', 'list', {}, () => {}),
+          code('feature_incompatible'),
+        );
+        expect(host.negotiatedApi('ai-project-center'), isNull);
+        return;
+      }
       await host.call('ai-project-center', 'list', {}, () => {});
       expect(host.negotiatedApi('ai-project-center'), 1);
       expect(host.capabilities('ai-project-center'), isEmpty);
@@ -1137,14 +1158,26 @@ void main() {
       },
     );
 
-    test('a signed api-2 update with capabilities', () async {
-      installUpdate(2, 'api2');
-      final host = FeaturePluginHost(identity, trustedKey: key);
-      addTearDown(host.dispose);
-      await host.call('ai-project-center', 'list', {}, () => {});
-      expect(host.capabilities('ai-project-center'), ['summary2']);
-      await host.shutdown();
-    });
+    test(
+      'signed api-2 update negotiates capabilities only on supported hosts',
+      () async {
+        installUpdate(2, 'api2');
+        final host = FeaturePluginHost(identity, trustedKey: key);
+        addTearDown(host.dispose);
+        if (!Platform.isLinux) {
+          // Even a valid signature cannot authorize a Unix executable here.
+          await expectLater(
+            host.call('ai-project-center', 'list', {}, () => {}),
+            code('feature_incompatible'),
+          );
+          expect(host.negotiatedApi('ai-project-center'), isNull);
+          return;
+        }
+        await host.call('ai-project-center', 'list', {}, () => {});
+        expect(host.capabilities('ai-project-center'), ['summary2']);
+        await host.shutdown();
+      },
+    );
 
     test('explicit null or empty capability names are refused', () async {
       for (final mode in ['nullcaps', 'emptycap']) {

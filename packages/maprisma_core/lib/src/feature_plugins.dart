@@ -213,6 +213,9 @@ final class FeaturePluginHost {
     // User updates are executable features, distinct from data-only agent
     // add-ons. Only the author's signature can authorize them. No hooks run
     // while discovering one; a failed candidate never executes.
+    // The verified executable snapshot requires Linux descriptor-relative
+    // opens. Never run a candidate or fall back to a path-based read.
+    if (!Platform.isLinux) throw ServiceError('feature_incompatible');
     final io = Posix();
     // The signed manifest is checked before the (large) executable is read.
     Map checked(List<int> manifest, List<int> signature) {

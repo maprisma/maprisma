@@ -10,10 +10,14 @@ Map<String, String> helperEnvironment(Directory home) => {
       if (entry.key.toUpperCase() == 'SYSTEMROOT') entry.key: entry.value,
 };
 
-Future<void> buildProviderHelper(Directory home, String command) async {
+Future<void> buildProviderHelper(
+  Directory home,
+  String command, {
+  String sourceName = 'research_helper.dart',
+}) async {
   final source = Isolate.resolvePackageUriSync(
     Uri.parse('package:maprisma_core/maprisma_core.dart'),
-  )!.resolve('../test/support/research_helper.dart');
+  )!.resolve('../test/support/$sourceName');
   final dart = p.join(p.dirname(Platform.resolvedExecutable), 'dart.exe');
   final built = await Process.run(File(dart).existsSync() ? dart : 'dart.exe', [
     'compile',

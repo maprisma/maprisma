@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'support/provider_helper.dart';
 
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/agent_badges.dart';
@@ -18,6 +20,34 @@ import 'package:test/test.dart';
 /// omarchy-agent-usage-update; nothing for agents Omarchy does not collect.
 void main() {
   late Directory root;
+  late Directory helpers;
+  if (Platform.isWindows) {
+    setUpAll(() async {
+      helpers = Directory.systemTemp.createTempSync('usage-fixtures');
+      addTearDown(() => helpers.deleteSync(recursive: true));
+      await buildProviderHelper(
+        helpers,
+        'usage',
+        sourceName: 'usage_helper.dart',
+      );
+    });
+  }
+  void install(Directory bin, String name) {
+    File('${helpers.path}/usage.exe').copySync(p.join(bin.path, '$name.exe'));
+  }
+
+  String programPath(Directory bin) =>
+      p.join(bin.path, Platform.isWindows ? 'codex.exe' : 'codex');
+  void expectExited(Directory bin, String pid) {
+    expect(int.parse(pid), greaterThan(0));
+    if (Platform.isWindows) {
+      // Windows prevents deleting the mapped executable of a running process.
+      File(programPath(bin)).deleteSync();
+    } else {
+      expect(Directory('/proc/$pid').existsSync(), isFalse);
+    }
+  }
+
   late Map<String, String> env;
   late DetailReaders details;
   setUp(() {
@@ -26,15 +56,24 @@ void main() {
       ..createSync(recursive: true);
     File('${omarchy.path}/omarchy-agent-usage-claude').writeAsStringSync('');
     final bin = Directory('${root.path}/bin')..createSync();
-    File('${bin.path}/omarchy-agent-usage-update').writeAsStringSync(
-      '#!/bin/sh\n'
-      'mkdir -p "\$XDG_STATE_HOME/omarchy/agents/usage"\n'
-      'echo "{}" > "\$XDG_STATE_HOME/omarchy/agents/usage/\$1.json"\n',
-    );
-    Process.runSync('chmod', ['755', '${bin.path}/omarchy-agent-usage-update']);
+    if (Platform.isWindows) {
+      install(bin, 'omarchy-agent-usage-update');
+    } else {
+      File('${bin.path}/omarchy-agent-usage-update').writeAsStringSync(
+        '#!/bin/sh\n'
+        'mkdir -p "\$XDG_STATE_HOME/omarchy/agents/usage"\n'
+        'echo "{}" > "\$XDG_STATE_HOME/omarchy/agents/usage/\$1.json"\n',
+      );
+      Process.runSync('chmod', [
+        '755',
+        '${bin.path}/omarchy-agent-usage-update',
+      ]);
+    }
     env = {
       'HOME': root.path,
-      'PATH': '${bin.path}:/usr/bin:/bin',
+      if (Platform.isWindows) 'USERPROFILE': root.path,
+      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
+      'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'OMARCHY_PATH': '${root.path}/omarchy',
       'XDG_STATE_HOME': '${root.path}/state',
       'XDG_CONFIG_HOME': '${root.path}/config',
@@ -107,6 +146,7 @@ void main() {
   test('another desktop runs a collector found on PATH itself', () async {
     final bin = Directory('${root.path}/local-bin')..createSync();
     void collector(String name, String body) {
+      if (Platform.isWindows) return install(bin, 'omarchy-agent-usage-$name');
       File(
         '${bin.path}/omarchy-agent-usage-$name',
       ).writeAsStringSync('#!/bin/sh\n$body\n');
@@ -125,7 +165,9 @@ void main() {
     collector('gemini', 'exit 3');
     final generic = {
       'HOME': root.path,
-      'PATH': '${bin.path}:/usr/bin:/bin',
+      if (Platform.isWindows) 'USERPROFILE': root.path,
+      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
+      'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'XDG_STATE_HOME': '${root.path}/state',
       'XDG_CONFIG_HOME': '${root.path}/config',
     };
@@ -160,7 +202,10 @@ void main() {
       final bin = Directory('${root.path}/codex-bin')..createSync();
       // A fake `codex … app-server`: the handshake, a notification before the
       // answer, then it would stay up for a minute.
-      File('${bin.path}/codex').writeAsStringSync(r"""#!/bin/sh
+      if (Platform.isWindows) {
+        install(bin, 'codex');
+      } else {
+        File('${bin.path}/codex').writeAsStringSync(r"""#!/bin/sh
 [ "$*" = "-s read-only -a on-request app-server" ] || exit 9
 read -r line
 case "$line" in *'"initialize"'*) ;; *) exit 8;; esac
@@ -172,10 +217,14 @@ printf '{"method":"note","params":{}}\n{"id":2,"result":{"rateLimits":{"planType
 echo $$ > "$HOME/app-server.pid"
 sleep 60
 """);
-      Process.runSync('chmod', ['755', '${bin.path}/codex']);
+        Process.runSync('chmod', ['755', '${bin.path}/codex']);
+      }
       final generic = {
         'HOME': root.path,
-        'PATH': '${bin.path}:/usr/bin:/bin',
+        if (Platform.isWindows) 'USERPROFILE': root.path,
+        if (Platform.isWindows)
+          'SystemRoot': Platform.environment['SystemRoot']!,
+        'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
       };
@@ -201,7 +250,7 @@ sleep 60
         'on-request',
         'app-server',
       ]);
-      expect(native.$3, '${bin.path}/codex'); // the installed program
+      expect(native.$3, programPath(bin)); // the installed program
       expect(
         other.usageIsStale('codex', const []),
         isFalse,
@@ -221,10 +270,7 @@ sleep 60
       );
       expect(DateTime.now().difference(started).inSeconds, lessThan(15));
       final pid = File('${root.path}/app-server.pid').readAsStringSync().trim();
-      expect(
-        Directory('/proc/$pid').existsSync(),
-        isFalse,
-      ); // killed afterwards
+      expectExited(bin, pid);
       expect(
         File('${root.path}/state/maprisma/usage/codex.json').existsSync(),
         isTrue,
@@ -268,13 +314,19 @@ sleep 60
 
   test('an app-server that does not answer is killed after its time', () async {
     final bin = Directory('${root.path}/slow-bin')..createSync();
-    File(
-      '${bin.path}/codex',
-    ).writeAsStringSync('#!/bin/sh\necho \$\$ > "\$HOME/slow.pid"\nsleep 60\n');
-    Process.runSync('chmod', ['755', '${bin.path}/codex']);
+    if (Platform.isWindows) {
+      install(bin, 'codex');
+    } else {
+      File('${bin.path}/codex').writeAsStringSync(
+        '#!/bin/sh\necho \$\$ > "\$HOME/slow.pid"\nsleep 60\n',
+      );
+      Process.runSync('chmod', ['755', '${bin.path}/codex']);
+    }
     final generic = {
       'HOME': root.path,
-      'PATH': '${bin.path}:/usr/bin:/bin',
+      if (Platform.isWindows) 'USERPROFILE': root.path,
+      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
+      'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'XDG_STATE_HOME': '${root.path}/state',
     };
     final started = DateTime.now();
@@ -283,21 +335,21 @@ sleep 60
         'codex-app-server',
         const ['codex', 'app-server'],
         generic,
-        program: '${bin.path}/codex',
+        program: programPath(bin),
         answer: const Duration(seconds: 1),
       ),
       isNull,
     );
     expect(DateTime.now().difference(started).inSeconds, lessThan(6));
     final pid = File('${root.path}/slow.pid').readAsStringSync().trim();
-    expect(Directory('/proc/$pid').existsSync(), isFalse);
+    expectExited(bin, pid);
     expect(await refreshUsage('codex', generic), isFalse); // no rpc: not asked
     expect(
       await askPlanLimits(
         'something-else',
         const ['codex'],
         generic,
-        program: '${bin.path}/codex',
+        program: programPath(bin),
       ),
       isNull,
     );
@@ -333,6 +385,9 @@ sleep 60
       ran = '${root.path}/started';
       generic = {
         'HOME': root.path,
+        if (Platform.isWindows) 'USERPROFILE': root.path,
+        if (Platform.isWindows)
+          'SystemRoot': Platform.environment['SystemRoot']!,
         'PATH': '${root.path}/.local/bin:${root.path}/.local/share/mise/shims',
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
@@ -368,11 +423,14 @@ sleep 60
       final installed = program(
         '${root.path}/.local/share/mise/installs/codex/0.50.0/bin/codex',
       );
-      expect(other.planLimitsRpc(codex)?.$3, installed);
+      expect(
+        p.normalize(other.planLimitsRpc(codex)!.$3),
+        p.normalize(installed),
+      );
       // So is an own install on PATH, before mise's.
       Link('${root.path}/.local/bin/codex').deleteSync();
       final own = program('${root.path}/.local/bin/codex');
-      expect(other.planLimitsRpc(codex)?.$3, own);
+      expect(p.normalize(other.planLimitsRpc(codex)!.$3), p.normalize(own));
       expect(File(ran).existsSync(), isFalse); // nothing was started
     });
 
@@ -397,7 +455,9 @@ sleep 60
       );
       File('${root.path}/.codex/auth.json').writeAsStringSync('not read');
       expect(relocated.planLimitsRpc(codex), isNull); // ~/.codex is not it
-      expect(relocated.accessPaths(codex), ['${moved.path}/auth.json']);
+      expect(relocated.accessPaths(codex).map(p.normalize), [
+        p.join(moved.path, 'auth.json'),
+      ]);
       File(
         '${moved.path}/config.toml',
       ).writeAsStringSync('cli_auth_credentials_store = "auto"\n');
@@ -437,6 +497,11 @@ sleep 60
     // A fake `codex app-server` that answers account/rateLimits/read with
     // [reply] (a JSON-RPC body after "id":2), or says nothing and ends.
     void fake(String? reply) {
+      if (Platform.isWindows) {
+        if (!File(programPath(bin)).existsSync()) install(bin, 'codex');
+        File('${bin.path}/reply').writeAsStringSync(reply ?? '');
+        return;
+      }
       File('${bin.path}/codex').writeAsStringSync(
         reply == null
             ? '#!/bin/sh\nexit 0\n'
@@ -468,7 +533,10 @@ sleep 60
       bin = Directory('${root.path}/codex-bin')..createSync();
       generic = {
         'HOME': root.path,
-        'PATH': '${bin.path}:/usr/bin:/bin',
+        if (Platform.isWindows) 'USERPROFILE': root.path,
+        if (Platform.isWindows)
+          'SystemRoot': Platform.environment['SystemRoot']!,
+        'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
       };
@@ -685,7 +753,12 @@ sleep 60
     final local = Directory('${root.path}/.local/bin')
       ..createSync(recursive: true);
     File('${local.path}/omarchy-agent-usage-grok').writeAsStringSync('');
-    final plain = {'HOME': root.path, 'PATH': '/usr/bin:/bin'};
+    final plain = {
+      'HOME': root.path,
+      if (Platform.isWindows) 'USERPROFILE': root.path,
+      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
+      'PATH': '/usr/bin:/bin',
+    };
     expect(
       usageCollector('grok', plain),
       '${local.path}/omarchy-agent-usage-grok',
