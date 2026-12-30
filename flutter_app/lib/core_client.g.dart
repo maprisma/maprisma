@@ -91,13 +91,15 @@ class CoreClient {
       transport.call('agents.action_apply', {'preview': preview});
 
   Future<Map<String, dynamic>> agentsActionPreview({
-    required Object? action,
-    required Object? command,
-    Object? kind,
-    Object? login,
+    required String action,
+    required String command,
+    String? installRoot,
+    String? kind,
+    int? login,
   }) => transport.call('agents.action_preview', {
     'action': action,
     'command': command,
+    'install_root': ?installRoot,
     'kind': ?kind,
     'login': ?login,
   });
@@ -411,9 +413,17 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('installers.install', params);
 
-  Future<Map<String, dynamic>> installersPreview([
-    Map<String, dynamic> params = const {},
-  ]) => transport.call('installers.preview', params);
+  Future<Map<String, dynamic>> installersPreview({
+    String? build,
+    String? installRoot,
+    required String key,
+    required String kind,
+  }) => transport.call('installers.preview', {
+    'build': ?build,
+    'install_root': ?installRoot,
+    'key': key,
+    'kind': kind,
+  });
 
   Future<Map<String, dynamic>> jobsContinue({required Object? id}) =>
       transport.call('jobs.continue', {'id': id});

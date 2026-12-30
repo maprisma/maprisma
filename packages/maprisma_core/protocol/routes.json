@@ -349,19 +349,43 @@
   "agents.action_preview": {
    "area": "agents",
    "kind": "preview",
-   "note": "",
+   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying.",
    "optional": [
+    "install_root",
     "kind",
     "login"
    ],
    "params": {
-    "action": "?",
-    "command": "?",
-    "kind": "?",
-    "login": "?"
+    "action": "string",
+    "command": "string",
+    "install_root": "string",
+    "kind": "string",
+    "login": "int"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "action": "string",
+    "command": "string",
+    "commands": [
+     "string"
+    ],
+    "data": [
+     "string"
+    ],
+    "external": "bool",
+    "install_folder": "string?",
+    "installed": "bool",
+    "logins": [
+     "string"
+    ],
+    "name": "string",
+    "note": "string",
+    "preview": "string|null",
+    "runnable": "bool",
+    "source": "string",
+    "url": "string",
+    "version": "string"
+   },
+   "source": "manual"
   },
   "agents.activity": {
    "area": "agents",
@@ -1458,10 +1482,21 @@
   "installers.preview": {
    "area": "installers",
    "kind": "preview",
-   "note": "",
-   "params": {},
-   "result": null,
-   "source": null
+   "note": "Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change.",
+   "optional": [
+    "build",
+    "install_root"
+   ],
+   "params": {
+    "build": "string",
+    "install_root": "string",
+    "key": "string",
+    "kind": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
   },
   "jobs.continue": {
    "area": "jobs",
