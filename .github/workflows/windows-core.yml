@@ -20,4 +20,15 @@ jobs:
           sdk: 3.14.4
       - run: dart pub get --enforce-lockfile
       - run: dart analyze --fatal-infos
+      - name: Build native libraries from the desktop targets
+        working-directory: flutter_app/windows
+        run: |
+          $targets = Get-Content CMakeLists.txt -Raw
+          $start = $targets.IndexOf('enable_language(C)')
+          if ($start -lt 0) { throw "Missing native targets" }
+          $native = $targets.Substring($start) -split "`n" | Where-Object { $_ -notmatch '^(add_dependencies|install)\(' }
+          @('cmake_minimum_required(VERSION 3.24)', 'project(core_tests C CXX)', 'set(CMAKE_CXX_STANDARD 17)', 'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runner")', $native) | Set-Content CMakeLists.txt
+          cmake -S . -B ../build/windows/x64 -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build ../build/windows/x64 --config Release
       - run: dart test --reporter expanded
