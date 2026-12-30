@@ -626,6 +626,7 @@
   <p>For Ollama, its settings are for every model at once (its server's environment file).</p>
 
   <h2 id="performance-flutter">Performance in the Flutter preview</h2>
+  <p>Open <b>Diagnostics</b> and select an installed model. With a supported llama.cpp build and the GPU idle, choose <b>Measure and tune</b>. The tool <code>llama-bench</code> measures prompt reading and answer generation separately in tokens per second. Review the proposed settings before applying them. A memory estimate alone cannot predict speed. Other providers may offer guidance only.</p>
   <p>In the Flutter preview, a local LLM with settings the app can tune (llama.cpp, Ollama) has <b>Performance</b> in <b>Providers and models</b>. It shows the build it runs as, the GPU stacks on this PC and the video memory, then <b>Context per model</b>: each model’s size, its context now, what the card holds for it and what it was trained for. A model with more context than the card holds is marked, and so is one the card has room for; for llama.cpp, <b>Set to …</b> sets it. <b>Settings for every model</b> lists the engine’s settings with what each does; one with a list of values can be changed there. Every change is shown first and written with a backup, so <b>Undo</b> puts it back; it counts after the local LLM restarts. Under <b>Tips from an agent</b>, <b>Ask …</b> has the agent for AI checks look at these facts (names and numbers only, through the web alone): it suggests settings, contexts, another build or notes, each with why. The app keeps only what it can stand behind — an allowed value, a context the card holds, a build the local LLM has — and <b>Apply</b> goes through the same preview. Its tokens are the agent’s; the run is listed in the Smart Check. For llama.cpp, the app also measures each model on this card with the build its service runs (ROCm or Vulkan): after a download, when the build changes, and with <b>Measure and tune</b>. It tries batch sizes, keeps the fastest and gives the model the largest context the measured video memory leaves, with a q8_0 cache and flash attention unless you chose otherwise; agents connected to llama.cpp get the new context too. It waits while a model is loaded, and <b>Undo</b> puts the old settings back.</p>
 
   <h2 id="gpu">GPU memory and Free GPU memory</h2>
@@ -691,33 +692,14 @@
   </div>
 
   <h2 id="get-models">Get from Hugging Face</h2>
-  <p>Browse the trending GGUF chat models or search. Each result shows its author, size, downloads,
-  likes, age and what it can do: <b>Vision</b>, <b>Tools</b>, <b>Reasoning</b>, <b>MTP</b>. The model's
-  page shows its parameters, architecture, context, license and model card. <b>What the name
-  means</b> explains the parts of the name, such as <i>35B-A3B</i> or <i>Q4_K_M</i>.</p>
-  <p><b>Download options</b> lists every size with how it fits: in the graphics card, partly in
-  system memory (works, but slower), or likely too large. The best fit is chosen for you;
-  <b>Download</b> gets it into the model folder. For Ollama, which downloads by the size's name, only the sizes it can download are offered: a split file, one in a sub-folder or one Hugging Face refuses for Ollama is dimmed, with the reason, and never recommended.</p>
-  <p>Downloads run in the background and show in a strip at the top of the main page. A broken
-  connection is retried and the download resumes. If the app was closed during a download, it is
-  listed as interrupted, with <b>Continue</b> or <b>Discard</b>.</p>
+  <p>Choose a task such as coding or writing, then search by name or paste a Hugging Face model link. The task changes the examples and puts possible matches first. Check the full name and publisher, especially when several releases appear under one family.</p>
+  <p>Open a release to compare its files. Try <code>Q4_K_M</code> first. Higher precision usually needs more memory. The estimate compares file size with available RAM or total VRAM, reserving 20% for context and overhead. Other apps and long chats can still use that space. If memory is unknown, check it before downloading. On Linux with limited VRAM, Strata can use RAM for supported models. Choose and tune them in Strata itself.</p>
 
   <h2 id="jobs-flutter">Interrupted downloads in the Flutter preview</h2>
   <p>In the Flutter preview, a model download or an Ollama pull whose connection breaks off is tried again after 5, 15, 30, 60 and 120 seconds and goes on where it stopped. If the app ends before it does, the next start shows a banner with each interrupted download, where it stopped, <b>Continue</b> (it goes on from the part already downloaded) and <b>Discard</b>. Only how to start it again is kept, in <code>~/.local/state/maprisma/jobs.json</code>, readable only by you; a download that is still running elsewhere is not started twice.</p>
 
   <h2 id="ask-model">Ask an agent which model fits</h2>
-  <p>Not sure which model to take? When an agent for AI checks is set up (Settings › <b>Agent for AI
-  checks</b>), the <b>Ask an agent</b> card under the search takes a question in your own words — for
-  example <i>a coding model with a long context that fits my graphics card</i>. <b>Ask</b> (or
-  <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) sends it, together with your graphics card, its memory, the
-  computer's memory and the models you already have, to that agent, which looks on the web; a spinner
-  and the time taken so far show while it works. After a minute or two the card shows its short
-  summary, and the models it suggests appear in the result list below, headed <i>Suggested by …</i>:
-  each found on Hugging Face, with its size and why it fits, opening its page and download options on
-  a click like any search result. A suggestion Hugging Face does not have is named under the heading. It
-  suggests up to 10 models; <b>Suggestions</b>, at the right of the agent line, sets another number
-  (5, 10, 15 or 20). It uses the agent's tokens; the question is not kept, and each local LLM's page
-  asks on its own.</p>
+  <p><b>Ask AI</b> prepares an editable question about your task and provider. Review the text before sending it. Check the suggested model, publisher, file size and memory estimate before approving any download.</p>
 
   <h2 id="installed-models">Installed</h2>
   <div class="figure wide">

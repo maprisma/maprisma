@@ -871,6 +871,42 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   String? _connectionCommand;
   Map<String, dynamic>? _browser;
+  Map<String, dynamic>? _browserHardware;
+
+  void _browseModels(Map<String, dynamic> runtime) {
+    setState(() {
+      _browser = runtime;
+      _browserHardware = null;
+      _askOpen = false;
+    });
+    unawaited(_readCapacity(runtime));
+  }
+
+  Future<void> _readCapacity(Map<String, dynamic> runtime) async {
+    try {
+      final result = await _client.modelsHardware();
+      if (mounted && identical(runtime, _browser)) {
+        setState(
+          () => _browserHardware = (result['hardware'] as Map?)
+              ?.cast<String, dynamic>(),
+        );
+      }
+    } catch (_) {
+      // File listings also carry capacity. Browsing works without either read.
+    }
+  }
+
+  void _askAboutModel(String prompt) {
+    if (_busy) return;
+    setState(() {
+      _askColumn = 'models';
+      _askInitialPrompt = "${tr('Models')}: $prompt";
+      _askPromptSeq++;
+      _askOpen = true;
+    });
+    unawaited(_checkAskHelpers());
+  }
+
   bool get _showGuide => _view == 'guide';
   set _showGuide(bool value) {
     if (value) {
@@ -2649,6 +2685,127 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             )
           : null,
     );
+  }
+
+  /// Keep measurement and configuration in their existing review flows.
+  /// Refresh the provider and hardware snapshot after returning from either.
+  Future<void> _providerDiagnostics(Map<String, dynamic> runtime) async {
+    if (_busy) return;
+    final key = runtime['key'] as String;
+    final title = '${tr('Diagnostics')} · ${runtime['name']}';
+    String? selected, refused;
+    while (mounted && (_backend?.isConnected ?? false)) {
+      final facts = <String, dynamic>{'key': key};
+      setState(() {
+        _busy = true;
+        _card = TaskCardSpec(
+          title: title,
+          closable: false,
+          child: const Center(child: CircularProgressIndicator()),
+        );
+      });
+      try {
+        final data = await _client.providersSnapshot();
+        if (!mounted) return;
+        setState(() => _providers = data);
+        final current = (data['local'] as List)
+            .cast<Map<String, dynamic>>()
+            .where((r) => r['key'] == key)
+            .firstOrNull;
+        runtime =
+            current ?? {...runtime, 'installed': false, 'models': <String>[]};
+        if (Platform.isLinux && runtime['installed'] == true) {
+          if (runtime['tunable'] == true) {
+            facts.addAll(await _readTuning(key));
+          }
+          try {
+            final gpu = await _quietTask('gpu.snapshot', {});
+            final usage = (gpu['runtimes'] as Map?)?[key] as Map?;
+            if ((facts['vram'] ?? 0) == 0) facts['vram'] = gpu['vram_total'];
+            facts['providerVram'] = usage?['vram'];
+            facts['loaded'] = [
+              for (final entry
+                  in (usage?['models'] as Map? ?? const {}).entries)
+                if (entry.value == 'loaded') entry.key,
+            ];
+          } on Object {
+            // GPU process accounting is optional on some drivers.
+          }
+        }
+        if (Platform.isWindows && runtime['installed'] == true) {
+          try {
+            final capacity = await _client.modelsHardware();
+            facts['vram'] = (capacity['hardware'] as Map?)?['vram_total'];
+          } catch (_) {
+            // Diagnostics remain available when the driver cannot be queried.
+          }
+        }
+        facts['provider'] = runtime;
+        facts['selectedModel'] = selected;
+        facts['refused'] = refused;
+      } catch (error) {
+        if (mounted) {
+          setState(() => _card = null);
+          _actionFailed(error);
+        }
+        return;
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      if (!mounted) return;
+      var refresh = false, configure = false, measure = false;
+      List<String>? models;
+      await _cardReview(
+        title,
+        (yes, no) => TaskReview(
+          content: ProviderDiagnosticsView(
+            facts: facts,
+            tr: tr,
+            onSelected: (name) => selected = name,
+            onRefresh: () {
+              refresh = true;
+              no();
+            },
+            onConfigure:
+                runtime['installed'] == true && runtime['configurable'] == true
+                ? () {
+                    configure = true;
+                    no();
+                  }
+                : null,
+            onTune:
+                Platform.isLinux &&
+                    key == 'llamacpp' &&
+                    runtime['tunable'] == true
+                ? (names) {
+                    models = names;
+                    selected = names?.firstOrNull ?? selected;
+                    measure = true;
+                    no();
+                  }
+                : null,
+          ),
+          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+        ),
+      );
+      if (!mounted) return;
+      refused = null;
+      if (configure) {
+        await _performance(runtime);
+      } else if (measure) {
+        if (!await _reviewAside(
+          () => _measureAndTune(
+            key,
+            models,
+            onRefused: (reason) => refused = reason,
+          ),
+        )) {
+          return;
+        }
+      } else if (!refresh) {
+        return;
+      }
+    }
   }
 
   Future<void> _performance(
@@ -4994,13 +5151,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       setState(() {
         _providers = data;
         _focusCategory = null;
-        if (chosen != null) {
-          _browser = chosen;
-        } else {
+        if (chosen == null || chosen['key'] == 'strata') {
           // No local LLM to download for: Providers and models says why.
           _showProviders = true;
         }
       });
+      if (chosen != null && chosen['key'] != 'strata') _browseModels(chosen);
     } catch (_) {
       _actionFailed();
     }
@@ -5393,7 +5549,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Measure and tune, asked for in the Performance view: the measurement
   /// runs with its progress shown, then the preview to apply (backup, Undo).
-  Future<bool> _measureAndTune(String key, List<String>? models) async {
+  Future<bool> _measureAndTune(
+    String key,
+    List<String>? models, {
+    ValueChanged<String>? onRefused,
+  }) async {
     if (_busy) return false;
     final title = tr('Measure and tune');
     Map<String, dynamic>? plan;
@@ -5403,6 +5563,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (!mounted) return false;
       plan = await _runTask(
         operation: 'models.tune',
+        // The caller owns the result. A generic success card would hide a
+        // refusal and keep _reviewAside waiting for the user to close it.
+        quiet: true,
         existingTask: started['task'] as String,
         title: title,
       );
@@ -5414,11 +5577,20 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     if (!mounted || plan == null) return false;
     if (plan['refused'] is String) {
-      // The card is in use, no llama-bench, …: why, and nothing changed.
-      ScaffoldMessenger.of(_navigator.currentContext!).showSnackBar(
-        SnackBar(
-          key: const ValueKey('tune-refused'),
-          content: Text(tr(plan['refused'] as String)),
+      if (onRefused != null) {
+        onRefused(plan['refused'] as String);
+        return false;
+      }
+      // Configuration returns to its draft when the user closes the reason.
+      final reason = tr(plan['refused'] as String);
+      await _cardReview(
+        title,
+        (yes, no) => TaskReview(
+          content: KeyedSubtree(
+            key: const ValueKey('tune-refused'),
+            child: Text(reason),
+          ),
+          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
         ),
       );
       return false;
@@ -7426,12 +7598,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                           if (_browser != null)
                             ExcludeFocus(
                               key: const ValueKey('browser-slot'),
-                              excluding: _card != null,
+                              excluding: _card != null || _askOpen,
                               child: _viewHost(
                                 'Download model',
                                 ModelBrowser(
                                   hosted: true,
                                   runtime: _browser!,
+                                  hardware: _browserHardware,
+                                  onAsk: _askAboutModel,
                                   tr: tr,
                                   onOperation: _providerOperation,
                                   onClose: () =>
@@ -7647,10 +7821,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                               },
                                             }),
                                         onPerformance: _performance,
+                                        onDiagnostics: _providerDiagnostics,
                                         onCall: (method, params) =>
                                             _backend!.call(method, params),
-                                        onBrowse: (runtime) =>
-                                            setState(() => _browser = runtime),
+                                        onBrowse: _browseModels,
                                         onDiscover: _openExisting,
                                         onBack: () {
                                           setState(
@@ -7918,7 +8092,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                               suspendOverlay:
                                   _card != null ||
                                   _visibleTerminal != null ||
-                                  _browser != null,
+                                  (_browser != null && !_askOpen),
                               performancePage: _performancePage,
                               onTask: _smartTask,
                               onApplied: _onSmartApplied,

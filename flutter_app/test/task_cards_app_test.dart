@@ -101,6 +101,7 @@ for line in sys.stdin:
   on=Path('enable_found').exists() and 'fixture-addon' in p['ids'] and not addon['enabled']
   if on:addon['enabled']=True;addon['state']='loaded'
   r={'addons':[addon],'switched_on':['fixture-addon'] if on else []}
+ elif m=='models.hardware':r={'hardware':{'ram_total':17179869184,'vram_total':8589934592}}
  elif m=='providers.snapshot':r={'local':[runtime]+([{**runtime,'key':'llamacpp','name':'llama.cpp','models':['Big'],'focus':['runtime:llamacpp']}] if Path('llama').exists() else []),'online':[],'folders':[]}
  elif m=='connections.snapshot':r={'agents':[{'command':'test','name':'Test agent','mcp':True,'skills':False}],
   'providers':[],'skills':[],'mcp':[{'id':'known-server','name':'Known server','target':'example.test','agents':['test'] if connected else []}], 'focus':['agent:test']}
@@ -215,7 +216,7 @@ for line in sys.stdin:
  elif m=='mcp.option_preview':r={'plan':'opaque-catalog','empty':False,'files':[],'links_add':[],'links_remove':[],'kind':'mcp','agents':['Test agent'],'focus':['agent:test']}
  elif m=='map.smart_ask' and Path('smart_menu').exists():tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'menu_action','title':'Fixture provider → example-model','subtitle':'Connect','reason':'','fit':'ok','size':0,'area':'models','step':'choose','key':'fixture','model':'model:runtime:fixture:example-model'},{'id':'c2','kind':'menu_action','title':'Find existing AI','subtitle':'Find existing AI','reason':'','fit':'ok','size':0,'area':'existing','step':'find','key':''}]};r={'task':'sa'}
  elif m=='map.smart_ask' and Path('smart_download').exists():tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','title':'qwen','subtitle':'a/qwen','reason':'','fit':'ok','size':1,'connect':[{'command':'pi','name':'Pi'}]}]};r={'task':'sa'}
- elif m=='map.smart_review':r={'title':'qwen','subtitle':'a/qwen','size':1,'fit':'ok','runtime':'Fixture provider'}
+ elif m=='map.smart_review':r={'file':'qwen.Q4_K_M.gguf','parts':1,'quant':'Q4_K_M','destination':'~/local-models','title':'qwen','subtitle':'a/qwen','size':1,'fit':'ok','runtime':'Fixture provider'}
  elif m=='map.smart_run':tasks['dl']={'ok':True};r={'task':'dl'}
  elif m=='map.smart_ask':tasks['sa']={'status':'proposal','summary':'','proposal':'p1','candidates':[{'id':'c1','kind':'provider_config','title':'Fixture provider','subtitle':'Configure for this PC','reason':'','fit':'ok','size':0,'key':'llamacpp' if Path('smart_llama').exists() else 'fixture','profile':'balanced','model':'*','values':{'mode':'b'},'reasons':{},'writable':True,'config_proposal':'cfg-1','action':{'kind':'provider_config'}}]};r={'task':'sa'}
  elif m=='map.smart_helpers':r={'helpers':[{'command':'local-helper','name':'Local helper','local':True}] if Path('smart_helpers').exists() else []}
@@ -559,6 +560,51 @@ void main() {
       await unmountApp(tester);
     },
   );
+
+  testWidgets('the model guide drafts a task and reviews the exact download', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (d) {
+        for (final key in ['serves', 'smart_helpers', 'smart_download']) {
+          File('${d.path}/$key').createSync();
+        }
+      },
+    );
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('card-add-3:model:')));
+    await settleService(tester);
+    expect(find.textContaining('16.0 GiB'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('model-task')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coding').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('model-ask')));
+    await settleService(tester);
+    final input = find.descendant(
+      of: find.byKey(const ValueKey('smart-card')),
+      matching: find.byType(TextField),
+    );
+    final draft = tester.widget<TextField>(input).controller!.text;
+    expect(draft, contains('Coding'));
+    expect(draft, contains('Fixture provider'));
+    expect(requests(dir).where((q) => q['method'] == 'map.smart_ask'), isEmpty);
+    await tester.enterText(input, '$draft Python');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await settleService(tester);
+    final ask = requests(
+      dir,
+    ).singleWhere((q) => q['method'] == 'map.smart_ask');
+    expect(ask['params']['column'], 'models');
+    expect(ask['params']['request'], endsWith('Python'));
+    await tester.tap(find.byKey(const ValueKey('smart-review-c1')));
+    await settleService(tester);
+    expect(find.textContaining('qwen.Q4_K_M.gguf'), findsOneWidget);
+    expect(find.textContaining('~/local-models'), findsOneWidget);
+    expect(requests(dir).where((q) => q['method'] == 'map.smart_run'), isEmpty);
+    await unmountApp(tester);
+  });
 
   testWidgets('the add cards open the MCP catalog and the model download', (
     tester,
@@ -1766,6 +1812,38 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets('diagnostics keeps a refused measurement visible', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        for (final name in ['llama', 'tuned', 'card_busy']) {
+          File('${dir.path}/$name').createSync();
+        }
+      },
+    );
+    await openFromHelp(tester, 'Providers and models');
+    final button = find.byKey(const ValueKey('diagnostics-llamacpp'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await settleService(tester);
+    final test = find.widgetWithText(FilledButton, 'Measure and tune');
+    await tester.ensureVisible(test);
+    await tester.tap(test);
+    await settleService(tester);
+    expect(
+      find.textContaining('a model is loaded in llama.cpp'),
+      findsOneWidget,
+    );
+    expect(test, findsOneWidget);
+    expect(
+      requests(dir).where((q) => q['method'] == 'connections.apply'),
+      isEmpty,
+    );
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
   testWidgets('Measure and tune says why when the card is in use', (
     tester,
   ) async {
@@ -1784,6 +1862,7 @@ void main() {
     await settleService(tester);
     final refused = find.byKey(const ValueKey('tune-refused'));
     expect(refused, findsOneWidget);
+    expect(find.text('Succeeded'), findsNothing);
     expect(
       find.descendant(
         of: refused,

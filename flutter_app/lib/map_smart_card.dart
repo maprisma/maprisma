@@ -242,6 +242,7 @@ String smartFitLabel(String? fit, String Function(String) tr) => switch (fit) {
   'ok' => tr('Fits in VRAM'),
   'tight' => tr('Uses RAM offload'),
   'too_large' => tr('Too large for this PC'),
+  'unknown' => tr('Memory fit unknown'),
   _ => '',
 };
 
@@ -280,6 +281,17 @@ class SmartModelDownloadReview extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(subtitle, style: const TextStyle(fontSize: 12)),
             ),
+          if ('${review['file'] ?? ''}'.isNotEmpty)
+            SelectableText(
+              [
+                review['file'],
+                if ('${review['quant'] ?? ''}'.isNotEmpty) review['quant'],
+                if ((review['parts'] as int? ?? 1) > 1)
+                  "${tr('Files')}: ${review['parts']}",
+              ].join(' · '),
+            ),
+          if ('${review['destination'] ?? ''}'.isNotEmpty)
+            SelectableText("${tr('Destination')}: ${review['destination']}"),
           if (runtime.isNotEmpty)
             Text(
               '${tr('Runtime')}: $runtime',
@@ -1267,7 +1279,12 @@ class _MapSmartCardState extends State<MapSmartCard> {
       widget.showBar ? _column : 'auto',
       widget.tr,
     );
-    final request = !widget.showBar && parsed.request.isNotEmpty
+    final modelGuide =
+        !widget.showBar &&
+        widget.initialPrompt != null &&
+        widget.initialPrompt!.startsWith("${widget.tr('Models')}: ") &&
+        parsed.column == 'models';
+    final request = !widget.showBar && !modelGuide && parsed.request.isNotEmpty
         ? _prompt.text.trim()
         : parsed.request;
     final helper = _activeHelper;
@@ -1306,8 +1323,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
     _focusOpenCard();
     try {
       final started = await client.mapSmartAsk(
-        column: widget.showBar ? parsed.column : 'auto',
-        context: widget.showBar || helper['command'] != _previousHelper
+        column: widget.showBar || modelGuide ? parsed.column : 'auto',
+        context:
+            widget.showBar || modelGuide || helper['command'] != _previousHelper
             ? null
             : _previousContext,
         command: '${helper['command']}',
@@ -4248,6 +4266,16 @@ class _MapSmartCardState extends State<MapSmartCard> {
                             fontSize: 11,
                             color: colors.onSurfaceVariant,
                           ),
+                        ),
+                      if ('${c['file'] ?? ''}'.isNotEmpty)
+                        Text(
+                          [
+                            c['runtime_name'],
+                            c['file'],
+                            if ((c['size'] as int? ?? 0) > 0)
+                              modelSize(c['size'] as int),
+                          ].whereType<String>().join(' · '),
+                          style: const TextStyle(fontSize: 11),
                         ),
                       if (smartFitLabel(
                         c['fit'] as String?,
