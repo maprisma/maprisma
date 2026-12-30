@@ -30,3 +30,5 @@ CLEAN.
 The [native process and provider run](https://github.com/maprisma/maprisma/actions/runs/52753901167) passed all 126 tests. It includes a real loopback server and a synthetic child process. The Windows update tests verify refusal of unsupported executable snapshots. No real model, subscription, scheduled task or signed production update was used.
 
 The [final focused Windows build](https://github.com/maprisma/maprisma/actions/runs/52754340797) passed all 126 tests again with the portability cleanup. Its application and test files match the candidate.
+
+The [Windows core run](https://github.com/maprisma/maprisma/actions/runs/52753956778) recorded 901 passes, 20 skips and 118 failures. It used the same application code and preceded the last two test-only portability edits. Compared with [the previous baseline](https://github.com/maprisma/maprisma/actions/runs/52750885045), 29 failures cleared and no new failing names appeared. These include all 28 targeted cases and the Strata malformed JSON loaded-model test. Foundation and AI Project Center now lead with nine failures each.
