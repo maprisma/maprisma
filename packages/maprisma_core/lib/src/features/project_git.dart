@@ -548,6 +548,7 @@ class ProjectGit {
           (scope == 'local' || scope == 'worktree') &&
           _unsafePushLocalConfigRe.hasMatch(key);
       if (!isGeneral && !isLocalSigning && !isLocalPush) continue;
+      stderr.writeln('Driver name: $scope $key');
       // Preserve exact subsection case ("lfs" only) before allowing host-global LFS check.
       if (isGeneral &&
           (scope == 'global' || scope == 'system') &&
