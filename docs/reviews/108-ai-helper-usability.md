@@ -20,3 +20,20 @@ Read-only design review. The proposed changes are tracked in the [delivery plan]
 - A temporary Flutter test with a fake client entered “Keep this draft” and selected “Why are answers slow on this PC?” The field contained only the example afterwards. [The selection handler](../../flutter_app/lib/map_smart_card.dart#L2356) replaces the text. Offer Insert and explicit Replace with Undo.
 - At 960 × 640 the first expanded suggestions fill the remaining visible dialog. In an 1100 × 850 standalone project fixture, Delete project wrapped onto a separate row below the other actions. The [desktop footer](../../flutter_app/lib/ai_project_center.dart#L3617) gives several actions equal visual weight.
 - These renders used test data and a test theme. Native Windows behavior, assistive technology and scaled layouts need separate verification. No application changes were made in this review.
+
+## Implementation review · Antigravity
+
+Read-only review of the changes against the design baseline. The broad review timed out, so the review was split by area.
+
+### Round 1
+
+1. **High · Stale navigation after cancelled setup.** `flutter_app/lib/main.dart:3950` set the return flag before the guide accepted navigation. Cancelling or opening setup during a busy operation could reopen a question on a later trip through the guide.
+   > Fixed in `_openGuide` at line 4870. Set the return flag only after the guards pass and do not reopen during departure.
+2. **Medium · Two different default helpers.** `flutter_app/lib/map_smart_card.dart:661` remembered a missing helper while `flutter_app/lib/settings_view.dart:593` showed the next available helper as ready.
+   > Fixed in `flutter_app/lib/main.dart:7715`. Share the session choice with Settings and clear it on an explicit change.
+
+Core and protocol review CLEAN. Project editor, board and shared picker review CLEAN.
+
+### Round 2
+
+Ask AI, navigation, welcome and settings follow-up CLEAN. The reviewer checked cancellation, draft protection, helper selection and lifecycle handling. Native Windows and participant testing remain separate checks.
