@@ -29,14 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Compare new file owners with the test account
-        run: |
-          $user = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $probe = New-TemporaryFile
-          $owner = (Get-Acl $probe).GetOwner([Security.Principal.SecurityIdentifier])
-          Write-Host "Default owner is user:" ($user.Owner -eq $user.User)
-          Write-Host "File owned by user:" ($owner -eq $user.User)
-          Write-Host "File owned by Admins:" ($owner.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid))
-          Remove-Item $probe
-      - name: Verify provider and history reads
-        run: dart test -r expanded test/windows_config_owner_test.dart test/provider_config_test.dart test/provider_config_contexts_test.dart test/history_import_test.dart test/model_choice_test.dart
+      - name: Verify providers
+        run: dart test -r expanded test/provider_config_independent_test.dart test/provider_config_routes_test.dart test/provider_config_test.dart

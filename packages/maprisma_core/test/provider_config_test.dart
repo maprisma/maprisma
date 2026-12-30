@@ -1,7 +1,7 @@
+import 'support/provider_helper.dart';
 import 'support/provider_config_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'support/private_fixture.dart';
 import 'support/test_link.dart';
 import 'package:path/path.dart' as p;
@@ -1084,22 +1084,7 @@ void main() {
           }),
         );
         if (Platform.isWindows) {
-          final source = Isolate.resolvePackageUriSync(
-            Uri.parse('package:maprisma_core/maprisma_core.dart'),
-          )!.resolve('../test/support/research_helper.dart');
-          final dart = p.join(
-            p.dirname(Platform.resolvedExecutable),
-            'dart.exe',
-          );
-          final built =
-              await Process.run(File(dart).existsSync() ? dart : 'dart.exe', [
-                'compile',
-                'exe',
-                source.toFilePath(),
-                '-o',
-                p.join(home.path, 'claude.exe'),
-              ]);
-          expect(built.exitCode, 0, reason: built.stderr.toString());
+          await buildProviderHelper(home, 'claude');
         } else {
           final helper = File('${home.path}/claude')
             ..writeAsStringSync(r'''#!/bin/sh

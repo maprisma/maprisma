@@ -1,3 +1,4 @@
+import 'support/provider_helper.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:test/test.dart';
@@ -208,6 +209,24 @@ void main() {
       }
     },
   );
+  test('local provider requests refuse redirects and wrong owners', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final paths = <String>[];
+    server.listen((request) async {
+      paths.add(request.uri.path);
+      if (request.uri.path == '/redirect') {
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(HttpHeaders.locationHeader, '/other');
+      }
+      request.response.write('{"success":true}');
+      await request.response.close();
+    });
+    final uid = files.posix.uid;
+    expect(await httpJson(server.port, '/foreign', uid + 1), isNull);
+    expect(await httpJson(server.port, '/redirect', uid), isNull);
+    expect(paths, ['/redirect']);
+  });
   test('KoboldCpp unload uses the fixture admin reload endpoint', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -386,13 +405,17 @@ void main() {
   test(
     'auto with/without area and explicit providers use two calls, follow-ups one',
     () async {
-      final binary = File('${home.path}/claude');
-      binary.writeAsStringSync(r'''#!/bin/sh
+      if (Platform.isWindows) {
+        await buildProviderHelper(home, 'claude');
+      } else {
+        final binary = File('${home.path}/claude');
+        binary.writeAsStringSync(r'''#!/bin/sh
 cat >> "$HOME/prompts"
 echo call >> "$HOME/calls"
 if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; cat "$HOME/decision"; fi
 ''');
-      Process.runSync('chmod', ['+x', binary.path]);
+        Process.runSync('chmod', ['+x', binary.path]);
+      }
       final adapter = builtinAdapters().firstWhere(
         (a) => a.command == 'claude',
       );
@@ -446,7 +469,7 @@ if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; ca
         final answer = await smartAsk(
           data,
           adapter,
-          {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+          helperEnvironment(home),
           home.path,
           'test',
           configFacts: (key, model, profile) async {
@@ -490,7 +513,7 @@ if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; ca
           'context': 'Previous model and values',
         },
         adapter,
-        {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+        helperEnvironment(home),
         home.path,
         'test',
         pcFacts: (dirs, home) async => {
