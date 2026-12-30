@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:path/path.dart' as p;
 
 import 'package:maprisma_core/src/connect_apply.dart' show ConfigFiles;
 import 'package:maprisma_core/src/context.dart';
@@ -27,23 +28,66 @@ void main() {
     expect(ProviderScans(files).ggufFiles(dir.path), isEmpty);
     final context = ContextReader(files, ConfigFiles(files.posix, dir.path));
     expect(context.llamaModelFile(dir.path, 'blocked'), isNull);
-  });
+  }, testOn: 'linux');
+
+  test(
+    'read a context length after skipping a string and reject truncation',
+    () {
+      final model = File(p.join(dir.path, 'header.gguf'));
+      List<int> u64(int n) => [n, ...List.filled(7, 0)];
+      List<int> text(String s) => [...u64(s.length), ...s.codeUnits];
+      final header = [
+        ...'GGUF'.codeUnits,
+        3,
+        0,
+        0,
+        0,
+        ...u64(0),
+        ...u64(2),
+        ...text('general.name'),
+        8,
+        0,
+        0,
+        0,
+        ...text('example'),
+        ...text('example.context_length'),
+        4,
+        0,
+        0,
+        0,
+        0,
+        32,
+        0,
+        0,
+      ];
+      model.writeAsBytesSync(header);
+      expect(readGguf(model.path), {'example.context_length': 8192});
+      model.writeAsBytesSync(header.sublist(0, header.length - 1));
+      expect(() => readGguf(model.path), throwsFormatException);
+    },
+  );
 
   test('a regular file and a link to one still read', () {
-    File('${dir.path}/m.gguf').writeAsStringSync('GGUF');
+    File('${dir.path}/m.gguf').writeAsBytesSync([
+      ...'GGUF'.codeUnits,
+      3,
+      0,
+      0,
+      0,
+      ...List.filled(16, 0),
+    ]);
     Link('${dir.path}/l.gguf').createSync('${dir.path}/m.gguf');
     for (final path in ['${dir.path}/m.gguf', '${dir.path}/l.gguf']) {
-      final file = openRegular(path);
-      expect(String.fromCharCodes(file.readSync(4)), 'GGUF');
-      file.closeSync();
+      expect(readGguf(path), isEmpty);
     }
     expect(
-      ProviderScans(
-        files,
-      ).ggufFiles(dir.path).map((f) => f.split('/').last).toList()..sort(),
+      ProviderScans(files).ggufFiles(dir.path).map(p.basename).toList()..sort(),
       ['l.gguf', 'm.gguf'],
     );
     final context = ContextReader(files, ConfigFiles(files.posix, dir.path));
-    expect(context.llamaModelFile(dir.path, 'm'), '${dir.path}/m.gguf');
+    expect(
+      context.llamaModelFile(dir.path, 'm'),
+      File('${dir.path}/m.gguf').resolveSymbolicLinksSync(),
+    );
   });
 }

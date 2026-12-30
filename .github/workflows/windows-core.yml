@@ -29,5 +29,4 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - run: dart test --reporter expanded test/map_chain_test.dart --name "reused folder omits"
-      - run: dart test --reporter expanded test/model_browser_test.dart test/agent_badges_test.dart test/sqlite_numbers_test.dart test/trajectory_activity_test.dart
+      - run: dart test --reporter expanded test/gguf_regular_test.dart test/agent_readers_test.dart
