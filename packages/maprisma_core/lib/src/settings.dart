@@ -461,6 +461,12 @@ final class SettingsStore {
   /// around read, change and write, so no save undoes another's. The lock
   /// file is this account's own regular file, never a link.
   T _locked<T>(T Function() body) {
+    if (posix is _WindowsSettingsIo) {
+      return withPinnedWindowsDirectory(
+        identity.configDir,
+        () => _withLockFile(body),
+      );
+    }
     // Missing folders are made 0700, as the atomic write makes them.
     final missing = <String>[];
     for (
@@ -478,6 +484,10 @@ final class SettingsStore {
         // made by another writer meanwhile
       }
     }
+    return _withLockFile(body);
+  }
+
+  T _withLockFile<T>(T Function() body) {
     final fd = posix.openAt(
       -100,
       '${identity.settingsPath}.lock',

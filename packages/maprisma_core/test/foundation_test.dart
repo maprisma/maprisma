@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'support/test_link.dart';
-import 'package:maprisma_core/src/windows_config.dart';
 import 'package:test/test.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/core_assets.g.dart' show defaults;
@@ -259,7 +258,9 @@ void main() {
       Directory(core.identity.configDir).parent.createSync(recursive: true);
       createTestLink(core.identity.configDir, outside.path);
       expect(
-        () => createWindowsConfig(core.identity.settingsPath, bytes: [1]),
+        () => core.settings.update({
+          'values': {'map_light_fps': 30},
+        }),
         throwsA(isA<FileSystemException>()),
       );
       expect(outside.listSync(), isEmpty);

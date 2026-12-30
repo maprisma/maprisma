@@ -97,3 +97,32 @@ T withTrustedWindowsConfig<T>(String path, T Function(bool exists) read) {
     }
   });
 }
+
+final _pinDirectory = windowsBridge
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf16>),
+      Pointer<Void> Function(Pointer<Utf16>)
+    >('maprisma_history_pin_directory');
+
+/// Create missing directories one component at a time. Hold each component
+/// against replacement until the synchronous settings transaction completes.
+T withPinnedWindowsDirectory<T>(String path, T Function() body) {
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw FileSystemException('Invalid settings directory', path);
+  }
+  return using((arena) {
+    final pin = _pinDirectory(
+      p.normalize(path).toNativeUtf16(allocator: arena),
+    );
+    if (pin == nullptr) {
+      throw FileSystemException('Unsafe settings directory', path);
+    }
+    try {
+      return body();
+    } finally {
+      _unpinRead(pin);
+    }
+  });
+}
