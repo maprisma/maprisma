@@ -1,10 +1,33 @@
 import 'package:maprisma_core/maprisma_core.dart' show Posix;
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
+import 'package:maprisma_core/src/windows_terminal.dart'
+    show windowsLibraryPath;
 import 'package:maprisma/backend.dart';
 import 'package:maprisma/isolate_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  if (Platform.isWindows) {
+    test('Flutter isolates can load both native Windows libraries', () async {
+      final missing = await Isolate.run(() {
+        const symbols = {
+          'maprisma_windows.dll': 'terminal_start',
+          'maprisma_sqlite.dll': 'sqlite3_open_v2',
+        };
+        return [
+          for (final entry in symbols.entries)
+            if (!DynamicLibrary.open(
+              windowsLibraryPath(entry.key),
+            ).providesSymbol(entry.value))
+              entry.key,
+        ];
+      });
+      expect(missing, isEmpty);
+    });
+  }
+
   test(
     'isolate runs persisted settings and bounded protocol outside UI',
     () async {

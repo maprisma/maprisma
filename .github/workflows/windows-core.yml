@@ -23,3 +23,7 @@ jobs:
       - run: flutter pub get
       - run: flutter build windows --debug --no-pub
       - run: flutter test -r expanded --no-pub test/dictation_test.dart test/isolate_transport_test.dart
+      - run: flutter test -r expanded --no-pub test/test_shots_test.dart
+        if: always()
+      - run: flutter test -r expanded --no-pub test/task_cards_app_test.dart --name "an open terminal keeps|F12 saves|F12 with a modifier"
+        if: always()

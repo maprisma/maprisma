@@ -257,7 +257,8 @@ bool TrustedPrincipal(PSID sid, PSID user) {
          IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
 }
 
-bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
+bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation,
+                   bool private_children = false) {
   PSID owner = nullptr;
   PACL acl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -271,22 +272,33 @@ bool SafeConfigAcl(HANDLE handle, PSID user, bool allow_child_creation) {
   DWORD unsafe = DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD |
                  FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
   if (!allow_child_creation) unsafe |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+  bool private_inheritance = false;
   for (DWORD i = 0; safe && i < acl->AceCount; ++i) {
     void* raw = nullptr;
     if (!GetAce(acl, i, &raw)) { safe = false; break; }
     const auto header = static_cast<ACE_HEADER*>(raw);
-    if ((header->AceFlags & INHERIT_ONLY_ACE) ||
+    if ((!private_children && (header->AceFlags & INHERIT_ONLY_ACE)) ||
         header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { safe = false; break; }
     const auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
     DWORD mask = ace->Mask;
     MapGenericMask(&mask, &mapping);
     PSID trustee = &ace->SidStart;
+    if (private_children) {
+      // Screenshots and notes inherit only user and system grants. Reject
+      // other readers too, including grants that apply only to new files.
+      if (EqualSid(trustee, user)) {
+        if (header->AceFlags & OBJECT_INHERIT_ACE) private_inheritance = true;
+      } else if (!IsWellKnownSid(trustee, WinLocalSystemSid) &&
+                 !IsWellKnownSid(trustee, WinBuiltinAdministratorsSid)) {
+        safe = false;
+      }
+    }
     if ((mask & unsafe) && !TrustedPrincipal(trustee, user) &&
         !IsWellKnownSid(trustee, WinCreatorOwnerRightsSid)) safe = false;
   }
   LocalFree(descriptor);
-  return safe;
+  return safe && (!private_children || private_inheritance);
 }
 }
 
@@ -367,7 +379,8 @@ extern "C" __declspec(dllexport) BOOL maprisma_private_directory_acl(
 // Hold all existing components through the caller's checked read. Only
 // model directory creation can request missing path components.
 static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,
-                                          bool directory, bool create) {
+                                          bool directory, bool create,
+                                          bool private_children = false) {
   if (!LocalPath(path) || !exists) return nullptr;
   *exists = FALSE;
   HANDLE token = nullptr;
@@ -406,7 +419,8 @@ static PinnedDirectories* PinTrustedPath(const wchar_t* path, BOOL* exists,
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         ((!leaf || directory) != !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
         (directory && leaf && !DownloadOwner(h)) ||
-        !SafeConfigAcl(h, user, !leaf && (directory || end != parent_end))) return nullptr;
+        !SafeConfigAcl(h, user, !leaf && (directory || end != parent_end),
+                       leaf && private_children)) return nullptr;
     if (leaf) { *exists = TRUE; return pinned.release(); }
     end = name.find(L'\\', end + 1);
   }
@@ -424,6 +438,23 @@ extern "C" __declspec(dllexport) void* maprisma_model_directory(
 
 // The parent chain stays pinned until the download closes. A writer opens
 // exclusively for changes, including rename, before any bytes are consumed.
+// Check the complete parent chain before creating a destination. Only a
+// directory we create exclusively may have its ACL changed. Keep all handles
+// pinned against substitution until the screenshot or note is closed.
+extern "C" __declspec(dllexport) void* maprisma_screenshot_directory(
+    const wchar_t* path) {
+  BOOL exists = FALSE;
+  std::unique_ptr<PinnedDirectories> pin(
+      PinTrustedPath(path, &exists, true, false, true));
+  if (!pin) return nullptr;
+  if (exists) return pin.release();
+  if (maprisma_config_create(path, nullptr, nullptr, 0, TRUE, FALSE) != ERROR_SUCCESS ||
+      !maprisma_private_directory_acl(path)) return nullptr;
+  std::unique_ptr<PinnedDirectories> created(
+      PinTrustedPath(path, &exists, true, false, true));
+  return exists ? created.release() : nullptr;
+}
+
 extern "C" __declspec(dllexport) HANDLE maprisma_model_open(
     const wchar_t* path, int mode, void** pin) {
   if (!LocalPath(path) || !pin) return nullptr;

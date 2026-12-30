@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:maprisma_core/maprisma_core.dart' show PortablePosix, Posix;
+import 'package:maprisma_core/maprisma_core.dart'
+    show PortablePosix, Posix, pinWindowsScreenshotFolder;
 
 /// Characters of a note: a few sentences, not a document.
 const screenshotNoteLimit = 4000;
@@ -123,7 +124,8 @@ final class WindowShots {
 /// A handle on a folder of this account's that only it may write to (see
 /// [WindowShots]).
 final class _PrivateFolder {
-  _PrivateFolder._(this.path, this._posix, this._fd);
+  _PrivateFolder._(this.path, this._posix, this._fd, [this._unpin]);
+  final void Function()? _unpin;
 
   factory _PrivateFolder.open(String path) {
     if (Platform.isWindows
@@ -141,37 +143,18 @@ final class _PrivateFolder {
         const OSError('File exists', 17),
       );
     }
-    if (there == FileSystemEntityType.notFound) {
-      if (Platform.isWindows) {
-        var parent = Directory(path).parent;
-        while (FileSystemEntity.typeSync(parent.path, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-          if (parent.path == parent.parent.path) {
-            throw FileSystemException(
-              'No existing parent for screenshots',
-              path,
-            );
-          }
-          parent = parent.parent;
-        }
-        _checkWindowsFolder(parent.path, ancestorsOnly: true);
-      }
-      Directory(path).parent.createSync(recursive: true);
-    }
     if (Platform.isWindows) {
-      final io = PortablePosix();
-      // Never change permissions of an existing user-selected directory.
-      // Refuse shared destinations. New folders use the core's private ACL.
-      final fd = there == FileSystemEntityType.notFound
-          ? io.privateDirectory(path)
-          : io.existingDirectory(path);
+      final unpin = pinWindowsScreenshotFolder(path);
       try {
-        _checkWindowsFolder(path);
-        return _PrivateFolder._(path, io, fd);
+        final io = PortablePosix();
+        return _PrivateFolder._(path, io, io.existingDirectory(path), unpin);
       } catch (_) {
-        io.close(fd);
+        unpin();
         rethrow;
       }
+    }
+    if (there == FileSystemEntityType.notFound) {
+      Directory(path).parent.createSync(recursive: true);
     }
     final posix = Posix();
     // Every folder on the way trusted, the last one made 0700 when missing.
@@ -189,57 +172,6 @@ final class _PrivateFolder {
       );
     }
     return _PrivateFolder._(path, posix, fd);
-  }
-
-  static void _checkWindowsFolder(String folder, {bool ancestorsOnly = false}) {
-    final result = Process.runSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        r'''$ErrorActionPreference = 'Stop'
-$dir = Get-Item -Force -LiteralPath $env:MAPRISMA_SHOT_DIR
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$trusted = @($sid,'S-1-5-18','S-1-5-32-544')
-# Windows system folders can also be owned by TrustedInstaller.
-$systemOwners = $trusted + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-$creating = $env:MAPRISMA_SHOT_ANCESTORS -eq '1'
-$first = $true
-while ($dir) {
-  if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
-  $acl = Get-Acl -LiteralPath $dir.FullName
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $systemOwners) { exit 1 }
-  if ($first) { $leaf = $acl }
-  # Delete, delete-child, change permissions or take ownership permit substitution.
-  # Windows drive roots can allow creating children without those rights.
-  # Include raw GENERIC_ALL and, on the creation parent, GENERIC_WRITE.
-  $unsafe = 0x100D0040
-  if ($first -and $creating) { $unsafe = $unsafe -bor 0x40000006 }
-  foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-    if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $systemOwners -and ([int]$rule.FileSystemRights -band $unsafe)) { exit 1 }
-  }
-  $first = $false
-  $dir = $dir.Parent
-}
-if ($creating) { exit 0 }
-$acl = $leaf
-$rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
-foreach ($rule in $rules) {
-  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted) { exit 1 }
-}
-if (-not ($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -eq $sid -and ($_.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit) })) { exit 1 }
-''',
-      ],
-      environment: {
-        'MAPRISMA_SHOT_DIR': folder,
-        'MAPRISMA_SHOT_ANCESTORS': ancestorsOnly ? '1' : '0',
-      },
-    );
-    if (result.exitCode != 0) {
-      throw FileSystemException('Screenshot folder is not private', folder);
-    }
   }
 
   final String path;
@@ -303,8 +235,12 @@ if (-not ($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.Ident
 
   void close() {
     if (_fd >= 0) {
-      _posix.close(_fd);
-      _fd = -1;
+      try {
+        _posix.close(_fd);
+      } finally {
+        _fd = -1;
+        _unpin?.call();
+      }
     }
   }
 }
