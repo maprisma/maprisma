@@ -10,6 +10,8 @@ import 'package:maprisma_core/src/sqlite_numbers.dart';
 import 'package:maprisma_core/src/trajectory_activity.dart';
 import 'package:test/test.dart';
 
+import 'sqlite_fixture.dart';
+
 List<int> _varint(int value) =>
     value < 128 ? [value] : [(value & 127) | 128, ..._varint(value >> 7)];
 
@@ -42,14 +44,13 @@ void main() {
       ..._field(5, _field(4, _field(2, utf8.encode('write_file')))),
       ..._field(140, _field(1, _field(2, utf8.encode('/work/file.txt')))),
     ]);
-    final result = Process.runSync('sqlite3', [
+    seedDatabase(
       path,
       'CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, '
-          'status INTEGER, step_format INTEGER, step_payload BLOB);'
-          'INSERT INTO steps VALUES (0,14,3,1,X\'00\'), '
-          '(1,14,3,0,$request), (2,132,3,0,$tool), (3,15,3,0,$answer);',
-    ]);
-    expect(result.exitCode, 0, reason: result.stderr.toString());
+      'status INTEGER, step_format INTEGER, step_payload BLOB);'
+      'INSERT INTO steps VALUES (0,14,3,1,X\'00\'), '
+      '(1,14,3,0,$request), (2,132,3,0,$tool), (3,15,3,0,$answer);',
+    );
     final before = File(path).readAsBytesSync();
     final activity = trajectoryActivity(sqlite, path, 'fixture');
     expect(activity['status'], 'available');
@@ -65,13 +66,12 @@ void main() {
     final dir = Directory('${home.path}/sessions')..createSync();
     final database = '${dir.path}/d476f968-2f99-412f-9621-c79c8c86376d.db';
     final request = _blob(_field(19, _field(2, utf8.encode('Live request'))));
-    final sql = Process.runSync('sqlite3', [
+    seedDatabase(
       database,
       'CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, '
-          'status INTEGER, step_format INTEGER, step_payload BLOB);'
-          'INSERT INTO steps VALUES (0,14,3,0,$request);',
-    ]);
-    expect(sql.exitCode, 0, reason: sql.stderr.toString());
+      'status INTEGER, step_format INTEGER, step_payload BLOB);'
+      'INSERT INTO steps VALUES (0,14,3,0,$request);',
+    );
     final agent = '${home.path}/fixture-agent';
     Link(agent).createSync('/usr/bin/sleep');
     final process = await Process.start('/usr/bin/bash', [
@@ -113,14 +113,10 @@ void main() {
       process.kill();
       await process.exitCode;
     }
-  });
+  }, testOn: 'linux');
 
   test('schema drift yields unavailable', () {
-    final result = Process.runSync('sqlite3', [
-      path,
-      'CREATE TABLE steps(idx INTEGER PRIMARY KEY);',
-    ]);
-    expect(result.exitCode, 0, reason: result.stderr.toString());
+    seedDatabase(path, 'CREATE TABLE steps(idx INTEGER PRIMARY KEY);');
     expect(
       trajectoryActivity(sqlite, path, 'fixture')['status'],
       'unavailable',

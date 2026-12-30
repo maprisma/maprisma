@@ -16,7 +16,7 @@ void main() {
   tearDown(() => home.deleteSync(recursive: true));
   void fixture({bool wal = false}) {
     final result = Process.runSync(
-      '/usr/bin/python3',
+      Platform.isWindows ? 'python.exe' : '/usr/bin/python3',
       [
         '-I',
         '-c',
@@ -87,14 +87,16 @@ con.close()
       db.select('${home.path}/linked.db', 'SELECT tokens FROM sessions'),
       isEmpty,
     );
-    expect(
-      Process.runSync('/usr/bin/mkfifo', ['${home.path}/fifo.db']).exitCode,
-      0,
-    );
-    expect(
-      db.select('${home.path}/fifo.db', 'SELECT tokens FROM sessions'),
-      isEmpty,
-    );
+    if (Platform.isLinux) {
+      expect(
+        Process.runSync('/usr/bin/mkfifo', ['${home.path}/fifo.db']).exitCode,
+        0,
+      );
+      expect(
+        db.select('${home.path}/fifo.db', 'SELECT tokens FROM sessions'),
+        isEmpty,
+      );
+    }
     File('${home.path}/bad.db').writeAsStringSync('not sqlite');
     expect(
       db.select('${home.path}/bad.db', 'SELECT tokens FROM sessions'),
