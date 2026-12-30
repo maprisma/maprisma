@@ -30,4 +30,4 @@ jobs:
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
       - name: Verify helper processes
-        run: dart test -r expanded test/smart_card_test.dart test/prompt_input_test.dart test/mcp_tools_test.dart test/usage_refresh_test.dart
+        run: dart test -r expanded test/smart_card_test.dart test/prompt_input_test.dart test/mcp_tools_test.dart test/usage_refresh_test.dart test/ai_project_center_test.dart
