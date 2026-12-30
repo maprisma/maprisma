@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
+import 'support/private_fixture.dart';
 
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/adapters.dart';
@@ -38,9 +39,10 @@ void main() {
     },
   });
   File session(List<Map> rows, {String name = 'session.jsonl'}) {
-    final f = File('${home.path}/sessions/$name')
-      ..createSync(recursive: true)
-      ..writeAsStringSync(rows.map(jsonEncode).join('\n'));
+    final f = writePrivateFixture(
+      '${home.path}/sessions/$name',
+      rows.map(jsonEncode).join('\n'),
+    );
     f.setLastModifiedSync(now);
     return f;
   }

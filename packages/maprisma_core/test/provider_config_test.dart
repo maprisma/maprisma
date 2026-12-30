@@ -1,6 +1,7 @@
 import 'support/provider_config_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'support/private_fixture.dart';
 import 'package:test/test.dart';
 import 'package:maprisma_core/src/provider_config.dart';
 import 'package:maprisma_core/src/provider_config_files.dart';
@@ -445,8 +446,7 @@ void main() {
     });
     tearDown(() => home.deleteSync(recursive: true));
     void write(String path, String text) {
-      File(path).parent.createSync(recursive: true);
-      File(path).writeAsStringSync(text);
+      writePrivateFixture(path, text);
     }
 
     RuntimeRecord runtime(String key, {String model = 'model'}) =>

@@ -177,10 +177,27 @@ extern "C" __declspec(dllexport) DWORD maprisma_config_create(
   std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
       maprisma_history_pin_directory(name.substr(0, separator).c_str())));
   if (!pin) return ERROR_ACCESS_DENIED;
+  // An elevated process can default to the Administrators group as owner.
+  // Our private reader requires the account SID, including after replacement.
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return GetLastError();
+  DWORD needed = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+  std::vector<BYTE> user(needed);
+  if (!needed || !GetTokenInformation(token, TokenUser, user.data(), needed, &needed)) {
+    const DWORD error = GetLastError();
+    CloseHandle(token);
+    return error;
+  }
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid,
+                             &sid)) return GetLastError();
+  const std::wstring sddl = std::wstring(L"O:") + sid + L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)";
+  LocalFree(sid);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)", SDDL_REVISION_1,
-          &descriptor, nullptr)) return GetLastError();
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) return GetLastError();
   SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
   if (directory) {
     const DWORD error = CreateDirectoryW(path, &security) ? ERROR_SUCCESS : GetLastError();

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/private_fixture.dart';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 import 'package:maprisma_core/src/core.dart';
@@ -12,9 +13,7 @@ void main() {
   late Directory home;
   late CoreService service;
   void write(String relative, String text) {
-    final file = File('${home.path}/$relative');
-    file.parent.createSync(recursive: true);
-    file.writeAsStringSync(text);
+    writePrivateFixture('${home.path}/$relative', text);
   }
 
   setUp(() {
