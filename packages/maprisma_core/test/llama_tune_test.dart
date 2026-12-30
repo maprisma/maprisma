@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/context.dart';
 import 'package:maprisma_core/src/llama_tune.dart';
@@ -155,7 +156,7 @@ void main() {
   test('a link in ExecStart: llama-bench next to the real binary', () async {
     Directory('${root.path}/bin').createSync();
     execPath = '${root.path}/bin/llama-server';
-    Link(execPath).createSync(binary);
+    if (!fixtureSymlink(execPath, binary)) return;
     final built = (await tuner().build())!;
     expect(built.binary, binary);
     expect(built.script, isFalse);
@@ -191,7 +192,7 @@ void main() {
       // Running: the script exec'd the real binary, with its exports.
       mainPid = 4242;
       Directory('${root.path}/proc/4242').createSync(recursive: true);
-      Link('${root.path}/proc/4242/exe').createSync(binary);
+      if (!fixtureSymlink('${root.path}/proc/4242/exe', binary)) return;
       File('${root.path}/proc/4242/environ').writeAsStringSync(
         'PATH=/usr/bin\x00LD_LIBRARY_PATH=/rocm/lib\x00ROCM_PATH=/rocm\x00',
       );

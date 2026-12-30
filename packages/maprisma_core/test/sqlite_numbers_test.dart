@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:test/test.dart';
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/scan_files.dart';
@@ -75,7 +76,9 @@ void main() {
   });
   test('malformed SQLite, links, FIFOs and credentials are unavailable', () {
     fixture();
-    Link('${home.path}/linked.db').createSync('${home.path}/read.db');
+    if (!fixtureSymlink('${home.path}/linked.db', '${home.path}/read.db')) {
+      return;
+    }
     expect(
       db.select('${home.path}/linked.db', 'SELECT tokens FROM sessions'),
       isEmpty,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/agent_catalog.dart';
 import 'package:maprisma_core/src/agent_details.dart';
@@ -429,9 +430,11 @@ void main() {
     write('Old/models/gemma.gguf', '');
     write('llama/qwen-Q4_K_M.gguf', '');
     write('llama/gemma.gguf', '');
-    Link(
+    createTestLink(
       '${home.path}/Old/models/same.gguf',
-    ).createSync('${home.path}/llama/gemma.gguf');
+      '${home.path}/llama/gemma.gguf',
+      file: true,
+    );
     final rt = llama('', ['qwen-Q4_K_M', 'gemma'])..modelsDir = '~/llama';
     // The runtime's own folder and its own file (linked in) stay its own.
     final reused = InventorySnapshot()..runtimes.add(rt);
@@ -591,9 +594,11 @@ void main() {
         ].join('\x00'),
       );
       // A router preset by its path, here through a link to it.
-      Link(
+      createTestLink(
         '${home.path}/gemma-link.gguf',
-      ).createSync('${home.path}/models/gemma.gguf');
+        '${home.path}/models/gemma.gguf',
+        file: true,
+      );
       write(
         '.config/llama.cpp/models.ini',
         '[gemma]\nmodel = ~/gemma-link.gguf\nctx-size = 8192\n',

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/agent_keys.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
@@ -62,7 +63,7 @@ void main() {
       ..writeAsStringSync('SECRET=keep\n');
     if (Platform.isWindows) {
       final linked = '${home.path}/link.env';
-      Link(linked).createSync(home.createTempSync('junction').path);
+      createTestLink(linked, home.createTempSync('junction').path);
       expect(
         () => writeEnv(linked, 'FIXTURE_API_KEY', key, Posix()),
         throwsA(isA<FileSystemException>()),

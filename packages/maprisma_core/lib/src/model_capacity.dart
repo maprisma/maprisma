@@ -14,7 +14,7 @@ Future<Map<String, int>> modelCapacity(
 ) async {
   final result = <String, int>{};
   if (Platform.isWindows) {
-    _windowsRam(result);
+    windowsRam(result);
   } else if (Platform.isLinux) {
     final text = files.text(
       '${providers.proc}/meminfo',
@@ -52,7 +52,7 @@ final class _MemoryStatus extends Struct {
   external Array<Uint64> remaining;
 }
 
-void _windowsRam(Map<String, int> result) {
+void windowsRam(Map<String, int> result) {
   final status = calloc<_MemoryStatus>();
   try {
     status.ref.length = sizeOf<_MemoryStatus>();

@@ -766,7 +766,11 @@ void main() {
         );
 
     setUp(() {
-      temporary = Directory.current.createTempSync('.schedule-run-test-');
+      temporary =
+          (Platform.isWindows
+                  ? Directory(Directory.systemTemp.resolveSymbolicLinksSync())
+                  : Directory.current)
+              .createTempSync('.schedule-run-test-');
       workspace = (Directory('${temporary.path}/workspace')..createSync()).path;
       profiles = [
         {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'dart:ffi';
 
 import 'package:maprisma_core/src/core.dart';
@@ -833,7 +834,7 @@ void main() {
       var item = await approve(await save(plan: 'The plan.'));
       Directory(workspace).deleteSync();
       final elsewhere = Directory('${temporary.path}/elsewhere')..createSync();
-      Link(workspace).createSync(elsewhere.path);
+      createTestLink(workspace, elsewhere.path);
       await expectLater(
         plugin.call('run', {'id': item['id'], 'revision': item['revision']}),
         throwsA(errorCode('project_folder_changed')),
@@ -3420,7 +3421,7 @@ Future<void> main(List<String> args) async {
       final item = await save(path: linked.path, plan: 'A saved plan.');
       // The saved folder now leads somewhere else.
       linked.deleteSync();
-      Link(linked.path).createSync(real.path);
+      createTestLink(linked.path, real.path);
       final empty =
           (await plugin.call('save', {
                 'title': 'No goal',
@@ -5910,7 +5911,7 @@ Future<void> main(List<String> args) async {
       test('a .git symlink to outside the project is refused', () async {
         final item = await commandsRun();
         final outside = Directory('${temporary.path}/outside')..createSync();
-        Link('$workspace/.git').createSync(outside.path);
+        createTestLink('$workspace/.git', outside.path);
         await expectLater(
           run(item),
           throwsA(errorCode('project_folder_changed')),
@@ -5929,7 +5930,7 @@ Future<void> main(List<String> args) async {
             git.deleteSync();
             final outside = Directory('${temporary.path}/outside')
               ..createSync();
-            Link(git.path).createSync(outside.path);
+            createTestLink(git.path, outside.path);
             if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
             commands.add([...argv, ?input]);
             final process = FakeProjectProcess();
@@ -6056,7 +6057,7 @@ Future<void> main(List<String> args) async {
                 ..createSync();
               Directory('${outside.path}/.git').createSync();
               Directory(workspace).deleteSync(recursive: true);
-              Link(workspace).createSync(outside.path);
+              createTestLink(workspace, outside.path);
               if (!mayLaunch()) throw ServiceError('project_launch_withdrawn');
               commands.add([...argv, ?input]);
               final process = FakeProjectProcess();
@@ -7413,7 +7414,12 @@ Future<void> main(List<String> args) async {
           ..createSync();
         final secretTarget = File('${lockProbeDir.path}/victim.txt')
           ..writeAsStringSync('keep-me');
-        Link('${lockProbeDir.path}/.dir.lock').createSync(secretTarget.path);
+        if (!fixtureSymlink(
+          '${lockProbeDir.path}/.dir.lock',
+          secretTarget.path,
+        )) {
+          return;
+        }
         final portableFs = PortablePosix();
         final probeFd = portableFs.existingDirectory(lockProbeDir.path);
         expect(portableFs.tryFlock(probeFd, shared: false), isFalse);

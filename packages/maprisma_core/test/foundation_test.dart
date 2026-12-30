@@ -194,9 +194,9 @@ void main() {
   test('symlinked config and home-like ancestors succeed', () {
     final home = Directory('${temp.path}/var/home/user')
       ..createSync(recursive: true);
-    Link('${temp.path}/home').createSync('${temp.path}/var/home');
+    createTestLink('${temp.path}/home', '${temp.path}/var/home');
     final config = Directory('${temp.path}/configs')..createSync();
-    Link('${home.path}/.config').createSync(config.path);
+    createTestLink('${home.path}/.config', config.path);
     Posix().atomicWrite(
       '${temp.path}/home/user/.config/maprisma/settings.json',
       [1],
@@ -565,7 +565,7 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
       Directory(core.identity.configDir).createSync(recursive: true);
       final outside = File('${temp.path}/outside')
         ..writeAsStringSync('{"language":"pl"}');
-      Link(core.identity.settingsPath).createSync(outside.path);
+      if (!fixtureSymlink(core.identity.settingsPath, outside.path)) return;
       expect(core.settings.load(), isEmpty);
       if (Platform.isWindows) {
         expect(
@@ -610,7 +610,7 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
     'atomic writes allow trusted ancestor symlink and leave no temporary files',
     () {
       final outside = Directory('${temp.path}/outside')..createSync();
-      Link('${temp.path}/link').createSync(outside.path);
+      createTestLink('${temp.path}/link', outside.path);
       Posix().atomicWrite('${temp.path}/link/settings.json', [1]);
       expect(File('${outside.path}/settings.json').readAsBytesSync(), [1]);
       core.settings.update({

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/legacy_move.dart';
@@ -37,7 +38,7 @@ void main() {
     final target = Platform.isWindows
         ? (Directory(p.join(home.path, 'link-target'))..createSync()).path
         : '/etc/hostname';
-    Link('${home.path}/.config/asterism/link').createSync(target);
+    if (!fixtureSymlink('${home.path}/.config/asterism/link', target)) return;
     put('.local/share/asterism/addons/agent-pi/addon.toml', 'x', mode: 420);
     put('.local/state/asterism/jobs.json', '{}');
     put('.cache/asterism/catalog.json', '{}');

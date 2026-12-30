@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'posix_ffi.dart';
+import 'features/windows_history_io.dart';
+import 'windows_config.dart';
 import 'py_values.dart' show pyJsonDumps;
 
 /// system_map_cache: the saved System Map, private and bounded. Loading
@@ -38,7 +40,13 @@ bool validView(dynamic view) {
 /// form, else {}.
 Map<String, dynamic> loadMapCache(String path, Posix posix) {
   try {
-    final raw = posix.readRegular(path, mapCacheMaxBytes + 1);
+    if (Platform.isWindows) posix = WindowsHistoryIo();
+    final raw = Platform.isWindows
+        ? withTrustedWindowsConfig(
+            path,
+            (exists) => posix.readRegular(path, mapCacheMaxBytes + 1),
+          )
+        : posix.readRegular(path, mapCacheMaxBytes + 1);
     final st = posix.lstatOwn(path);
     if (st == null ||
         st.uid != posix.uid ||
@@ -168,12 +176,31 @@ Map<String, dynamic> transactMapCache(
   Posix posix,
   Map<String, dynamic> Function(Map<String, dynamic>) transform,
 ) {
+  if (Platform.isWindows) {
+    return withPinnedWindowsDirectory(
+      p.dirname(path),
+      () => _transact(path, WindowsHistoryIo(), transform),
+    );
+  }
   Directory(p.dirname(path)).createSync(recursive: true);
+  return _transact(path, posix, transform);
+}
+
+Map<String, dynamic> _transact(
+  String path,
+  Posix posix,
+  Map<String, dynamic> Function(Map<String, dynamic>) transform,
+) {
   final lockPath = '${p.withoutExtension(path)}.lock';
+  if (Platform.isWindows &&
+      !posix.absent(lockPath) &&
+      posix.lstatFull(lockPath) == null) {
+    throw const FormatException('Invalid System Map lock');
+  }
   final fd = posix.openAt(
     -100,
     lockPath,
-    1 | 0x40 | Posix.noFollow | Posix.cloexec,
+    (Platform.isWindows ? 2 : 1) | 0x40 | Posix.noFollow | Posix.cloexec,
     0x180,
   );
   try {
