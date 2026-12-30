@@ -1,3 +1,7 @@
+import 'package:maprisma_core/src/windows_activity.dart';
+import 'package:path/path.dart' as p;
+import 'support/private_fixture.dart';
+import 'support/provider_helper.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -38,6 +42,26 @@ Future<Map<String, dynamic>> rpc(
 
 void main() {
   late Directory home;
+  late Directory toolsDir;
+  if (Platform.isWindows) {
+    setUpAll(() async {
+      toolsDir = Directory.systemTemp.createTempSync('activity-owner-');
+      addTearDown(() => toolsDir.deleteSync(recursive: true));
+      await buildProviderHelper(
+        toolsDir,
+        'codex',
+        sourceName: 'activity_owner.dart',
+      );
+      File(
+        p.join(toolsDir.path, 'codex.exe'),
+      ).copySync(p.join(toolsDir.path, 'fixture.exe'));
+    });
+  }
+  String birthOf(int owner, String name) => Platform.isWindows
+      ? windowsAgents({
+          name,
+        }, pid).singleWhere((a) => a.pid == owner).birth.toString()
+      : processIdentity(owner)!.$3;
   late AppIdentity identity;
   late SettingsStore settings;
 
@@ -46,7 +70,7 @@ void main() {
     final runtime = Directory('${home.path}/runtime')..createSync();
     identity = AppIdentity(
       environment: {
-        'HOME': home.path,
+        ...helperEnvironment(home),
         'XDG_RUNTIME_DIR': runtime.path,
         'PATH': '/nonexistent',
       },
@@ -117,13 +141,17 @@ void main() {
         ),
       );
       Future<(int, String)> fixture(String step) async {
-        final process = await Process.start('/usr/bin/sleep', ['30']);
+        final process = Platform.isWindows
+            ? await Process.start(p.join(toolsDir.path, 'fixture.exe'), [
+                'wait',
+              ])
+            : await Process.start('/usr/bin/sleep', ['30']);
         addTearDown(() async {
           process.kill();
           await process.exitCode;
         });
         final pid = process.pid;
-        final birth = processIdentity(pid)!.$3;
+        final birth = birthOf(pid, 'fixture');
         final processFiles = Directory('${proc.path}/$pid')..createSync();
         File('${processFiles.path}/comm').writeAsStringSync('fixture');
         File('${processFiles.path}/cmdline').writeAsStringSync('fixture\x00');
@@ -134,12 +162,11 @@ void main() {
           'note': null,
           'at': DateTime.now().toUtc().toIso8601String(),
         };
-        File(
+        writePrivateFixture(
           '${runtime.path}/$pid-$birth.json',
-        ).writeAsStringSync(jsonEncode(report));
-        File(
-          '${runtime.path}/$pid-0.json',
-        ).writeAsStringSync(jsonEncode(report));
+          jsonEncode(report),
+        );
+        writePrivateFixture('${runtime.path}/$pid-0.json', jsonEncode(report));
         return (pid, '$pid:$birth');
       }
 
@@ -159,12 +186,12 @@ void main() {
   test(
     'progress stdio binds reports to concurrent owners and rejects stale birth',
     () async {
-      final launcher = Link('${home.path}/codex')..createSync('/bin/sh');
+      final launcher = Platform.isWindows
+          ? p.join(toolsDir.path, 'codex.exe')
+          : (Link('${home.path}/codex')..createSync('/bin/sh')).path;
       Future<(Process, String)> report(String step) async {
-        final (agent, lines) = await start(launcher.path, [
-          '-c',
-          r'"$@"; :',
-          'fixture',
+        final (agent, lines) = await start(launcher, [
+          if (Platform.isWindows) 'mcp' else ...['-c', r'"$@"; :', 'fixture'],
           Platform.resolvedExecutable,
           entry,
           'activity-mcp',
@@ -180,7 +207,7 @@ void main() {
           response['content'].single['text'] as String,
         );
         expect(accepted, {'accepted': true});
-        return (agent, '${agent.pid}:${processIdentity(agent.pid)!.$3}');
+        return (agent, '${agent.pid}:${birthOf(agent.pid, 'codex')}');
       }
 
       final results = await Future.wait([report('Build'), report('Test')]);
@@ -214,9 +241,8 @@ void main() {
     () async {
       // Seed the on-disk format directly. The activity-log unit tests cover
       // collection and private writes separately.
-      final settingsFile = File(identity.settingsPath);
-      settingsFile.parent.createSync(recursive: true);
-      settingsFile.writeAsStringSync(
+      writePrivateFixture(
+        identity.settingsPath,
         jsonEncode({
           'ai_activity_log': true,
           'ai_activity_topics_helper': 'local-helper:pi:llama-local:llamacpp:m',
@@ -230,7 +256,8 @@ void main() {
       final day = activityDay(now);
       final file = File('${identity.dataDir}/ai-log/$day.jsonl');
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(
+      writePrivateFixture(
+        file.path,
         jsonEncode({
           'version': 1,
           'source_kind': 'agent',
@@ -276,6 +303,7 @@ void main() {
             '--through-day',
             day,
           ],
+          stdoutEncoding: utf8,
           environment: identity.environment,
           includeParentEnvironment: false,
         ).timeout(const Duration(seconds: 20));

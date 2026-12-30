@@ -311,6 +311,10 @@ Uint8List _inflateBounded(Uint8List data, int start, int end, int limit) {
 
 final class AddonStore {
   AddonStore(this.posix, this.userDir, this.home, this.verifier);
+  factory AddonStore.native(String userDir, String home) {
+    final verifier = AddonVerifier.native();
+    return AddonStore(verifier.posix, userDir, home, verifier);
+  }
   final Posix posix;
   final String userDir, home;
   final AddonVerifier verifier;

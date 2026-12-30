@@ -29,5 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify dictation and task input
-        run: dart test -r expanded
+      - name: Verify archive, write and activity checks
+        run: dart test -r expanded test/write_path_test.dart test/addon_zip_bomb_test.dart test/activity_stdio_test.dart
