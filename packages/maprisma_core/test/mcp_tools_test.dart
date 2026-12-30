@@ -54,10 +54,20 @@ void main() {
 
   test('Windows refuses embedded NULs before starting a server', () async {
     final entry = _entry(script);
+    final marker = File("${home.path}/started");
+    File(script).writeAsStringSync("open('started', 'w').close()\n$_server");
+    final executable =
+        (Process.runSync("python", [
+                  "-c",
+                  "import sys; print(sys.executable)",
+                ]).stdout
+                as String)
+            .trim();
+    expect(File(executable).existsSync(), isTrue);
     for (final change in [
-      {'command': 'python\x00.exe'},
+      {'command': '$executable\x00.exe'},
       {
-        'args': ['script\x00.py'],
+        'args': ['$script\x00.py'],
       },
       {
         'env': {'VALUE': 'x\x00OTHER=y'},
@@ -71,7 +81,28 @@ void main() {
         ),
         throwsA(isA<AskError>()),
       );
+      expect(marker.existsSync(), isFalse);
     }
+    for (final name in ['BAD=KEY', 'BAD\x00KEY']) {
+      await expectLater(
+        askTools(
+          {
+            ...entry,
+            'env': {name: 'v'},
+          },
+          home: home.path,
+          environment: Platform.environment,
+        ),
+        throwsFormatException,
+      );
+      expect(marker.existsSync(), isFalse);
+    }
+    await askTools(
+      {...entry, 'command': executable},
+      home: home.path,
+      environment: Platform.environment,
+    );
+    expect(marker.existsSync(), isTrue);
   }, testOn: 'windows');
 
   test('a set-up server asked through the private worker', () async {

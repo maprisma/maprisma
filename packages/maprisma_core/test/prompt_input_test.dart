@@ -15,7 +15,9 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('maprisma-prompt-');
       addTearDown(() => tmp.deleteSync(recursive: true));
       final runtime = Directory('${tmp.path}/run')..createSync();
-      Process.runSync('chmod', ['0700', runtime.path]);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['0700', runtime.path]);
+      }
       final folder = promptFilesDir({
         'XDG_RUNTIME_DIR': runtime.path,
       }, '${tmp.path}/state');
@@ -40,9 +42,27 @@ void main() {
       );
       if (Platform.isWindows) {
         expect(WindowsHistoryIo().lstatFull(first)?.mode, 0x8000);
-        final acl = Process.runSync('icacls.exe', [first]);
-        expect(acl.exitCode, 0);
-        expect(acl.stdout, isNot(contains('(I)')));
+        for (final path in [first, Directory(folder).absolute.path]) {
+          final saved = File('${tmp.path}/permissions.txt');
+          final acl = Process.runSync('icacls.exe', [
+            path.replaceAll('/', r'\'),
+            '/save',
+            saved.path.replaceAll('/', r'\'),
+          ]);
+          expect(acl.exitCode, 0, reason: acl.stderr.toString());
+          final bytes = saved.readAsBytesSync();
+          final sddl = String.fromCharCodes([
+            for (var i = 0; i + 1 < bytes.length; i += 2)
+              bytes[i] | (bytes[i + 1] << 8),
+          ]);
+          expect(sddl, contains('D:P'));
+          final grants = RegExp(r'\(A;[^)]*;;;([^)]+)\)').allMatches(sddl);
+          expect(
+            grants.map((m) => m[1]),
+            unorderedEquals([anyOf('OW', 'S-1-3-4'), anyOf('SY', 'S-1-5-18')]),
+          );
+          saved.deleteSync();
+        }
       } else {
         expect(File(first).statSync().mode & 0x1ff, 0x180);
         expect(Directory(folder).statSync().mode & 0x1ff, 0x1c0);
@@ -217,10 +237,14 @@ void main() {
     addTearDown(() => tmp.deleteSync(recursive: true));
     final fallback = '${tmp.path}/state';
     final open = Directory('${tmp.path}/open')..createSync();
-    Process.runSync('chmod', ['0755', open.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['0755', open.path]);
+    }
     expect(promptFilesDir({'XDG_RUNTIME_DIR': open.path}, fallback), fallback);
     final private = Directory('${tmp.path}/private')..createSync();
-    Process.runSync('chmod', ['0700', private.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['0700', private.path]);
+    }
     final link = Link('${tmp.path}/link')..createSync(private.path);
     expect(promptFilesDir({'XDG_RUNTIME_DIR': link.path}, fallback), fallback);
     expect(
@@ -234,7 +258,9 @@ void main() {
     final tmp = Directory.systemTemp.createTempSync('maprisma-prompt-');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final elsewhere = Directory('${tmp.path}/elsewhere')..createSync();
-    Process.runSync('chmod', ['0755', elsewhere.path]);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['0755', elsewhere.path]);
+    }
     final old = File('${elsewhere.path}/notes.md')
       ..writeAsStringSync('mine')
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));

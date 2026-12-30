@@ -343,6 +343,17 @@ void writePrivateFileAt(Posix io, int dir, String name, List<int> bytes) {
 String writePromptFile(String prompt, String dir, {Posix? posix}) {
   final norm = p.normalize(dir);
   if (Platform.isWindows) {
+    if (p.split(dir).contains('..')) {
+      throw FileSystemException('Unsafe prompt folder', dir);
+    }
+    // Create a dedicated private leaf without changing existing directory ACLs.
+    if (!Directory(norm).existsSync()) {
+      try {
+        createWindowsConfig(norm);
+      } on FileSystemException {
+        if (!Directory(norm).existsSync()) rethrow;
+      }
+    }
     return withPinnedWindowsDirectory(dir, () {
       _pruneWindows(norm, const Duration(hours: 24));
       final random = Random.secure();

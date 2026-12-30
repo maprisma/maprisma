@@ -1163,7 +1163,9 @@ void main() {
           ..writeAsStringSync(
             '#!/bin/sh\ncat >> "\$HOME/prompts"\necho called >> "\$HOME/calls"\ncat "\$HOME/reply"\n',
           );
-        Process.runSync('chmod', ['+x', helper.path]);
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', ['+x', helper.path]);
+        }
       }
       final adapter = builtinAdapters().firstWhere(
         (a) => a.command == 'claude',
@@ -1340,7 +1342,9 @@ void main() {
           'done\n'
           'printf "from stdout"\n',
         );
-      Process.runSync('chmod', ['+x', program.path]);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', program.path]);
+      }
     }
     final env = {
       ...helperEnvironment(home),
@@ -1563,7 +1567,9 @@ void main() {
     File('${bin.path}/claude')
       ..writeAsStringSync('#!/bin/sh\necho 1.0.0\n')
       ..setLastModifiedSync(DateTime(2026));
-    Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    }
     final config = writePrivateFixture(
       '${home.path}/.claude.json',
       const JsonEncoder.withIndent('  ').convert({
@@ -1634,7 +1640,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['claude', 'pi']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     final core = CoreService(
       environment: {
@@ -1660,7 +1668,9 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/agy').writeAsStringSync('#!/bin/sh\necho 1.4.12\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/agy']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/agy']);
+    }
     final core = CoreService(
       environment: {
         'HOME': home.path,
@@ -1694,7 +1704,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['agy', 'codex']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     File('${home.path}/.codex/config.toml')
       ..createSync(recursive: true)
@@ -1740,7 +1752,9 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     for (final command in ['gemini', 'grok', 'crush', 'claude']) {
       File('${bin.path}/$command').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-      Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${bin.path}/$command']);
+      }
     }
     void write(String path, String text) => File('${home.path}/$path')
       ..createSync(recursive: true)
@@ -1798,7 +1812,9 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/codex').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/codex']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/codex']);
+    }
     final config = File('${home.path}/.codex/config.toml')
       ..createSync(recursive: true)
       ..writeAsStringSync('[tui]\n');
@@ -1836,7 +1852,9 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/claude').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
-    Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['+x', '${bin.path}/claude']);
+    }
     writePrivateFixture('${home.path}/.claude.json', '{}');
     final config = Directory('${home.path}/.config/maprisma')
       ..createSync(recursive: true);
