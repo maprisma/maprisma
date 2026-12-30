@@ -751,5 +751,7 @@ exec "$TEST_DART" --disable-dart-dev --packages=.dart_tool/package_config.json b
         'report_not_found',
       );
     },
+    // Five fresh CLI runtimes and one MCP process compile the core from source.
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }

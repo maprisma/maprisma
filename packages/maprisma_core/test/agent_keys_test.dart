@@ -16,6 +16,22 @@ Adapter adapter(Map<String, dynamic> key) => Adapter({
 void main() {
   const key = 'sk-test_0123456789abcdef';
 
+  test(
+    'Windows refuses oversized environment edits without changing the file',
+    () {
+      final home = Directory.systemTemp.createTempSync('maprisma-key-');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final content = '#' * (64 * 1024);
+      final file = writePrivateFixture('${home.path}/.env', content);
+      expect(
+        () => writeEnv(file.path, 'FIXTURE_API_KEY', key, Posix()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(file.readAsStringSync(), content);
+    },
+    testOn: 'windows',
+  );
+
   test('a key goes into the .env file the agent reads, owner-only', () async {
     final home = Directory.systemTemp.createTempSync('maprisma-key-');
     addTearDown(() => home.deleteSync(recursive: true));

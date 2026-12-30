@@ -13,7 +13,7 @@ import 'core_tasks.dart' show HandleMap;
 /// An API key put where the agent itself reads it (signin.save_key): handed
 /// to the agent's own command on stdin (it stores it itself), or written into
 /// the .env file the agent reads (owner-only, atomic, a link at the path
-/// replaced, never followed). The key never goes into an argv, a log, a
+/// replaced on Linux and refused on Windows). The key never goes into an argv, a log, a
 /// backup, a preview or the app's settings; nothing keeps it afterwards.
 
 final _keyRe = RegExp(r'^[A-Za-z0-9._~+/=:-]{8,512}$');
@@ -137,11 +137,11 @@ void writeEnv(String path, String variable, String value, Posix posix) {
             ? utf8.decode(WindowsHistoryIo().readRegular(path, _maxEnvFile))
             : null,
       );
-      createWindowsConfig(
-        path,
-        bytes: updated(old ?? ''),
-        replace: old != null,
-      );
+      final bytes = updated(old ?? '');
+      if (bytes.length > _maxEnvFile) {
+        throw FileSystemException('too big', path);
+      }
+      createWindowsConfig(path, bytes: bytes, replace: old != null);
     });
     return;
   }

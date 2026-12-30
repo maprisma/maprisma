@@ -82,6 +82,14 @@ void main() {
     expect(File(env).readAsStringSync(), 'OLLAMA_HOST=0.0.0.0\n');
   });
 
+  test("invalid service text is refused before writing", () {
+    expect(
+      () => ollama.writeOwn(ollama.unitFile!, "ExecStart=bad%path"),
+      throwsStateError,
+    );
+    expect(File(ollama.unitFile!).existsSync(), isFalse);
+  });
+
   for (final which in ['unit', 'settings']) {
     test(
       'a foreign $which file stops an install before any download',

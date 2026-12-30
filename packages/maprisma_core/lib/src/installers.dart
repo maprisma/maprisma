@@ -534,8 +534,7 @@ final class InstallHost {
   String get binDir => '$home/.local/bin';
   String get unitDir => '$home/.config/systemd/user';
 
-  /// _write: a new file beside it, its mode set, then renamed over.
-  void write(String path, String text, [int mode = 0x1a4]) {
+  static void _validateText(String path, String text) {
     if ((path.endsWith('.service') || path.endsWith('.desktop')) &&
         (text.replaceAll(' %U', '').contains('%') ||
             text.codeUnits.any((c) => c < 32 && c != 10))) {
@@ -543,6 +542,11 @@ final class InstallHost {
         '${p.basename(path)}: a path holds characters a service file cannot have',
       );
     }
+  }
+
+  /// _write: a new file beside it, its mode set, then renamed over.
+  void write(String path, String text, [int mode = 0x1a4]) {
+    _validateText(path, text);
     Directory(p.dirname(path)).createSync(recursive: true);
     posix.replaceFile(path, utf8.encode(text), mode);
   }
@@ -676,6 +680,7 @@ abstract class Installer {
   /// file (checked again right before the write).
   void writeOwn(String path, String text, [int mode = 0x1a4]) {
     if (Platform.isWindows) {
+      InstallHost._validateText(path, text);
       withPinnedWindowsDirectory(p.dirname(path), () {
         final ours = owns(path);
         if (ours == false) throw _foreign(path);
