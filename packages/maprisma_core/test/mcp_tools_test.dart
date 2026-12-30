@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/core_tasks.dart';
+import 'package:maprisma_core/src/features/windows_history_io.dart';
 import 'package:maprisma_core/src/mcp_tools.dart';
 import 'package:test/test.dart';
 
@@ -35,6 +36,43 @@ void main() {
     File(script).writeAsStringSync(_server);
   });
   tearDown(() => home.deleteSync(recursive: true));
+  test('Windows cache persists only the public tools response', () async {
+    final io = WindowsHistoryIo();
+    final result = await askAndKeep(
+      'fixture',
+      _entry(script),
+      home: home.path,
+      environment: Platform.environment,
+      write: io.atomicWrite,
+    );
+    expect(result['status'], 'ok');
+    final path = toolsCacheFile(home.path, 'fixture');
+    final text = utf8.decode(io.readRegular(path, maxLine));
+    expect(text, isNot(contains('kept-private')));
+    expect(jsonDecode(text)['tools'], result['tools']);
+  }, testOn: 'windows');
+
+  test('Windows refuses embedded NULs before starting a server', () async {
+    final entry = _entry(script);
+    for (final change in [
+      {'command': 'python\x00.exe'},
+      {
+        'args': ['script\x00.py'],
+      },
+      {
+        'env': {'VALUE': 'x\x00OTHER=y'},
+      },
+    ]) {
+      await expectLater(
+        askTools(
+          {...entry, ...change},
+          home: home.path,
+          environment: Platform.environment,
+        ),
+        throwsA(isA<AskError>()),
+      );
+    }
+  }, testOn: 'windows');
 
   test('a set-up server asked through the private worker', () async {
     final tasks = CoreTasks([

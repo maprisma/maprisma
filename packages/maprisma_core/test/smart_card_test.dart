@@ -1837,7 +1837,7 @@ void main() {
     final bin = Directory('${home.path}/bin')..createSync();
     File('${bin.path}/claude').writeAsStringSync('#!/bin/sh\necho 1.0.0\n');
     Process.runSync('chmod', ['+x', '${bin.path}/claude']);
-    File('${home.path}/.claude.json').writeAsStringSync('{}');
+    writePrivateFixture('${home.path}/.claude.json', '{}');
     final config = Directory('${home.path}/.config/maprisma')
       ..createSync(recursive: true);
     writePrivateFixture(
