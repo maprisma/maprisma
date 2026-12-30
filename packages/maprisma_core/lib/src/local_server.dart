@@ -16,6 +16,15 @@ final _windowsOwner = windowsBridge
 /// loopback.loopback_listeners: owners of the sockets listening on a
 /// loopback-reachable address on this TCP port (/proc/net/tcp and tcp6).
 List<int> loopbackListeners(int port, {String proc = '/proc/net'}) {
+  if (Platform.isWindows && proc == '/proc/net') {
+    // The portable filesystem represents this account as zero. A foreign
+    // or unverified listener blocks startup and must never authorize I/O.
+    return switch (_windowsOwner(port, 0)) {
+      0 => const [],
+      1 => const [0],
+      _ => const [-1],
+    };
+  }
   final owners = <int>[];
   for (final name in ['tcp', 'tcp6']) {
     final String text;
@@ -45,11 +54,7 @@ List<int> loopbackListeners(int port, {String proc = '/proc/net'}) {
 }
 
 bool ownPort(int port, int uid, {String proc = '/proc/net'}) {
-  if (Platform.isWindows && proc == '/proc/net') {
-    // The portable filesystem uses zero for this account. The bridge
-    // compares actual token SIDs and refuses unknown or mixed owners.
-    return uid == 0 && _windowsOwner(port, 0) == 1;
-  }
+  if (Platform.isWindows && proc == '/proc/net' && uid != 0) return false;
   final owners = loopbackListeners(port, proc: proc);
   return owners.isNotEmpty && owners.every((o) => o == uid);
 }

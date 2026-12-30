@@ -48,22 +48,9 @@ Future<T?> withHttpDeadline<T>(
   }
 }
 
-/// gpu_usage.http_json: a JSON reply from our own server on 127.0.0.1, or null.
-/// `timeout` is the budget for the whole exchange (withHttpDeadline).
-Future<dynamic> httpJson(
-  int port,
-  String path,
-  int uid, {
-  String method = 'GET',
-  Map? body,
-  Duration timeout = const Duration(milliseconds: 1500),
-}) async {
-  if (port < 1 ||
-      port > 65535 ||
-      !path.startsWith('/') ||
-      !ownPort(port, uid)) {
-    return null;
-  }
+/// Direct loopback only. Callers must also check the listener before opening
+/// a request and disable redirects on the request.
+HttpClient localProviderClient(int port, Duration timeout) {
   final client = HttpClient()
     ..connectionTimeout = timeout
     ..findProxy = (_) => 'DIRECT';
@@ -87,6 +74,26 @@ Future<dynamic> httpJson(
       );
     };
   }
+  return client;
+}
+
+/// gpu_usage.http_json: a JSON reply from our own server on 127.0.0.1, or null.
+/// `timeout` is the budget for the whole exchange (withHttpDeadline).
+Future<dynamic> httpJson(
+  int port,
+  String path,
+  int uid, {
+  String method = 'GET',
+  Map? body,
+  Duration timeout = const Duration(milliseconds: 1500),
+}) async {
+  if (port < 1 ||
+      port > 65535 ||
+      !path.startsWith('/') ||
+      !ownPort(port, uid)) {
+    return null;
+  }
+  final client = localProviderClient(port, timeout);
   try {
     return await withHttpDeadline<dynamic>(client, timeout, () async {
       final request = await client.openUrl(

@@ -8,6 +8,7 @@ import 'package:maprisma_core/src/feature_plugins.dart';
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/identity.dart';
 import 'package:maprisma_core/src/protocol.dart';
+import 'package:maprisma_core/src/windows_project_scheduler.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -1271,7 +1272,9 @@ void main() {
         final systemctl = File('${bin.path}/systemctl')
           ..writeAsStringSync('#!/bin/sh\necho "\$@" >> "\$0.log"\n');
         Process.runSync('chmod', ['755', systemctl.path]);
-        Link('${bin.path}/setsid').createSync('/usr/bin/setsid');
+        if (!Platform.isWindows) {
+          Link('${bin.path}/setsid').createSync('/usr/bin/setsid');
+        }
         final folder = Directory('${temporary.path}/work')..createSync();
         final environment = {
           ...identity.environment,
@@ -1384,6 +1387,26 @@ void main() {
         expect((marked['project'] as Map)['importance'], 'high');
         // A schedule (task 101) passes the host; its timer is written.
         expect(listed['capabilities'], contains('schedule'));
+        if (Platform.isWindows) {
+          // A Dart SDK test bundle has no packaged scheduler worker. Check
+          // conversion and refusal without registering a real Windows task.
+          expect(windowsTriggers(['*-*-* 05:00:00']), [
+            {'kind': 2, 'time': '05:00:00'},
+          ]);
+          expect(
+            File('${appFolder()}/lib/maprisma-core.exe').existsSync(),
+            isFalse,
+          );
+          await expectLater(
+            call('set_schedule', {
+              'id': item['id'],
+              'schedule': {'repeat': 'daily', 'time': '05:00'},
+            }),
+            code('project_schedule_unavailable'),
+          );
+          await service.shutdownFeatures();
+          return;
+        }
         final timed = await call('set_schedule', {
           'id': item['id'],
           'schedule': {'repeat': 'daily', 'time': '05:00'},

@@ -9,6 +9,7 @@ import 'package:maprisma_core/src/installers.dart' show Gpu;
 import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/provider_ops.dart';
+import 'package:maprisma_core/src/model_downloads.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/provider_config_files.dart';
 import 'package:maprisma_core/src/pc_facts.dart';
@@ -226,6 +227,28 @@ void main() {
     expect(await httpJson(server.port, '/foreign', uid + 1), isNull);
     expect(await httpJson(server.port, '/redirect', uid), isNull);
     expect(paths, ['/redirect']);
+  });
+  test('Ollama pulls from the account listener and streams progress', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final events = <double>[];
+    server.listen((request) async {
+      expect(request.uri.path, '/api/pull');
+      expect(request.method, 'POST');
+      expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+        'model': 'fixture:1b',
+        'stream': true,
+      });
+      request.response.writeln('{"status":"pulling","total":10,"completed":4}');
+      request.response.writeln('{"status":"success"}');
+      await request.response.close();
+    });
+    await ModelFiles(files.posix).ollamaPull(
+      'fixture:1b',
+      '127.0.0.1:${server.port}',
+      (fraction, _) => events.add(fraction),
+    );
+    expect(events, [0.4, 0]);
   });
   test('KoboldCpp unload uses the fixture admin reload endpoint', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

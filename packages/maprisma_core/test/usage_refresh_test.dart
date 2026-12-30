@@ -37,12 +37,16 @@ void main() {
   }
 
   String programPath(Directory bin) =>
-      p.join(bin.path, Platform.isWindows ? 'codex.exe' : 'codex');
+      p.normalize(p.join(bin.path, Platform.isWindows ? 'codex.exe' : 'codex'));
   void expectExited(Directory bin, String pid) {
     expect(int.parse(pid), greaterThan(0));
     if (Platform.isWindows) {
       // Windows prevents deleting the mapped executable of a running process.
       File(programPath(bin)).deleteSync();
+      install(
+        bin,
+        'codex',
+      ); // Keep discovery available for the next assertions.
     } else {
       expect(Directory('/proc/$pid').existsSync(), isFalse);
     }
@@ -315,6 +319,7 @@ sleep 60
   test('an app-server that does not answer is killed after its time', () async {
     final bin = Directory('${root.path}/slow-bin')..createSync();
     if (Platform.isWindows) {
+      install(bin, 'child');
       install(bin, 'codex');
     } else {
       File('${bin.path}/codex').writeAsStringSync(
@@ -342,6 +347,19 @@ sleep 60
     );
     expect(DateTime.now().difference(started).inSeconds, lessThan(6));
     final pid = File('${root.path}/slow.pid').readAsStringSync().trim();
+    if (Platform.isWindows) {
+      // A child would keep its executable mapped if only its parent died.
+      final child = File(p.join(bin.path, 'child.exe'));
+      for (var i = 0; i < 50; i++) {
+        try {
+          child.deleteSync();
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      expect(child.existsSync(), isFalse);
+    }
     expectExited(bin, pid);
     expect(await refreshUsage('codex', generic), isFalse); // no rpc: not asked
     expect(
@@ -388,7 +406,10 @@ sleep 60
         if (Platform.isWindows) 'USERPROFILE': root.path,
         if (Platform.isWindows)
           'SystemRoot': Platform.environment['SystemRoot']!,
-        'PATH': '${root.path}/.local/bin:${root.path}/.local/share/mise/shims',
+        'PATH': [
+          '${root.path}/.local/bin',
+          '${root.path}/.local/share/mise/shims',
+        ].join(Platform.isWindows ? ';' : ':'),
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
       };
@@ -456,7 +477,7 @@ sleep 60
       File('${root.path}/.codex/auth.json').writeAsStringSync('not read');
       expect(relocated.planLimitsRpc(codex), isNull); // ~/.codex is not it
       expect(relocated.accessPaths(codex).map(p.normalize), [
-        p.join(moved.path, 'auth.json'),
+        p.normalize(p.join(moved.path, 'auth.json')),
       ]);
       File(
         '${moved.path}/config.toml',

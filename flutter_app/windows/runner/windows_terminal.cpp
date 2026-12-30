@@ -31,16 +31,26 @@ struct Attributes {
   ~Attributes() { if (value) DeleteProcThreadAttributeList(value); }
 };
 
-API Terminal* terminal_start(const wchar_t* exe, wchar_t* command,
-    const wchar_t* cwd, wchar_t* environment, const wchar_t* stdin_file, DWORD* pid) {
+static Terminal* start_session(const wchar_t* exe, wchar_t* command,
+    const wchar_t* cwd, wchar_t* environment, const wchar_t* stdin_file, DWORD* pid, bool rpc) {
   auto t = std::make_unique<Terminal>();
-  Handle in, out;
+  Handle in, out, errors;
+  const bool redirected = stdin_file || rpc;
   // Redirected question files must retain EOF semantics. Ordinary interactive
   // sessions use ConPTY for VT output, input processing and terminal resize.
   SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-  auto sa = stdin_file ? &inherit : nullptr;
+  auto sa = redirected ? &inherit : nullptr;
   if (!CreatePipe(&t->output.h, &out.h, sa, 65536)) return nullptr;
-  if (stdin_file) {
+  if (rpc) {
+    // Separate byte pipes for JSON lines. No console echo or stderr in the
+    // protocol. Only the child ends are inherited.
+    if (!CreatePipe(&in.h, &t->input.h, sa, 65536) ||
+        !SetHandleInformation(t->input.h, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(t->output.h, HANDLE_FLAG_INHERIT, 0)) return nullptr;
+    errors.h = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        sa, OPEN_EXISTING, 0, nullptr);
+    if (errors.h == INVALID_HANDLE_VALUE) return nullptr;
+  } else if (stdin_file) {
     in.h = CreateFileW(stdin_file, GENERIC_READ, FILE_SHARE_READ, &inherit,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     BY_HANDLE_FILE_INFORMATION info{};
@@ -65,21 +75,22 @@ API Terminal* terminal_start(const wchar_t* exe, wchar_t* command,
   // Explicit null handles prevent the caller's redirected stdin/stdout from
   // overriding the new console. Verified from a redirected Dart worker.
   si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-  HANDLE handles[] = {in.h, out.h};
-  if (stdin_file) {
+  HANDLE handles[] = {in.h, out.h, errors.h};
+  if (redirected) {
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = in.h;
-    si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = out.h;
-    if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr)) return nullptr;
+    si.StartupInfo.hStdOutput = out.h;
+    si.StartupInfo.hStdError = rpc ? errors.h : out.h;
+    if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,(rpc ? 3 : 2) * sizeof(HANDLE),nullptr,nullptr)) return nullptr;
   } else if (!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,t->console,sizeof(HPCON),nullptr,nullptr)) return nullptr;
   t->job.h = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (!SetInformationJobObject(t->job.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return nullptr;
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(exe,command,nullptr,nullptr,stdin_file != nullptr,
+  if (!CreateProcessW(exe,command,nullptr,nullptr,redirected,
       EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
-      (stdin_file ? CREATE_NO_WINDOW : 0),environment,cwd,&si.StartupInfo,&pi)) return nullptr;
+      (redirected ? CREATE_NO_WINDOW : 0),environment,cwd,&si.StartupInfo,&pi)) return nullptr;
   t->process.h = pi.hProcess;
   Handle thread; thread.h = pi.hThread;
   // Each worker has its own probe job below its existing job hierarchy.
@@ -102,6 +113,14 @@ API Terminal* terminal_start(const wchar_t* exe, wchar_t* command,
   }
   *pid = pi.dwProcessId;
   return t.release();
+}
+API Terminal* terminal_start(const wchar_t* exe, wchar_t* command,
+    const wchar_t* cwd, wchar_t* environment, const wchar_t* stdin_file, DWORD* pid) {
+  return start_session(exe, command, cwd, environment, stdin_file, pid, false);
+}
+API Terminal* rpc_start(const wchar_t* exe, wchar_t* command,
+    const wchar_t* cwd, wchar_t* environment, const wchar_t*, DWORD* pid) {
+  return start_session(exe, command, cwd, environment, nullptr, pid, true);
 }
 API int terminal_poll(Terminal* t) {
   if (WaitForSingleObject(t->process.h,0) != WAIT_OBJECT_0) return -1;

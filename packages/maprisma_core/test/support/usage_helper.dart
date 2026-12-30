@@ -25,8 +25,14 @@ Future<void> main(List<String> args) async {
     );
     return;
   }
+  if (name == 'child.exe') {
+    await Future<void>.delayed(const Duration(minutes: 1));
+    return;
+  }
   if (name != 'codex.exe') exit(9);
   if (args.join(' ') == 'app-server') {
+    final child = File('${exe.parent.path}/child.exe');
+    await Process.start(child.path, const []);
     File('$home/slow.pid').writeAsStringSync('$pid');
     await Future<void>.delayed(const Duration(minutes: 1));
     return;
