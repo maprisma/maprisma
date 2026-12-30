@@ -89,6 +89,7 @@ for line in sys.stdin:
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
  elif m=='agents.action_preview':
+  if p.get('install_root')=='/bad':print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
   r={'action':p['action'],'name':'Codex','command':p['command'],'commands':['mise use -g codex'],'data':[],'runnable':True,'note':'','url':''}
   if 'install_root' in p:
    root=p['install_root']
@@ -571,6 +572,12 @@ void main() {
       expect(asked.single['params'], containsPair('command', 'codex'));
       expect(asked.single['params'], containsPair('action', 'install'));
       // The normal review shows what runs before anything is installed.
+      expect(find.text('mise use -g codex'), findsOneWidget);
+      tester
+          .widget<InstallFolder>(find.byType(InstallFolder))
+          .onChanged('/bad');
+      await settleService(tester);
+      expect(find.text('Folder unavailable'), findsOneWidget);
       expect(find.text('mise use -g codex'), findsOneWidget);
       tester
           .widget<InstallFolder>(find.byType(InstallFolder))

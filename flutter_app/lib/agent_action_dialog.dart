@@ -24,7 +24,9 @@ class AgentActionReview extends StatelessWidget {
     required this.onCancel,
     this.root = '',
     this.onFolder,
+    this.folderUnavailable = false,
   });
+  final bool folderUnavailable;
   final String root;
   final ValueChanged<String>? onFolder;
   final Map<String, dynamic> plan;
@@ -65,6 +67,11 @@ class AgentActionReview extends StatelessWidget {
                     ? tr('Default folder')
                     : plan['install_folder'] as String,
               ),
+              if (folderUnavailable)
+                Text(
+                  tr('Folder unavailable'),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               InstallFolder(root: root, tr: tr, onChanged: onFolder!),
             ],
             if ((plan['commands'] as List).isNotEmpty)

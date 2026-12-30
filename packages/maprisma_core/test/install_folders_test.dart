@@ -14,6 +14,44 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test('Jan launcher resolves the AppImage beside the installed version', () {
+    final installer = JanInstaller(host);
+    final app = File('${root.path}/squashfs-root/AppRun')
+      ..createSync(recursive: true);
+    app.writeAsStringSync('#!/bin/sh\nprintf "%s\\n" "\$0" "\$1"\n');
+    expect(Process.runSync('chmod', ['700', app.path]).exitCode, 0);
+    installer.writeLauncher(root.path);
+    final link = Link('${root.path}/bin/desktop')
+      ..createSync('${root.path}/${installer.binRel}', recursive: true);
+    final result = Process.runSync(link.path, ['two words']);
+    expect(result.exitCode, 0);
+    expect(result.stdout, '${app.path}\ntwo words\n');
+  });
+
+  test('a failed sandbox cannot count as a successful stream', () async {
+    final archive = File('${root.path}/fixture')..writeAsStringSync('contents');
+    expect(
+      await runWithDiskBudget(
+        ['/usr/bin/false'],
+        root.path,
+        1000,
+        const Duration(seconds: 5),
+        input: archive,
+      ),
+      isFalse,
+    );
+    expect(
+      await runWithDiskBudget(
+        ['/usr/bin/grep', '-x', 'contents'],
+        root.path,
+        1000,
+        const Duration(seconds: 5),
+        input: archive,
+      ),
+      isTrue,
+    );
+  });
+
   test('provider preview resolves a dedicated folder without creating it', () {
     final jan = JanInstaller(host);
     expect(jan.programFolder(''), jan.defaultFolder);
@@ -28,6 +66,19 @@ void main() {
       () => StrataInstaller(host).programFolder(root.path),
       throwsFormatException,
     );
+  });
+
+  test('unreadable program directory is rejected before listing', () {
+    final folder = Directory('${root.path}/jan')..createSync();
+    expect(Process.runSync('chmod', ['300', folder.path]).exitCode, 0);
+    try {
+      expect(
+        () => JanInstaller(host).programFolder(root.path),
+        throwsStateError,
+      );
+    } finally {
+      Process.runSync('chmod', ['700', folder.path]);
+    }
   });
 
   test('refuses missing mounts, traversal, links and unsafe unit values', () {

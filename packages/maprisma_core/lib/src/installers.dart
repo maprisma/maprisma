@@ -373,11 +373,23 @@ Future<bool> runWithDiskBudget(
   List<String> argv,
   String cwd,
   int budget,
-  Duration timeout,
-) async {
+  Duration timeout, {
+  File? input,
+}) async {
   final process = await Process.start('setsid', argv, workingDirectory: cwd);
   final group = ProcessGroup(process.pid)..watch(); // never by number
-  process.stdin.close();
+  Future<bool> feed() async {
+    try {
+      if (input != null) await process.stdin.addStream(input.openRead());
+      await process.stdin.close();
+      return true;
+    } on IOException {
+      group.signal(9);
+      return false;
+    }
+  }
+
+  final sent = feed();
   process.stdout.drain<void>();
   process.stderr.drain<void>();
   final deadline = DateTime.now().add(timeout);
@@ -386,7 +398,9 @@ Future<bool> runWithDiskBudget(
   try {
     while (true) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (code != null) return code == 0 && folderBytes(cwd, budget) <= budget;
+      if (code != null) {
+        return code == 0 && await sent && folderBytes(cwd, budget) <= budget;
+      }
       if (DateTime.now().isAfter(deadline) ||
           folderBytes(cwd, budget) > budget) {
         return false;
@@ -395,8 +409,9 @@ Future<bool> runWithDiskBudget(
   } finally {
     // Always the whole group, also after the program itself has ended.
     group.signal(9);
-    group.close();
     await process.exitCode;
+    await sent;
+    group.close();
   }
 }
 
@@ -505,7 +520,7 @@ String installationChild(String root, String name) {
   for (final path in [root, folder]) {
     final st = _posix.lstatFull(path);
     if (st == null && path == folder) continue;
-    if (st == null || st.uid != _posix.uid || st.mode & 0xC0 != 0xC0) {
+    if (st == null || st.uid != _posix.uid || st.mode & 0x1C0 != 0x1C0) {
       throw StateError('Choose an existing folder you own and can write');
     }
   }
@@ -1901,7 +1916,22 @@ final class JanInstaller extends Installer {
   @override
   String get service => 'jan';
   @override
-  String get binRel => 'squashfs-root/AppRun';
+  String get binRel => 'jan-desktop';
+
+  /// Jan's AppRun looks up adjacent files relative to dirname($0). Resolve
+  /// the user-facing symlink before handing control to the AppImage.
+  void writeLauncher(String folder) {
+    if (!_exists('$folder/squashfs-root/AppRun') ||
+        _lexists('$folder/$binRel')) {
+      throw StateError('unexpected Jan AppImage layout');
+    }
+    host.write('$folder/$binRel', r'''#!/bin/sh
+set -eu
+launcher=$(readlink -f -- "$0")
+exec "$(dirname -- "$launcher")/squashfs-root/AppRun" "$@"
+''', 0x1ed);
+  }
+
   @override
   String get typeName => 'install_ctl.Jan';
   static const workerRel = 'squashfs-root/usr/lib/Jan/resources/bin';
@@ -1947,7 +1977,6 @@ final class JanInstaller extends Installer {
   /// unpack_appimage: its own --appimage-extract, closed in by bubblewrap.
   @override
   Future<void> unpack(String archive, String folder, {String? name}) async {
-    host.posix.chmodPath(archive, 0x1ed);
     try {
       final bwrap = whichIn('bwrap', host.path);
       if (bwrap == null) {
@@ -1979,8 +2008,12 @@ final class JanInstaller extends Installer {
         '/dev',
         '--tmpfs',
         '/tmp',
-        '--ro-bind',
-        archive,
+        // A sandbox cannot necessarily open the worker's /proc/<pid>/fd.
+        // Stream the verified descriptor directly into a read-only mount.
+        '--perms',
+        '0555',
+        '--ro-bind-data',
+        '0',
         '/in/app.AppImage',
         '--bind',
         folder,
@@ -1996,9 +2029,11 @@ final class JanInstaller extends Installer {
         folder,
         maxUnpacked,
         const Duration(seconds: 900),
+        input: File(archive),
       )) {
         throw StateError('unpacking the AppImage failed');
       }
+      writeLauncher(folder);
       checkUnpackedSize(folder);
     } catch (_) {
       _rmtree(folder);

@@ -5448,6 +5448,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         );
       }
       var root = '';
+      var folderUnavailable = false;
       while (mounted) {
         String? next;
         if (!await _cardReview(
@@ -5455,6 +5456,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           (yes, no) => AgentActionReview(
             plan: plan,
             root: root,
+            folderUnavailable: folderUnavailable,
             onFolder: (folder) {
               next = folder;
               yes();
@@ -5467,13 +5469,20 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           return false;
         }
         if (next == null || !mounted) break;
-        root = next!;
-        plan = await _client.agentsActionPreview(
-          command: command,
-          action: action,
-          kind: kind,
-          installRoot: root,
-        );
+        try {
+          plan = await _client.agentsActionPreview(
+            command: command,
+            action: action,
+            kind: kind,
+            installRoot: next,
+          );
+          root = next!;
+          folderUnavailable = false;
+        } catch (_) {
+          if (!mounted) return false;
+          // Keep the last reviewed path and commands together for another pick.
+          folderUnavailable = true;
+        }
       }
       if (!mounted) return false;
       final result = await _client.agentsActionApply(preview: plan['preview']);
