@@ -1,7 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:maprisma_core/src/features/portable_posix.dart';
 import 'package:maprisma_core/src/features/project_ipc.dart';
+import 'support/private_access.dart';
+import 'support/private_fixture.dart';
+import 'support/test_link.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/protocol.dart';
 import 'package:test/test.dart';
@@ -17,7 +22,7 @@ void main() {
     temp = Directory.systemTemp.createTempSync('maprisma-ipc-');
     dataDir = '${temp.path}/data';
     centerDir = '$dataDir/ai-project-center';
-    posix = Posix();
+    posix = Platform.isWindows ? PortablePosix() : Posix();
     dirFd = posix.privateDirectory(centerDir);
     posix.chmod(dirFd, 0x1c0);
   });
@@ -48,11 +53,16 @@ void main() {
       });
       expect(server, isNotNull);
 
-      final sockStat = posix.lstatOwn('$centerDir/ipc-socket')!;
-      expect(sockStat.mode & 0x1ff, 0x180);
-      final tokStat = posix.lstatOwn('$centerDir/ipc-token')!;
-      expect(tokStat.mode & 0x1ff, 0x180);
-
+      addTearDown(server!.close);
+      if (Platform.isWindows) {
+        expectPrivateAccess('$centerDir/ipc-token', 0x180);
+        expectPrivateAccess(centerDir, 0x1c0);
+      } else {
+        final sockStat = posix.lstatOwn('$centerDir/ipc-socket')!;
+        expect(sockStat.mode & 0x1ff, 0x180);
+        final tokStat = posix.lstatOwn('$centerDir/ipc-token')!;
+        expect(tokStat.mode & 0x1ff, 0x180);
+      }
       final got = await ProjectIpcClient.call(dataDir, 'get', {
         'id': 'abc',
       }, refresh: true);
@@ -95,13 +105,22 @@ void main() {
       }
 
       // Wrong token is rejected cleanly.
-      final socket = await Socket.connect(
-        InternetAddress(
-          '$centerDir/ipc-socket',
-          type: InternetAddressType.unix,
-        ),
-        0,
-      );
+      final socket = Platform.isWindows
+          ? await Socket.connect(
+              InternetAddress.loopbackIPv4,
+              int.parse(
+                File(
+                  '$centerDir/ipc-token',
+                ).readAsStringSync().split(':').first,
+              ),
+            )
+          : await Socket.connect(
+              InternetAddress(
+                '$centerDir/ipc-socket',
+                type: InternetAddressType.unix,
+              ),
+              0,
+            );
       socket.writeln(
         jsonEncode({'token': 'wrong', 'operation': 'list', 'params': {}}),
       );
@@ -111,11 +130,11 @@ void main() {
           .transform(utf8.decoder)
           .join();
       await socket.close();
-      expect(jsonDecode(line), {
+      expect(jsonDecode(Platform.isWindows ? line.split('\n')[1] : line), {
         'error': {'code': 'unauthorized'},
       });
 
-      await server!.close();
+      await server.close();
       expect(File('$centerDir/ipc-socket').existsSync(), isFalse);
       expect(File('$centerDir/ipc-token').existsSync(), isFalse);
     },
@@ -127,4 +146,53 @@ void main() {
       throwsA(isA<ProjectIpcUnavailable>()),
     );
   });
+
+  test('Windows refuses a linked endpoint directory', () async {
+    final server = await ProjectIpcServer.start(
+      centerDir,
+      dirFd,
+      posix,
+      (operation, params, {refresh = false}) async => {'ok': true},
+    );
+    addTearDown(server!.close);
+    final alias = '${temp.path}/alias';
+    createTestLink(alias, dataDir);
+    await expectLater(
+      ProjectIpcClient.call(alias, 'list', {}),
+      throwsA(isA<ProjectIpcUnavailable>()),
+    );
+  }, testOn: 'windows');
+
+  test(
+    'Windows sends nothing to a stale endpoint with the wrong greeting',
+    () async {
+      final fake = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(fake.close);
+      final received = Completer<List<int>>();
+      fake.listen((client) async {
+        try {
+          client.writeln('0' * 64);
+          await client.flush();
+          received.complete(
+            await client.fold<List<int>>(
+              [],
+              (bytes, chunk) => bytes..addAll(chunk),
+            ),
+          );
+        } finally {
+          client.destroy();
+        }
+      });
+      writePrivateFixture('$centerDir/ipc-token', '${fake.port}:${"a" * 64}');
+      await expectLater(
+        ProjectIpcClient.call(dataDir, 'get', {'id': 'private'}),
+        throwsA(isA<ProjectIpcUnavailable>()),
+      );
+      expect(
+        await received.future.timeout(const Duration(seconds: 5)),
+        isEmpty,
+      );
+    },
+    testOn: 'windows',
+  );
 }

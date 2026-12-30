@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../action_rules.dart' show RuleRefused;
+import '../local_server.dart' show checkOwnPeer;
+import '../windows_config.dart';
+import 'windows_history_io.dart';
 import '../posix_ffi.dart';
 import '../prompt_input.dart' show writePrivateFileAt;
 import '../protocol.dart';
@@ -66,7 +70,14 @@ bool _constantTimeEquals(String a, String b) {
   return diff == 0;
 }
 
-/// Private per-user Unix domain socket hosted by the single authoritative
+// Bind the Windows greeting to both ends of this connection. The client
+// sends neither credentials nor project data to a stale, reused port.
+String _proof(String token, int server, int client) => Hmac(
+  sha256,
+  ascii.encode(token),
+).convert(ascii.encode('projects-v1:$server:$client')).toString();
+
+/// Private per-user endpoint hosted by the single authoritative
 /// [AiProjectCenterPlugin] store owner.
 final class ProjectIpcServer {
   ProjectIpcServer._(
@@ -87,6 +98,7 @@ final class ProjectIpcServer {
   late final StreamSubscription<Socket> _sub;
   final _clients = <Socket>{};
   var _closed = false;
+  var _unlinked = false;
 
   static String _randomToken() => List.generate(
     32,
@@ -94,13 +106,34 @@ final class ProjectIpcServer {
   ).join();
 
   /// Starts the private IPC socket inside [directory] (already `flock`ed via
-  /// [dirFd]). Returns `null` if non-Linux or socket path exceeds Unix limits.
+  /// [dirFd]). Windows publishes the port and token together under a private ACL.
   static Future<ProjectIpcServer?> start(
     String directory,
     int dirFd,
     Posix io,
-    ProjectIpcDispatch dispatch,
-  ) async {
+    ProjectIpcDispatch dispatch, {
+    bool Function()? stillOwner,
+  }) async {
+    if (Platform.isWindows) {
+      ServerSocket? listener;
+      try {
+        listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        if (stillOwner != null && !stillOwner()) {
+          await listener.close();
+          return null;
+        }
+        final token = _randomToken();
+        createWindowsConfig(
+          p.join(directory, _tokenName),
+          bytes: ascii.encode('${listener.port}:$token'),
+          replace: true,
+        );
+        return ProjectIpcServer._(listener, dirFd, io, token, dispatch);
+      } on Object {
+        await listener?.close();
+        return null;
+      }
+    }
     if (!Platform.isLinux) return null;
     final socketPath = p.join(directory, _socketName);
     if (utf8.encode(socketPath).length > _maxSocketPathBytes) return null;
@@ -151,6 +184,10 @@ final class ProjectIpcServer {
     final receiveTimer = Timer(const Duration(seconds: 10), client.destroy);
     Timer? dispatchTimer;
     try {
+      if (Platform.isWindows) {
+        client.writeln(_proof(_token, client.port, client.remotePort));
+        await client.flush();
+      }
       await for (final chunk in client) {
         if (_closed || done) break;
         for (final byte in chunk) {
@@ -254,7 +291,9 @@ final class ProjectIpcServer {
 
   /// Synchronously unlinks socket and token while [_dirFd] is still open.
   void unlinkNow() {
-    for (final name in const [_socketName, _tokenName]) {
+    if (_unlinked) return;
+    _unlinked = true;
+    for (final name in [if (!Platform.isWindows) _socketName, _tokenName]) {
       try {
         _io.unlinkAt(_dirFd, name);
       } on FileSystemException {
@@ -267,13 +306,13 @@ final class ProjectIpcServer {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    unlinkNow();
     await _sub.cancel();
     await _server.close();
     for (final client in _clients.toList()) {
       client.destroy();
     }
     _clients.clear();
-    unlinkNow();
   }
 }
 
@@ -281,17 +320,34 @@ final class ProjectIpcServer {
 final class ProjectIpcClient {
   const ProjectIpcClient._();
 
-  static Future<Map<String, dynamic>> call(
-    String dataDirectory,
-    String operation,
-    Map<String, dynamic> params, {
-    bool refresh = false,
-    Posix? posix,
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    if (!Platform.isLinux) throw const ProjectIpcUnavailable();
-    final io = posix ?? Posix();
-    final dir = p.join(dataDirectory, 'ai-project-center');
+  static Future<(Socket, String)> _connectWindows(String dir) async {
+    Socket? socket;
+    try {
+      final path = p.join(dir, _tokenName);
+      final endpoint = withTrustedWindowsConfig(path, (exists) {
+        if (!exists) throw const ProjectIpcUnavailable();
+        return ascii.decode(WindowsHistoryIo().readRegular(path, 72));
+      });
+      final fields = RegExp(
+        r'^([1-9][0-9]{0,4}):([0-9a-f]{64})$',
+      ).firstMatch(endpoint);
+      if (fields == null) throw const ProjectIpcUnavailable();
+      final port = int.parse(fields[1]!);
+      if (port > 65535) throw const ProjectIpcUnavailable();
+      socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(seconds: 3),
+      );
+      await checkOwnPeer(socket, port, uid: null);
+      return (socket, fields[2]!);
+    } on Object {
+      socket?.destroy();
+      throw const ProjectIpcUnavailable();
+    }
+  }
+
+  static Future<(Socket, String)> _connectUnix(String dir, Posix io) async {
     final dirStat = io.lstatOwn(dir);
     if (dirStat == null ||
         dirStat.mode & 0xf000 != 0x4000 ||
@@ -349,8 +405,43 @@ final class ProjectIpcClient {
     } on Object {
       throw const ProjectIpcUnavailable();
     }
+    return (socket, token);
+  }
+
+  static Future<Map<String, dynamic>> call(
+    String dataDirectory,
+    String operation,
+    Map<String, dynamic> params, {
+    bool refresh = false,
+    Posix? posix,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final dir = p.join(dataDirectory, 'ai-project-center');
+    final String token;
+    final Socket socket;
+    if (Platform.isWindows) {
+      (socket, token) = await _connectWindows(dir);
+    } else {
+      if (!Platform.isLinux) throw const ProjectIpcUnavailable();
+      (socket, token) = await _connectUnix(dir, posix ?? Posix());
+    }
     final timer = Timer(timeout, socket.destroy);
     try {
+      final chunks = StreamIterator(socket);
+      if (Platform.isWindows) {
+        final expected = _proof(token, socket.remotePort, socket.port);
+        final hello = <int>[];
+        while (hello.length < 65) {
+          if (!await chunks.moveNext() ||
+              hello.length + chunks.current.length > 65) {
+            throw const ProjectIpcUnavailable();
+          }
+          hello.addAll(chunks.current);
+        }
+        if (!_constantTimeEquals(String.fromCharCodes(hello), '$expected\n')) {
+          throw const ProjectIpcUnavailable();
+        }
+      }
       socket.writeln(
         jsonEncode({
           'token': token,
@@ -362,7 +453,8 @@ final class ProjectIpcClient {
       await socket.flush().timeout(timeout);
       final bytes = <int>[];
       var foundNewline = false;
-      await for (final chunk in socket) {
+      while (await chunks.moveNext()) {
+        final chunk = chunks.current;
         for (final byte in chunk) {
           if (byte == 10) {
             foundNewline = true;

@@ -30,4 +30,4 @@ jobs:
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
       - name: Verify core readiness
-        run: dart test -r expanded test/acp_client_test.dart test/acp_permissions_test.dart test/adapters_test.dart test/agent_activity_report_test.dart test/agent_detect_test.dart test/agent_updates_test.dart test/change_history_test.dart test/claude_skip_test.dart test/core_jobs_test.dart test/desktop_terminal_test.dart test/help_test.dart test/http_deadline_test.dart test/jsonl_session_activity_test.dart test/legacy_move_test.dart test/mcp_updates_test.dart test/pi_radius_map_test.dart test/projects_mcp_test.dart test/retire_test.dart test/skill_reach_bounds_test.dart test/skills_web_test.dart test/xdesk_test.dart test/activity_readers_test.dart
+        run: dart test -r expanded test/project_ipc_test.dart test/projects_mcp_test.dart

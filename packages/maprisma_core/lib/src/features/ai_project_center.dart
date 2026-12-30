@@ -150,7 +150,7 @@ final class AiProjectCenterPlugin {
           }) {
             if (refresh) _onRefresh?.call();
             return call(operation, params, headless: true);
-          }).then((server) {
+          }, stillOwner: () => _directoryFd != null).then((server) {
             if (_closed) {
               unawaited(server?.close());
             } else {
