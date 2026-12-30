@@ -1897,10 +1897,9 @@ Future<bool> setOllamaContext(Map<String, dynamic> c, int uid) async {
 /// The add-on store and folders, as the core sees them.
 (AddonStore, List<String>) _addonStore() {
   final identity = AppIdentity();
-  final posix = Platform.isWindows ? PortablePosix() : Posix();
   final user = p.join(identity.dataDir, 'addons');
   return (
-    AddonStore(posix, user, identity.home, AddonVerifier(posix)),
+    AddonStore.native(user, identity.home),
     [user, p.join(appFolder(), 'addons')],
   );
 }

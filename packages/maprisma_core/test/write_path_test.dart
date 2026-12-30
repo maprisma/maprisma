@@ -1,3 +1,8 @@
+import 'package:maprisma_core/src/windows_activity.dart';
+import 'package:path/path.dart' as p;
+import 'support/private_fixture.dart';
+import 'support/provider_helper.dart';
+import 'support/test_link.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/maprisma_core.dart';
@@ -19,9 +24,10 @@ void main() {
   test('preview, apply through the worker, status, Undo', () async {
     final home = Directory.systemTemp.createTempSync('maprisma-write-');
     addTearDown(() => home.deleteSync(recursive: true));
-    final config = File('${home.path}/.codex/config.toml')
-      ..createSync(recursive: true)
-      ..writeAsStringSync('model = "a"\nkeep = 1\n');
+    final config = writePrivateFixture(
+      '${home.path}/.codex/config.toml',
+      'model = "a"\nkeep = 1\n',
+    );
     final tasks = CoreTasks([
       Platform.resolvedExecutable,
       '--disable-dart-dev',
@@ -82,7 +88,7 @@ void main() {
   test('a changed file fails the task and writes nothing', () async {
     final home = Directory.systemTemp.createTempSync('maprisma-write-');
     addTearDown(() => home.deleteSync(recursive: true));
-    final config = File('${home.path}/settings.json')..writeAsStringSync('{}');
+    final config = writePrivateFixture('${home.path}/settings.json', '{}');
     final tasks = CoreTasks([
       Platform.resolvedExecutable,
       '--disable-dart-dev',
@@ -287,7 +293,8 @@ void main() {
   test('a download continues only our own staging file with one name', () {
     final dir = Directory.systemTemp.createTempSync('maprisma-staging-');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final posix = Posix(), files = ModelFiles(posix);
+    final files = ModelFiles(Posix());
+    final posix = files.posix;
     // New: created exclusively; again: our own file with one name, resumed.
     final fresh = '${dir.path}/a.gguf.part';
     posix.close(files.openStaging(fresh));
@@ -296,13 +303,30 @@ void main() {
     expect(posix.statFull(fd).size, 4);
     posix.close(fd);
     // A link in its place, and a file with a second name, are refused.
-    final other = File('${dir.path}/elsewhere')..writeAsStringSync('x');
-    Link('${dir.path}/b.gguf.part').createSync(other.path);
-    expect(
-      () => files.openStaging('${dir.path}/b.gguf.part'),
-      throwsStateError,
-    );
-    expect(posix.hardLink(other.path, '${dir.path}/c.gguf.part'), isTrue);
+    final other = writePrivateFixture('${dir.path}/elsewhere', 'x');
+    final String linked;
+    if (Platform.isWindows) {
+      // A regular file reached through a junction must not be resumed.
+      final parent = privateFixtureDirectory(p.join(dir.path, 'folder'));
+      final real = writePrivateFixture(
+        p.join(parent.path, 'b.gguf.part'),
+        'half',
+      );
+      final alias = p.join(dir.path, 'alias');
+      createTestLink(alias, parent.path);
+      linked = p.join(alias, 'b.gguf.part');
+      expect(File(linked).readAsStringSync(), 'half');
+      posix.close(files.openStaging(real.path));
+    } else {
+      linked = p.join(dir.path, 'b.gguf.part');
+      Link(linked).createSync(other.path);
+    }
+    expect(() => files.openStaging(linked), throwsStateError);
+    if (Platform.isWindows) {
+      createTestLink('${dir.path}/c.gguf.part', other.path, file: true);
+    } else {
+      expect(posix.hardLink(other.path, '${dir.path}/c.gguf.part'), isTrue);
+    }
     expect(
       () => files.openStaging('${dir.path}/c.gguf.part'),
       throwsStateError,
@@ -372,6 +396,62 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('maprisma-pty-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final sessions = PtySessions();
+    if (Platform.isWindows) {
+      await buildProviderHelper(
+        dir,
+        'jobfixture',
+        sourceName: 'activity_owner.dart',
+      );
+      final exe = p.join(dir.path, 'jobfixture.exe');
+      final env = helperEnvironment(dir);
+      Set<int> running() =>
+          windowsAgents({'jobfixture'}, pid).map((a) => a.pid).toSet();
+      final owned = <int>{};
+      addTearDown(() async {
+        for (final id in sessions.items.keys.toList()) {
+          owned.add(sessions.items[id]!.pid);
+          sessions.stop(id);
+        }
+        for (
+          var i = 0;
+          i < 60 && running().intersection(owned).isNotEmpty;
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      });
+      final other = sessions.start('other', [exe, 'wait'], dir.path, env);
+      final survivor = sessions.items[other]!.pid;
+      final file = File(p.join(dir.path, 'child.pid'));
+      for (final mode in ['running', 'orphan']) {
+        final id = sessions.start('tree', [exe, 'tree', mode], dir.path, env);
+        final leader = sessions.items[id]!.pid;
+        for (
+          var i = 0;
+          i < 100 &&
+              (!file.existsSync() ||
+                  file.lengthSync() == 0 ||
+                  (mode == 'orphan' && sessions.read(id)['exit_code'] == null));
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        final child = int.parse(file.readAsStringSync());
+        owned.addAll([leader, child]);
+        file.deleteSync();
+        final before = running();
+        expect(before, containsAll([child, survivor]));
+        expect(before.contains(leader), mode == 'running');
+        sessions.stop(id);
+        for (var i = 0; i < 40 && running().contains(child); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        final after = running();
+        expect(after.intersection({leader, child}), isEmpty);
+        expect(after, contains(survivor));
+      }
+      return;
+    }
     bool alive(int pid) {
       try {
         final state = File('/proc/$pid/stat').readAsStringSync();

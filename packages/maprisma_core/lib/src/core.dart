@@ -3642,12 +3642,7 @@ final class CoreService {
       if (params.length != 1 || params['path'] is! String) {
         throw const FormatException('Choose an add-on file');
       }
-      final store = AddonStore(
-        Posix(),
-        addonUserDir,
-        identity.home,
-        AddonVerifier.native(),
-      );
+      final store = AddonStore.native(addonUserDir, identity.home);
       try {
         final shown = addonFiles.preview(
           params['path'] as String,

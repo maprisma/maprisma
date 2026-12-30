@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/addon_store.dart';
 import 'package:maprisma_core/src/addons.dart';
-import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
 
 /// One zip entry: its name, the raw deflate (or stored) bytes, the method and
@@ -84,12 +83,7 @@ void main() {
   late AddonStore store;
   setUp(() {
     temp = Directory.systemTemp.createTempSync('maprisma-zip-bomb-');
-    store = AddonStore(
-      Posix(),
-      '${temp.path}/addons',
-      temp.path,
-      AddonVerifier(Posix()),
-    );
+    store = AddonStore.native('${temp.path}/addons', temp.path);
   });
   tearDown(() => temp.deleteSync(recursive: true));
 
