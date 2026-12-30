@@ -74,9 +74,8 @@ void main() {
       ]);
     }
     env = {
-      'HOME': root.path,
+      ...helperEnvironment(root),
       if (Platform.isWindows) 'USERPROFILE': root.path,
-      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
       'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'OMARCHY_PATH': '${root.path}/omarchy',
       'XDG_STATE_HOME': '${root.path}/state',
@@ -168,9 +167,8 @@ void main() {
     collector('grok', 'echo not json');
     collector('gemini', 'exit 3');
     final generic = {
-      'HOME': root.path,
+      ...helperEnvironment(root),
       if (Platform.isWindows) 'USERPROFILE': root.path,
-      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
       'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'XDG_STATE_HOME': '${root.path}/state',
       'XDG_CONFIG_HOME': '${root.path}/config',
@@ -224,10 +222,8 @@ sleep 60
         Process.runSync('chmod', ['755', '${bin.path}/codex']);
       }
       final generic = {
-        'HOME': root.path,
+        ...helperEnvironment(root),
         if (Platform.isWindows) 'USERPROFILE': root.path,
-        if (Platform.isWindows)
-          'SystemRoot': Platform.environment['SystemRoot']!,
         'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
@@ -308,10 +304,12 @@ sleep 60
       expect(other.read(codex).limits, hasLength(2)); // signed in again
       // With Omarchy's collector on PATH, that stays the first source.
       File('${bin.path}/omarchy-agent-usage-codex').writeAsStringSync('');
-      Process.runSync('chmod', [
-        '755',
-        '${bin.path}/omarchy-agent-usage-codex',
-      ]);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', [
+          '755',
+          '${bin.path}/omarchy-agent-usage-codex',
+        ]);
+      }
       expect(other.planLimitsRpc(codex), isNull);
     },
   );
@@ -328,9 +326,8 @@ sleep 60
       Process.runSync('chmod', ['755', '${bin.path}/codex']);
     }
     final generic = {
-      'HOME': root.path,
+      ...helperEnvironment(root),
       if (Platform.isWindows) 'USERPROFILE': root.path,
-      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
       'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
       'XDG_STATE_HOME': '${root.path}/state',
     };
@@ -395,17 +392,15 @@ sleep 60
       File(path)
         ..createSync(recursive: true)
         ..writeAsStringSync('#!/bin/sh\n$body\ntouch "$ran"\n');
-      Process.runSync('chmod', ['755', path]);
+      if (!Platform.isWindows) Process.runSync('chmod', ['755', path]);
       return path;
     }
 
     setUp(() {
       ran = '${root.path}/started';
       generic = {
-        'HOME': root.path,
+        ...helperEnvironment(root),
         if (Platform.isWindows) 'USERPROFILE': root.path,
-        if (Platform.isWindows)
-          'SystemRoot': Platform.environment['SystemRoot']!,
         'PATH': [
           '${root.path}/.local/bin',
           '${root.path}/.local/share/mise/shims',
@@ -553,10 +548,8 @@ sleep 60
     setUp(() {
       bin = Directory('${root.path}/codex-bin')..createSync();
       generic = {
-        'HOME': root.path,
+        ...helperEnvironment(root),
         if (Platform.isWindows) 'USERPROFILE': root.path,
-        if (Platform.isWindows)
-          'SystemRoot': Platform.environment['SystemRoot']!,
         'PATH': Platform.isWindows ? bin.path : '${bin.path}:/usr/bin:/bin',
         'XDG_STATE_HOME': '${root.path}/state',
         'XDG_CONFIG_HOME': '${root.path}/config',
@@ -775,9 +768,8 @@ sleep 60
       ..createSync(recursive: true);
     File('${local.path}/omarchy-agent-usage-grok').writeAsStringSync('');
     final plain = {
-      'HOME': root.path,
+      ...helperEnvironment(root),
       if (Platform.isWindows) 'USERPROFILE': root.path,
-      if (Platform.isWindows) 'SystemRoot': Platform.environment['SystemRoot']!,
       'PATH': '/usr/bin:/bin',
     };
     expect(

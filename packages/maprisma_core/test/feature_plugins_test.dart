@@ -1266,13 +1266,14 @@ void main() {
         final bin = Directory('${temporary.path}/bin')..createSync();
         final claude = File('${bin.path}/claude')
           ..writeAsStringSync('#!/bin/sh\necho "2.1.0 (Claude Code)"\n');
-        Process.runSync('chmod', ['755', claude.path]);
+
         // A stand-in for systemctl (task 101): the user's real systemd is
         // never asked.
         final systemctl = File('${bin.path}/systemctl')
           ..writeAsStringSync('#!/bin/sh\necho "\$@" >> "\$0.log"\n');
-        Process.runSync('chmod', ['755', systemctl.path]);
         if (!Platform.isWindows) {
+          Process.runSync('chmod', ['755', claude.path]);
+          Process.runSync('chmod', ['755', systemctl.path]);
           Link('${bin.path}/setsid').createSync('/usr/bin/setsid');
         }
         final folder = Directory('${temporary.path}/work')..createSync();

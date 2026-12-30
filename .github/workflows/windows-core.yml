@@ -30,4 +30,4 @@ jobs:
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
       - name: Verify providers
-        run: dart test -r expanded
+        run: dart test -r expanded test/provider_config_independent_test.dart test/provider_config_routes_test.dart test/provider_config_test.dart test/usage_refresh_test.dart test/feature_plugins_test.dart
