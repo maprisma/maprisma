@@ -160,12 +160,162 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
+  String? _testModel;
+  Map<String, dynamic>? _measurement;
+  bool _measuring = false;
+  Future<void> _measure(String name) async {
+    final generation = ++_generation;
+    setState(() {
+      _working = true;
+      _measuring = true;
+      _measurement = null;
+    });
+    try {
+      final result = await _job(
+        widget.client.modelsMeasure(
+          key: providerKey,
+          model: name,
+          profile: profile,
+        ),
+        generation,
+      );
+      if (mounted && generation == _generation) {
+        setState(() => _measurement = result);
+      }
+    } on Object {
+      if (mounted && generation == _generation) {
+        setState(
+          () => _measurement = {'refused': 'Could not verify a local result'},
+        );
+      }
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _working = false;
+          _measuring = false;
+        });
+      }
+    }
+  }
+
+  Widget _providerTest() {
+    final names = [
+      for (final entry
+          in (_facts['models'] as List? ?? const []).whereType<Map>())
+        if (entry['name'] is String) entry['name'] as String,
+    ];
+    if (names.isEmpty || profile == 'several_agents') {
+      return const SizedBox.shrink();
+    }
+    final global = schema.first['scope'] == 'global';
+    final selected = global
+        ? (names.contains(_testModel) ? _testModel! : names.first)
+        : model;
+    if (!names.contains(selected)) return const SizedBox.shrink();
+    final strata = providerKey == 'strata', ollama = providerKey == 'ollama';
+    final result = _measurement;
+    final samples = (result?['samples'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (global)
+            DropdownButtonFormField<String>(
+              key: ValueKey('benchmark-model-$selected'),
+              initialValue: selected,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: tr('Model')),
+              items: [
+                for (final name in names)
+                  DropdownMenuItem(
+                    value: name,
+                    child: Text(name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: _working
+                  ? null
+                  : (v) => setState(() {
+                      _testModel = v;
+                      _measurement = null;
+                    }),
+            ),
+          Text(
+            tr(
+              strata
+                  ? 'Strata tests this profile for about 20 minutes without saving a preset.'
+                  : ollama
+                  ? 'Start Ollama with no model loaded. Test context sizes for this model. Changes to the draft affect all Ollama models.'
+                  : 'Load this model first. Compare short and long requests on the local server.',
+            ),
+          ),
+          if (_measuring) const LinearProgressIndicator(),
+          TextButton(
+            key: const ValueKey('provider-measure'),
+            onPressed: _measuring
+                ? _cancel
+                : _working
+                ? null
+                : () => _measure(selected),
+            child: Text(
+              tr(
+                _measuring
+                    ? 'Cancel'
+                    : strata || ollama
+                    ? 'Measure and tune'
+                    : 'Test model',
+              ),
+            ),
+          ),
+          if (result?['refused'] is String)
+            Text(tr(result!['refused'] as String)),
+          for (final sample in samples)
+            Text(
+              [
+                if (sample['ctx'] != null) '${tr('Context')} ${sample['ctx']}',
+                if (sample['gpu'] != null) "GPU ${sample['gpu']}%",
+                if (sample['input'] != null)
+                  "${tr('Prompt')} ${sample['input']}",
+                "${(sample['tg'] as num).toStringAsFixed(1)} ${tr('tokens/s')}",
+              ].join(' · '),
+            ),
+          if (strata && samples.isNotEmpty)
+            SelectableText(
+              "${tr(result?['improved'] == true ? 'Faster settings found' : 'Current settings confirmed')} · strata tune report",
+            ),
+          if (ollama &&
+              contextId != null &&
+              writable &&
+              result?['recommended'] is int)
+            TextButton(
+              key: const ValueKey('use-tested-context'),
+              onPressed: _working
+                  ? null
+                  : () {
+                      _edit(contextId!, result!['recommended']);
+                      _syncEditors();
+                    },
+              child: Text(
+                "${tr('Use tested context in draft')} · ${result?['recommended']}",
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _cancel() async {
     _generation++;
     final task = _task;
     _task = null;
     if (task != null) await widget.client.tasksCancel(task: task);
-    if (mounted) setState(() => _working = false);
+    if (mounted) {
+      setState(() {
+        _working = false;
+        _measuring = false;
+      });
+    }
   }
 
   Future<void> _load(
@@ -175,6 +325,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     bool fill = false,
   }) async {
     final generation = ++_generation;
+    _measurement = null;
     if (!preserveDraft) _dropProposal();
     setState(() {
       _working = true;
@@ -1190,6 +1341,16 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 ),
               ),
             const SizedBox(height: AppSpace.lg),
+            if (Platform.isLinux &&
+                const {
+                  'ollama',
+                  'jan',
+                  'lmstudio',
+                  'koboldcpp',
+                  'strata',
+                  'vllm',
+                }.contains(providerKey))
+              _providerTest(),
             if (!writable)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpace.md),

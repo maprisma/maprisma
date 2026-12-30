@@ -611,6 +611,7 @@
 
   <h2 id="performance-flutter">El rendimiento en la vista previa de Flutter</h2>
   <p>El diagnóstico muestra el estado y resultados anteriores sin cambiar ajustes. <b>Optimizar para este PC</b> · llama.cpp. Con la GPU libre, mide una solicitud a la vez. Revisa el resultado antes de aplicarlo. La herramienta <code>llama-bench</code> mide por separado la lectura de la consulta y la generación de la respuesta en tokens por segundo.</p>
+  <p>En Linux, un llama-server privado prueba los modelos divididos, los tensores en CPU y la decodificación especulativa con hasta 131.072 tokens de entrada. Ollama prueba contextos en un servidor libre y permite copiar el resultado al borrador global. La prueba rápida de Strata no guarda un preajuste. Consulta <code>strata tune report</code>. Jan, LM Studio, KoboldCpp y vLLM comparan solicitudes cortas y largas con el modelo cargado e incluyen el tiempo de entrada.</p>
   <p>Un token es un fragmento de palabra o código. Las instrucciones, archivos, historial y respuesta comparten la ventana. Si ya usas 24.000 de 32.000 tokens, quedan unos 8.000 para la respuesta y nuevos mensajes. Una ventana mayor recuerda más, pero puede consumir más memoria y tardar más. Redúcela en Avanzado.</p>
 
   <h2 id="gpu">Memoria GPU y liberar memoria GPU</h2>

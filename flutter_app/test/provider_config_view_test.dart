@@ -61,6 +61,16 @@ void main() {
           'links_remove': [],
         };
       }
+      if (method == 'models.measure') {
+        jobs['measure'] = {
+          'model': params['model'],
+          'recommended': 32768,
+          'samples': [
+            {'ctx': 32768, 'gpu': 100, 'tg': 175.4},
+          ],
+        };
+        return {'task': 'measure'};
+      }
       if (method == 'models.config') {
         facts = configurationFixture(
           '${facts['key']}',
@@ -141,6 +151,31 @@ void main() {
     await tester.tap(find.byKey(key));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'Ollama measures the chosen model and changes only the draft on request',
+    (tester) async {
+      facts = configurationFixture('ollama');
+      await mount(tester);
+      final button = find.byKey(const ValueKey('provider-measure'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((c) => c.$1 == 'models.measure').single.$2['model'],
+        'Qwen 7B Q4',
+      );
+      expect(find.textContaining('175.4'), findsOneWidget);
+      expect(draft['values']['OLLAMA_CONTEXT_LENGTH'], isNot(32768));
+      final use = find.byKey(const ValueKey('use-tested-context'));
+      await tester.ensureVisible(use);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      expect(draft['values']['OLLAMA_CONTEXT_LENGTH'], 32768);
+      expect(calls.any((c) => c.$1 == 'models.config_preview'), isFalse);
+    },
+    skip: !Platform.isLinux,
+  );
 
   testWidgets(
     'missing model details never look like free memory or a usable draft',
@@ -491,6 +526,16 @@ void main() {
     final base = client;
     client = CoreClient.fromCall((method, params) async {
       if (method == 'models.config_ask') return {'error': 'stale'};
+      if (method == 'models.measure') {
+        jobs['measure'] = {
+          'model': params['model'],
+          'recommended': 32768,
+          'samples': [
+            {'ctx': 32768, 'gpu': 100, 'tg': 175.4},
+          ],
+        };
+        return {'task': 'measure'};
+      }
       if (method == 'models.config') {
         jobs['read-local'] = {
           ...configurationFixture('llamacpp'),

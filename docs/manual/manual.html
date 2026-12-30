@@ -628,6 +628,7 @@
 
   <h2 id="performance-flutter">Performance in the Flutter preview</h2>
   <p>Diagnostics shows status and previous results. It does not change settings. <b>Tune for this PC</b> · llama.cpp. Measure and tune tests one request at a time with the GPU idle. Review the result before applying it. The tool <code>llama-bench</code> measures prompt reading and answer generation separately in tokens per second.</p>
+  <p>On Linux, split models, CPU tensor overrides and speculative decoding use a private llama-server. It checks the window with up to 131,072 input tokens. Ollama tests request sizes on an idle server and can copy a measured context into the global draft. Strata runs its quick test without saving a preset. Use <code>strata tune report</code> for details. Jan, LM Studio, KoboldCpp and vLLM compare short and long requests on the loaded model. These rates include prompt processing.</p>
   <p>A token is a piece of a word or code. Instructions, files, chat history and the reply all share the window. For example, if 24,000 of 32,000 tokens are already in use, about 8,000 remain for the reply and new messages. A bigger window remembers more. It can use more memory and slow replies. Choose a smaller window in Advanced.</p>
 
   <h2 id="gpu">GPU memory and Free GPU memory</h2>

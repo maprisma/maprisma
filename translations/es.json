@@ -4352,5 +4352,22 @@
   "Tune my local provider for long coding sessions on this PC. Leave memory for other apps.": "Optimiza mi proveedor local para sesiones largas de programación en este PC. Deja memoria para otras aplicaciones.",
   "Tune my local provider for large documents on this PC. Ask which model to use and explain the memory limit.": "Optimiza mi proveedor local para documentos grandes en este PC. Pregunta qué modelo usar y explica el límite de memoria.",
   "This provider manages its own processing speed. Different goals can give the same settings.": "Este proveedor gestiona su propia velocidad. Distintos objetivos pueden dar los mismos ajustes.",
-  "Choose a parent folder. Review the new location before installing.": "Elige una carpeta superior. Revisa la nueva ubicación antes de instalar."
+  "Choose a parent folder. Review the new location before installing.": "Elige una carpeta superior. Revisa la nueva ubicación antes de instalar.",
+  "Could not verify a local result": "No se pudo verificar el resultado local",
+  "Use an idle GPU and stop other loaded models first": "Espera a que la GPU esté libre y descarga de la memoria los demás modelos",
+  "Start the local server and load the selected model first": "Inicia el servidor local y carga el modelo seleccionado",
+  "Start the local Ollama server first": "Inicia primero el servidor local de Ollama",
+  "Check the local model files and inference settings": "Revisa los archivos locales del modelo y los ajustes de inferencia",
+  "Could not verify the model with llama-server": "No se pudo verificar el modelo con llama-server",
+  "Strata tests this profile for about 20 minutes without saving a preset.": "Strata prueba este perfil durante unos 20 minutos sin guardar un preajuste.",
+  "Start Ollama with no model loaded. Test context sizes for this model. Changes to the draft affect all Ollama models.": "Inicia Ollama sin modelos cargados. Prueba tamaños de contexto para este modelo. El borrador afecta a todos los modelos de Ollama.",
+  "Load this model first. Compare short and long requests on the local server.": "Carga el modelo y compara solicitudes cortas y largas en el servidor local.",
+  "Test model": "Probar modelo",
+  "Prompt": "Entrada",
+  "tokens/s": "tokens/s",
+  "Faster settings found": "Se encontraron ajustes más rápidos",
+  "Current settings confirmed": "Ajustes actuales confirmados",
+  "Use tested context in draft": "Usar el contexto probado en el borrador",
+  "Another measurement is running": "Hay otra medición en curso",
+  "Temperature limit reached. Let the PC cool down before retrying.": "Se alcanzó el límite de temperatura. Deja que el PC se enfríe antes de volver a intentarlo."
 }
