@@ -1008,13 +1008,14 @@ Map<String, dynamic> _windowsScan(
 ) {
   final watch = Stopwatch()..start();
   final pending = Queue<(String, int)>.of([(path, 0)]);
+  final preferred = Queue<(String, int)>();
   final deferred = Queue<(String, int)>();
   final profile = Platform.environment['USERPROFILE'];
   final home = profile == null ? null : p.normalize(profile);
   if (home != null &&
       p.equals(path, mounted['path']!) &&
       p.isWithin(path, home)) {
-    pending.addFirst((home, 0));
+    preferred.add((home, 0));
   }
   final visited = <String>{};
   final records = <Map<String, dynamic>>[];
@@ -1027,9 +1028,14 @@ Map<String, dynamic> _windowsScan(
     return limits.any((x) => x != 'depth');
   }
 
-  while ((pending.isNotEmpty || deferred.isNotEmpty) && !exhausted()) {
-    final (folder, depth) = (pending.isEmpty ? deferred : pending)
-        .removeFirst();
+  while ((preferred.isNotEmpty || pending.isNotEmpty || deferred.isNotEmpty) &&
+      !exhausted()) {
+    final queue = preferred.isNotEmpty
+        ? preferred
+        : pending.isNotEmpty
+        ? pending
+        : deferred;
+    final (folder, depth) = queue.removeFirst();
     if (!visited.add(folder.toLowerCase())) continue;
     final stamp = windowsStamp(folder, directory: true);
     if (stamp == null || stamp.first.toString() != mounted['identity']) {
@@ -1067,7 +1073,23 @@ Map<String, dynamic> _windowsScan(
                   r'$recycle.bin',
                   'system volume information',
                 }.contains(lower);
-            (system ? deferred : pending).add((item, depth + 1));
+            // Breadth-first traversal of a whole drive can consume the
+            // budget before even a small nested model repository is reached.
+            final modelTree =
+                const {
+                  '.lmstudio',
+                  '.ollama',
+                  'models',
+                  'gguf',
+                  'huggingface',
+                }.contains(lower) ||
+                (queue == preferred && depth > 0);
+            final next = system
+                ? deferred
+                : modelTree
+                ? preferred
+                : pending;
+            next.add((item, depth + 1));
           }
         } else if (name.toLowerCase().endsWith('.gguf')) {
           final file = windowsStamp(item, directory: false);

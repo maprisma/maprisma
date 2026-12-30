@@ -1117,7 +1117,7 @@ final class SystemMapReader {
       }
     }
     if (Platform.isWindows && failed.isNotEmpty) {
-      if (failed.length == searched.length || records.isEmpty) {
+      if (search && failed.length == searched.length) {
         throw const FileSystemException('No scan results available');
       }
       result['limited'] = true;
@@ -1126,8 +1126,13 @@ final class SystemMapReader {
     result['scan_limits'] = targets.isNotEmpty
         ? limits
         : (old['scan_limits'] ?? []);
-    result['search_done'] = search || old['search_done'] == true;
-    result['searched_at'] = search
+    // A partial scan still supplies hardware and usable results. Do not open
+    // an empty completed-search dialog when a volume was unavailable.
+    final incompleteEmpty =
+        Platform.isWindows && failed.isNotEmpty && records.isEmpty;
+    result['search_done'] =
+        !incompleteEmpty && (search || old['search_done'] == true);
+    result['searched_at'] = search && !incompleteEmpty
         ? DateTime.now().microsecondsSinceEpoch / 1e6
         : old['searched_at'];
     // Offline disks and what depends on them stay visible.

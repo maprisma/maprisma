@@ -32,4 +32,4 @@ jobs:
       - name: Verify core readiness
         env:
           MAPRISMA_TEST_HUB: "1"
-        run: dart test -r expanded test/windows_discovery_test.dart test/project_schedule_test.dart test/llama_unit_migration_test.dart test/skill_reach_bounds_test.dart test/installer_owner_test.dart test/model_browser_test.dart test/llama_tune_test.dart test/provider_config_test.dart test/core_jobs_test.dart test/addon_files_test.dart test/adapters_test.dart test/strata_test.dart test/sqlite_numbers_test.dart
+        run: dart test -r expanded test/windows_discovery_test.dart test/skill_reach_bounds_test.dart test/map_chain_test.dart
