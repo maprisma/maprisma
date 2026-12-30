@@ -6271,8 +6271,9 @@ final class AiProjectCenterPlugin {
       }
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 
@@ -6315,8 +6316,9 @@ final class AiProjectCenterPlugin {
       _ipcServer = null;
     }
     if (_directoryFd != null) {
-      _io.close(_directoryFd!);
+      final fd = _directoryFd!;
       _directoryFd = null;
+      _io.closeLockedDirectory(fd);
     }
   }
 }

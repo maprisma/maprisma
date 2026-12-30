@@ -188,6 +188,16 @@ class Posix {
     }
   }
 
+  /// End ownership even when a concurrent fork still has a copy of the
+  /// descriptor until exec. Only call this after the store has shut down.
+  void closeLockedDirectory(int fd) {
+    try {
+      if (_flock(fd, 8) != 0) _fail(); // LOCK_UN
+    } finally {
+      close(fd);
+    }
+  }
+
   /// flock(2) without waiting: false when another holds a conflicting lock.
   /// [shared]: LOCK_SH, else LOCK_EX (task 073: the install's instance lock).
   bool tryFlock(int fd, {required bool shared}) =>

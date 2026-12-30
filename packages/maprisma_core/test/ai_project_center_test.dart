@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ffi';
 
 import 'package:maprisma_core/src/core.dart';
 import 'package:maprisma_core/src/features/ai_project_center.dart';
@@ -32,6 +33,20 @@ final class _PortableTestFilesystem extends PortablePosix
 /// The execution sandbox represents host root-owned ancestors as nobody.
 /// Normalize only these three Linux ancestors in the test fixture.
 final class _LinuxTestFilesystem extends Posix with TestStoreWrites {
+  bool duplicateOnShutdown = false;
+
+  @override
+  void closeLockedDirectory(int fd) {
+    if (duplicateOnShutdown) {
+      // Model a forked process that has not reached exec yet.
+      final duplicate = DynamicLibrary.process()
+          .lookupFunction<Int Function(Int), int Function(int)>('dup')(fd);
+      expect(duplicate, isNonNegative);
+      addTearDown(() => close(duplicate));
+    }
+    super.closeLockedDirectory(fd);
+  }
+
   @override
   ({int mode, int uid, int size}) stat(int fd) {
     final info = super.stat(fd);
@@ -413,6 +428,9 @@ void main() {
         ),
         throwsA(errorCode('project_center_busy')),
       );
+      if (store case final _LinuxTestFilesystem linux) {
+        linux.duplicateOnShutdown = true;
+      }
       await plugin.shutdown();
       plugin = AiProjectCenterPlugin(
         temporary.path,
