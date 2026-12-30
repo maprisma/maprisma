@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:maprisma_core/src/core_jobs.dart';
 import 'package:maprisma_core/src/core_tasks.dart';
 import 'package:maprisma_core/src/model_downloads.dart'
@@ -105,7 +106,7 @@ void main() {
     expect(jobs.list(), isEmpty);
     expect(File(path).existsSync(), isFalse);
 
-    Link(path).createSync('/etc/hostname');
+    if (!fixtureSymlink(path, '/etc/hostname')) return;
     expect(CoreJobs(path, tasks(), posix).list(), isEmpty);
   });
 

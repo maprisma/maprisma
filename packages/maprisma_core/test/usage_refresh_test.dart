@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 import 'package:path/path.dart' as p;
 import 'support/provider_helper.dart';
 
@@ -433,7 +434,7 @@ sleep 60
       // A link to mise itself is a shim too.
       final mise = program('${root.path}/tools/mise');
       File('${root.path}/.local/bin/codex').deleteSync();
-      Link('${root.path}/.local/bin/codex').createSync(mise);
+      if (!fixtureSymlink('${root.path}/.local/bin/codex', mise)) return;
       expect(other.planLimitsRpc(codex), isNull);
       // The version mise installed is the real program.
       final installed = program(

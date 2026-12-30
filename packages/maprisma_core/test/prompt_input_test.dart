@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/prompt_input.dart';
@@ -245,7 +246,8 @@ void main() {
     if (!Platform.isWindows) {
       Process.runSync('chmod', ['0700', private.path]);
     }
-    final link = Link('${tmp.path}/link')..createSync(private.path);
+    final link = Link('${tmp.path}/link');
+    createTestLink('${tmp.path}/link', private.path);
     expect(promptFilesDir({'XDG_RUNTIME_DIR': link.path}, fallback), fallback);
     expect(
       promptFilesDir({'XDG_RUNTIME_DIR': private.path}, fallback),
@@ -265,7 +267,7 @@ void main() {
       ..writeAsStringSync('mine')
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
     final folder = '${tmp.path}/prompts';
-    Link(folder).createSync(elsewhere.path);
+    createTestLink(folder, elsewhere.path);
     expect(
       () => writePromptFile('p', folder),
       throwsA(isA<FileSystemException>()),

@@ -1,6 +1,7 @@
 // Task 073: the instance lock the release installer waits for, and the launch record for Control.
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/maprisma_core.dart';
 import 'package:maprisma_core/src/connect_apply.dart';
@@ -221,7 +222,7 @@ void main() {
       }
       final elsewhere = Directory('${dir.path}/elsewhere')..createSync();
       Directory('${dir.path}/state2').createSync();
-      Link('${dir.path}/state2/maprisma').createSync(elsewhere.path);
+      createTestLink('${dir.path}/state2/maprisma', elsewhere.path);
       writeLaunchRecord({
         'HOME': dir.path,
         'XDG_STATE_HOME': '${dir.path}/state2',

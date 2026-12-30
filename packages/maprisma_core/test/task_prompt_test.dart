@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -114,7 +115,7 @@ void main() {
       ..writeAsStringSync('mine')
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
     Directory('${tmp.path}/other/maprisma').createSync(recursive: true);
-    Link('${tmp.path}/other/maprisma/tasks').createSync(target.path);
+    createTestLink('${tmp.path}/other/maprisma/tasks', target.path);
     expect(
       () => writeTaskPrompt('x', env2, '/home/x'),
       throwsA(isA<FileSystemException>()),

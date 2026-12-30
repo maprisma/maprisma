@@ -2,6 +2,7 @@ import 'package:crypto/crypto.dart';
 
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/core_tasks.dart';
 import 'package:maprisma_core/src/feature_plugins.dart';
@@ -558,7 +559,7 @@ void main() {
     'an update under a linked data folder is read; a linked update is not',
     () async {
       final real = Directory('${temporary.path}/real')..createSync();
-      Link('${temporary.path}/linked').createSync(real.path);
+      createTestLink('${temporary.path}/linked', real.path);
       final linked = AppIdentity(
         environment: {
           ...identity.environment,
@@ -582,7 +583,7 @@ void main() {
       // The update folder itself as a link is refused before reading.
       final elsewhere = Directory('${temporary.path}/elsewhere')..createSync();
       directory.renameSync('${elsewhere.path}/reports');
-      Link(directory.path).createSync('${elsewhere.path}/reports');
+      createTestLink(directory.path, '${elsewhere.path}/reports');
       await expectLater(
         host.call('reports', 'list', {}, () => {}),
         code(

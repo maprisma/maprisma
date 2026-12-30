@@ -83,7 +83,8 @@ void main() {
         '--disable',
         '--config',
         '-',
-      ], stdin: utf8.encode('version\n'));
+        '--version',
+      ], stdin: utf8.encode('silent\n'));
       expect(ok, isTrue);
       expect(utf8.decode(out), contains('curl '));
       expect(

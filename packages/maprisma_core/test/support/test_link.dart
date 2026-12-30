@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:test/test.dart' show markTestSkipped;
 import 'package:path/path.dart' as p;
 
 /// Exercise a real reparse point or additional file name without requiring
@@ -61,4 +62,17 @@ exit [Runtime.InteropServices.Marshal]::GetLastWin32Error()
     );
   }
   return true;
+}
+
+/// Some tests require an actual file symlink. Report the missing privilege
+/// explicitly while still failing on all other filesystem errors.
+bool fixtureSymlink(String path, String target) {
+  try {
+    Link(path).createSync(target);
+    return true;
+  } on FileSystemException catch (error) {
+    if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+    markTestSkipped('Windows symbolic-link privilege unavailable');
+    return false;
+  }
 }

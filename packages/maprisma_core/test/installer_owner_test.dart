@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/installers.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
@@ -50,7 +51,7 @@ void main() {
       '${ollama.ownerLine}\n',
     );
     File(unit).deleteSync();
-    Link(unit).createSync(elsewhere.path);
+    if (!fixtureSymlink(unit, elsewhere.path)) return;
     expect(ollama.owns(unit), isFalse);
     Link(unit).deleteSync();
     Directory(unit).createSync();

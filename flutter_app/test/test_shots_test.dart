@@ -87,7 +87,7 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final png = Uint8List.fromList([1]), time = DateTime(2026, 11, 1);
     Directory('${home.path}/real').createSync();
-    Link('${home.path}/link').createSync('${home.path}/real');
+    createShotLink('${home.path}/link', '${home.path}/real');
     await expectLater(
       WindowShots('${home.path}/link').save(png, time),
       throwsA(isA<FileSystemException>()),
@@ -170,7 +170,7 @@ void main() {
     if (Platform.isWindows) {
       // Windows directory junctions require an existing target.
       Directory('${home.path}/target').createSync();
-      Link(collision).createSync('${home.path}/target');
+      createShotLink(collision, '${home.path}/target');
     } else {
       Link(collision).createSync('${home.path}/nowhere');
     }

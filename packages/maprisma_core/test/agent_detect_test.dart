@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/adapters.dart';
 import 'package:maprisma_core/src/addons.dart';
@@ -56,7 +57,10 @@ void main() {
     final version = Directory(
       p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
     )..createSync(recursive: true);
-    Link(p.join(version.parent.path, 'latest')).createSync('./1.4.11');
+    createTestLink(
+      p.join(version.parent.path, 'latest'),
+      Platform.isWindows ? version.path : './1.4.11',
+    );
     final identity = AppIdentity(
       environment: {'HOME': home.path, 'PATH': system},
     );
@@ -85,7 +89,10 @@ void main() {
     final version = Directory(
       p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
     )..createSync(recursive: true);
-    Link(p.join(version.parent.path, 'latest')).createSync('./1.4.11');
+    createTestLink(
+      p.join(version.parent.path, 'latest'),
+      Platform.isWindows ? version.path : './1.4.11',
+    );
     final identity = AppIdentity(
       environment: {
         'HOME': home.path,

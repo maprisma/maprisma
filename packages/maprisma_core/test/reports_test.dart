@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'support/test_link.dart';
 import 'dart:isolate';
 import 'package:path/path.dart' as p;
 
@@ -267,7 +268,8 @@ void main() {
     Directory(library.directory).createSync(recursive: true);
     final outside = File('${home.path}/outside')..writeAsStringSync('original');
     for (final name in [path, '$path-wal', '$path-shm']) {
-      final link = Link(name)..createSync(outside.path);
+      final link = Link(name);
+      if (!fixtureSymlink(name, outside.path)) return;
       try {
         expect(() => library.list('', null), _code('reports_db_unavailable'));
         expect(() => library.moveAside(), _code('reports_db_unavailable'));
@@ -280,7 +282,7 @@ void main() {
       File('${library.directory}/.dir.lock').deleteSync();
     }
     Directory(library.directory).deleteSync();
-    Link(library.directory).createSync(home.path);
+    createTestLink(library.directory, home.path);
     expect(() => library.list('', null), _code('reports_db_unavailable'));
   });
 

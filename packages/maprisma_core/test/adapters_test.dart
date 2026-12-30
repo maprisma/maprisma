@@ -461,7 +461,7 @@ void main() {
         }
         expect(io.list('~', limit: 3).length, 3);
         expect(io.text('~/f0', limit: 4), null);
-        Link('${home.path}/linked').createSync('${home.path}/f0');
+        if (!fixtureSymlink('${home.path}/linked', '${home.path}/f0')) return;
         expect(io.text('~/linked'), null);
         expect(io.text('~/auth.json'), null);
         expect(io.json('~/missing'), isEmpty);

@@ -563,7 +563,7 @@ void main() {
         final path = '${home.path}/.config/llama.cpp/models.ini';
         write('${home.path}/real.ini', '[*]\nctx-size=8192\n');
         Directory(File(path).parent.path).createSync(recursive: true);
-        Link(path).createSync('${home.path}/real.ini');
+        if (!fixtureSymlink(path, '${home.path}/real.ini')) return;
         final facts = await store.collect(
           runtime('llamacpp'),
           built: LlamaBuild('', {}, 'vulkan', 'fixture'),
