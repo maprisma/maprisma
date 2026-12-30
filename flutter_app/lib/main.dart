@@ -228,6 +228,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Only after the saved choice was read; a save never disturbs the map.
   void _smartHelperChanged() {
+    _sessionHelper = null;
     if (!_helperLoaded) return;
     final client = _maybeClient;
     if (client == null) return;
@@ -471,7 +472,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// The page on screen and able to take the keyboard (no card such as Help,
   /// no terminal over it).
   bool get _projectsFocusable =>
-      _showProjectCenter && _card == null && _visibleTerminal == null;
+      _showProjectCenter &&
+      !_askOpen &&
+      _card == null &&
+      _visibleTerminal == null;
 
   /// The shell or the Projects page in the middle of something (a departure,
   /// a step, one of the page's questions): says to wait during a step, and
@@ -633,12 +637,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (tab == MainTab.map) _projectAgent = null;
       if (tab == MainTab.projects) _forgetMapMark();
     });
+    _returnToQuestion = false;
     // Every explicit choice counts, also of the tab already shown.
     _saveTab(tab);
     if (tab == MainTab.map) unawaited(_refresh());
   }
 
-  /// Leaving the open project for another page, the AI Map or Ask AI: its
+  /// Leaving the open project for another page or the AI Map: its
   /// unsaved changes ask Save / Discard / Cancel; while it saves, starts or
   /// pauses, leaving waits. The page itself stays (its return point).
   Future<bool> _leaveProjects() async {
@@ -688,7 +693,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   Future<bool> _leavePages() async =>
       await _leaveProjects() && await _leaveReports();
 
-  /// Ask AI and the problems list work on the map: from Projects they
+  /// Map actions and the problems list work on the map: from Projects they
   /// switch to the AI Map first (through the guard).
   /// Every check first (the open project, then Reports); the tab changes
   /// only once both agreed, so a cancelled departure keeps the return point.
@@ -1805,7 +1810,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       setState(() => (_snapshot?['settings'] as Map?)?.addAll(values));
       await _refresh();
       if (values.containsKey('ai_checks')) unawaited(_checkMcp());
-      if (values.containsKey('ai_local_helper')) unawaited(_loadHelpers());
+      if (values.containsKey('ai_local_helper') ||
+          values.containsKey('ai_checks_agent')) {
+        unawaited(_loadHelpers());
+        unawaited(_checkAskHelpers());
+      }
     } catch (_) {
       if (revision == _settingsRevision) _actionFailed();
     }
@@ -3185,6 +3194,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// A menu action from Ask AI (task 063d): the same menu the user would
   /// open, so its preview, rule check, review and Undo are the manual ones.
   void _smartMenu(Map<String, dynamic> c) {
+    if (_mainTab == MainTab.projects) {
+      unawaited(
+        _toMapFirst().then((left) {
+          if (left && mounted) _smartMenu(c);
+        }),
+      );
+      return;
+    }
     final key = '${c['key'] ?? ''}', model = c['model'] as String?;
     final addon = _addons.where((a) => a['id'] == key).firstOrNull;
     Future<void> catalog(String action) async {
@@ -3871,10 +3888,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _closeGroupFocus();
       return;
     }
-    if (_showGuide) {
-      _guide.cancelPending();
-      _guideReturn = false;
-    }
+    if (_showSettings) return _backFromSettings();
+    if (_showGuide) return _leaveGuide();
     // Agent details over a group page: back to that page (and from there to
     // the guide, if the guide opened it).
     final toGroup = !_pageOpen && !_showMap && _focusCategory != null;
@@ -3907,6 +3922,41 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   int _smartStatusSeq = 0;
   int _askPromptSeq = 0;
   bool _askOpen = false;
+  bool _returnToQuestion = false;
+  String? _sessionHelper;
+
+  // Keep the central composer mounted while the user configures a helper.
+  // Close the overlay so the settings page can receive keyboard shortcuts.
+  Future<void> _helperSettings() async {
+    setState(() => _askOpen = false);
+    await _openSettingsSection('helper');
+    if (!mounted) return;
+    if (_showSettings && _settingsSection == 'helper') {
+      _returnToQuestion = true;
+      unawaited(_checkAskHelpers());
+    } else if (!_closing && !_departing) {
+      _openAskAi();
+    }
+  }
+
+  void _backFromSettings() {
+    final resume = _returnToQuestion && _settingsSection == 'helper';
+    setState(() {
+      _showSettings = false;
+      _settingsSection = null;
+      _returnToQuestion = false;
+    });
+    if (resume) _openAskAi();
+  }
+
+  Future<void> _setUpQuestionHelper() async {
+    if (!await _leaveProjects() || !mounted || _closing || _departing) {
+      if (mounted && !_closing && !_departing) _openAskAi();
+      return;
+    }
+    await _openGuide(fromQuestion: true);
+  }
+
   String? _askInitialPrompt;
   String _askColumn = 'agents';
 
@@ -3938,7 +3988,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     addonHints: [..._foundHints, ..._addonHints],
     mcpUpdates: _mcpUpdates,
     mcpTaskAgent: _mcpChecks?['task_agent'] as String?,
-    onAction: _chosenAction,
+    onAction: (action) {
+      if (action.first == 'firstagent') {
+        unawaited(_setUpQuestionHelper());
+      } else {
+        _chosenAction(action);
+      }
+    },
     onUpdate: _runUpdate,
     onAddonHint: (line, action) {
       switch (action) {
@@ -4035,7 +4091,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   void _openAskAi([String? column, String? initialPrompt]) {
     if (_busy) return;
-    if (_showReports || _mainTab == MainTab.projects) {
+    if (_showReports) {
       unawaited(
         _toMapFirst().then((left) {
           if (left && mounted && !_showReports) {
@@ -4046,6 +4102,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       );
       return;
     }
+    // A question needs no project data and is not a departure. Retain the
+    // editor and its keyboard, including drafts that have never been saved.
+    if (_showProjectCenter) {
+      if (_pageOccupied()) return;
+      _projectFocus = _projectKeyboard();
+    }
+    _returnToQuestion = false;
     final targetCol = column ?? _askColumn;
     setState(() {
       _guideReturn = false; // a page of its own, not a guide step
@@ -4801,11 +4864,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   void _backToGuideIfFromIt() {
     if (!_guideReturn) return;
     _guideReturn = false;
-    _openGuide();
+    _openGuide(fromQuestion: _returnToQuestion);
   }
 
-  Future<void> _openGuide() async {
-    if (!mounted || _busy || _showGuide && _guide.loading) return;
+  Future<void> _openGuide({bool fromQuestion = false}) async {
+    if (!mounted || _busy || _taskActive || _showGuide && _guide.loading) {
+      if (fromQuestion && mounted && !_closing && !_departing) {
+        setState(() => _askOpen = true);
+      }
+      return;
+    }
+    _returnToQuestion = fromQuestion;
     _guideReturn = false;
     setState(() {
       _showGuide = true;
@@ -4852,6 +4921,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _showGuide = false;
       _guideReturn = false;
     });
+    if (_returnToQuestion) _openAskAi();
   }
 
   void _finishGuide() {
@@ -7221,7 +7291,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (child != null) child,
+              ?child,
               if (_welcome && _showSetupProgress)
                 SetupProgress(
                   tr: tr,
@@ -7307,7 +7377,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                       ),
                     ],
                   ),
-                if (_welcome && !_showReports && _mainTab == MainTab.map)
+                if (_welcome && !_pageOpen && _mainTab == MainTab.map)
                   MapWelcome(
                     tr: tr,
                     busy: _keysBlocked,
@@ -7316,6 +7386,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     onLook: _openExisting,
                     onSkip: () => setState(() => _skipWelcomeSearch = true),
                     onAgents: () => _openGroups(),
+                    onFirstAgent: _openGuide,
+                    onExplore: () => _finishSetup(null),
                     uses: _uses,
                     onAction: _chosenAction,
                   ),
@@ -7639,12 +7711,26 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                           : '$_shortName-providers.service',
                                       client: _client,
                                       section: _settingsSection,
+                                      askHelpers: _smartHelpers,
+                                      askHelper:
+                                          smartHelperChosen.value ??
+                                          _sessionHelper,
+                                      checkingAskHelpers:
+                                          _checkingAskHelpers || !_helperLoaded,
+                                      askHelpersFailed: _askHelpersFailed,
+                                      onRetryHelper: () {
+                                        unawaited(_loadHelpers());
+                                        unawaited(_checkAskHelpers());
+                                      },
+                                      onOpenAskAi: () => _openAskAi(),
+                                      onSetUpLocal: () {
+                                        _returnToQuestion = false;
+                                        setState(() => _showSettings = false);
+                                        _healthAction(['models']);
+                                      },
                                       updater: _updater,
                                       language: _locale?.languageCode,
-                                      onBack: () => setState(() {
-                                        _showSettings = false;
-                                        _settingsSection = null;
-                                      }),
+                                      onBack: _backFromSettings,
                                     )
                                   : _showMap && _graph != null
                                   ? AnimatedSwitcher(
@@ -7812,6 +7898,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                   _checkingAskHelpers || !_helperLoaded,
                               helpersFailed: _askHelpersFailed,
                               onCheckHelpers: _checkAskHelpers,
+                              onHelperSettings: _helperSettings,
+                              onDefaultHelper: (command) =>
+                                  _sessionHelper = command,
                               status: _smartStatusData,
                               statusTrigger: _smartStatusSeq,
                               promptTrigger: _askPromptSeq,

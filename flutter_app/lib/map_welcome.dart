@@ -109,92 +109,127 @@ class MapWelcome extends StatelessWidget {
     required this.onLook,
     required this.onSkip,
     required this.onAgents,
+    this.onFirstAgent,
+    this.onExplore,
     this.uses = const [],
     this.onAction,
   });
   final String Function(String) tr;
   final bool busy, skipSearch, searched;
   final VoidCallback onLook, onSkip, onAgents;
+  final VoidCallback? onFirstAgent, onExplore;
   final List<Map<String, dynamic>> uses;
   final void Function(List<String> action)? onAction;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final intro = Text(
-      '${tr('Welcome to {0}').replaceAll('{0}', 'Maprisma')}\n${tr(_separateMountHint)}\n${tr(_simplifyHint)}\n${tr('Only this PC is inspected. Nothing is sent and no detected program is run. You can skip the disk search.')}',
-    );
-    final actions = [
-      if (!skipSearch && !searched) ...[
-        TextButton(
-          onPressed: busy ? null : onLook,
-          child: Text(tr('Look at this PC')),
+    final size = MediaQuery.sizeOf(context);
+    final short = size.height < 560;
+    final find = !skipSearch && !searched;
+    const privacy =
+        'Only this PC is inspected. Nothing is sent and no detected program is run. You can skip the disk search.';
+    void explain() {
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tr('Tools on another drive?')),
+          content: SingleChildScrollView(
+            child: Text(
+              '${tr(_separateMountHint)}\n\n${tr(_simplifyHint)}\n\n${tr(privacy)}',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Close')),
+            ),
+          ],
         ),
-        TextButton(onPressed: busy ? null : onSkip, child: Text(tr('Skip'))),
-      ],
-      TextButton(onPressed: busy ? null : onAgents, child: Text(tr('Agents'))),
-    ];
-    // A short window (a fresh COSMIC places one that doesn't fit at about 855×465, task 073):
-    // only the welcome line and the buttons, so the Agents card below keeps room for its list.
-    // Taller: the text, at most a fifth of the window (and 110 px), scrolling.
-    final height = MediaQuery.sizeOf(context).height;
-    if (height < 560) {
-      return MaterialBanner(
-        content: Text(
-          tr('Welcome to {0}').replaceAll('{0}', 'Maprisma'),
-          key: const ValueKey('welcome-intro'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    // Keep room for the first-use Agents list below, even on a short
+    // desktop. Wrapping and scrolling keep every action keyboard reachable.
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: short
+              ? size.height * .28
+              : (size.height * .31).clamp(140, 265),
         ),
-        // the whole welcome text (where to start, privacy) stays one click away
-        actions: [
-          TextButton(
-            key: const ValueKey('welcome-details'),
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (context) => AlertDialog(
-                content: SingleChildScrollView(child: intro),
-                actions: [
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  Text(
+                    tr('What would you like to do?'),
+                    key: const ValueKey('welcome-intro'),
+                    style: text.titleMedium,
+                  ),
+                  if (find)
+                    TextButton(
+                      key: const ValueKey('welcome-details'),
+                      onPressed: explain,
+                      child: Text(tr('Tools on another drive?')),
+                    ),
+                ],
+              ),
+              if (find)
+                Text(
+                  tr(short ? 'Local scan only. Nothing is sent.' : privacy),
+                  style: text.bodySmall,
+                ),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (find)
+                    FilledButton(
+                      onPressed: busy ? null : onLook,
+                      child: Text(tr('Find my AI tools')),
+                    ),
+                  if (onFirstAgent != null)
+                    OutlinedButton(
+                      onPressed: busy ? null : onFirstAgent,
+                      child: Text(tr('Set up my first AI')),
+                    ),
+                  if (onExplore != null)
+                    TextButton(
+                      onPressed: busy ? null : onExplore,
+                      child: Text(tr('Explore the map')),
+                    ),
+                  if (find)
+                    TextButton(
+                      onPressed: busy ? null : onSkip,
+                      child: Text(tr('Skip')),
+                    ),
                   TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(tr('Close')),
+                    onPressed: busy ? null : onAgents,
+                    child: Text(tr('Agents')),
                   ),
                 ],
               ),
-            ),
-            child: Text(tr('Details…')),
-          ),
-          ...actions,
-        ],
-      );
-    }
-    final maxHeight = (height * 0.2).clamp(48.0, 110.0);
-    return MaterialBanner(
-      content: uses.isEmpty
-          ? ConstrainedBox(
-              key: const ValueKey('welcome-intro'),
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: SingleChildScrollView(child: intro),
-            )
-          : ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    intro,
-                    const SizedBox(height: AppSpace.md),
-                    Text(
-                      tr('What you can do with it'),
-                      style: text.titleMedium,
-                    ),
-                    const SizedBox(height: AppSpace.sm),
-                    UseCaseCards(uses: uses, tr: tr, onAction: onAction),
-                  ],
+              if (uses.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.md),
+                Text(tr('What you can do with it'), style: text.titleMedium),
+                const SizedBox(height: AppSpace.sm),
+                UseCaseCards(
+                  uses: uses,
+                  tr: tr,
+                  onAction: busy ? null : onAction,
                 ),
-              ),
-            ),
-      actions: actions,
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -24,6 +24,67 @@ const profiles = [
 ];
 
 void main() {
+  testWidgets(
+    'saving a changed setup request removes an outdated proposal before applying it',
+    (tester) async {
+      var saved = {
+        ...project(),
+        'setup_proposal': {
+          'target': 'run',
+          'team': [],
+          'rationale': 'Initial proposal',
+        },
+      };
+      final calls = <String>[];
+      await mount(tester, (op, params) async {
+        calls.add(op);
+        if (op == 'list') {
+          return {
+            'projects': [saved],
+          };
+        }
+        if (op == 'profiles') return {'profiles': profiles};
+        if (op == 'save') {
+          saved = {...saved, ...params, 'revision': 2}
+            ..remove('setup_proposal');
+        }
+        return {'project': saved};
+      });
+      await tester.tap(find.text('Saved project'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Team'));
+      await tester.pumpAndSettle();
+      expect(find.text('Who does this work?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Setup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Who should suggest the team?'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'AI setup request'),
+        'Changed request',
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Use proposed team'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.text('Save changes first, then review the proposal again.'),
+        findsOneWidget,
+      );
+      final save = find.text('Save changes');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('No AI setup proposal yet.'), findsOneWidget);
+      expect(find.text('Use proposed team'), findsNothing);
+      expect(calls, isNot(contains('setup_apply')));
+    },
+  );
+
   // Edits outside the title, goal, folder and plan fields count as changes
   // too: Save becomes available and leaving asks (task 086 review round 4).
   for (final (tab, label) in [

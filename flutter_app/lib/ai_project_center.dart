@@ -13,6 +13,7 @@ import 'project_git_pane.dart';
 import 'project_messages.dart';
 import 'project_page_parts.dart';
 import 'project_permission_banner.dart';
+import 'project_prompts.dart';
 import 'project_schedule.dart';
 import 'project_working.dart';
 import 'window_popup.dart';
@@ -77,6 +78,9 @@ class AiProjectCenterPage extends StatefulWidget {
 
 class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   final _title = TextEditingController();
+  final _goalFocus = FocusNode();
+  final _permissionKey = GlobalKey();
+  bool _promptsOn = false;
   final _brief = TextEditingController();
   final _path = TextEditingController();
   final _plan = TextEditingController();
@@ -699,6 +703,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _goalFocus.dispose();
     for (final node in _cardFocus.values) {
       node.dispose();
     }
@@ -994,6 +999,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       setState(() {
         final caps = results[0]['capabilities'];
         _board = caps is List && caps.contains('board');
+        _promptsOn = caps is List && caps.contains('prompts');
         _messagesOn = caps is List && caps.contains('messages');
         _order = _board && caps is List && caps.contains('order');
         _scheduleOn = _board && caps is List && caps.contains('schedule');
@@ -1847,6 +1853,157 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     ],
   );
 
+  bool get _protectedGoal =>
+      _project?['approval_valid'] == true ||
+      _project?['approved_version'] != null ||
+      {'paused', 'interrupted', 'failed'}.contains(_project?['status']);
+
+  bool get _goalLocked =>
+      _busy || _running || _project?['processes_stopping'] == true;
+
+  Future<void> _promptDialog({
+    bool save = false,
+    bool fromBoard = false,
+  }) async {
+    if (_busy || _confirming || !_promptsOn || (!fromBoard && _goalLocked)) {
+      return;
+    }
+    final original = _brief.value;
+    final oldId = _project?['id'];
+    final oldRevision = _baseRevision;
+    final selection = original.selection;
+    final text = selection.isValid && !selection.isCollapsed
+        ? selection.textInside(original.text)
+        : original.text;
+    var fresh = fromBoard;
+    Object? result;
+    setState(() => _confirming = true);
+    try {
+      if (!fromBoard && !save && _protectedGoal) {
+        final choice = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(tr('Use prompt')),
+            content: Text(
+              tr(
+                'Saving a changed goal can cancel approval and reset progress. A new draft leaves the saved project unchanged.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Cancel')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('Edit current goal')),
+              ),
+              FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(tr('Start a new draft')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || choice == null) return;
+        fresh = choice;
+      }
+      result = await showDialog<Object>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => ProjectPrompts(
+          call: widget.onCall,
+          tr: tr,
+          goal: fresh ? TextEditingValue.empty : original,
+          saveText: save ? text : null,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+    if (!mounted || result == null) return;
+    if (save) {
+      if (result == true) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('Prompt saved.'))));
+      }
+      return;
+    }
+    if (result is! TextEditingValue || !_promptsOn || _busy) return;
+    if (fresh) {
+      // Only leave once a prompt was chosen. _choose asks about unsaved work.
+      if (!await _choose(null) || !mounted) return;
+      setState(() {
+        _openedId = null;
+        _projectOpen = _board;
+      });
+    } else if (_goalLocked ||
+        oldId != _project?['id'] ||
+        oldRevision != _baseRevision ||
+        oldRevision != _project?['revision'] ||
+        original.text != _brief.text) {
+      setState(
+        () => _error = tr('This project changed. Reload it before saving.'),
+      );
+      return;
+    }
+    final before = fresh ? TextEditingValue.empty : original;
+    final generation = _selection;
+    final revision = _baseRevision;
+    final inserted = result;
+    _brief.value = inserted;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == 0 && generation == _selection) {
+        _goalFocus.requestFocus();
+      }
+    });
+    final messages = ScaffoldMessenger.of(context);
+    messages.hideCurrentSnackBar();
+    messages.showSnackBar(
+      SnackBar(
+        content: Text(tr('Prompt inserted.')),
+        action: SnackBarAction(
+          label: tr('Undo'),
+          onPressed: () {
+            if (!mounted ||
+                _goalLocked ||
+                generation != _selection ||
+                revision != _baseRevision ||
+                _brief.text != inserted.text) {
+              return;
+            }
+            _brief.value = before;
+            if (_tab == 0) _goalFocus.requestFocus();
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _promptActions() => Wrap(
+    alignment: WrapAlignment.end,
+    spacing: AppSpace.sm,
+    children: [
+      TextButton.icon(
+        onPressed: _goalLocked ? null : () => _promptDialog(),
+        icon: const Icon(Icons.notes_outlined),
+        label: Text(tr('Use prompt')),
+      ),
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _brief,
+        builder: (context, value, _) => TextButton.icon(
+          onPressed: _goalLocked || value.text.trim().isEmpty
+              ? null
+              : () => _promptDialog(save: true),
+          icon: const Icon(Icons.bookmark_add_outlined),
+          label: Text(tr('Save as prompt')),
+        ),
+      ),
+    ],
+  );
+
   Widget _field(
     TextEditingController controller,
     String label, {
@@ -1856,7 +2013,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     padding: const EdgeInsets.only(bottom: AppSpace.lg),
     child: TextField(
       controller: controller,
-      enabled: !_busy && !_running,
+      focusNode: controller == _brief ? _goalFocus : null,
+      enabled: controller == _brief ? !_goalLocked : !_busy && !_running,
       minLines: lines,
       maxLines: lines == 1 ? 1 : null,
       decoration: InputDecoration(
@@ -1907,6 +2065,10 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _phaseSelector(),
+        Text(
+          tr('This AI suggests a team. You review it before anyone starts.'),
+        ),
+        const SizedBox(height: AppSpace.md),
         TextField(
           controller: _setupRequest,
           enabled: !_busy && !_running,
@@ -1915,7 +2077,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           decoration: InputDecoration(
             labelText: tr('AI setup request'),
             hintText: tr(
-              'Example: use Claude with agy and Pi using llama and the optimal model for this project.',
+              'Suggest a team to review this change and test it on Windows and Linux.',
             ),
             border: const OutlineInputBorder(),
           ),
@@ -1931,7 +2093,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
           DropdownButtonFormField<String>(
             key: ValueKey('setup-helper-$_phase-$_setupHelper'),
             initialValue: _setupHelper,
-            decoration: InputDecoration(labelText: tr('Setup helper')),
+            decoration: InputDecoration(
+              labelText: tr('Who should suggest the team?'),
+            ),
             items: [
               for (final helper in _setupHelpers)
                 DropdownMenuItem(
@@ -2055,6 +2219,17 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
             Text(
               '${tr('Excluded runtimes')}: ${(proposal['excluded_runtimes'] as List).map((id) => _runtimes.where((r) => r['key'] == id).firstOrNull?['name'] ?? id).join(', ')}',
             ),
+          if (_dirty && !_running && !protectedCheckpoint)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(tr('Save changes first, then review the proposal again.')),
+                TextButton(
+                  onPressed: _busy ? null : () => _perform('save'),
+                  child: Text(tr('Save changes')),
+                ),
+              ],
+            ),
           Align(
             alignment: Alignment.centerLeft,
             child: FilledButton(
@@ -2079,7 +2254,11 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     padding: const EdgeInsets.only(top: AppSpace.xs),
     child: Row(
       children: [
-        Icon(Icons.warning_amber, size: 16, color: StatusColors.warnFor(context)),
+        Icon(
+          Icons.warning_amber,
+          size: 16,
+          color: StatusColors.warnFor(context),
+        ),
         const SizedBox(width: AppSpace.xs),
         Expanded(
           child: Text(
@@ -2310,7 +2489,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   child: DropdownButtonFormField<String>(
                     key: ValueKey('agent-$_selection-$index'),
                     initialValue: profile?['id'] as String?,
-                    decoration: InputDecoration(labelText: tr('Agent profile')),
+                    decoration: InputDecoration(
+                      labelText: tr('Who does this work?'),
+                    ),
                     items: [
                       for (final p in _profiles)
                         DropdownMenuItem(
@@ -2428,11 +2609,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                 key: ValueKey(
                   'transport-$_selection-$index-${member['agent']}',
                 ),
-                initialValue:
-                    const {
-                      'acp',
-                      'cli',
-                    }.contains(member['transport'])
+                initialValue: const {'acp', 'cli'}.contains(member['transport'])
                     ? member['transport'] as String
                     : 'auto',
                 decoration: InputDecoration(labelText: tr('Transport')),
@@ -3221,6 +3398,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
     0 => Column(
       children: [
         _field(_title, 'Project title'),
+        if (_promptsOn) _promptActions(),
         _field(_brief, 'Project goal', lines: 5),
         _field(_path, 'Working folder'),
         Align(
@@ -3350,8 +3528,12 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
               const SizedBox(width: 12),
               DropdownButton<String>(
                 key: const ValueKey('goal-escalation-policy'),
-                value: const ['ask', 'auto_in_project', 'skip_and_report']
-                        .contains(_escalationPolicy)
+                value:
+                    const [
+                      'ask',
+                      'auto_in_project',
+                      'skip_and_report',
+                    ].contains(_escalationPolicy)
                     ? _escalationPolicy
                     : 'ask',
                 onChanged: _busy || _running
@@ -3433,11 +3615,20 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
 
   Widget _editorFor(bool narrow, bool approved) {
     final status = _project?['status'];
-    Widget button(String label, String operation, {bool enabled = true}) =>
-        FilledButton.tonal(
-          onPressed: _busy || !enabled ? null : () => _perform(operation),
-          child: Text(tr(label)),
-        );
+    void act(String op) {
+      if (op == 'open_plan') {
+        setState(() => _tab = 1);
+      } else if (op == 'rework') {
+        _reworkProject();
+      } else {
+        _perform(op);
+      }
+    }
+
+    Widget button(String label, String operation) => FilledButton(
+      onPressed: _busy ? null : () => act(operation),
+      child: Text(tr(label)),
+    );
     final onBoard = _board && _projectOpen;
     const tabs = ['Goal', 'Plan', 'Team', 'Activity', 'Setup'];
     return Column(
@@ -3583,6 +3774,7 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ),
                 if (_project != null)
                   ProjectPermissionBanner(
+                    key: _permissionKey,
                     project: _project!,
                     busy: _busy,
                     tr: tr,
@@ -3639,8 +3831,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                       !{'paused', 'interrupted', 'failed'}.contains(status),
                 ),
                 (
-                  'Approve plan',
-                  'review',
+                  onBoard && _tab != 1 ? 'Review plan' : 'Approve plan',
+                  onBoard && _tab != 1 ? 'open_plan' : 'review',
                   !_running &&
                       _plan.text.trim().isNotEmpty &&
                       (!approved || status == 'completed'),
@@ -3666,7 +3858,8 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ('Send back for rework', 'rework', !_running),
                 if (_project != null) ('Delete project', 'delete', !_running),
               ];
-              if (!narrow && box.maxWidth >= 600) {
+              // Older backends without the Projects board use the original editor.
+              if (!onBoard && !narrow && box.maxWidth >= 600) {
                 return Wrap(
                   spacing: AppSpace.sm,
                   runSpacing: AppSpace.sm,
@@ -3683,15 +3876,16 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   ],
                 );
               }
-              // Narrow: the one primary action for this state, the others
+              // Show one primary action for this state, the others
               // in a menu, so the body keeps its height.
               // Edited: saving comes first (an edit voids the approval).
               final preferred = [
-                if (_dirty) 'save',
                 'pause',
+                if (_dirty) 'save',
                 'accept',
                 'continue',
                 'run',
+                'open_plan',
                 'review',
                 'save',
                 'plan',
@@ -3705,6 +3899,17 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                   .firstOrNull;
               return Row(
                 children: [
+                  if (_project?['pending_permission'] is Map)
+                    Flexible(
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.shield_outlined),
+                        onPressed: () {
+                          final target = _permissionKey.currentContext;
+                          if (target != null) Scrollable.ensureVisible(target);
+                        },
+                        label: Text(tr('Review permission')),
+                      ),
+                    ),
                   if (primary != null)
                     Expanded(child: button(primary.$1, primary.$2))
                   else
@@ -3714,8 +3919,17 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                     key: const ValueKey('project-more'),
                     tooltip: tr('More'),
                     enabled: !_busy,
-                    onSelected: (op) =>
-                        op == 'rework' ? _reworkProject() : _perform(op),
+                    onSelected: act,
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpace.sm),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.more_horiz),
+                          if (!narrow) Text(tr('More')),
+                        ],
+                      ),
+                    ),
                     itemBuilder: (context) => [
                       for (final (label, op, enabled) in actions)
                         if (op != primary?.$2)
@@ -3844,6 +4058,9 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
                             view: _view,
                             onView: (v) => setState(() => _view = v),
                             onOpen: (p) => _openFromBoard(p),
+                            onPrompt: _promptsOn && !_busy && !_unavailable
+                                ? () => _promptDialog(fromBoard: true)
+                                : null,
                             onNew: _busy || _unavailable
                                 ? null
                                 : () => _openFromBoard(null),

@@ -14,6 +14,7 @@ import 'agent_action_dialog.dart';
 import 'dictation_card.dart';
 import 'model_removal_dialog.dart';
 import 'overlay_window.dart';
+import 'prompt_picker.dart';
 import 'core_client.g.dart';
 import 'providers_view.dart' show modelSize;
 import 'task_card.dart' show TaskReview;
@@ -556,6 +557,8 @@ class MapSmartCard extends StatefulWidget {
     this.checkingHelpers = false,
     this.helpersFailed = false,
     this.onCheckHelpers,
+    this.onHelperSettings,
+    this.onDefaultHelper,
     this.client,
     this.initialPrompt,
     this.onMoveToColumn,
@@ -614,6 +617,8 @@ class MapSmartCard extends StatefulWidget {
   final List<Map<String, dynamic>> helpers;
   final bool checkingHelpers, helpersFailed;
   final VoidCallback? onCheckHelpers;
+  final VoidCallback? onHelperSettings;
+  final ValueChanged<String>? onDefaultHelper;
   final CoreClient? client;
   final String? initialPrompt;
   final void Function(String column, String request)? onMoveToColumn;
@@ -643,6 +648,41 @@ class _MapSmartCardState extends State<MapSmartCard> {
   int? _editingPrompt;
   String? _editGroup;
   bool _showSuggestions = false;
+  bool _optionsOpen = false;
+  bool _suggestionsFailed = false;
+  TextEditingValue? _beforeInsert;
+  String? _insertedText;
+  String? _unchangedExample;
+  String? _incomingQuestion;
+  String? _defaultHelper;
+  String? _knownHelperName;
+  List<Object>? _editingItems;
+
+  bool get _inPicker =>
+      !widget.showBar && _showSuggestions && _step == _SmartStep.idle;
+  String? get _helperCommand => smartHelperChosen.value ?? _defaultHelper;
+
+  // Preserve the recipient even if a refresh changes availability or order.
+  void _rememberHelper() {
+    if (widget.showBar ||
+        !widget.open ||
+        widget.checkingHelpers ||
+        widget.helpersFailed) {
+      return;
+    }
+    if (smartHelperChosen.value == null && widget.helpers.isNotEmpty) {
+      if (_defaultHelper == null) {
+        _defaultHelper = widget.helpers.first['command'] as String?;
+        if (_defaultHelper case final String command) {
+          widget.onDefaultHelper?.call(command);
+        }
+      }
+    }
+    final helper = _activeHelper;
+    if (helper != null) _knownHelperName = helper['name'] as String?;
+    if (helper?['web_search'] != true) _configurationWeb = false;
+  }
+
   bool _suggestionsReady = false;
   bool _savingSuggestions = false;
   int _suggestionsRead = 0;
@@ -770,9 +810,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
       return null;
     }
     for (final h in widget.helpers) {
-      if (h['command'] == smartHelperChosen.value) return h;
+      if (h['command'] == _helperCommand) return h;
     }
-    return !widget.showBar && smartHelperChosen.value != null
+    return !widget.showBar && _helperCommand != null
         ? null
         : widget.helpers.first;
   }
@@ -784,7 +824,10 @@ class _MapSmartCardState extends State<MapSmartCard> {
     if (mounted) {
       setState(() {
         _sharePrevious = false;
-        if (_activeHelper?['web_search'] != true) _configurationWeb = false;
+        _knownHelperName = null;
+        _defaultHelper = null;
+        _rememberHelper();
+        _configurationWeb = false;
         if (_previousHelper != smartHelperChosen.value) _previousContext = null;
       });
     }
@@ -794,8 +837,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.open) return;
       if (_step == _SmartStep.idle &&
+          !_inPicker &&
           widget.takesRequests &&
-          widget.helpers.isNotEmpty) {
+          (!widget.showBar || widget.helpers.isNotEmpty)) {
         _fieldFocus.requestFocus();
       } else if (!_cardFocus.hasFocus) {
         _cardFocus.requestFocus();
@@ -806,6 +850,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
   @override
   void initState() {
     super.initState();
+    _rememberHelper();
     smartHelperChosen.addListener(_helperChanged);
     if (widget.open) unawaited(_refreshVoice());
     dictationChanged.addListener(_loadDictation);
@@ -827,6 +872,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
   @override
   void didUpdateWidget(covariant MapSmartCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _rememberHelper();
     if ((oldWidget.client == null && widget.client != null) ||
         (!oldWidget.open && widget.open)) {
       unawaited(_loadAskPrompts());
@@ -868,8 +914,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
             widget.promptTrigger != oldWidget.promptTrigger) &&
         widget.initialPrompt!.isNotEmpty) {
       _leaveMcpForm();
-      _clearExchange();
-      _prompt.text = widget.initialPrompt!;
+      _offerQuestion(widget.initialPrompt!);
       _step = _SmartStep.idle;
     }
     if (widget.statusTrigger != oldWidget.statusTrigger &&
@@ -1080,6 +1125,10 @@ class _MapSmartCardState extends State<MapSmartCard> {
   /// goes on in the background: the window only closes.
   void _back() {
     if (_previewBusy) return;
+    if (_inPicker) {
+      _leavePicker();
+      return;
+    }
     if (_step == _SmartStep.connectReview && !_applyingConnect) {
       setState(() => _step = _previewOrigin);
       return;
@@ -1178,6 +1227,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
   void _newQuestion() {
     if (_previewBusy) return;
     _runToken++;
+    _forgetInsertion();
+    _incomingQuestion = null;
     _prompt.clear();
     _activeProposal = null;
     _activeCandidate = null;
@@ -1232,6 +1283,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
       _previousHelper = helper['command'] as String;
     }
     _lastClarification = answer;
+    _forgetInsertion();
+    _incomingQuestion = null;
     if (widget.showBar && parsed.column != _column) {
       setState(() => _column = parsed.column);
       widget.onColumnChanged?.call(parsed.column);
@@ -1813,13 +1866,15 @@ class _MapSmartCardState extends State<MapSmartCard> {
     }
     // The local helper's name carries its server and address; no cost or
     // privacy claim is made for it (_forwardWarning says what may happen).
-    final cost = widget.tr(
-      helper == null || helper['local'] == true
-          ? ''
-          : widget.showBar
-          ? 'Uses plan/tokens'
-          : 'Online · uses plan/tokens',
-    );
+    final cost = helper == null
+        ? ''
+        : widget.tr(
+            helper['local'] == true
+                ? 'Local server'
+                : widget.showBar
+                ? 'Uses plan/tokens'
+                : 'Online · uses plan/tokens',
+          );
     final free =
         _step == _SmartStep.idle ||
         (!widget.showBar &&
@@ -1890,8 +1945,6 @@ class _MapSmartCardState extends State<MapSmartCard> {
           flex: 2,
           child: Text(
             cost,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
           ),
         ),
@@ -1916,7 +1969,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
     return switch (_step) {
       _SmartStep.idle when !widget.takesRequests => const [],
       _SmartStep.idle
-          when widget.helpers.isEmpty &&
+          when widget.showBar &&
+              widget.helpers.isEmpty &&
               !widget.checkingHelpers &&
               !widget.helpersFailed =>
         [
@@ -2225,9 +2279,15 @@ class _MapSmartCardState extends State<MapSmartCard> {
       setState(() {
         _askPrompts = smartPromptsFromSetting(settings['ask_prompts']);
         _suggestionsReady = true;
+        _suggestionsFailed = false;
       });
     } catch (_) {
-      // Built-in suggestions until the settings can be read.
+      if (mounted && generation == _suggestionsRead) {
+        setState(() {
+          _suggestionsReady = false;
+          _suggestionsFailed = true;
+        });
+      }
     }
   }
 
@@ -2240,13 +2300,22 @@ class _MapSmartCardState extends State<MapSmartCard> {
 
   /// Keeps [items] as [column]'s suggestions (null: the built-in ones again)
   /// and saves the setting.
-  Future<void> _storePrompts(String column, List<Object>? items) async {
+  Future<void> _storePrompts(
+    String column,
+    List<Object>? items, {
+    bool added = false,
+  }) async {
     final client = widget.client;
     if (client == null || !_suggestionsReady || _savingSuggestions) return;
+    final submittedDraft = added ? _prompt.text : null;
     _suggestionsRead++;
-    setState(() => _savingSuggestions = true);
+    setState(() {
+      _promptNote = '';
+      _savingSuggestions = true;
+    });
     try {
       final settings = await client.settingsGet();
+      if (!mounted) return;
       final raw = settings['ask_prompts'];
       final next = {if (raw is Map) ...raw.cast<String, dynamic>()};
       final current = smartPromptsFromSetting(raw);
@@ -2264,6 +2333,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
         setState(() {
           _askPrompts = smartPromptsFromSetting(next);
           _editingPrompt = null;
+          if (submittedDraft == _prompt.text) {
+            _promptNote = widget.tr(
+              widget.showBar ? 'Saved as suggestion.' : 'Question saved.',
+            );
+          }
         });
       }
     } catch (_) {
@@ -2277,12 +2351,14 @@ class _MapSmartCardState extends State<MapSmartCard> {
     }
   }
 
-  /// The bookmark by the question: what is typed becomes a suggestion of
-  /// this category (its "Category:" prefix left out).
+  /// The central composer keeps the text it would send, including newlines.
+  /// Legacy column cards still remove the category prefix and flatten lines.
   void _saveAsPrompt() {
-    final text = smartPromptOneLine(
-      smartPromptRequest(_prompt.text, _column, widget.tr).request,
-    );
+    final text = widget.showBar
+        ? smartPromptOneLine(
+            smartPromptRequest(_prompt.text, _column, widget.tr).request,
+          )
+        : _prompt.text.trim();
     final group = widget.showBar ? _column : 'general';
     final items = _promptItems(group);
     String note;
@@ -2297,8 +2373,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
           .tr('At most {0} suggestions: remove one first.')
           .replaceAll('{0}', '$smartPromptMax');
     } else {
-      unawaited(_storePrompts(group, [...items, text]));
-      note = widget.tr('Saved as suggestion.');
+      unawaited(_storePrompts(group, [...items, text], added: true));
+      return;
     }
     setState(() => _promptNote = note);
   }
@@ -2315,6 +2391,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
     if (position < 0 || position >= items.length) return;
     _promptEdit.text = _promptText(items[position]);
     setState(() {
+      _editingItems = items;
       _editingPrompt = position;
       _editGroup = group;
       _promptNote = '';
@@ -2329,7 +2406,15 @@ class _MapSmartCardState extends State<MapSmartCard> {
     final position = _editingPrompt;
     if (position == null) return;
     final items = [..._promptItems(group)];
-    final text = smartPromptOneLine(_promptEdit.text);
+    final text = widget.showBar
+        ? smartPromptOneLine(_promptEdit.text)
+        : _promptEdit.text.trim();
+    if (save && !listEquals(items, _editingItems)) {
+      setState(
+        () => _promptNote = widget.tr('Could not save the suggestions.'),
+      );
+      return;
+    }
     if (!save ||
         position >= items.length ||
         text == _promptText(items[position])) {
@@ -2350,7 +2435,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
       items[position] = text;
       unawaited(_storePrompts(group, items));
     }
-    _fieldFocus.requestFocus();
+    if (!_inPicker) _fieldFocus.requestFocus();
   }
 
   void _pickPrompt(Object item) {
@@ -2361,10 +2446,18 @@ class _MapSmartCardState extends State<MapSmartCard> {
     final text = item is int ? widget.tr(example.trimRight()) : example;
     final prompt =
         '${widget.showBar ? '${widget.tr(title)}: ' : ''}$text${item is int && example.endsWith(' ') ? ' ' : ''}';
+    if (!widget.showBar) {
+      _insertQuestion(prompt, example: true);
+      return;
+    }
     setState(() {
       _prompt.text = prompt;
       _prompt.selection = TextSelection.collapsed(offset: prompt.length);
     });
+    _focusQuestion();
+  }
+
+  void _focusQuestion() {
     _fieldFocus.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final field = _fieldFocus.context;
@@ -2581,6 +2674,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
 
   /// Ctrl+Enter: a line break at the cursor (Enter alone asks).
   void _newLine() {
+    if (!widget.showBar) setState(_forgetInsertion);
     final value = _prompt.value;
     final sel = value.selection.isValid
         ? value.selection
@@ -2591,9 +2685,290 @@ class _MapSmartCardState extends State<MapSmartCard> {
     );
   }
 
-  Widget _unifiedComposer(ColorScheme colors) {
+  void _forgetInsertion() {
+    _beforeInsert = null;
+    _insertedText = null;
+    _unchangedExample = null;
+    _promptNote = '';
+  }
+
+  // A contextual question can arrive while a different draft is hidden.
+  void _offerQuestion(String text) {
+    _clearExchange();
+    _showSuggestions = false;
+    _editingPrompt = null;
+    if (!widget.showBar && _prompt.text.isNotEmpty && _prompt.text != text) {
+      _incomingQuestion = text;
+    } else {
+      _forgetInsertion();
+      _incomingQuestion = null;
+      _prompt.text = text;
+    }
+  }
+
+  void _insertQuestion(
+    String text, {
+    bool replace = false,
+    bool example = false,
+  }) {
+    final old = _prompt.value;
+    // The starter chips can cycle until the user actually edits a starter.
+    final cycle = example && old.text == _unchangedExample;
+    final at = old.selection.isValid
+        ? old.selection.extentOffset
+        : old.text.length;
+    final overwrite = replace || cycle || old.text.isEmpty;
+    // Keep an inserted question readable even at a word boundary.
+    final before = at > 0 && old.text[at - 1].trim().isNotEmpty;
+    final after = at < old.text.length && old.text[at].trim().isNotEmpty;
+    final insertion = "${before ? ' ' : ''}$text${after ? ' ' : ''}";
+    final combined = overwrite
+        ? text
+        : old.text.replaceRange(at, at, insertion);
+    if (combined.length > 2000) {
+      setState(
+        () => _promptNote = widget.tr(
+          'Keep your question within 2,000 characters.',
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _clearExchange();
+      _forgetInsertion();
+      _incomingQuestion = null;
+      if (old.text.isNotEmpty && !cycle) {
+        _beforeInsert = old;
+        _insertedText = combined;
+      }
+      if (example && overwrite) _unchangedExample = combined;
+      _showSuggestions = false;
+      _prompt.value = TextEditingValue(
+        text: combined,
+        selection: TextSelection.collapsed(
+          offset: overwrite ? combined.length : at + insertion.length,
+        ),
+      );
+    });
+    _focusQuestion();
+  }
+
+  void _leavePicker() {
+    setState(() {
+      _promptNote = '';
+      if (_editingPrompt != null) {
+        _editingPrompt = null;
+      } else {
+        _showSuggestions = false;
+      }
+    });
+    if (!_showSuggestions) _focusOpenCard();
+  }
+
+  Widget _promptFeedback() => Semantics(
+    liveRegion: true,
+    child: Text(_promptNote, key: const ValueKey('smart-prompt-note')),
+  );
+
+  Widget _questionPicker() {
     final tr = widget.tr;
+    final editable = _suggestionsReady && !_savingSuggestions;
+    final editing = _editingPrompt != null;
     final groups = ['general', for (final entry in mapSmartColumns) entry.$1];
+    final items = <PromptChoice>[];
+    final positions = <String, (String, int)>{};
+    for (final builtins in [false, true]) {
+      for (final group in groups) {
+        for (final (i, item) in _promptItems(group).indexed) {
+          if ((item is int) != builtins) continue;
+          final id = '$group-$i';
+          positions[id] = (group, i);
+          items.add((
+            id: id,
+            group: tr(builtins ? 'Examples' : 'Saved questions'),
+            title: item is int
+                ? tr(smartPromptExamples[item].$3)
+                : item as String,
+            text: item is int
+                ? tr(smartPromptExamples[item].$4.trimRight()) +
+                      (smartPromptExamples[item].$4.endsWith(' ') ? ' ' : '')
+                : item as String,
+          ));
+        }
+      }
+    }
+    final resettable = mapSmartColumns.where(
+      (e) => _askPrompts.containsKey(e.$1),
+    );
+    return Padding(
+      padding: const EdgeInsets.all(AppSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_promptNote.isNotEmpty) _promptFeedback(),
+          if (_savingSuggestions) const LinearProgressIndicator(),
+          if (editing)
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const ValueKey('smart-prompt-edit-field'),
+                      controller: _promptEdit,
+                      focusNode: _promptEditFocus,
+                      autofocus: true,
+                      readOnly: _savingSuggestions,
+                      minLines: 2,
+                      maxLines: 5,
+                      textInputAction: TextInputAction.newline,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: tr('Edit suggestion'),
+                        border: controlBorder(context),
+                      ),
+                    ),
+                    Wrap(
+                      children: [
+                        TextButton(
+                          onPressed: _leavePicker,
+                          child: Text(tr('Cancel')),
+                        ),
+                        FilledButton(
+                          key: const ValueKey('smart-prompt-edit-done'),
+                          onPressed:
+                              !editable || _promptEdit.text.trim().isEmpty
+                              ? null
+                              : () => _finishPromptEdit(true),
+                          child: Text(tr('Save')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: PromptPicker(
+                items: items,
+                tr: tr,
+                onCancel: _leavePicker,
+                onInsert: (item) => _insertQuestion(item.text),
+                insertLabel: tr('Insert into question'),
+                headerAction: resettable.isEmpty
+                    ? null
+                    : PopupMenuButton<String>(
+                        tooltip: tr('Back to the built-in suggestions'),
+                        enabled: editable,
+                        icon: const Icon(Icons.restore),
+                        onSelected: (group) => _storePrompts(group, null),
+                        itemBuilder: (_) => [
+                          for (final (group, name) in resettable)
+                            PopupMenuItem(
+                              value: group,
+                              child: Text(
+                                '${tr('Back to the built-in suggestions')} · ${tr(name)}',
+                              ),
+                            ),
+                        ],
+                      ),
+                actions: (item) {
+                  final (group, i) = positions[item.id]!;
+                  return Wrap(
+                    children: [
+                      if (_prompt.text.isNotEmpty)
+                        TextButton(
+                          key: const ValueKey('smart-replace-question'),
+                          onPressed: () =>
+                              _insertQuestion(item.text, replace: true),
+                          child: Text(tr('Replace question')),
+                        ),
+                      IconButton(
+                        key: ValueKey('smart-prompt-edit-$group-$i'),
+                        tooltip: tr('Edit suggestion'),
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: editable
+                            ? () => _startPromptEdit(group, i)
+                            : null,
+                      ),
+                      IconButton(
+                        key: ValueKey('smart-prompt-delete-$group-$i'),
+                        tooltip: tr('Remove suggestion'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: editable
+                            ? () => _removePrompt(group, i)
+                            : null,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _helperStatus() {
+    final tr = widget.tr;
+    final firstAgent = widget.status?.onAction;
+    final checking = widget.checkingHelpers;
+    final failed = widget.helpersFailed;
+    final missing = !checking && !failed && _activeHelper == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (checking)
+          Text(tr('Checking…'))
+        else if (failed)
+          Text(tr('Maprisma couldn’t check your helpers.'))
+        else if (missing && _helperCommand != null)
+          Text(
+            tr(
+              '{0} is unavailable. Choose another helper.',
+            ).replaceAll('{0}', _knownHelperName ?? _helperCommand!),
+          )
+        else if (missing)
+          Text(tr('Choose an AI to answer this question.'))
+        else
+          _forwardWarning(),
+        Wrap(
+          spacing: AppSpace.sm,
+          children: [
+            if (!checking &&
+                (failed || missing) &&
+                widget.onCheckHelpers != null)
+              OutlinedButton(
+                onPressed: widget.onCheckHelpers,
+                child: Text(tr('Retry')),
+              ),
+            if (missing && widget.helpers.isEmpty && firstAgent != null)
+              OutlinedButton(
+                key: const ValueKey('smart-no-helper-action'),
+                onPressed: () {
+                  _close(refocus: false);
+                  firstAgent(const ['firstagent']);
+                },
+                child: Text(tr('Set up helper')),
+              ),
+            if (widget.onHelperSettings != null)
+              TextButton.icon(
+                key: const ValueKey('smart-helper-settings'),
+                onPressed: widget.onHelperSettings,
+                icon: const Icon(Icons.settings_outlined),
+                label: Text(tr('Helper settings')),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _unifiedComposer() {
+    final tr = widget.tr;
+    final canResearch = _activeHelper?['web_search'] == true;
+    final askTip = '${tr('Ask')} · ${tr('Enter asks, Ctrl+Enter: new line.')}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2606,94 +2981,147 @@ class _MapSmartCardState extends State<MapSmartCard> {
               control: true,
             ): _newLine,
           },
-          child: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: _prompt,
-            builder: (context, value, _) {
-              final valid =
-                  smartPromptRequest(value.text, 'auto', tr).request.isEmpty
-                  ? ''
-                  : value.text.trim();
-              final ready =
-                  _activeHelper != null &&
-                  widget.client != null &&
-                  _partial.isEmpty &&
-                  valid.isNotEmpty &&
-                  valid.length <= 2000;
-              return TextField(
-                controller: _prompt,
-                focusNode: _fieldFocus,
-                autofocus: true,
-                minLines: 1,
-                maxLines: 4,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => _ask(),
-                decoration: InputDecoration(
-                  hintText: tr('Ask about your AI setup…'),
-                  helperText: _partial.isEmpty ? null : _partial,
-                  errorText: valid.length > 2000
-                      ? tr('Keep your question within 2,000 characters.')
-                      : null,
-                  border: controlBorder(context),
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_voiceStatus.usable)
-                        MicButton(
-                          appId: 'com.maprisma.Maprisma',
-                          tr: tr,
-                          controller: _prompt,
-                          focusNode: _fieldFocus,
-                          onPartial: (text) {
-                            if (mounted) setState(() => _partial = text);
-                          },
-                        ),
-                      IconButton(
-                        key: const ValueKey('smart-send'),
-                        tooltip: tr('Ask'),
-                        onPressed: ready ? () => _ask() : null,
-                        icon: const Icon(Icons.send),
-                      ),
-                    ],
+          child: LayoutBuilder(
+            builder: (context, box) => ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _prompt,
+              builder: (context, value, _) {
+                final valid =
+                    smartPromptRequest(value.text, 'auto', tr).request.isEmpty
+                    ? ''
+                    : value.text.trim();
+                final ready =
+                    _activeHelper != null &&
+                    widget.client != null &&
+                    _partial.isEmpty &&
+                    valid.isNotEmpty &&
+                    valid.length <= 2000;
+                final send = ready ? () => _ask() : null;
+                const key = ValueKey('smart-send');
+                return TextField(
+                  key: const ValueKey('smart-question'),
+                  controller: _prompt,
+                  focusNode: _fieldFocus,
+                  autofocus: true,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onChanged: (_) {
+                    if (_beforeInsert != null ||
+                        _unchangedExample != null ||
+                        _promptNote.isNotEmpty) {
+                      setState(_forgetInsertion);
+                    }
+                  },
+                  onSubmitted: (_) => _ask(),
+                  decoration: InputDecoration(
+                    hintText: tr('Ask about your AI setup…'),
+                    helperText: _partial.isEmpty ? null : _partial,
+                    errorText: valid.length > 2000
+                        ? tr('Keep your question within 2,000 characters.')
+                        : null,
+                    border: controlBorder(context),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_voiceStatus.usable)
+                          MicButton(
+                            appId: 'com.maprisma.Maprisma',
+                            tr: tr,
+                            controller: _prompt,
+                            focusNode: _fieldFocus,
+                            onPartial: (text) {
+                              if (mounted) setState(() => _partial = text);
+                            },
+                          ),
+                        if (box.maxWidth < 440)
+                          IconButton(
+                            key: key,
+                            tooltip: askTip,
+                            onPressed: send,
+                            icon: const Icon(Icons.send),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Tooltip(
+                              message: askTip,
+                              child: FilledButton.icon(
+                                key: key,
+                                onPressed: send,
+                                icon: const Icon(Icons.send),
+                                label: Text(tr('Ask')),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
-        _voiceNotice(),
-        _forwardWarning(),
-        if (widget.checkingHelpers)
-          Text(tr('Checking…'))
-        else if (widget.helpersFailed) ...[
-          Text(tr('This helper is not ready')),
-          OutlinedButton(
-            onPressed: widget.onCheckHelpers,
-            child: Text(tr('Try again')),
+        if (_incomingQuestion case final question?)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(question),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() => _incomingQuestion = null),
+                    child: Text(tr('Cancel')),
+                  ),
+                  TextButton(
+                    onPressed: () => _insertQuestion(question, replace: true),
+                    child: Text(tr('Replace question')),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => _insertQuestion(question),
+                    child: Text(tr('Insert into question')),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ] else if (widget.helpers.isEmpty)
-          Text(tr('No AI helper is set up yet.')),
-        if (!widget.checkingHelpers &&
-            !widget.helpersFailed &&
-            widget.helpers.isNotEmpty &&
-            _activeHelper == null)
-          Text(tr('Choose a helper')),
-        const SizedBox(height: AppSpace.md),
+        if (_beforeInsert != null && _insertedText == _prompt.text)
+          TextButton.icon(
+            key: const ValueKey('smart-undo-question'),
+            icon: const Icon(Icons.undo),
+            onPressed: () {
+              setState(() {
+                if (_insertedText == _prompt.text) {
+                  _prompt.value = _beforeInsert!;
+                }
+                _forgetInsertion();
+              });
+              _fieldFocus.requestFocus();
+            },
+            label: Text(tr('Undo')),
+          ),
+        if (_configurationWeb && canResearch) _webIndicator(),
+        _voiceNotice(),
+        _helperStatus(),
+        const SizedBox(height: AppSpace.sm),
         Wrap(
           key: const ValueKey('smart-prompt-examples'),
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final (i, question) in [
-              (6, smartPromptExamples[6].$4),
-              (4, 'Why are answers slow on this PC?'),
-              (0, 'Help my agent search my notes'),
-              (2, smartPromptExamples[2].$4),
+            for (final (i, label, question) in [
+              (6, 'Find a model', smartPromptExamples[6].$4),
+              (4, 'Speed up AI', 'Why are answers slow on this PC?'),
+              (0, 'Search notes', 'Help my agent search my notes'),
+              (2, 'Check sign-in', smartPromptExamples[2].$4),
             ])
               if (_promptItems(smartPromptExamples[i].$1).contains(i))
                 ActionChip(
                   key: ValueKey('smart-example-$i'),
-                  label: Text(tr(question)),
-                  onPressed: () => _pickPrompt(tr(question)),
+                  label: Text(tr(label)),
+                  tooltip: tr(question),
+                  onPressed: _partial.isEmpty
+                      ? () => _pickPrompt(tr(question))
+                      : null,
                 ),
           ],
         ),
@@ -2701,73 +3129,68 @@ class _MapSmartCardState extends State<MapSmartCard> {
         Wrap(
           children: [
             TextButton.icon(
-              onPressed: () =>
-                  setState(() => _showSuggestions = !_showSuggestions),
+              onPressed: _partial.isNotEmpty
+                  ? null
+                  : () => setState(() {
+                      _showSuggestions = true;
+                      _promptNote = '';
+                    }),
               key: const ValueKey('smart-all-suggestions'),
               icon: const Icon(Icons.bookmarks_outlined),
-              label: Text(tr('My suggestions')),
+              label: Text(tr('Saved questions')),
             ),
             TextButton.icon(
               key: const ValueKey('smart-save-prompt'),
-              onPressed: _suggestionsReady && !_savingSuggestions
+              onPressed:
+                  _suggestionsReady && !_savingSuggestions && _partial.isEmpty
                   ? _saveAsPrompt
                   : null,
               icon: const Icon(Icons.bookmark_add_outlined),
-              label: Text(tr('Save as suggestion')),
+              label: Text(tr('Save question')),
+            ),
+            TextButton.icon(
+              key: const ValueKey('smart-options'),
+              onPressed: () => setState(() => _optionsOpen = !_optionsOpen),
+              icon: Icon(_optionsOpen ? Icons.expand_less : Icons.expand_more),
+              label: Text(tr('Options')),
             ),
           ],
         ),
-        if (_showSuggestions)
+        if (_savingSuggestions) const LinearProgressIndicator(),
+        if (_promptNote.isNotEmpty) _promptFeedback(),
+        if (_suggestionsFailed)
           Wrap(
-            spacing: 8,
-            runSpacing: 6,
             children: [
-              for (final group in groups) ...[
-                for (final (i, item) in _promptItems(group).indexed)
-                  SizedBox(
-                    width: 286,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _buildPromptChip(group, i, item),
-                      ),
-                    ),
-                  ),
-                if (_askPrompts.containsKey(group) && group != 'general')
-                  TextButton(
-                    onPressed: _savingSuggestions
-                        ? null
-                        : () => _storePrompts(group, null),
-                    child: Text(
-                      '${tr('Back to the built-in suggestions')} · ${tr(mapSmartColumns.firstWhere((e) => e.$1 == group).$2)}',
-                    ),
-                  ),
-              ],
+              Text(tr('Could not load saved questions.')),
+              TextButton(onPressed: _loadAskPrompts, child: Text(tr('Retry'))),
             ],
           ),
-        CheckboxListTile(
-          key: const ValueKey('provider-guidance-web'),
-          contentPadding: EdgeInsets.zero,
-          title: Text(tr('Search the web for provider guidance')),
-          value: _configurationWeb,
-          subtitle: Text(
-            tr(
-              _activeHelper?['web_search'] == true
-                  ? 'Uses the selected helper’s web search and may use more tokens.'
-                  : 'Choose a helper with web research to use this.',
+        if (_optionsOpen)
+          CheckboxListTile(
+            key: const ValueKey('provider-guidance-web'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('Search the web for provider guidance')),
+            value: canResearch && _configurationWeb,
+            subtitle: Text(
+              tr(
+                canResearch
+                    ? 'Uses the selected helper’s web search and may use more tokens.'
+                    : 'Choose a helper with web research to use this.',
+              ),
             ),
+            onChanged: !canResearch
+                ? null
+                : (v) => setState(() => _configurationWeb = v == true),
           ),
-          onChanged:
-              _step == _SmartStep.working ||
-                  _activeHelper?['web_search'] != true
-              ? null
-              : (v) => setState(() => _configurationWeb = v == true),
-        ),
-        if (_promptNote.isNotEmpty) Text(_promptNote),
       ],
     );
   }
+
+  Widget _webIndicator() => InputChip(
+    avatar: const Icon(Icons.public),
+    label: Text(widget.tr('Web search on')),
+    onDeleted: () => setState(() => _configurationWeb = false),
+  );
 
   bool _canSendFollow(String text, bool clarification) =>
       _activeHelper != null &&
@@ -2864,6 +3287,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => submit(),
           ),
+          if (_configurationWeb && _activeHelper?['web_search'] == true)
+            _webIndicator(),
           _voiceNotice(),
           _forwardWarning(),
         ],
@@ -2872,7 +3297,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
   }
 
   Widget _buildAsk(ColorScheme colors) {
-    if (!widget.showBar) return _unifiedComposer(colors);
+    if (!widget.showBar) return _unifiedComposer();
     if (widget.helpers.isEmpty) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -3117,8 +3542,7 @@ class _MapSmartCardState extends State<MapSmartCard> {
                   style: _statusButtonStyle,
                   onPressed: () {
                     setState(() {
-                      _clearExchange();
-                      _prompt.text = text.isEmpty ? title : '$title — $text';
+                      _offerQuestion(text.isEmpty ? title : '$title — $text');
                       _step = _SmartStep.idle;
                     });
                     _focusOpenCard();
@@ -4141,7 +4565,8 @@ class _MapSmartCardState extends State<MapSmartCard> {
         // Where opening puts it: the question field when it is shown.
         (_step == _SmartStep.idle &&
                     widget.takesRequests &&
-                    widget.helpers.isNotEmpty
+                    !_inPicker &&
+                    (!widget.showBar || widget.helpers.isNotEmpty)
                 ? _fieldFocus
                 : _cardFocus)
             .requestFocus();
@@ -4158,7 +4583,11 @@ class _MapSmartCardState extends State<MapSmartCard> {
           // Esc leaves Ask AI for the map at once; Back goes step by step.
           if (event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.escape) {
-            _close();
+            if (_inPicker) {
+              _leavePicker();
+            } else {
+              _close();
+            }
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -4167,7 +4596,9 @@ class _MapSmartCardState extends State<MapSmartCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             WindowHeader(
-              title: !widget.showBar && _step != _SmartStep.status
+              title: _inPicker
+                  ? widget.tr('Saved questions')
+                  : !widget.showBar && _step != _SmartStep.status
                   ? widget.tr('Ask AI')
                   : widget
                         .tr('Ask AI · {0}')
@@ -4175,31 +4606,35 @@ class _MapSmartCardState extends State<MapSmartCard> {
               tr: widget.tr,
               backKey: const ValueKey('smart-back'),
               onBack: _back,
-              actions: [
-                // The helper's name and cost: never wider than a third.
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 300),
-                  child: _buildHelperChoice(colors),
-                ),
-                IconButton(
-                  key: const ValueKey('smart-rules'),
-                  tooltip: widget.tr('What may be done'),
-                  // A review waits on what was checked when it opened.
-                  onPressed:
-                      _step == _SmartStep.review ||
-                          _step == _SmartStep.connectReview ||
-                          _step == _SmartStep.mcpForm
-                      ? null
-                      : () {
-                          // One window at a time: the rules take its place.
-                          _close();
-                          smartOpenRules?.call();
-                        },
-                  icon: const Icon(Icons.rule),
-                ),
-              ],
+              actions: _inPicker
+                  ? const []
+                  : [
+                      // The helper's name and cost: never wider than a third.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 300),
+                        child: _buildHelperChoice(colors),
+                      ),
+                      IconButton(
+                        key: const ValueKey('smart-rules'),
+                        tooltip: widget.tr('What may be done'),
+                        // A review waits on what was checked when it opened.
+                        onPressed:
+                            _step == _SmartStep.review ||
+                                _step == _SmartStep.connectReview ||
+                                _step == _SmartStep.mcpForm
+                            ? null
+                            : () {
+                                // One window at a time: the rules take its place.
+                                _close();
+                                smartOpenRules?.call();
+                              },
+                        icon: const Icon(Icons.rule),
+                      ),
+                    ],
             ),
-            if (_step == _SmartStep.review)
+            if (_inPicker)
+              Expanded(child: _questionPicker())
+            else if (_step == _SmartStep.review)
               Expanded(
                 child: _activeCandidate?['kind'] == 'agent_action'
                     ? AgentActionReview(

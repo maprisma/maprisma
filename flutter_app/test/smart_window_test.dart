@@ -154,35 +154,330 @@ void main() {
       });
       await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
       await tester.pumpAndSettle();
-      final own = find.byKey(const ValueKey('smart-own-agents-1'));
-      await tester.ensureVisible(own);
+      final own = find.byKey(const ValueKey('prompt-choice-agents-1'));
       await tester.tap(own);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('smart-replace-question')));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Old own one',
       );
+      await tester.tap(find.byKey(const ValueKey('smart-undo-question')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'My new question',
+      );
+      await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
+      await tester.pumpAndSettle();
+      await tester.tap(own);
+      await tester.pumpAndSettle();
       final edit = find.byKey(const ValueKey('smart-prompt-edit-agents-1'));
-      await tester.ensureVisible(edit);
       await tester.tap(edit);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('smart-prompt-edit-field')),
         'Edited',
       );
-      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.tap(find.byKey(const ValueKey('smart-prompt-edit-done')));
       await tester.pumpAndSettle();
       expect(stored['agents'], [2, 'Edited']);
-      final remove = find.descendant(
-        of: own,
-        matching: find.byIcon(Icons.close),
+      await tester.tap(own);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('smart-prompt-delete-agents-1')),
       );
-      await tester.ensureVisible(remove);
-      await tester.tap(remove);
       await tester.pumpAndSettle();
       expect(stored['agents'], [2]);
       expect(stored['models'], ['Other model']);
     });
+
+    testWidgets(
+      'a saved question previews and inserts at the cursor with no AI call',
+      (tester) async {
+        final calls = <String>[];
+        final client = CoreClient.fromCall((method, params) async {
+          calls.add(method);
+          return {
+            'ask_prompts': {
+              'general': ['Pinned question', 'A\nmodel', 'B\nmodel'],
+            },
+          };
+        });
+        await tester.pumpWidget(central(client, []));
+        await tester.pumpAndSettle();
+        final question = find.byKey(const ValueKey('smart-question'));
+        await tester.enterText(question, 'Before  after');
+        final editor = tester.widget<TextField>(question).controller!;
+        editor.selection = const TextSelection.collapsed(offset: 7);
+        await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
+        await tester.pumpAndSettle();
+        final search = find.byKey(const ValueKey('prompt-search'));
+        await tester.enterText(search, 'MODEL');
+        await tester.pumpAndSettle();
+        expect(find.text('Pinned question'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('preview-general-2')), findsOneWidget);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        expect(editor.text, 'Before B\nmodel after');
+        expect(editor.selection.extentOffset, 14);
+        expect(tester.widget<TextField>(question).focusNode!.hasFocus, isTrue);
+        await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(editor.text, 'Before B\nmodel after');
+        expect(calls, everyElement('settings.get'));
+      },
+    );
+
+    testWidgets('examples preserve drafts and reject overlong insertions', (
+      tester,
+    ) async {
+      await tester.pumpWidget(central(null, []));
+      await tester.pumpAndSettle();
+      final question = find.byKey(const ValueKey('smart-question'));
+      final editor = tester.widget<TextField>(question).controller!;
+      final chip = find.byKey(const ValueKey('smart-example-6'));
+      await tester.enterText(question, 'Keep this ');
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(editor.text, 'Keep this Find a model that fits my PC');
+      await tester.tap(find.byKey(const ValueKey('smart-undo-question')));
+      await tester.pumpAndSettle();
+      expect(editor.text, 'Keep this ');
+      await tester.enterText(question, 'a' * 1999);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(editor.text, 'a' * 1999);
+      expect(
+        find.text('Keep your question within 2,000 characters.'),
+        findsOneWidget,
+      );
+    });
+
+    for (final fail in [false, true]) {
+      testWidgets(
+        'save only confirms after a successful write, failure = $fail',
+        (tester) async {
+          final write = Completer<Map<String, dynamic>>();
+          final client = CoreClient.fromCall((method, params) async {
+            if (method == 'settings.update') {
+              expect((params['values'] as Map)['ask_prompts'], {
+                'general': ['Agents: question\nsecond line'],
+              });
+              return write.future;
+            }
+            return {};
+          });
+          await tester.pumpWidget(central(client, []));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byType(TextField),
+            'Agents: question\nsecond line',
+          );
+          await tester.tap(find.byKey(const ValueKey('smart-save-prompt')));
+          await tester.pump();
+          expect(find.text('Question saved.'), findsNothing);
+          if (fail) {
+            write.completeError(StateError('write failed'));
+          } else {
+            write.complete({});
+          }
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Question saved.'),
+            fail ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.text('Could not save the suggestions.'),
+            fail ? findsOneWidget : findsNothing,
+          );
+          expect(
+            tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            'Agents: question\nsecond line',
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'draft survives discovery, retry, close, reopen and changing availability',
+      (tester) async {
+        var retries = 0, settings = 0;
+        final client = CoreClient.fromCall((method, params) async => {});
+        Widget host({
+          bool checking = false,
+          bool failed = false,
+          bool open = true,
+          List<Map<String, dynamic>> available = const [],
+          String? incoming,
+        }) => MaterialApp(
+          home: Scaffold(
+            body: MapSmartCard(
+              showBar: false,
+              column: 'agents',
+              title: 'Agents',
+              open: open,
+              onToggle: () {},
+              tr: (s) => s,
+              client: client,
+              helpers: available,
+              checkingHelpers: checking,
+              helpersFailed: failed,
+              onCheckHelpers: () => retries++,
+              onHelperSettings: () => settings++,
+              initialPrompt: incoming,
+            ),
+          ),
+        );
+        await tester.pumpWidget(host(checking: true));
+        await tester.pumpAndSettle();
+        final question = find.byKey(const ValueKey('smart-question'));
+        await tester.enterText(question, 'My draft');
+        await tester.pumpWidget(host(failed: true));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Maprisma couldn’t check your helpers.'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Helper settings'));
+        expect((retries, settings), (1, 1));
+        await tester.pumpWidget(host(open: false));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(host(available: helpers));
+        await tester.pumpAndSettle();
+        expect(find.text('Local server'), findsOneWidget);
+        expect(tester.widget<TextField>(question).controller!.text, 'My draft');
+        await tester.pumpWidget(
+          host(available: [helpers.last], incoming: 'Other question'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Agent A is unavailable. Choose another helper.'),
+          findsOneWidget,
+        );
+        expect(tester.widget<TextField>(question).controller!.text, 'My draft');
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const ValueKey('smart-send')))
+              .onPressed,
+          isNull,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(question).controller!.text, 'My draft');
+      },
+    );
+
+    testWidgets('web research is optional and remains visible when enabled', (
+      tester,
+    ) async {
+      final client = CoreClient.fromCall((method, params) async => {});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MapSmartCard(
+              showBar: false,
+              column: 'agents',
+              title: 'Agents',
+              open: true,
+              onToggle: () {},
+              tr: (s) => s,
+              client: client,
+              helpers: const [
+                {'command': 'a', 'name': 'A', 'web_search': true},
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('provider-guidance-web'));
+      expect(toggle, findsNothing);
+      await tester.tap(find.text('Options'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Web search on'), findsOneWidget);
+    });
+
+    testWidgets(
+      'short windows keep helper recovery and picker controls usable',
+      (tester) async {
+        tester.view.physicalSize = const Size(855, 465);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final actions = <List<String>>[];
+        final client = CoreClient.fromCall((method, params) async {
+          return {
+            'ask_prompts': {
+              'general': ['Check the connection'],
+            },
+          };
+        });
+        Widget host(bool empty) => MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(855, 465),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: Scaffold(
+              body: MapSmartCard(
+                showBar: false,
+                column: 'agents',
+                title: 'Agents',
+                open: true,
+                onToggle: () {},
+                tr: (s) => s,
+                client: client,
+                helpers: empty ? const [] : [helpers.last, helpers.first],
+                status: SmartStatusData(onAction: actions.add),
+                onHelperSettings: () {},
+                onCheckHelpers: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpWidget(host(true));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('smart-question')),
+          'My question',
+        );
+        final setup = find.byKey(const ValueKey('smart-no-helper-action'));
+        await tester.ensureVisible(setup);
+        await tester.tap(setup);
+        await tester.pumpAndSettle();
+        expect(actions.single, ['firstagent']);
+        await tester.pumpWidget(host(false));
+        await tester.pumpAndSettle();
+        final open = find.byKey(const ValueKey('smart-all-suggestions'));
+        await tester.ensureVisible(open);
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('prompt-search')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('prompt-insert')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const ValueKey('smart-question')))
+              .controller!
+              .text,
+          'My question Check the connection',
+        );
+      },
+    );
 
     testWidgets('Cancel before start acknowledgment cancels that job only', (
       tester,
@@ -471,7 +766,7 @@ void main() {
         expect(requests, isEmpty);
         expect(
           tester
-              .widget<IconButton>(find.byKey(const ValueKey('smart-send')))
+              .widget<FilledButton>(find.byKey(const ValueKey('smart-send')))
               .onPressed,
           isNull,
         );
@@ -498,7 +793,7 @@ void main() {
       });
       await tester.pumpWidget(central(client, []));
       await tester.pumpAndSettle();
-      IconButton send() =>
+      FilledButton send() =>
           tester.widget(find.byKey(const ValueKey('smart-send')));
       expect(send().onPressed, isNull);
       await tester.enterText(find.byType(TextField), 'a' * 2000);

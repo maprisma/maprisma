@@ -137,6 +137,7 @@ class ProjectBoard extends StatelessWidget {
     required this.tr,
     required this.onOpen,
     required this.onNew,
+    this.onPrompt,
     required this.onReview,
     required this.onPause,
     this.filter,
@@ -207,6 +208,7 @@ class ProjectBoard extends StatelessWidget {
   final ValueChanged<BoardFilter?>? onFilter;
   final void Function(Map<String, dynamic> project) onOpen;
   final VoidCallback? onNew;
+  final VoidCallback? onPrompt;
   final void Function(Map<String, dynamic> project) onReview;
   final void Function(Map<String, dynamic> project) onPause;
 
@@ -338,6 +340,7 @@ class ProjectBoard extends StatelessWidget {
               importance: importance,
               onImportance: onImportanceFilter,
               onNew: onNew,
+              onPrompt: onPrompt,
               newFocus: newFocus,
               view: view,
               onView: onView,
@@ -463,6 +466,7 @@ class _SummaryRow extends StatelessWidget {
     required this.filter,
     required this.onFilter,
     required this.onNew,
+    this.onPrompt,
     required this.tr,
     this.newFocus,
     this.view = BoardView.cards,
@@ -492,6 +496,7 @@ class _SummaryRow extends StatelessWidget {
   final BoardFilter? filter;
   final ValueChanged<BoardFilter?>? onFilter;
   final VoidCallback? onNew;
+  final VoidCallback? onPrompt;
   final String Function(String) tr;
 
   @override
@@ -684,6 +689,16 @@ class _SummaryRow extends StatelessWidget {
               onPressed: onNew,
               icon: const Icon(Icons.add),
               label: Text(tr('New project')),
+            ),
+          if (onPrompt != null)
+            PopupMenuButton<String>(
+              key: const ValueKey('board-new-menu'),
+              tooltip: tr('Use prompt'),
+              icon: const Icon(Icons.arrow_drop_down),
+              onSelected: (_) => onPrompt!(),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'prompt', child: Text(tr('Use prompt'))),
+              ],
             ),
         ],
       ),
@@ -1012,9 +1027,15 @@ class ProjectCard extends StatelessWidget {
                       Expanded(
                         child: Row(
                           children: [
-                            _action('card-open', 'Open', onOpen),
                             if (project['activity'] == 'needs_review')
                               _action('card-review', 'Review plan', onReview),
+                            _action(
+                              'card-open',
+                              project['activity'] == 'awaiting_permission'
+                                  ? 'Review permission'
+                                  : 'Open',
+                              onOpen,
+                            ),
                             if (canPause || status == 'pausing')
                               _action(
                                 'card-pause',

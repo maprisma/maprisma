@@ -912,7 +912,9 @@ void main() {
       await tester.tap(inCard('a', const ValueKey('card-open')));
       await tester.pumpAndSettle();
       final held = backend.holdDelete = Completer();
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+      await tester.tap(find.byKey(const ValueKey('project-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete project'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pump();

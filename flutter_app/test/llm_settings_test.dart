@@ -163,7 +163,12 @@ void main() {
     );
     await tester.ensureVisible(find.text('Local helper'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Off'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DropdownButtonFormField<String>),
+        matching: find.text('Off'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(
       find.text('llama.cpp at 127.0.0.1:8080 · big (suggested)').last,

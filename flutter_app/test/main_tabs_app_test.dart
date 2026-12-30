@@ -250,12 +250,56 @@ void main() {
     await unmountApp(tester);
   });
 
-  testWidgets('Ask AI from Projects works on the AI Map', (tester) async {
+  testWidgets('Ask AI keeps an unsaved project and restores its keyboard', (
+    tester,
+  ) async {
+    final dir = await mountApp(tester, beforeStart: projects);
+    final original = tester.state(projectsPage());
+    final goal = find.widgetWithText(TextField, 'Project goal');
+    await tester.enterText(goal, 'Private unsaved goal');
+    final typing = FocusManager.instance.primaryFocus;
+    await tester.tap(find.byKey(const ValueKey('ask-ai-open')));
+    await settleService(tester);
+    expect(projectsPage(), findsOneWidget);
+    expect(find.byType(AgentMap), findsNothing);
+    expect(find.byKey(const ValueKey('smart-send')), findsOneWidget);
+    expect(calls(dir, 'map.smart_ask'), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(tester.state(projectsPage()), same(original));
+    expect(
+      tester.widget<TextField>(goal).controller!.text,
+      'Private unsaved goal',
+    );
+    expect(FocusManager.instance.primaryFocus, same(typing));
+    expect(
+      calls(
+        dir,
+        'settings.update',
+      ).where((q) => jsonEncode(q).contains('main_tab')),
+      isEmpty,
+    );
+    await unmountApp(tester);
+  });
+
+  testWidgets('Ask AI helper settings returns to the intact question', (
+    tester,
+  ) async {
     await mountApp(tester, beforeStart: projects);
     await tester.tap(find.byKey(const ValueKey('ask-ai-open')));
     await settleService(tester);
-    expect(projectsPage(), findsNothing);
-    expect(find.byType(AgentMap), findsOneWidget);
+    final question = find.widgetWithText(TextField, 'Ask about your AI setup…');
+    await tester.enterText(question, 'Which model?');
+    await tester.tap(find.byKey(const ValueKey('smart-helper-settings')));
+    await settleService(tester);
+    expect(find.byType(SettingsView), findsOneWidget);
+    expect(
+      tester.widget<SettingsView>(find.byType(SettingsView)).section,
+      'helper',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    expect(tester.widget<TextField>(question).controller!.text, 'Which model?');
     await unmountApp(tester);
   });
 

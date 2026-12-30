@@ -33,6 +33,47 @@ void main() {
   }
 
   testWidgets(
+    'welcome sends each choice to its own route, respecting busy and Skip',
+    (tester) async {
+      final actions = <String>[];
+      Widget banner({bool busy = false, bool skipped = false}) => MaterialApp(
+        home: Scaffold(
+          body: MapWelcome(
+            tr: (s) => s,
+            busy: busy,
+            skipSearch: skipped,
+            searched: false,
+            onLook: () => actions.add('look'),
+            onSkip: () => actions.add('skip'),
+            onAgents: () => actions.add('agents'),
+            onFirstAgent: () => actions.add('first'),
+            onExplore: () => actions.add('explore'),
+          ),
+        ),
+      );
+      await tester.pumpWidget(banner());
+      expect(find.textContaining('Only this PC is inspected'), findsOneWidget);
+      for (final label in [
+        'Find my AI tools',
+        'Set up my first AI',
+        'Explore the map',
+        'Skip',
+        'Agents',
+      ]) {
+        await tester.tap(find.text(label));
+      }
+      expect(actions, ['look', 'first', 'explore', 'skip', 'agents']);
+      await tester.pumpWidget(banner(busy: true));
+      await tester.tap(find.text('Set up my first AI'));
+      expect(actions.length, 5);
+      await tester.pumpWidget(banner(skipped: true));
+      expect(find.text('Find my AI tools'), findsNothing);
+      expect(find.text('Explore the map'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a short window shows only the welcome line; the area below keeps its room',
     (tester) async {
       final h = await introHeight(tester, const Size(855, 465));

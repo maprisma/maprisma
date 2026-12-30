@@ -29,6 +29,13 @@ class SettingsView extends StatelessWidget {
     required this.onUpdate,
     this.onRules,
     this.onOpenReports,
+    this.askHelpers = const [],
+    this.askHelper,
+    this.checkingAskHelpers = false,
+    this.askHelpersFailed = false,
+    this.onOpenAskAi,
+    this.onSetUpLocal,
+    this.onRetryHelper,
     this.onMapLayout,
     required this.onBack,
     this.desktopTheme = const {},
@@ -71,6 +78,10 @@ class SettingsView extends StatelessWidget {
   /// Opens the window with the rules of what may be done.
   final VoidCallback? onRules;
   final VoidCallback? onOpenReports;
+  final List<Map<String, dynamic>> askHelpers;
+  final String? askHelper;
+  final bool checkingAskHelpers, askHelpersFailed;
+  final VoidCallback? onOpenAskAi, onSetUpLocal, onRetryHelper;
   final VoidCallback onBack;
 
   /// The installed agents that can do the checks (command, name).
@@ -576,6 +587,161 @@ class SettingsView extends StatelessWidget {
     ];
   }
 
+  /// A read-only summary. Ask AI and Reports keep their own selectors and
+  /// consent checks. Opening Settings never sends a question.
+  List<Widget> _helperOverview() {
+    final active = askHelper == null
+        ? askHelpers.firstOrNull
+        : askHelpers.where((h) => h['command'] == askHelper).firstOrNull;
+    final checker =
+        checkers
+            .where((c) => c['command'] == settings['ai_checks_agent'])
+            .firstOrNull ??
+        checkers.firstOrNull;
+    final local = active?['local'] == true;
+    final missing = askHelper != null && active == null;
+    final name = active?['name'] ?? active?['command'] ?? askHelper;
+    final destination = checkingAskHelpers
+        ? _t('Checking…')
+        : askHelpersFailed || missing
+        ? [?name, _t('Unavailable')].join(' · ')
+        : active == null
+        ? _t('No AI helper is set up yet.')
+        : [
+            if (askHelper == null) _t('Default'),
+            name,
+            _t(local ? 'Local server' : 'Online · uses plan/tokens'),
+          ].join(' · ');
+    final daily = settings['ai_checks'] != true
+        ? _t('Off')
+        : checker == null
+        ? _t('Unavailable')
+        : "${_t('On')} · ${checker['name']}";
+
+    Widget summary(String title, String detail, [Widget? action]) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: LayoutBuilder(
+        builder: (context, size) {
+          final content = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 3),
+              Text(detail),
+            ],
+          );
+          if (action == null) return content;
+          if (size.maxWidth < MediaQuery.textScalerOf(context).scale(440)) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [content, action],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: content),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: size.maxWidth * 0.4),
+                child: action,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    Widget? ifAvailable(VoidCallback? action, String label) => action == null
+        ? null
+        : TextButton(onPressed: busy ? null : action, child: Text(label));
+
+    final configure = _t('Configure');
+    final dictationLabel = _t('Dictation settings');
+    return [
+      summary(
+        _t('Ask AI'),
+        [
+          destination,
+          if (local && !checkingAskHelpers && !askHelpersFailed)
+            _t('This server may forward requests.'),
+        ].join('\n'),
+        ifAvailable(
+          onOpenAskAi,
+          _t(
+            missing
+                ? 'Choose another helper'
+                : active == null
+                ? 'Choose a helper'
+                : 'Change',
+          ),
+        ),
+      ),
+      if (onRetryHelper != null)
+        Text(_t('Check which helpers are installed. No question is sent.')),
+      if (onRetryHelper != null)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            key: const ValueKey('helper-check'),
+            onPressed: busy || checkingAskHelpers ? null : onRetryHelper,
+            icon: const Icon(Icons.refresh),
+            label: Text(
+              _t(askHelpersFailed || missing ? 'Retry' : 'Check availability'),
+            ),
+          ),
+        ),
+      const Divider(),
+      summary(
+        _t('Reports'),
+        _t('Choose a helper when creating a report.'),
+        ifAvailable(onOpenReports, _t('Open Reports')),
+      ),
+      summary(
+        _t('Daily AI checks'),
+        daily,
+        Builder(
+          builder: (context) => TextButton(
+            key: const ValueKey('helper-configure'),
+            onPressed: busy
+                ? null
+                : () => context
+                      .findAncestorStateOfType<_SettingsPagesState>()!
+                      ._configureHelper(),
+            child: Text(configure),
+          ),
+        ),
+      ),
+      summary(_t('Project teams'), _t('Choose the agents in each project.')),
+      const Divider(),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          if (onSetUpLocal != null)
+            OutlinedButton(
+              onPressed: busy ? null : onSetUpLocal,
+              child: Text(_t('Set up a local model')),
+            ),
+          if (onRules != null)
+            OutlinedButton(
+              onPressed: busy ? null : onRules,
+              child: Text(_t('Review permissions')),
+            ),
+          Builder(
+            builder: (context) => OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => context
+                        .findAncestorStateOfType<_SettingsPagesState>()!
+                        ._choose('dictation'),
+              child: Text(dictationLabel),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
   List<Widget> _helperRows() {
     final found = (helpers?['candidates'] as List? ?? const []).cast<Map>();
     final suggested = helpers?['suggested'] as Map?;
@@ -900,7 +1066,9 @@ class SettingsView extends StatelessWidget {
         ),
         const SizedBox(height: AppSpace.md),
         DropdownButtonFormField<String>(
-          key: ValueKey('skin-${normalizeAppSkin(settings[skinKey] as String?)}'),
+          key: ValueKey(
+            'skin-${normalizeAppSkin(settings[skinKey] as String?)}',
+          ),
           isDense: dense,
           itemHeight: null,
           initialValue: normalizeAppSkin(settings[skinKey] as String?),
@@ -1254,7 +1422,9 @@ class SettingsView extends StatelessWidget {
           onChanged: busy ? null : (value) => onUpdate({'warn_notify': value}),
         ),
         const SizedBox(height: AppSpace.md),
-        _Heading('agents', _t('AI help')),
+        _Heading('helper'),
+        ..._helperOverview(),
+        _Heading('helper', _t('AI help')),
         const SizedBox(height: 16),
         if (checkers.isEmpty)
           ListTile(
@@ -1539,7 +1709,11 @@ class SettingsView extends StatelessWidget {
               children: body,
             ),
           ),
-          [?title, ...index < said.length ? said[index] : const <String>[]],
+          [
+            if (section == 'helper') tr('AI Helper'),
+            ?title,
+            ...index < said.length ? said[index] : const <String>[],
+          ],
         ),
       );
     }
@@ -1578,6 +1752,7 @@ class _SettingsCard {
   final String? title;
   final Widget child;
   final List<String> texts;
+  bool get helperControls => section == 'helper' && title != null;
 }
 
 /// The sections of Settings, in the list on the left: key, name, icon.
@@ -1585,6 +1760,7 @@ const _settingsSections = [
   ('general', 'General', Icons.tune),
   ('appearance', 'Appearance', Icons.palette_outlined),
   ('map', 'Map', Icons.hub_outlined),
+  ('helper', 'AI Helper', Icons.auto_awesome_outlined),
   ('agents', 'Agents', Icons.smart_toy_outlined),
   ('llms', 'Local LLMs', Icons.memory),
   ('dictation', 'Dictation', Icons.mic_none),
@@ -1611,6 +1787,16 @@ class _SettingsPagesState extends State<_SettingsPages> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   final _navigationScroll = ScrollController();
+  final _helperControls = GlobalKey();
+
+  void _configureHelper() {
+    _choose('helper');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _helperControls.currentContext;
+      if (mounted && target != null) Scrollable.ensureVisible(target);
+    });
+  }
+
   final _selectorFocus = FocusNode();
   final _sectionFocus = {
     for (final section in _settingsSections) section.$1: FocusNode(),
@@ -1684,7 +1870,10 @@ class _SettingsPagesState extends State<_SettingsPages> {
         : query.isEmpty
         ? [
             for (final c in widget.cards)
-              if (c.section == current) c,
+              // Keep the established Agents → AI help entry point.
+              if (c.section == current ||
+                  (current == 'agents' && c.helperControls))
+                c,
           ]
         : [
             for (final c in widget.cards)
@@ -1941,7 +2130,13 @@ class _SettingsPagesState extends State<_SettingsPages> {
                                               ),
                                         ),
                                       ),
-                                    c.child,
+                                    if (c.helperControls)
+                                      KeyedSubtree(
+                                        key: _helperControls,
+                                        child: c.child,
+                                      )
+                                    else
+                                      c.child,
                                     const SizedBox(
                                       height: 36,
                                     ), // room before the next group

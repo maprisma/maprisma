@@ -18,6 +18,8 @@ void main() {
         'lib/ai_project_center.dart',
         'lib/main_tabs.dart',
         'lib/project_board.dart',
+        'lib/project_prompts.dart',
+        'lib/prompt_picker.dart',
         'lib/project_git_pane.dart',
         'lib/project_messages.dart',
         'lib/project_page_parts.dart',

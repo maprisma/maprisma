@@ -44,6 +44,127 @@ void main() {
     ),
   );
 
+  testWidgets('AI Helper labels the destination and checks only on request', (
+    tester,
+  ) async {
+    var checks = 0, changes = 0, permissions = 0, reports = 0, setup = 0;
+    Widget overview({
+      String? chosen,
+      bool failed = false,
+      bool checking = false,
+      bool busy = false,
+    }) => MaterialApp(
+      home: Scaffold(
+        body: SettingsView(
+          section: 'helper',
+          settings: const {
+            'language': 'auto',
+            'look': 'adwaita',
+            'map_layers': ['agents'],
+            'ai_checks': true,
+            'ai_checks_agent': 'one',
+          },
+          checkers: const [
+            {'command': 'one', 'name': 'Checker'},
+          ],
+          askHelper: chosen,
+          askHelpers: const [
+            {'command': 'local-helper', 'name': 'Ollama', 'local': true},
+            {'command': 'plan', 'name': 'Online agent', 'local': false},
+          ],
+          askHelpersFailed: failed,
+          checkingAskHelpers: checking,
+          busy: busy,
+          tr: (key) => key,
+          onBack: () {},
+          onUpdate: (values) async => fail('Unexpected settings write'),
+          onRetryHelper: () => checks++,
+          onOpenAskAi: () => changes++,
+          onRules: () => permissions++,
+          onOpenReports: () => reports++,
+          onSetUpLocal: () => setup++,
+        ),
+      ),
+    );
+    await tester.pumpWidget(overview());
+    expect(checks, 0);
+    expect(
+      find.textContaining('Default · Ollama · Local server'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('This server may forward requests.'),
+      findsOneWidget,
+    );
+    expect(find.text('On · Checker'), findsOneWidget);
+    await tester.pumpWidget(overview(chosen: 'plan'));
+    expect(
+      find.textContaining('Online agent · Online · uses plan/tokens'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(overview(chosen: 'missing'));
+    expect(find.text('missing · Unavailable'), findsOneWidget);
+    expect(find.textContaining('Default · Ollama'), findsNothing);
+    for (final label in [
+      'Retry',
+      'Choose another helper',
+      'Open Reports',
+      'Review permissions',
+      'Set up a local model',
+    ]) {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+    }
+    expect([checks, changes, reports, permissions, setup], [1, 1, 1, 1, 1]);
+    await tester.pumpWidget(overview(checking: true));
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('helper-check')))
+          .onPressed,
+      isNull,
+    );
+    await tester.pumpWidget(overview(failed: true));
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.pumpWidget(overview(busy: true));
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('helper-configure')))
+          .onPressed,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('AI Helper links use existing controls and old search terms', (
+    tester,
+  ) async {
+    await tester.pumpWidget(view(section: 'helper'));
+    expect(find.text('No AI helper is set up yet.'), findsOneWidget);
+    final configure = find.byKey(const ValueKey('helper-configure'));
+    await tester.ensureVisible(configure);
+    await tester.pumpAndSettle();
+    await tester.tap(configure);
+    await tester.pumpAndSettle();
+    expect(find.text('Agent for AI checks').hitTestable(), findsOneWidget);
+    final dictation = find.text('Dictation settings');
+    await tester.ensureVisible(dictation);
+    await tester.pumpAndSettle();
+    await tester.tap(dictation);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-page-dictation-')),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-find')),
+      'Local helper',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ai-checks')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a section shows only its own groups', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
@@ -157,6 +278,7 @@ void main() {
             'appearance',
             'map',
             'agents',
+            'helper',
             'llms',
             'dictation',
             'changes',

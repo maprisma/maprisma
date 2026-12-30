@@ -202,7 +202,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(key.currentState!.projectOpen, isTrue);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -235,7 +237,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -250,7 +254,9 @@ void main() {
     await mount(tester, store);
     await tester.tap(find.byKey(const ValueKey('card-open')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -266,7 +272,9 @@ void main() {
     // An edit that could not even be saved (no title).
     await tester.enterText(find.widgetWithText(TextField, 'Project title'), '');
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     expect(find.text('Delete saved project?'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
@@ -280,7 +288,9 @@ void main() {
           .text,
       '',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -317,7 +327,9 @@ void main() {
     final held = store.holdGet!;
     unawaited(key.currentState!.refresh());
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     // Deleted; the old read is still on its way (the page's own read of
@@ -340,7 +352,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete project'));
+    await tester.tap(find.byKey(const ValueKey('project-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
     await tester.pumpAndSettle();
   }
 
