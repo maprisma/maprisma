@@ -64,9 +64,13 @@ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ([IO.Directory]::Exists($path) -and (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid)) { throw 'Incorrect directory owner or inherited permissions' }
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 $owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
-if ($owners -notcontains $sid) { throw 'User access missing' }
+# OWNER RIGHTS applies to the actual owner. Only accept it on a protected
+# object owned by the current account, even under an elevated runner.
+if ($owners -contains 'S-1-3-4') {
+  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid) { throw 'Unsafe owner rights' }
+} elseif ($owners -notcontains $sid) { throw 'User access missing' }
 foreach ($owner in $owners) {
-  if ($owner -notin @($sid, 'S-1-5-18')) {
+  if ($owner -notin @($sid, 'S-1-5-18', 'S-1-3-4')) {
     if ($owner -eq 'S-1-5-32-544') { throw 'Administrators access' }
     throw 'Unexpected additional access'
   }

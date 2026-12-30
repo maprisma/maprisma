@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'desktop.dart' show whichIn;
+import 'windows_terminal.dart';
 import 'line_diff.dart' show pySplitlines;
 import 'mcp_plans.dart' show checkEntry, libraryKeyPattern;
 import 'model_hub.dart' show boundedOutput;
@@ -106,8 +109,8 @@ abstract interface class _Link {
 }
 
 final class _Stdio implements _Link {
-  _Stdio(this.process) : deadline = DateTime.now().add(toolsTimeout) {
-    _reading = process.stdout.listen(
+  _Stdio(this.process, this.job) : deadline = DateTime.now().add(toolsTimeout) {
+    _reading = (job?.stdout ?? process!.stdout).listen(
       (chunk) {
         if (_overflowed) return;
         for (final byte in chunk) {
@@ -118,7 +121,7 @@ final class _Stdio implements _Link {
             if (_lineLen > maxLine) {
               _overflowed = true;
               unawaited(_reading.cancel());
-              unawaited(endGroup(process, taken: group));
+              unawaited(_stop());
               _wake();
               return;
             }
@@ -127,7 +130,7 @@ final class _Stdio implements _Link {
         if (_buffer.length + chunk.length > maxLine * 2) {
           _overflowed = true;
           unawaited(_reading.cancel());
-          unawaited(endGroup(process, taken: group));
+          unawaited(_stop());
           _wake();
           return;
         }
@@ -139,7 +142,7 @@ final class _Stdio implements _Link {
         _wake();
       },
     );
-    unawaited(process.stderr.drain<void>());
+    if (process != null) unawaited(process!.stderr.drain<void>());
   }
 
   static Future<_Stdio> start(
@@ -151,6 +154,32 @@ final class _Stdio implements _Link {
       ...environment,
       for (final e in (entry['env'] as Map).entries) '${e.key}': '${e.value}',
     };
+    if (Platform.isWindows) {
+      final command = entry['command'] as String;
+      final args = (entry['args'] as List).cast<String>();
+      final block = {for (final e in env.entries) e.key.toUpperCase(): e.value};
+      if (command.contains('\x00') ||
+          args.any((a) => a.contains('\x00')) ||
+          block.entries.any(
+            (e) =>
+                e.key.contains('\x00') ||
+                e.value.contains('\x00') ||
+                e.key.contains('='),
+          )) {
+        throw AskError('the server stopped');
+      }
+      final binary = p.isAbsolute(command)
+          ? command
+          : p.basename(command) == command
+          ? whichIn(command, block['PATH'], absoluteOnly: true)
+          : null;
+      if (binary == null) throw AskError('the server stopped');
+      try {
+        return _Stdio(null, WindowsRpc([binary, ...args], home, block));
+      } on FileSystemException {
+        throw AskError('the server stopped');
+      }
+    }
     final process = await Process.start(
       'setsid',
       [
@@ -162,10 +191,21 @@ final class _Stdio implements _Link {
       includeParentEnvironment: false,
       workingDirectory: home,
     );
-    return _Stdio(process)..group = (ProcessGroup(process.pid)..watch());
+    return _Stdio(process, null)..group = (ProcessGroup(process.pid)..watch());
   }
 
-  final Process process;
+  final Process? process;
+  final WindowsRpc? job;
+  Future<void>? _stopping;
+  Future<void> _stop() => _stopping ??= _terminate();
+  Future<void> _terminate() async {
+    if (job != null) {
+      job!.close();
+    } else {
+      await endGroup(process!, taken: group);
+    }
+  }
+
   ProcessGroup? group; // taken while the server runs (its start time known)
   final DateTime deadline;
   final _buffer = <int>[];
@@ -186,9 +226,14 @@ final class _Stdio implements _Link {
   @override
   Future<void> send(Map<String, dynamic> message) async {
     if (_left <= Duration.zero) throw AskError('the server does not read');
-    process.stdin.add(utf8.encode('${jsonEncode(message)}\n'));
+    final bytes = utf8.encode('${jsonEncode(message)}\n');
     try {
-      await process.stdin.flush().timeout(_left);
+      if (job != null) {
+        job!.send(bytes);
+        return;
+      }
+      process!.stdin.add(bytes);
+      await process!.stdin.flush().timeout(_left);
     } on TimeoutException {
       throw AskError('the server does not read');
     } on Object {
@@ -231,7 +276,7 @@ final class _Stdio implements _Link {
   /// group number (process_group.endGroup).
   @override
   Future<void> close() async {
-    await endGroup(process, taken: group);
+    await _stop();
     await _reading.cancel();
   }
 }
