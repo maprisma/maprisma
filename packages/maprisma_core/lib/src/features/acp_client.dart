@@ -249,8 +249,9 @@ final class AcpClientSession {
         final fd = io.openAt(-100, resolved, 0);
         try {
           final size = io.statFull(fd).size;
-          if (size > acpMaxFileReadBytes)
+          if (size > acpMaxFileReadBytes) {
             throw const FileSystemException('File exceeds size limit');
+          }
           return utf8.decode(io.readAt(fd, 0, size));
         } finally {
           io.close(fd);
