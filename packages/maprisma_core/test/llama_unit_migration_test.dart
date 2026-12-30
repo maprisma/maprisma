@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/test_link.dart';
 
 import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/core.dart';
@@ -159,7 +160,7 @@ ExecStart=/usr/local/bin/llama-server --port 8080
         '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n[Service]\nExecStart=/bin/true\n',
       );
     File(unitPath).deleteSync();
-    Link(unitPath).createSync(real.path);
+    if (!fixtureSymlink(unitPath, real.path)) return;
     expect(
       await migrateLlamaUnit(host, daemonReload: () async => reloads++),
       isFalse,

@@ -337,7 +337,11 @@ void main() {
     const store = '00112233aabbccdd';
 
     setUp(() {
-      temporary = Directory.current.createTempSync('.schedule-units-test-');
+      temporary =
+          (Platform.isWindows
+                  ? Directory(Directory.systemTemp.resolveSymbolicLinksSync())
+                  : Directory.current)
+              .createTempSync('.schedule-units-test-');
       units = p.join(temporary.path, 'systemd', 'user');
       calls = [];
       systemctlFails = false;
@@ -363,7 +367,15 @@ void main() {
             final wants = Directory(p.join(units, 'timers.target.wants'))
               ..createSync(recursive: true);
             final link = Link(p.join(wants.path, args[1]));
-            if (!link.existsSync()) link.createSync(p.join(units, args[1]));
+            if (!link.existsSync()) {
+              // The fake enable checks only for a link at this name.
+              createTestLink(
+                link.path,
+                Platform.isWindows
+                    ? temporary.createTempSync('enabled').path
+                    : p.join(units, args[1]),
+              );
+            }
           }
           return (true, '');
         },
@@ -520,9 +532,12 @@ void main() {
         foreign.deleteSync();
         final target = File(p.join(temporary.path, 'elsewhere'))
           ..writeAsStringSync('$scheduleMarker\n$scheduleStoreLine$store\n');
-        Link(
+        if (!fixtureSymlink(
           p.join(units, 'maprisma-project-$id.service'),
-        ).createSync(target.path);
+          target.path,
+        )) {
+          return;
+        }
         await expectLater(
           scheduler.install(id, ['*-*-* 05:00:00']),
           throwsA(errorCode('project_schedule_unavailable')),
