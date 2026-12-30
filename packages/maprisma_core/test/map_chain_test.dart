@@ -618,7 +618,9 @@ void main() {
         jsonEncode({'model_param': '${home.path}/models/phi.gguf'}),
       );
       write('bin/koboldcpp', '');
-      Process.runSync('chmod', ['+x', '${home.path}/bin/koboldcpp']);
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', ['+x', '${home.path}/bin/koboldcpp']);
+      }
       expect(reused(scan('koboldcpp'))[0]['models'], isNot(contains('phi')));
       write('proc/6/comm', 'vllm\n');
       write(

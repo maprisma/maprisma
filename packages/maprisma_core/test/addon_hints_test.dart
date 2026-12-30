@@ -10,7 +10,9 @@ void main() {
   test('present: a program on PATH or a folder in the home', () {
     final bin = Directory('${dir.path}/bin')..createSync();
     File('${bin.path}/goose').writeAsStringSync('#!/bin/sh\n');
-    Process.runSync('chmod', ['755', '${bin.path}/goose']);
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['755', '${bin.path}/goose']);
+    }
     Directory('${dir.path}/.jan').createSync();
     expect(
       addonPresent(
