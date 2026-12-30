@@ -28,8 +28,8 @@ void main() {
   late String home, shims, installed;
   late _Terminal desktop;
 
-  void program(String dir, String body) {
-    final f = File('$dir/pi')
+  void program(String dir, String body, [String command = 'pi']) {
+    final f = File('$dir/$command')
       ..createSync(recursive: true)
       ..writeAsStringSync('#!/bin/sh\n$body\n');
     expect(Process.runSync('chmod', ['+x', f.path]).exitCode, 0);
@@ -62,35 +62,44 @@ void main() {
     'outside': outside,
   };
 
-  test('embedded Pi uses environment.d before a failing mise shim', () async {
-    program(shims, ': > "$home/shim-ran"; exit 1');
-    program(installed, 'echo older');
-    program('$home/shared', 'command -v pi');
-    File('$home/.config/environment.d/90-ai.conf')
-      ..createSync(recursive: true)
-      ..writeAsStringSync('PATH=$home/shared:\$PATH\n');
-    final agent = launcher(shims);
-    final id = agent.start(request(false))['session'] as String;
-    addTearDown(() => agent.sessions.stop(id));
-    final output = StringBuffer();
-    for (var i = 0; i < 200; i++) {
-      final result = agent.sessions.read(id);
-      output.write(result['text']);
-      if (result['ended'] == true) break;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(File('$home/shim-ran').existsSync(), isFalse);
-    expect(output.toString().trim(), '$home/shared/pi');
-  });
+  for (final command in ['pi', 'codex']) {
+    test(
+      'embedded $command uses environment.d before a failing mise shim',
+      () async {
+        program(shims, ': > "$home/shim-ran"; exit 1', command);
+        program(installed, 'echo older');
+        program('$home/shared', 'command -v $command', command);
+        File('$home/.config/environment.d/90-ai.conf')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('PATH=$home/shared:\$PATH\n');
+        final agent = launcher(shims);
+        final id =
+            agent.start({...request(false), 'command': command})['session']
+                as String;
+        addTearDown(() => agent.sessions.stop(id));
+        final output = StringBuffer();
+        for (var i = 0; i < 200; i++) {
+          final result = agent.sessions.read(id);
+          output.write(result['text']);
+          if (result['ended'] == true) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(File('$home/shim-ran').existsSync(), isFalse);
+        expect(output.toString().trim(), '$home/shared/$command');
+      },
+    );
+  }
 
   test(
     'outside terminal can start the installed Pi without an active shim',
     () {
       program(shims, 'exit 1');
       program(installed, 'echo installed');
-      launcher('$shims:/usr/bin').start(request(true));
+      // Supply env without exposing this test to a host-installed /usr/bin/pi.
+      Link('$home/bin/env').createSync('/usr/bin/env', recursive: true);
+      launcher('$shims:$home/bin').start(request(true));
       expect(desktop.argv.last, '$installed/pi');
-      expect(desktop.argv, contains('PATH=$installed:$shims:/usr/bin'));
+      expect(desktop.argv, contains('PATH=$installed:$shims:$home/bin'));
     },
   );
 

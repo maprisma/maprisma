@@ -45,12 +45,31 @@ void main() {
         ),
         false,
       );
+      final marker =
+          File('${home.path}/.local/share/strata/install/strata-fixture.json')
+            ..createSync(recursive: true)
+            ..writeAsStringSync('{"context":8192}\n');
+      final before = marker.readAsBytesSync();
       final check = service.configRoute('models.config_check', {
         'key': 'strata',
         'values': <String, dynamic>{},
       });
       expect(check['errors'], isEmpty);
       expect(check['snippet'], 'strata launch');
+      expect(
+        () => service.configRoute('models.config_preview', {
+          'key': 'strata',
+          'values': <String, dynamic>{},
+        }),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'reason',
+            contains('advice'),
+          ),
+        ),
+      );
+      expect(marker.readAsBytesSync(), before);
       expect(
         configAnswer({'summary': 'Use launch advice', 'values': {}}, facts, ''),
         isNot(contains('error')),

@@ -212,6 +212,35 @@ void main() {
       isEmpty,
     );
   });
+  for (final saved in [0, 262144]) {
+    testWidgets('a smaller draft needs consent with inherited context $saved', (
+      tester,
+    ) async {
+      facts = configurationFixture('llamacpp', model: 'Qwen 7B Q4')
+        ..['overrides'] = <String>[];
+      facts['current']['ctx-size'] = saved;
+      await mount(tester);
+      await tap(tester, const ValueKey('config-recommended'));
+      expect(draft['values']['ctx-size'], 131072);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+            .onPressed,
+        isNull,
+      );
+      await tap(tester, const ValueKey('show-shorter'));
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('confirm-shorter')),
+            )
+            .value,
+        isFalse,
+      );
+      expect(calls.where((c) => c.$1 == 'models.config_preview'), isEmpty);
+      expect(facts['current']['ctx-size'], saved);
+    });
+  }
   testWidgets('recommended values, typed edits and reset are validated', (
     tester,
   ) async {

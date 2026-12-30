@@ -188,6 +188,74 @@ void main() {
       expect(mixed, (20992, 322437120));
     },
   );
+  for (final key in [
+    'ollama',
+    'llamacpp',
+    'jan',
+    'lmstudio',
+    'koboldcpp',
+    'vllm',
+  ]) {
+    test('$key goals stop at the trained or last fitting context step', () {
+      // Full placement on a synthetic card avoids changing placement as the
+      // window grows. Use the resulting cache and slot count for both probes.
+      for (final trained in [8192, 1048576]) {
+        final facts = configFixture(key: key, trained: trained);
+        final global = configSchema(key).first['scope'] == 'global';
+        final math = ConfigMath(facts, global ? '' : 'model');
+        for (final goal in configProfiles) {
+          final rec = math.recommend(goal);
+          final values = rec['values'] as Map;
+          final tokens = math.role(values, 'context') as int;
+          final fit = rec['fit'] as Map;
+          final why = '$key $goal trained=$trained';
+          expect(math.validate(values)['errors'], isEmpty, reason: why);
+          expect(
+            fit['total'],
+            lessThanOrEqualTo(fit['available'] as int),
+            reason: why,
+          );
+          expect(tokens, inInclusiveRange(1, trained), reason: why);
+          if (trained == 8192) {
+            expect(tokens, trained, reason: why);
+          } else {
+            expect(tokens % step, 0, reason: why);
+            final larger = math.fit({
+              ...values,
+              math.id('context')!: tokens + step,
+            });
+            // Ollama can place fewer weights on the card when the cache grows.
+            expect(
+              (fit['weights'] as int) + (larger['kv'] as int) + reserve,
+              greaterThan(fit['available'] as int),
+              reason: why,
+            );
+          }
+        }
+      }
+    });
+  }
+
+  test('temporary pressure warns without changing a larger saved window', () {
+    final facts = configFixture()
+      ..['settings'] = {
+        'model': {'ctx-size': 131072, 'parallel': 1},
+      };
+    final math = ConfigMath(facts, 'model');
+    final saved = math.recommend('balanced')['values'] as Map;
+    expect(math.role(saved, 'context'), 131072);
+    (facts['hardware'] as Map)['vram_available'] = 8 * gib;
+    final check = math.validate(saved);
+    expect(check['errors'], isEmpty);
+    expect(
+      (check['warnings'] as List).map((w) => w['text']),
+      contains('Configuration exceeds currently available memory'),
+    );
+    expect(math.recommend('balanced')['values']['ctx-size'], lessThan(131072));
+    expect(math.current['ctx-size'], 131072);
+    (facts['hardware'] as Map)['vram_available'] = 23 * gib;
+    expect(math.recommend('balanced')['values']['ctx-size'], 131072);
+  });
   test('fixed sizing vectors cover hardware and all profiles', () {
     final cases = [
       (24, 23, 4, 32, 131072, 131072, 131072, 131072),
@@ -532,10 +600,24 @@ void main() {
               as Map)['flash-attn'],
           'on',
         );
-        final changes = store.changes(runtime('llamacpp'), 'model', {
+        final before = {
+          for (final path in [ini, unit]) path: File(path).readAsBytesSync(),
+        };
+        void unchanged() {
+          for (final entry in before.entries) {
+            expect(File(entry.key).readAsBytesSync(), entry.value);
+          }
+        }
+
+        List<Change> preview() => store.changes(runtime('llamacpp'), 'model', {
           'ctx-size': null,
           'threads': 8,
         });
+        // Dismiss one preview, then prepare the same edit for Apply.
+        preview();
+        unchanged();
+        final changes = preview();
+        unchanged();
         expect(changes.first.next, contains('ctx-size = 8192 ; default'));
         expect(changes.first.next, contains('# own'));
         expect(changes.first.next, contains('threads = 8'));
@@ -560,6 +642,7 @@ void main() {
           daemonReload: () => reloads++,
         );
         expect(reloads, 1);
+        expect(File(ini).readAsStringSync(), changes.first.next);
         expect(File(unit).readAsStringSync(), changes.last.next);
         final connections = CoreConnections(
           config,
@@ -570,7 +653,7 @@ void main() {
         final undo = connections.registerBackup(result)['undo'] as String;
         connections.undo(undo);
         expect(reloads, 2);
-        expect(File(unit).readAsStringSync(), changes.last.old);
+        unchanged();
       },
     );
     test('foreign unit remains untouched; missing override can be created', () {

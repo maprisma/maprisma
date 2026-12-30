@@ -953,9 +953,17 @@ void main() {
     });
 
     group('Performance inside Ask AI', () {
-      CoreClient performanceClient() => CoreClient(
+      CoreClient performanceClient({
+        String profile = 'balanced',
+        List<Map>? requests,
+      }) => CoreClient(
         _FakeTransport((method, params) async {
-          if (method == 'map.smart_ask') return {'task': 'ask'};
+          if (method == 'settings.get') return {};
+          if (method == 'map.smart_ask') {
+            requests?.add(params);
+            return {'task': 'ask'};
+          }
+          if (method != 'tasks.status') throw StateError(method);
           return {
             'state': 'done',
             'result': {
@@ -972,7 +980,7 @@ void main() {
                   'fit': 'ok',
                   'size': 0,
                   'key': 'llamacpp',
-                  'profile': 'balanced',
+                  'profile': profile,
                   'model': '*',
                   'values': {'ctx-size': 16384},
                   'reasons': {},
@@ -998,8 +1006,11 @@ void main() {
         page,
         ValueChanged<Map<String, dynamic>>? onConfiguration,
         String Function(String)? translate,
+        String? example,
+        String profile = 'balanced',
       }) async {
-        final client = performanceClient();
+        final requests = <Map>[];
+        final client = performanceClient(profile: profile, requests: requests);
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
@@ -1022,12 +1033,57 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextField), 'Make llama faster');
+        if (example == null) {
+          await tester.enterText(find.byType(TextField), 'Make llama faster');
+        } else {
+          await tester.tap(find.byKey(const ValueKey('smart-all-suggestions')));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const ValueKey('prompt-search')),
+            example,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('prompt-insert')));
+          await tester.pumpAndSettle();
+          expect(requests, isEmpty);
+          await tester.showKeyboard(find.byType(TextField));
+        }
         await tester.testTextInput.receiveAction(TextInputAction.send);
         await tester.pumpAndSettle();
+        if (example != null) {
+          expect(
+            requests.single['request'],
+            smartPromptExamples.singleWhere((e) => e.$3 == example).$4,
+          );
+        }
         expect(find.byKey(const ValueKey('smart-review-c1')), findsOneWidget);
       }
 
+      for (final (label, profile) in [
+        ('Quick replies', 'fast'),
+        ('Long runs', 'sustained'),
+        ('Large documents', 'long_context'),
+      ]) {
+        testWidgets(
+          '$label opens the controlled proposal only after Send and Review',
+          (tester) async {
+            Map<String, dynamic>? draft;
+            final open = ValueNotifier(true);
+            await toProposal(
+              tester,
+              open: open,
+              example: label,
+              profile: profile,
+              onConfiguration: (value) => draft = value,
+            );
+            expect(draft, isNull);
+            await tester.tap(find.byKey(const ValueKey('smart-review-c1')));
+            await tester.pumpAndSettle();
+            expect(draft?['profile'], profile);
+            expect(draft?['config_proposal'], 'cfg-1');
+          },
+        );
+      }
       testWidgets('standalone configuration receives the exact prefill', (
         tester,
       ) async {
