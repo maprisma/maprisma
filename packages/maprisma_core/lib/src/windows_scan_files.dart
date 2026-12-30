@@ -66,6 +66,7 @@ class WindowsScanFiles extends PortablePosix {
     String path,
     T Function(int, int) read, {
     List<int>? expected,
+    bool follow = false,
   }) => _withFile<T?>(path, true, (handle, m) {
     if (m[5] & 16 != 0 ||
         expected != null &&
@@ -82,7 +83,7 @@ class WindowsScanFiles extends PortablePosix {
     } finally {
       _reading.remove(id);
     }
-  });
+  }, follow: follow);
 
   @override
   Uint8List readAt(int fd, int offset, int length) {
