@@ -1,3 +1,5 @@
+import 'support/private_fixture.dart';
+import 'support/test_link.dart';
 import 'dart:io';
 import 'package:test/test.dart';
 import 'package:maprisma_core/src/agent_start.dart' show isAgentSessionVar;
@@ -406,24 +408,33 @@ void main() {
         'maprisma-adapter-test-',
       );
       try {
-        final file = File('${home.path}/a.toml')
-          ..writeAsStringSync('command="x"\nname="X"');
+        final file = writePrivateFixture(
+          '${home.path}/a.toml',
+          'command="x"\nname="X"',
+        );
         expect(Adapter.load(file.path).command, 'x');
-        Link('${home.path}/link.toml').createSync(file.path);
+        createTestLink(
+          '${home.path}/link.toml',
+          Platform.isWindows
+              ? (Directory('${home.path}/folder')..createSync()).path
+              : file.path,
+        );
         expect(
           () => Adapter.load('${home.path}/link.toml'),
           throwsA(isA<FileSystemException>()),
         );
-        expect(
-          Process.runSync('/usr/bin/mkfifo', [
-            '${home.path}/fifo.toml',
-          ]).exitCode,
-          0,
-        );
-        expect(
-          () => Adapter.load('${home.path}/fifo.toml'),
-          throwsA(isA<FileSystemException>()),
-        );
+        if (!Platform.isWindows) {
+          expect(
+            Process.runSync('/usr/bin/mkfifo', [
+              '${home.path}/fifo.toml',
+            ]).exitCode,
+            0,
+          );
+          expect(
+            () => Adapter.load('${home.path}/fifo.toml'),
+            throwsA(isA<FileSystemException>()),
+          );
+        }
         file.writeAsBytesSync([255, 254]);
         expect(() => Adapter.load(file.path), throwsFormatException);
         file.writeAsStringSync('x' * (adapterMaxBytes + 1));

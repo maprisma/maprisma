@@ -10,7 +10,34 @@ import 'package:test/test.dart';
 Future<ServerSocket> _serve(String mode) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((socket) async {
-    socket.listen((_) {}, onError: (_) {});
+    // Closing before the HTTP request arrives can reset a Windows socket.
+    // Wait for the complete GET headers, including across TCP segments.
+    final ready = Completer<bool>();
+    void finish(bool result) {
+      if (!ready.isCompleted) ready.complete(result);
+    }
+
+    var headers = '';
+    socket.listen(
+      (chunk) {
+        if (ready.isCompleted) return;
+        headers += String.fromCharCodes(chunk);
+        if (headers.contains('\r\n\r\n')) {
+          finish(true);
+        } else if (headers.length > 8192) {
+          finish(false);
+        }
+      },
+      onDone: () => finish(false),
+      onError: (_) => finish(false),
+    );
+    if (!await ready.future.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => false,
+    )) {
+      socket.destroy();
+      return;
+    }
     if (mode == 'ok') {
       socket.write(
         'HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{"ok": true}',

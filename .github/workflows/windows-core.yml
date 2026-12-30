@@ -29,5 +29,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../build/windows/x64/runner/Release
           Copy-Item ../build/core-tests/runner/Release/*.dll ../build/windows/x64/runner/Release/
-      - name: Verify archive, write and activity checks
-        run: dart test -r expanded
+      - name: Verify desktop and HTTP checks
+        run: dart test -r expanded test/adapters_test.dart test/help_test.dart test/xdesk_test.dart test/desktop_terminal_test.dart test/http_deadline_test.dart

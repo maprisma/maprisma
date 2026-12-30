@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'windows_project_scheduler.dart';
+import 'windows_terminal.dart' show windowsSystemDirectory;
 import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'desktop_palette.dart';
@@ -155,32 +156,26 @@ String installCommand(String desktop, String package, String? searchPath) {
   return name == null ? '' : manager!.$2.replaceAll('{0}', name);
 }
 
-/// A document opened in the desktop's default viewer (xdg-open, a process
-/// of its own; no shell, no command line built from text). False when there
-/// is no xdg-open.
-bool openDocument(String path, String? searchPath) {
+/// Keep the viewer command separate so discovery never starts a real viewer.
+List<String>? documentCommand(String target, String? searchPath) {
   if (Platform.isWindows) {
-    return _detached([
-      'rundll32.exe',
-      'url.dll,FileProtocolHandler',
-      path,
-    ], p.dirname(path));
+    final opener = p.join(windowsSystemDirectory, 'rundll32.exe');
+    return [opener, 'url.dll,FileProtocolHandler', target];
   }
   final opener = whichIn('xdg-open', searchPath);
-  return opener != null && _detached([opener, path], p.dirname(path));
+  return opener == null ? null : [opener, target];
 }
 
+bool openDocument(String path, String? searchPath) =>
+    _openTarget(path, searchPath, p.dirname(path));
+
 /// A web page (an https link already checked) in the default browser.
-bool openWebPage(String url, String? searchPath, String home) {
-  if (Platform.isWindows) {
-    return _detached([
-      'rundll32.exe',
-      'url.dll,FileProtocolHandler',
-      url,
-    ], home);
-  }
-  final opener = whichIn('xdg-open', searchPath);
-  return opener != null && _detached([opener, url], home);
+bool openWebPage(String url, String? searchPath, String home) =>
+    _openTarget(url, searchPath, home);
+
+bool _openTarget(String target, String? searchPath, String cwd) {
+  final command = documentCommand(target, searchPath);
+  return command != null && _detached(command, cwd);
 }
 
 /// desktop_generic.TERMINALS: a terminal and what comes before the command.
