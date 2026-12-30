@@ -53,6 +53,23 @@ void main() {
     return result;
   }
 
+  test('exclude catalog sidecars without hiding integrated models', () async {
+    final result = await browse([
+      file('imatrix_unsloth.gguf'),
+      file('MTP/mtp-Qwen3.8-27B-Q4_0.gguf'),
+      file('mtp-Qwen-Q4_0.gguf'),
+      file('mtp/Qwen-Q4_K_M.gguf'),
+      file('mmproj-model-f16.gguf'),
+      file('ggml-vocab-llama.gguf'),
+      file('Qwen-MTP-Q4_K_M.gguf'),
+      file('Chat-imatrix-Q5_K_M.gguf'),
+    ]);
+    expect(
+      [for (final row in result['files']) row['name']],
+      ['Qwen-MTP-Q4_K_M', 'Chat-imatrix-Q5_K_M'],
+    );
+  });
+
   test(
     'preserves complete shard sets, rejects missing, duplicate and mixed parts',
     () async {

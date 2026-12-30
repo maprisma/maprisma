@@ -10,6 +10,7 @@ import 'agent_details.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
 import 'provider_facts.dart';
+import 'windows_scan_files.dart';
 
 final class InventorySnapshot {
   final runtimes = <RuntimeRecord>[],
@@ -429,7 +430,14 @@ final class InventoryReader {
       }
     }
 
+    final windows = Platform.isWindows ? WindowsScanFiles() : null;
     (int, int)? identity(String path) {
+      if (windows != null) {
+        // owned_open returns the volume serial and the high and low DWORDs
+        // of the file index. Follow links just as statBlocks does on Linux.
+        final meta = windows.lstatFull(path, follow: true)?.signature;
+        return meta == null ? null : (meta[0], (meta[1] << 32) | meta[2]);
+      }
       final info = files.posix.statBlocks(path, follow: true);
       return info == null ? null : (info.dev, info.ino);
     }

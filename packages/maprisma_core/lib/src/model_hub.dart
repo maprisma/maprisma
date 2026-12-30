@@ -382,6 +382,30 @@ final class ModelHub {
   static bool _truthy(dynamic v) =>
       v != null && v != false && v != 0 && v != '' && !(v is Map && v.isEmpty);
 
+  // These are auxiliary weights or quantization statistics, not chat models.
+  // Match dedicated folders and prefixes only: a full model can include
+  // integrated MTP or mention an imatrix in its quantization suffix.
+  static final _sidecar = RegExp(
+    r'^(?:imatrix|mtp|mmproj|projector|tokenizer|ggml-vocab)(?:[-_.]|$)',
+    caseSensitive: false,
+  );
+
+  static bool _isSidecar(String path) {
+    final parts = path.split('/');
+    return parts.last.toLowerCase().contains('mmproj') ||
+        _sidecar.hasMatch(parts.last) ||
+        parts
+            .take(parts.length - 1)
+            .any(
+              (part) => const {
+                'mtp',
+                'imatrix',
+                'mmproj',
+                'projector',
+              }.contains(part.toLowerCase()),
+            );
+  }
+
   /// files: the GGUF files of a repository (split files as one entry), the
   /// smallest first; with a card size, which fit and the recommended one.
   Future<List<Map<String, dynamic>>> files(String repo, {int vram = 0}) async {
@@ -396,7 +420,7 @@ final class ModelHub {
       if (path is! String || !fileRe.hasMatch(path) || path.contains('..')) {
         continue;
       }
-      if (p.basename(path).toLowerCase().contains('mmproj')) continue;
+      if (_isSidecar(path)) continue;
       final lfs = _truthy(item['lfs']) ? item['lfs'] : const {};
       final size = _pyInt(
         _truthy(lfs is Map ? lfs['size'] : null)

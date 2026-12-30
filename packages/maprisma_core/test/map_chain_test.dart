@@ -40,6 +40,18 @@ void main() {
         ..running = true
         ..address = address
         ..models = models;
+  test('reused folder omits a served file but keeps a separate copy', () {
+    write('models/served.gguf', 'same bytes');
+    write('models/other.gguf', 'same bytes');
+    final runtime = llama('127.0.0.1:8080', ['served'])
+      ..modelFiles = [File('${home.path}/models/served.gguf').absolute.path];
+    final folders = core.reads.inventory.reusedFolders(
+      [runtime],
+      ['${home.path}/models'],
+    );
+    expect(folders.single['models'], ['other']);
+  });
+
   Set<(String, String, String)> edges(Map graph) => {
     for (final e in (graph['edges'] as List).cast<Map>())
       ('${e['source']}', '${e['target']}', '${e['kind']}'),
