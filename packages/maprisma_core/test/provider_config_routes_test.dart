@@ -1,3 +1,4 @@
+import 'support/provider_helper.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:test/test.dart';
@@ -8,6 +9,7 @@ import 'package:maprisma_core/src/installers.dart' show Gpu;
 import 'package:maprisma_core/src/connect_apply.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/provider_ops.dart';
+import 'package:maprisma_core/src/model_downloads.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
 import 'package:maprisma_core/src/provider_config_files.dart';
 import 'package:maprisma_core/src/pc_facts.dart';
@@ -208,6 +210,46 @@ void main() {
       }
     },
   );
+  test('local provider requests refuse redirects and wrong owners', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final paths = <String>[];
+    server.listen((request) async {
+      paths.add(request.uri.path);
+      if (request.uri.path == '/redirect') {
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(HttpHeaders.locationHeader, '/other');
+      }
+      request.response.write('{"success":true}');
+      await request.response.close();
+    });
+    final uid = files.posix.uid;
+    expect(await httpJson(server.port, '/foreign', uid + 1), isNull);
+    expect(await httpJson(server.port, '/redirect', uid), isNull);
+    expect(paths, ['/redirect']);
+  });
+  test('Ollama pulls from the account listener and streams progress', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final events = <double>[];
+    server.listen((request) async {
+      expect(request.uri.path, '/api/pull');
+      expect(request.method, 'POST');
+      expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+        'model': 'fixture:1b',
+        'stream': true,
+      });
+      request.response.writeln('{"status":"pulling","total":10,"completed":4}');
+      request.response.writeln('{"status":"success"}');
+      await request.response.close();
+    });
+    await ModelFiles(files.posix).ollamaPull(
+      'fixture:1b',
+      '127.0.0.1:${server.port}',
+      (fraction, _) => events.add(fraction),
+    );
+    expect(events, [0.4, 0]);
+  });
   test('KoboldCpp unload uses the fixture admin reload endpoint', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -386,13 +428,17 @@ void main() {
   test(
     'auto with/without area and explicit providers use two calls, follow-ups one',
     () async {
-      final binary = File('${home.path}/claude');
-      binary.writeAsStringSync(r'''#!/bin/sh
+      if (Platform.isWindows) {
+        await buildProviderHelper(home, 'claude');
+      } else {
+        final binary = File('${home.path}/claude');
+        binary.writeAsStringSync(r'''#!/bin/sh
 cat >> "$HOME/prompts"
 echo call >> "$HOME/calls"
 if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; cat "$HOME/decision"; fi
 ''');
-      Process.runSync('chmod', ['+x', binary.path]);
+        Process.runSync('chmod', ['+x', binary.path]);
+      }
       final adapter = builtinAdapters().firstWhere(
         (a) => a.command == 'claude',
       );
@@ -446,7 +492,7 @@ if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; ca
         final answer = await smartAsk(
           data,
           adapter,
-          {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+          helperEnvironment(home),
           home.path,
           'test',
           configFacts: (key, model, profile) async {
@@ -490,7 +536,7 @@ if [ -f "$HOME/first" ]; then cat "$HOME/proposal"; else touch "$HOME/first"; ca
           'context': 'Previous model and values',
         },
         adapter,
-        {'HOME': home.path, 'PATH': '${home.path}:/usr/bin:/bin'},
+        helperEnvironment(home),
         home.path,
         'test',
         pcFacts: (dirs, home) async => {

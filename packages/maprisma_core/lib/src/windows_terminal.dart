@@ -53,8 +53,19 @@ String windowsLibraryPath(String name) {
 }
 
 typedef _String = Pointer<Utf16>;
-final _start = windowsBridge
-    .lookupFunction<
+typedef _Start =
+    Pointer<Void> Function(
+      _String,
+      _String,
+      _String,
+      _String,
+      _String,
+      Pointer<Uint32>,
+    );
+final _start = _lookupStart('terminal_start');
+final _rpcStart = _lookupStart('rpc_start');
+_Start _lookupStart(String name) =>
+    windowsBridge.lookupFunction<
       Pointer<Void> Function(
         _String,
         _String,
@@ -71,7 +82,7 @@ final _start = windowsBridge
         _String,
         Pointer<Uint32>,
       )
-    >('terminal_start');
+    >(name);
 final windowsPoll = windowsBridge
     .lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
       'terminal_poll',
@@ -131,15 +142,16 @@ String _quote(String arg) {
   List<String> argv,
   String cwd,
   Map<String, String> env,
-  String? stdinFile,
-) => using((arena) {
+  String? stdinFile, {
+  bool rpc = false,
+}) => using((arena) {
   final keys = env.keys.toList()
     ..sort((a, b) => a.toUpperCase().compareTo(b.toUpperCase()));
   final block = [for (final key in keys) '$key=${env[key]}'].join('\x00');
   final id = arena<Uint32>();
   _String native(String s) => s.toNativeUtf16(allocator: arena);
   final (program, command) = _windowsCommand(argv);
-  final handle = _start(
+  final handle = (rpc ? _rpcStart : _start)(
     native(program),
     native(command),
     native(cwd),

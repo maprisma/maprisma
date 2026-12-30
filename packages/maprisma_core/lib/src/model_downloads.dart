@@ -967,13 +967,13 @@ final class ModelFiles {
     requireOwnListener(port, posix.uid);
     final started = DateTime.now();
     final deadline = started.add(pullDeadline);
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
+    final client = localProviderClient(port, const Duration(seconds: 10));
     try {
       final request = await client
           .postUrl(Uri.parse('http://127.0.0.1:$port/api/pull'))
           .timeout(const Duration(seconds: 30));
       final body = utf8.encode(jsonEncode({'model': name, 'stream': true}));
+      request.followRedirects = false;
       request.persistentConnection = false;
       request.headers.contentType = ContentType.json;
       request.contentLength = body.length;

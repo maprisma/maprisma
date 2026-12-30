@@ -6,13 +6,58 @@ import 'dart:typed_data';
 
 import 'local_helper.dart';
 import 'posix_ffi.dart';
-import 'provider_ops.dart' show ownPort;
 import 'windows_terminal.dart' show windowsBridge;
 
 final _windowsOwner = windowsBridge
     .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
       'maprisma_loopback_owner',
     );
+
+/// loopback.loopback_listeners: owners of the sockets listening on a
+/// loopback-reachable address on this TCP port (/proc/net/tcp and tcp6).
+List<int> loopbackListeners(int port, {String proc = '/proc/net'}) {
+  if (Platform.isWindows && proc == '/proc/net') {
+    // The portable filesystem represents this account as zero. A foreign
+    // or unverified listener blocks startup and must never authorize I/O.
+    return switch (_windowsOwner(port, 0)) {
+      0 => const [],
+      1 => const [0],
+      _ => const [-1],
+    };
+  }
+  final owners = <int>[];
+  for (final name in ['tcp', 'tcp6']) {
+    final String text;
+    try {
+      text = File('$proc/$name').readAsStringSync();
+    } on FileSystemException {
+      continue;
+    }
+    for (final line in const LineSplitter().convert(text).skip(1)) {
+      final f = line.trim().split(RegExp(r'\s+'));
+      if (f.length < 8 || f[3] != '0A') continue;
+      final at = f[1].indexOf(':');
+      if (at < 0 || int.tryParse(f[1].substring(at + 1), radix: 16) != port) {
+        continue;
+      }
+      final address = f[1].substring(0, at);
+      final reachable = name == 'tcp'
+          ? address == '00000000' || address.endsWith('7F')
+          : address == '0' * 32 ||
+                address == '${'0' * 24}01000000' ||
+                address.startsWith('${'0' * 16}FFFF0000') &&
+                    address.endsWith('7F');
+      if (reachable) owners.add(int.parse(f[7]));
+    }
+  }
+  return owners;
+}
+
+bool ownPort(int port, int uid, {String proc = '/proc/net'}) {
+  if (Platform.isWindows && proc == '/proc/net' && uid != 0) return false;
+  final owners = loopbackListeners(port, proc: proc);
+  return owners.isNotEmpty && owners.every((o) => o == uid);
+}
 
 /// local_server: the local helper's one request to a model server on this
 /// computer (2.2.8, as AI Agents Map 2.4.0's plugin_ai.local_http). No agent
