@@ -1453,6 +1453,7 @@ _LlamaUnitSnapshot? _readAndPatchLlamaUnit(
   Posix posix, {
   String? expectedOld,
 }) {
+  if (!Platform.isLinux) return null;
   try {
     checkTrusted(p.dirname(path), posix);
   } on Object {

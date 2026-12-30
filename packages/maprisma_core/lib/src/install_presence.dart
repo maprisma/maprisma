@@ -13,7 +13,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'identity.dart';
 import 'posix_ffi.dart';
+import 'windows_config.dart';
 
 enum InstanceLockState {
   /// This process holds the shared lock until it exits.
@@ -28,11 +30,28 @@ enum InstanceLockState {
 
 /// Takes the shared instance lock of the bundle [bundleDir] (the folder of the executable). The
 /// descriptor stays open (and the lock held) for the rest of the process.
-InstanceLockState takeInstanceLock(String bundleDir, {Posix? posix}) {
+/// A caller supplying [windowsLocks] owns those handles for its lifetime.
+InstanceLockState takeInstanceLock(
+  String bundleDir, {
+  Posix? posix,
+  List<RandomAccessFile>? windowsLocks,
+}) {
   final path = p.join(bundleDir, 'data', 'instance.lock');
   if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.file) {
     return InstanceLockState.none;
+  }
+  if (Platform.isWindows) {
+    RandomAccessFile? file;
+    try {
+      file = File(path).openSync();
+      file.lockSync(FileLock.shared, 0, 1);
+      (windowsLocks ?? _windowsHeld).add(file);
+      return InstanceLockState.held;
+    } on FileSystemException {
+      file?.closeSync();
+      return InstanceLockState.busy;
+    }
   }
   final px = posix ?? Posix();
   final int fd;
@@ -49,6 +68,7 @@ InstanceLockState takeInstanceLock(String bundleDir, {Posix? posix}) {
   return InstanceLockState.busy;
 }
 
+final _windowsHeld = <RandomAccessFile>[];
 final _held = <int>[];
 
 /// The launch record's mode and path for this process, or null when there is nothing worth
@@ -72,15 +92,39 @@ final _held = <int>[];
 }
 
 /// Writes `launch.json` atomically as a 0600 file in `$XDG_STATE_HOME/maprisma` (folder 0700 when it
-/// is made here). Errors are swallowed: Control then falls back to its other places.
+/// is made here). Windows refreshes a private file in the app state folder. Errors are swallowed: Control then falls back to its other places.
 void writeLaunchRecord(
   Map<String, String> env,
   String executable, {
   Posix? posix,
 }) {
   final record = launchRecordFor(env, executable);
+  if (record == null) return;
+  final text = '${jsonEncode({'exec': record.exec, 'mode': record.mode})}\n';
+  if (Platform.isWindows) {
+    final identity = AppIdentity(environment: env);
+    if (!p.isAbsolute(identity.home) ||
+        p.dirname(identity.home) == identity.home) {
+      return;
+    }
+    final state = env['XDG_STATE_HOME'] ?? '';
+    final dir = p.isAbsolute(state)
+        ? p.join(state, 'maprisma')
+        : identity.stateDir;
+    try {
+      // Refresh the protected DACL even if the previous contents match.
+      createWindowsConfig(
+        p.join(dir, 'launch.json'),
+        bytes: utf8.encode(text),
+        replace: true,
+      );
+    } on Object {
+      // Launch discovery is optional, including on an unavailable bridge.
+    }
+    return;
+  }
   final home = env['HOME'] ?? '';
-  if (record == null || !p.isAbsolute(home)) return;
+  if (!p.isAbsolute(home)) return;
   final stateHome = env['XDG_STATE_HOME'] ?? '';
   final dir = p.join(
     p.isAbsolute(stateHome) ? stateHome : p.join(home, '.local/state'),
@@ -112,7 +156,6 @@ void writeLaunchRecord(
       }
     }
     final target = p.join(dir, 'launch.json');
-    final text = '${jsonEncode({'exec': record.exec, 'mode': record.mode})}\n';
     final current = px.lstatFull(target);
     if (current != null &&
         current.mode & 0xf000 == 0x8000 &&

@@ -11,6 +11,8 @@ import 'package:maprisma_core/src/scan_files.dart';
 import 'package:maprisma_core/src/identity.dart';
 import 'package:test/test.dart';
 
+import 'support/private_fixture.dart';
+
 void main() {
   late Directory home;
   late String unitsDir;
@@ -28,8 +30,10 @@ void main() {
   test(
     'unitText includes StartLimit and models-dir ExecStartPre and is idempotent',
     () {
-      final installer = LlamaCppInstaller(InstallHost(home.path, Posix()));
-      final text = installer.unitText('${home.path}/Models');
+      final installer = LlamaCppInstaller(
+        InstallHost('/home/fixture', Posix()),
+      );
+      final text = installer.unitText('/home/fixture/Models');
       expect(LlamaCppInstaller.startLimitInterval, 'StartLimitIntervalSec=120');
       expect(text, contains(LlamaCppInstaller.startLimitInterval));
       expect(text, contains(LlamaCppInstaller.startLimitBurst));
@@ -104,6 +108,7 @@ WantedBy=default.target
       expect(reloads, 1);
       expect(File(unitPath).readAsStringSync(), after);
     },
+    testOn: 'linux',
   );
 
   test(
@@ -128,6 +133,7 @@ WantedBy=default.target
         expect(text, contains(LlamaCppInstaller.execStartPre));
       }
     },
+    testOn: 'linux',
   );
 
   test('foreign unit and symlink stay untouched', () async {
@@ -174,10 +180,12 @@ ExecStart=/usr/local/bin/llama-server --port 8080
         ..installed = true
         ..service = 'llama-server';
 
-      File('${home.path}/.config/llama.cpp/models.ini')
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync('version = 1\n[*]\nctx-size = 8192\n');
-      File(unitPath).writeAsStringSync(
+      writePrivateFixture(
+        '${home.path}/.config/llama.cpp/models.ini',
+        'version = 1\n[*]\nctx-size = 8192\n',
+      );
+      writePrivateFixture(
+        unitPath,
         '[Unit]\nDescription=llama.cpp (installed by AI Agents Map)\nAfter=network.target\n\n'
         '[Service]\nExecStart=/usr/local/bin/llama-server --host 127.0.0.1\n',
       );
@@ -191,7 +199,8 @@ ExecStart=/usr/local/bin/llama-server --port 8080
       expect(unitChange.next, contains('--host 127.0.0.1'));
 
       // Foreign unit is untouched by ProviderConfigFiles.changes too.
-      File(unitPath).writeAsStringSync(
+      writePrivateFixture(
+        unitPath,
         '[Unit]\nDescription=My custom llama\n\n[Service]\nExecStart=/usr/local/bin/llama-server\n',
       );
       final foreignChanges = store.changes(rt, '*', {'ctx-size': 16384});
@@ -199,6 +208,27 @@ ExecStart=/usr/local/bin/llama-server --port 8080
       expect(foreignChanges.single.path, endsWith('models.ini'));
     },
   );
+
+  test('Windows ignores even an owned systemd unit', () async {
+    const old =
+        '[Unit]\nDescription=llama.cpp (installed by Maprisma)\n\n[Service]\nExecStart=/bin/true\n';
+    final file = writePrivateFixture(unitPath, old);
+    var reloads = 0;
+    expect(planLlamaUnitMigration(home.path), isNull);
+    expect(
+      migrateLlamaUnitSync(home.path, daemonReload: () => reloads++),
+      isFalse,
+    );
+    expect(
+      await migrateLlamaUnit(
+        InstallHost(home.path, Posix()),
+        daemonReload: () async => reloads++,
+      ),
+      isFalse,
+    );
+    expect(reloads, 0);
+    expect(file.readAsStringSync(), old);
+  }, testOn: 'windows');
 
   test('CoreService startup does not silently migrate llama unit', () {
     const oldUnit =
@@ -393,5 +423,6 @@ ExecStart=/usr/local/bin/llama-server --port 8080
       expect(File(unitPath).readAsStringSync(), edited);
       expect(reloads, 0);
     },
+    testOn: 'linux',
   );
 }
