@@ -315,10 +315,11 @@ static bool DownloadOwner(HANDLE file) {
 // under an elevated token. Apply the complete protected DACL by handle.
 extern "C" __declspec(dllexport) BOOL maprisma_private_directory_acl(
     const wchar_t* path) {
+  if (!LocalPath(path) || wcslen(path) <= 3) return FALSE;
   std::unique_ptr<PinnedDirectories> pin(static_cast<PinnedDirectories*>(
       maprisma_history_pin_directory(path)));
   if (!pin) return FALSE;
-  HANDLE dir = CreateFileW(path, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+  HANDLE dir = CreateFileW(path, READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES,
       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (dir == INVALID_HANDLE_VALUE) return FALSE;
@@ -345,8 +346,18 @@ extern "C" __declspec(dllexport) BOOL maprisma_private_directory_acl(
   BOOL applied = FALSE;
   if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
           sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
-    applied = SetKernelObjectSecurity(dir, DACL_SECURITY_INFORMATION |
-        PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+    PACL acl = nullptr;
+    BOOL present = FALSE, defaulted = FALSE;
+    if (GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) &&
+        present && acl) {
+      // Preserve access across elevated and ordinary sessions. Propagate
+      // inherited permissions to existing store entries as well.
+      applied = SetSecurityInfo(dir, SE_FILE_OBJECT,
+          OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+          PROTECTED_DACL_SECURITY_INFORMATION,
+          reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid,
+          nullptr, acl, nullptr) == ERROR_SUCCESS;
+    }
     LocalFree(descriptor);
   }
   CloseHandle(dir);

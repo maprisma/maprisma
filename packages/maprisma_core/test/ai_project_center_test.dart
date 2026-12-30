@@ -61,6 +61,7 @@ void expectPrivateAccess(String path, int unixMode) {
 $path = $env:MAPRISMA_TEST_ACL_PATH
 $acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ([IO.Directory]::Exists($path) -and (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid)) { throw 'Incorrect directory owner or inherited permissions' }
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 $owners = @($rules | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })
 if ($owners -notcontains $sid) { throw 'User access missing' }
