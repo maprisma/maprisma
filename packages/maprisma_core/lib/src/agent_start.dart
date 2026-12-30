@@ -123,7 +123,26 @@ final class AgentStart {
     env['COLORTERM'] = 'truecolor';
     env.remove('MAPRISMA_PAGE');
     env.remove('MAPRISMA_VIEW');
-    final program = whichIn(command, env['PATH']);
+    var program = whichIn(command, env['PATH']);
+    // A desktop session may see only the mise shim, even when an agent is
+    // installed on the user's environment.d PATH. Resolve before spawning
+    // so a failed launch never causes a second interactive session.
+    if (Platform.isLinux &&
+        (program == null || catalog.lazyLauncher(program))) {
+      final resolved = catalog.resolveProgram(agent.adapter);
+      if (resolved != null) {
+        program = resolved;
+        // Keep the runtime and child invocations on the same installation,
+        // even if its directory already followed the shim on PATH.
+        final dir = p.dirname(resolved);
+        final path = pathEnvValue(helperEnvironment(env, identity.home));
+        env['PATH'] = [
+          dir,
+          for (final entry in path.split(':'))
+            if (entry.isNotEmpty && entry != dir) entry,
+        ].join(':');
+      }
+    }
     if (program == null) throw const FormatException('Program unavailable');
     final argv = [
       program,
