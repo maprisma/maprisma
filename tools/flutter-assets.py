@@ -1563,6 +1563,7 @@ KEYS = (
     "Which local model suits {0} on this PC with {1}? Compare memory needs and quality, then offer a download for review.",
     "Start with a 4-bit version. Leave memory for longer chats and other apps.",
     "Low on GPU memory? Strata can use system RAM for supported models. Run strata launch to see its catalog.",
+    "Choose a parent folder. Review the new location before installing.",
 )
 
 

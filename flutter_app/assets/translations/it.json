@@ -1550,5 +1550,6 @@
   "What do you want to do?": "Cosa vuoi fare?",
   "Which local model suits {0} on this PC with {1}? Compare memory needs and quality, then offer a download for review.": "Quale modello locale è adatto a {0} su questo PC con {1}? Confronta memoria e qualità, poi proponi un download da verificare.",
   "Start with a 4-bit version. Leave memory for longer chats and other apps.": "Inizia con una versione a 4 bit. Lascia memoria per le chat lunghe e le altre app.",
-  "Low on GPU memory? Strata can use system RAM for supported models. Run strata launch to see its catalog.": "Poca memoria GPU? Strata può usare la RAM per i modelli supportati. Esegui strata launch per vedere il catalogo."
+  "Low on GPU memory? Strata can use system RAM for supported models. Run strata launch to see its catalog.": "Poca memoria GPU? Strata può usare la RAM per i modelli supportati. Esegui strata launch per vedere il catalogo.",
+  "Choose a parent folder. Review the new location before installing.": "Scegli una cartella principale. Verifica la nuova posizione prima di installare."
 }

@@ -1,4 +1,5 @@
 import 'task_card.dart';
+import 'install_folder.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_theme.dart' show monoFont;
@@ -21,7 +22,11 @@ class AgentActionReview extends StatelessWidget {
     required this.tr,
     required this.onConfirm,
     required this.onCancel,
+    this.root = '',
+    this.onFolder,
   });
+  final String root;
+  final ValueChanged<String>? onFolder;
   final Map<String, dynamic> plan;
   final String Function(String) tr;
   final VoidCallback onConfirm;
@@ -49,6 +54,19 @@ class AgentActionReview extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(plan['note'] as String),
               ),
+            if (plan['install_folder'] is String && onFolder != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                tr('Program folder'),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              SelectableText(
+                root.isEmpty
+                    ? tr('Default folder')
+                    : plan['install_folder'] as String,
+              ),
+              InstallFolder(root: root, tr: tr, onChanged: onFolder!),
+            ],
             if ((plan['commands'] as List).isNotEmpty)
               SelectableText(
                 (plan['commands'] as List).join('\n'),

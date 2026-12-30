@@ -4351,5 +4351,6 @@
   "Tune my local provider for quick replies on this PC. Explain how much conversation will fit.": "Optimiere meinen lokalen Anbieter für schnelle Antworten auf diesem PC. Erkläre, wie viel Chatverlauf hineinpasst.",
   "Tune my local provider for long coding sessions on this PC. Leave memory for other apps.": "Optimiere meinen lokalen Anbieter für lange Programmiersitzungen auf diesem PC. Lass Speicher für andere Apps frei.",
   "Tune my local provider for large documents on this PC. Ask which model to use and explain the memory limit.": "Optimiere meinen lokalen Anbieter für große Dokumente auf diesem PC. Frage nach dem Modell und erkläre die Speichergrenze.",
-  "This provider manages its own processing speed. Different goals can give the same settings.": "Dieser Anbieter steuert sein Tempo selbst. Verschiedene Ziele können dieselben Einstellungen ergeben."
+  "This provider manages its own processing speed. Different goals can give the same settings.": "Dieser Anbieter steuert sein Tempo selbst. Verschiedene Ziele können dieselben Einstellungen ergeben.",
+  "Choose a parent folder. Review the new location before installing.": "Wähle einen übergeordneten Ordner. Prüfe den neuen Speicherort vor der Installation."
 }

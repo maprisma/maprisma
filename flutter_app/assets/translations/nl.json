@@ -1550,5 +1550,6 @@
   "What do you want to do?": "Wat wil je doen?",
   "Which local model suits {0} on this PC with {1}? Compare memory needs and quality, then offer a download for review.": "Welk lokaal model past bij {0} op deze pc met {1}? Vergelijk geheugengebruik en kwaliteit en stel een download ter controle voor.",
   "Start with a 4-bit version. Leave memory for longer chats and other apps.": "Begin met een 4-bitsversie. Houd geheugen vrij voor langere chats en andere apps.",
-  "Low on GPU memory? Strata can use system RAM for supported models. Run strata launch to see its catalog.": "Weinig GPU-geheugen? Strata kan RAM gebruiken voor ondersteunde modellen. Voer strata launch uit om de catalogus te bekijken."
+  "Low on GPU memory? Strata can use system RAM for supported models. Run strata launch to see its catalog.": "Weinig GPU-geheugen? Strata kan RAM gebruiken voor ondersteunde modellen. Voer strata launch uit om de catalogus te bekijken.",
+  "Choose a parent folder. Review the new location before installing.": "Kies een bovenliggende map. Controleer de nieuwe locatie voor de installatie."
 }

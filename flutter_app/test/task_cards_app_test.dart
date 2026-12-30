@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:maprisma/backend.dart';
 import 'package:maprisma_core/maprisma_core.dart' show windowsInstallAvailable;
 import 'package:maprisma/first_agent_view.dart';
+import 'package:maprisma/install_folder.dart';
 import 'package:maprisma/action_rules_window.dart';
 import 'package:maprisma/overlay_window.dart';
 import 'package:maprisma/agent_map.dart';
@@ -87,7 +88,12 @@ for line in sys.stdin:
  elif m=='map.snapshot' and Path('switch').exists():r={'nodes':nodes+[{'id':'model:runtime:fixture:other-model','kind':'model','column':3,'label':'other-model','detail':''}],'edges':[{'source':'agent:test','target':'runtime:fixture','kind':'uses'},{'source':'agent:test','target':'model:runtime:fixture:example-model','kind':'default'}]+[{'source':'runtime:fixture','target':'model:runtime:fixture:'+n,'kind':'serves'} for n in ('example-model','other-model')],'activity':{},'pending':False}
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
- elif m=='agents.action_preview':r={'action':p['action'],'name':'Codex','command':p['command'],'commands':['mise use -g codex'],'data':[],'runnable':True,'note':'','url':''}
+ elif m=='agents.action_preview':
+  r={'action':p['action'],'name':'Codex','command':p['command'],'commands':['mise use -g codex'],'data':[],'runnable':True,'note':'','url':''}
+  if 'install_root' in p:
+   root=p['install_root']
+   r['install_folder']=root+'/mise-installs' if root else ''
+   if root:r['commands']=['mise install --shared '+r['install_folder']+' codex']
  elif m=='agents.traffic':r={'available':True,'agents':{}}
  elif m=='agents.halt_preview':r={'instances':[{'label':'PID 42','preview':'halt-42'}]}
  elif m=='system.refresh':
@@ -148,6 +154,10 @@ for line in sys.stdin:
   tasks['ipreview']={'installer':'inst-1','kind':p['kind'],'key':p['key'],'name':'llama.cpp','version':'b9000-'+p.get('build','vulkan'),'size':10,
    'files':[{'name':'llama.tar.gz','size':10}],'folder':'/home/u/.local/share/maprisma/llamacpp','models':'/home/u/.local/share/maprisma/llamacpp/models',
    'gpu':{'vendor':'amd','name':'AMD · card1'},'build':p.get('build','vulkan'),'builds':[['vulkan','Vulkan'],['cpu','CPU']],'has_service':True}
+  if 'install_root' in p:
+   dest=(p['install_root'] or '/home/u/.local/share/maprisma')+'/llamacpp'
+   tasks['ipreview'].update(install_folder=dest,folder=dest,models=dest+'/models')
+   if p['install_root']:tasks['ipreview']['installer']='new-location'
   r={'task':'ipreview'}
  elif m=='installers.install':installed_runtime=True;tasks['iinstall']={'ok':True,'kind':'runtime','key':'llamacpp','version':'b9000'};r={'task':'iinstall'}
  elif m=='agents.details':r={'model':'','plan':'','providers':[],'limits':[],'today_prompts':0,'today_sessions':0,'today_tokens':0,'actions':{}}
@@ -521,7 +531,11 @@ void main() {
       final asked = requests(
         dir,
       ).where((q) => q['method'] == 'installers.preview').toList();
-      expect(asked.single['params'], {'kind': 'runtime', 'key': 'vllm'});
+      expect(asked.single['params'], {
+        'kind': 'runtime',
+        'key': 'vllm',
+        'install_root': '',
+      });
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleService(tester);
       await unmountApp(tester);
@@ -558,6 +572,18 @@ void main() {
       expect(asked.single['params'], containsPair('action', 'install'));
       // The normal review shows what runs before anything is installed.
       expect(find.text('mise use -g codex'), findsOneWidget);
+      tester
+          .widget<InstallFolder>(find.byType(InstallFolder))
+          .onChanged('/drive');
+      await settleService(tester);
+      expect(
+        find.text('mise install --shared /drive/mise-installs codex'),
+        findsOneWidget,
+      );
+      expect(
+        requests(dir).where((q) => q['method'] == 'agents.action_apply'),
+        isEmpty,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleService(tester);
       await unmountApp(tester);
@@ -2645,6 +2671,15 @@ void main() {
     await tester.ensureVisible(find.text('Start at login'));
     await tester.tap(find.text('Start at login'));
     await tester.pump();
+    tester
+        .widget<InstallFolder>(find.byType(InstallFolder))
+        .onChanged('/drive');
+    await settleService(tester);
+    expect(find.text('/drive/llamacpp/models'), findsOneWidget);
+    expect(
+      requests(dir).where((q) => q['method'] == 'installers.install'),
+      isEmpty,
+    );
     await tester.ensureVisible(find.widgetWithText(FilledButton, 'Install'));
     await tester.tap(find.widgetWithText(FilledButton, 'Install'));
     await settleService(tester);
@@ -2652,7 +2687,7 @@ void main() {
       dir,
     ).lastWhere((q) => q['method'] == 'installers.install');
     expect(install['params'], {
-      'installer': 'inst-1',
+      'installer': 'new-location',
       'start_now': false,
       'start_at_login': true,
     });

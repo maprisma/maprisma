@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'install_folder.dart';
 import 'providers_view.dart' show modelSize;
 import 'task_card.dart';
 
@@ -20,7 +21,11 @@ class InstallerReview extends StatefulWidget {
     required this.tr,
     required this.onConfirm,
     required this.onCancel,
+    this.root = '',
+    this.onFolder,
   });
+  final String root;
+  final ValueChanged<String>? onFolder;
   final Map<String, dynamic> preview;
   final InstallerChoice choice;
   final String Function(String) tr;
@@ -89,6 +94,12 @@ class _InstallerReviewState extends State<InstallerReview> {
             'Program folder',
             '${p['folder']}\n${tr('Where the program goes. Each version gets its own folder in it.')}',
           ),
+          if (p['install_folder'] is String && widget.onFolder != null)
+            InstallFolder(
+              root: widget.root,
+              tr: tr,
+              onChanged: widget.onFolder!,
+            ),
           if (p['models'] is String) fact('Model folder', '${p['models']}'),
           if (gpu.isNotEmpty && gpu['vendor'] != 'cpu')
             fact('GPU', '${gpu['name'] ?? gpu['vendor']}'),

@@ -5217,17 +5217,31 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// looked up, reviewed (build, service) and installed in the worker.
   Future<bool> _installProgram(String kind, String key) async {
     if (_busy) return false;
-    Map<String, dynamic> params = {'kind': kind, 'key': key};
+    var root = '';
+    InstallerChoice? previous;
     while (true) {
-      final preview = await _addonOperation('installers.preview', params);
+      final preview = await _addonOperation('installers.preview', {
+        'kind': kind,
+        'key': key,
+        'install_root': root,
+        if (previous != null) 'build': previous.build,
+      });
       if (!mounted || preview == null) return false;
-      final choice = InstallerChoice(preview['build'] as String? ?? '');
+      final choice = InstallerChoice(preview['build'] as String? ?? '')
+        ..startNow = previous?.startNow ?? false
+        ..startAtLogin = previous?.startAtLogin ?? false;
+      String? next;
       final title = tr('Install {0}').replaceAll('{0}', '${preview['name']}');
       if (!await _cardReview(
             title,
             (yes, no) => InstallerReview(
               preview: preview,
               choice: choice,
+              root: root,
+              onFolder: (folder) {
+                next = folder;
+                yes();
+              },
               tr: tr,
               onConfirm: yes,
               onCancel: no,
@@ -5237,9 +5251,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         if (mounted) setState(() => _card = null);
         return false;
       }
-      if (choice.build != (preview['build'] ?? '')) {
-        params = {...params, 'build': choice.build};
-        continue; // another build: its release is looked up again
+      if (next != null || choice.build != (preview['build'] ?? '')) {
+        root = next ?? root;
+        previous = choice;
+        continue;
       }
       final result = await _addonOperation('installers.install', {
         'installer': preview['installer'],
@@ -5402,6 +5417,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         command: command,
         action: action,
         kind: kind,
+        installRoot: action == 'install' && kind == null ? '' : null,
       );
       if (!mounted) return false;
       if (action == 'login' && (plan['logins'] as List).length > 1) {
@@ -5431,18 +5447,35 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           login: index,
         );
       }
-      if (!mounted ||
-          !await _cardReview(
-            tr(actionLabel(action)),
-            (yes, no) => AgentActionReview(
-              plan: plan,
-              tr: tr,
-              onConfirm: yes,
-              onCancel: no,
-            ),
-          )) {
-        return false;
+      var root = '';
+      while (mounted) {
+        String? next;
+        if (!await _cardReview(
+          tr(actionLabel(action)),
+          (yes, no) => AgentActionReview(
+            plan: plan,
+            root: root,
+            onFolder: (folder) {
+              next = folder;
+              yes();
+            },
+            tr: tr,
+            onConfirm: yes,
+            onCancel: no,
+          ),
+        )) {
+          return false;
+        }
+        if (next == null || !mounted) break;
+        root = next!;
+        plan = await _client.agentsActionPreview(
+          command: command,
+          action: action,
+          kind: kind,
+          installRoot: root,
+        );
       }
+      if (!mounted) return false;
       final result = await _client.agentsActionApply(preview: plan['preview']);
       _mapStale = true;
       if (!mounted) return false;
