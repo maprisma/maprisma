@@ -198,6 +198,7 @@ void main() {
         'warm_ms': 324,
         'tokens_per_second': 176.3,
         'device': 'Vulkan0',
+        'peaks': {'cpu_c': 63.25, 'hotspot_c': 81},
       };
       setUp(() {
         facts = configurationFixture('llamacpp', model: model);
@@ -239,6 +240,7 @@ void main() {
           '990 ms',
           '324 ms',
           '176.3 tokens/s',
+          'Peak readings · CPU 63.3 °C · GPU hotspot 81.0 °C',
           'AMD Radeon RX 7900 XTX · Vulkan0',
         ]) {
           expect(find.text(v), findsOneWidget);

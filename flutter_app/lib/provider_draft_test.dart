@@ -82,6 +82,19 @@ class _DraftTestCard extends StatelessWidget {
       ],
     );
     final full = complete(row);
+    final peaks = row['peaks'];
+    const names = {
+      'cpu_c': 'CPU',
+      'gpu_c': 'GPU',
+      'hotspot_c': 'GPU hotspot',
+      'vram_c': 'Video memory temperature',
+    };
+    final temperatures = [
+      if (peaks is Map)
+        for (final entry in names.entries)
+          if (peaks[entry.key] case final num n when n.isFinite)
+            '${tr(entry.value)} ${n.toStringAsFixed(1)} °C',
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppSpace.sm,
@@ -97,15 +110,12 @@ class _DraftTestCard extends StatelessWidget {
             color: full ? null : StatusColors.warnFor(context),
           ),
         ),
+        if (row['device'] case final String device)
+          value('GPU', [if (gpu?.isNotEmpty == true) gpu!, device].join(' · ')),
         Wrap(
           spacing: AppSpace.lg,
           runSpacing: AppSpace.sm,
           children: [
-            if (row['device'] case final String device)
-              value(
-                'GPU',
-                [if (gpu?.isNotEmpty == true) gpu!, device].join(' · '),
-              ),
             value(
               'Tested input',
               "${number(row['tested_tokens'])} ${tr('tokens')}",
@@ -119,6 +129,8 @@ class _DraftTestCard extends StatelessWidget {
             ),
           ],
         ),
+        if (temperatures.isNotEmpty)
+          Text([tr('Peak readings'), ...temperatures].join(' · ')),
         Text(tr('The test reserves 256 tokens for the reply.')),
       ],
     );
