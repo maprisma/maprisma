@@ -292,6 +292,24 @@ List<ActionCheck> actionChecks(
         ActionCheck('stop', 'models', text('model')),
         ActionCheck('start', 'models', text('model')),
       ];
+    case 'models.compare':
+      final rows = p['candidates'];
+      if (rows is! List || rows.length > 6) return const [];
+      return [
+        for (final row in rows.whereType<Map>())
+          ...actionChecks('models.benchmark', Map<String, dynamic>.from(row)),
+      ];
+    case 'models.benchmark':
+      return [
+        ActionCheck('start', 'agents', text('agent')),
+        ActionCheck('start', 'models', text('model')),
+      ];
+    case 'models.validate_draft':
+    case 'models.measure':
+      return [
+        ActionCheck('start', 'models', text('model')),
+        ActionCheck('update', 'providers', text('key')),
+      ];
     case 'models.config_preview':
     case 'models.tuning_preview':
     case 'models.tune':
@@ -320,7 +338,7 @@ List<ActionCheck> actionChecks(
     case 'agents.action_preview':
       final name = switch (text('action')) {
         'install' => 'install',
-        'update' => 'update',
+        'repair' || 'update' => 'update',
         'uninstall' => 'remove',
         'verify' => 'start',
         'logout' => 'disconnect',
@@ -332,7 +350,18 @@ List<ActionCheck> actionChecks(
     case 'agents.halt_preview':
     case 'sessions.stop':
       return [ActionCheck('stop', 'agents', text('command'))];
+    case 'desktop.launch_client':
+      return [ActionCheck('start', 'agents', text('id'))];
     case 'sessions.start':
+      final agent = text('command');
+      return [
+        ActionCheck('start', 'agents', agent),
+        if (p.containsKey('ollama_model')) ...[
+          ActionCheck('connect', 'providers', 'ollama', agent),
+          ActionCheck('connect', 'models', text('ollama_model'), agent),
+          ActionCheck('start', 'models', text('ollama_model'), agent),
+        ],
+      ];
     case 'system.help_preview':
     case 'system.fix_preview':
       return [ActionCheck('start', 'agents', text('command'))];
@@ -349,7 +378,8 @@ List<ActionCheck> actionChecks(
       final kind = text('kind');
       return [
         ActionCheck(
-          facts.installed?.call(kind, text('key')) == true
+          p.containsKey('maintenance') ||
+                  facts.installed?.call(kind, text('key')) == true
               ? 'update'
               : 'install',
           kind == 'runtime' ? 'providers' : 'agents',
@@ -424,6 +454,8 @@ const rulesExempt = {
   // A running session's input and size, tasks, and the app's own state.
   'sessions.read', 'sessions.resize', 'sessions.write',
   'tasks.cancel', 'tasks.status',
+  // User annotations and test history cannot start or alter a model.
+  'models.scenario_note', 'models.scenario_delete',
   'agents.usage_refresh', 'checks.mcp_release', 'found.seen', 'guide.choose',
   'help.open_manual', 'jobs.discard', 'limits.notify', 'models.slots_reload',
   'projects.forget', 'projects.pin', 'setup.later', 'system.forget_disk',

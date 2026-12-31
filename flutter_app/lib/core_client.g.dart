@@ -91,13 +91,17 @@ class CoreClient {
       transport.call('agents.action_apply', {'preview': preview});
 
   Future<Map<String, dynamic>> agentsActionPreview({
-    required Object? action,
-    required Object? command,
-    Object? kind,
-    Object? login,
+    required String action,
+    required String command,
+    String? effort,
+    String? installRoot,
+    String? kind,
+    int? login,
   }) => transport.call('agents.action_preview', {
     'action': action,
     'command': command,
+    'effort': ?effort,
+    'install_root': ?installRoot,
     'kind': ?kind,
     'login': ?login,
   });
@@ -116,7 +120,7 @@ class CoreClient {
   Future<Map<String, dynamic>> agentsCosts({required String command}) =>
       transport.call('agents.costs', {'command': command});
 
-  Future<Map<String, dynamic>> agentsDetails({required Object? command}) =>
+  Future<Map<String, dynamic>> agentsDetails({required String command}) =>
       transport.call('agents.details', {'command': command});
 
   Future<Map<String, dynamic>> agentsHaltApply({required Object? preview}) =>
@@ -136,6 +140,9 @@ class CoreClient {
 
   Future<Map<String, dynamic>> agentsKeyPreview({required Object? command}) =>
       transport.call('agents.key_preview', {'command': command});
+
+  Future<Map<String, dynamic>> agentsOllamaModels({required String command}) =>
+      transport.call('agents.ollama_models', {'command': command});
 
   Future<Map<String, dynamic>> agentsProgress({
     required String command,
@@ -272,6 +279,15 @@ class CoreClient {
   Future<Map<String, dynamic>> costsRate([
     Map<String, dynamic> params = const {},
   ]) => transport.call('costs.rate', params);
+
+  Future<Map<String, dynamic>> desktopClients([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('desktop.clients', params);
+
+  Future<Map<String, dynamic>> desktopLaunchClient({
+    required String id,
+    required String target,
+  }) => transport.call('desktop.launch_client', {'id': id, 'target': target});
 
   Future<Map<String, dynamic>> desktopSnapshot([
     Map<String, dynamic> params = const {},
@@ -411,9 +427,19 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('installers.install', params);
 
-  Future<Map<String, dynamic>> installersPreview([
-    Map<String, dynamic> params = const {},
-  ]) => transport.call('installers.preview', params);
+  Future<Map<String, dynamic>> installersPreview({
+    String? build,
+    String? installRoot,
+    required String key,
+    required String kind,
+    String? maintenance,
+  }) => transport.call('installers.preview', {
+    'build': ?build,
+    'install_root': ?installRoot,
+    'key': key,
+    'kind': kind,
+    'maintenance': ?maintenance,
+  });
 
   Future<Map<String, dynamic>> jobsContinue({required Object? id}) =>
       transport.call('jobs.continue', {'id': id});
@@ -551,6 +577,22 @@ class CoreClient {
     'provider': provider,
   });
 
+  Future<Map<String, dynamic>> modelsBenchmark({
+    required String agent,
+    required String goal,
+    required String key,
+    required String model,
+  }) => transport.call('models.benchmark', {
+    'agent': agent,
+    'goal': goal,
+    'key': key,
+    'model': model,
+  });
+
+  Future<Map<String, dynamic>> modelsCandidates([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('models.candidates', params);
+
   Future<Map<String, dynamic>> modelsChooseApply({required String preview}) =>
       transport.call('models.choose_apply', {'preview': preview});
 
@@ -564,6 +606,14 @@ class CoreClient {
 
   Future<Map<String, dynamic>> modelsChooseUndo({required String undo}) =>
       transport.call('models.choose_undo', {'undo': undo});
+
+  Future<Map<String, dynamic>> modelsCompare({
+    required Object? candidates,
+    required String goal,
+  }) => transport.call('models.compare', {
+    'candidates': candidates,
+    'goal': goal,
+  });
 
   Future<Map<String, dynamic>> modelsConfig({
     required String key,
@@ -617,6 +667,19 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('models.hardware', params);
 
+  Future<Map<String, dynamic>> modelsMeasure({
+    required String key,
+    required String model,
+    required String profile,
+  }) => transport.call('models.measure', {
+    'key': key,
+    'model': model,
+    'profile': profile,
+  });
+
+  Future<Map<String, dynamic>> modelsMonitor({required String key}) =>
+      transport.call('models.monitor', {'key': key});
+
   Future<Map<String, dynamic>> modelsRemoveApply({required Object? removal}) =>
       transport.call('models.remove_apply', {'removal': removal});
 
@@ -624,6 +687,47 @@ class CoreClient {
     required Object? key,
     required Object? model,
   }) => transport.call('models.remove_preview', {'key': key, 'model': model});
+
+  Future<Map<String, dynamic>> modelsScenarioDelete({
+    required String agent,
+    required Object? ids,
+    required String key,
+    required String model,
+  }) => transport.call('models.scenario_delete', {
+    'agent': agent,
+    'ids': ids,
+    'key': key,
+    'model': model,
+  });
+
+  Future<Map<String, dynamic>> modelsScenarioNote({
+    required String agent,
+    required String goal,
+    required String key,
+    required String model,
+    required String note,
+  }) => transport.call('models.scenario_note', {
+    'agent': agent,
+    'goal': goal,
+    'key': key,
+    'model': model,
+    'note': note,
+  });
+
+  Future<Map<String, dynamic>> modelsScenarios({
+    required String agent,
+    required String key,
+    required String model,
+  }) => transport.call('models.scenarios', {
+    'agent': agent,
+    'key': key,
+    'model': model,
+  });
+
+  Future<Map<String, dynamic>> modelsSetup({
+    String? agent,
+    required String key,
+  }) => transport.call('models.setup', {'agent': ?agent, 'key': key});
 
   Future<Map<String, dynamic>> modelsSlotsPreview([
     Map<String, dynamic> params = const {},
@@ -644,9 +748,14 @@ class CoreClient {
   });
 
   Future<Map<String, dynamic>> modelsTune({
+    String? goal,
     required String key,
     required Object? models,
-  }) => transport.call('models.tune', {'key': key, 'models': models});
+  }) => transport.call('models.tune', {
+    'goal': ?goal,
+    'key': key,
+    'models': models,
+  });
 
   Future<Map<String, dynamic>> modelsTuning({required String key}) =>
       transport.call('models.tuning', {'key': key});
@@ -658,6 +767,18 @@ class CoreClient {
   Future<Map<String, dynamic>> modelsTuningPreview([
     Map<String, dynamic> params = const {},
   ]) => transport.call('models.tuning_preview', params);
+
+  Future<Map<String, dynamic>> modelsValidateDraft({
+    bool? compare,
+    required String key,
+    required String model,
+    required Object? values,
+  }) => transport.call('models.validate_draft', {
+    'compare': ?compare,
+    'key': key,
+    'model': model,
+    'values': values,
+  });
 
   Future<Map<String, dynamic>> projectsForget([
     Map<String, dynamic> params = const {},
@@ -774,10 +895,12 @@ class CoreClient {
 
   Future<Map<String, dynamic>> sessionsStart({
     required String command,
+    String? ollamaModel,
     required bool outside,
     required Object? path,
   }) => transport.call('sessions.start', {
     'command': command,
+    'ollama_model': ?ollamaModel,
     'outside': outside,
     'path': path,
   });

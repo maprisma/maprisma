@@ -14,11 +14,13 @@ import 'adapters.dart';
 import 'session_readers.dart';
 import 'provider_scans.dart';
 import 'agent_catalog.dart';
+import 'local_agent_session.dart';
 import 'desktop.dart';
 import 'scan_files.dart';
 import 'service_i18n.dart';
 import 'provider_facts.dart';
 import 'posix_ffi.dart';
+import 'prompt_input.dart' show validPromptStdin;
 import 'usage_rpc.dart';
 
 String boundedText(dynamic value, [int limit = 80]) =>
@@ -302,6 +304,59 @@ Map<String, dynamic> providerFact(
   };
 }
 
+/// Build a one-off test command from the adapter. Expose all three choices
+/// together only when every preset is a known reasoning option and the
+/// prompt can still be passed on stdin.
+List<String>? verifyEffortArgv(AgentRecord agent, String effort) {
+  const levels = {'quick': 'low', 'normal': 'medium', 'deep': 'high'};
+  if (!Platform.isLinux ||
+      !agent.installed ||
+      agent.adapter.facts.containsKey('local_llm') ||
+      !levels.containsKey(effort)) {
+    return null;
+  }
+  final ask = agent.adapter.table('ask');
+  final options = ask['effort'];
+  final original = ask['argv'];
+  if (!validPromptStdin(ask['stdin']) ||
+      options is! Map ||
+      original is! List ||
+      original.firstOrNull != agent.command) {
+    return null;
+  }
+  final argv = original.cast<String>().toList();
+  final index = argv.indexOf('{effort}');
+  final end = argv.last == '-' ? argv.length - 1 : argv.length;
+  if (argv.contains('--') ||
+      argv.take(end).contains('-') ||
+      argv.any(
+        (arg) =>
+            arg == '--effort' ||
+            arg.startsWith('--effort=') ||
+            arg.startsWith('model_reasoning_effort='),
+      )) {
+    return null;
+  }
+  for (final entry in levels.entries) {
+    final flags = options[entry.key];
+    if (flags is! List ||
+        flags.length != 2 ||
+        !(flags[0] == '--effort' && flags[1] == entry.value ||
+            flags[0] == '-c' &&
+                flags[1] == 'model_reasoning_effort=${entry.value}')) {
+      return null;
+    }
+    if (flags[0] != options['quick'][0]) return null;
+  }
+  final position = index < 0 ? end : index;
+  argv.replaceRange(
+    position,
+    index < 0 ? end : index + 1,
+    (options[effort] as List).cast<String>(),
+  );
+  return argv;
+}
+
 final class DetailReaders {
   DetailReaders(this.files, this.desktop, this.i18n);
   final ScanFiles files;
@@ -434,9 +489,9 @@ final class DetailReaders {
           if (entry.value is Map) {
             info.providers.add(
               provider(
-                boundedText(entry.value['name'], 40).isNotEmpty
-                    ? entry.value['name']
-                    : entry.key,
+                // model_provider selects the TOML key. The optional
+                // display name can be shared by unrelated providers.
+                entry.key,
                 entry.value['base_url'],
                 active: entry.key == chosen,
               ),
@@ -1279,8 +1334,13 @@ final class DetailReaders {
     }
 
     return {
-      'install': choice('install'),
-      'update': agent.installed && choice('update'),
+      'install': !agent.installed && choice('install'),
+      if (Platform.isLinux)
+        'repair': agent.desktopClient == null && agent.installed,
+      'update':
+          agent.desktopClient == null &&
+          agent.installed &&
+          (Platform.isLinux || choice('update')),
       'uninstall': agent.installed && choice('uninstall'),
       'managed_install':
           !Platform.isWindows &&
@@ -1291,6 +1351,12 @@ final class DetailReaders {
           (a.table('access')['logins'] as List? ?? []).isNotEmpty,
       'verify':
           agent.installed && (a.table('ask')['argv'] as List? ?? []).isNotEmpty,
+      if (verifyEffortArgv(agent, 'quick') != null &&
+          AgentCatalog(files, desktop, adapters: [a]).resolveProgram(a) != null)
+        'verify_effort': true,
+      if (ollamaSessionAgent(agent) &&
+          AgentCatalog(files, desktop, adapters: [a]).resolveProgram(a) != null)
+        'ollama_session': true,
       // An API key the agent reads: handed to its own command, or written to
       // its .env file.
       'key': agent.installed && keyStepOf(a) != null,

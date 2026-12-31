@@ -4,6 +4,7 @@ import 'package:maprisma/agent_map.dart';
 import 'package:maprisma/map_groups.dart';
 import 'package:maprisma/map_welcome.dart';
 import 'package:maprisma/map_addons_focus.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ Map<String, dynamic> adapter(
   'state': verified ? 'verified' : 'refused',
 };
 Widget focus({
+  void Function(BuildContext, Map<String, dynamic>)? onNodeMenu,
   bool welcome = false,
   bool detecting = false,
   Map<String, List<String>> locked = const {},
@@ -39,6 +41,7 @@ Widget focus({
 }) => MaterialApp(
   home: Scaffold(
     body: MapAddonsFocus(
+      onNodeMenu: onNodeMenu,
       category: 1,
       items: items,
       nodes: nodes,
@@ -68,6 +71,43 @@ Widget focus({
   ),
 );
 void main() {
+  testWidgets(
+    'the agent list keeps add-on management without setup shortcuts',
+    (tester) async {
+      final opened = <String>[];
+      for (final ids in [
+        ['a'],
+        ['a', 'b'],
+      ]) {
+        await tester.pumpWidget(
+          focus(
+            items: [
+              {...adapter('pair', enabled: true), 'provides': ids},
+            ],
+            nodes: [
+              for (final id in ids)
+                {'id': 'agent:$id', 'kind': 'agent', 'label': id},
+            ],
+            onNodeMenu: (_, node) => opened.add(node['id'] as String),
+          ),
+        );
+        await tester.tap(
+          find.text('pair · 1.0'),
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Diagnostics'), findsNothing);
+        expect(find.text('Tuning'), findsNothing);
+        expect(find.text('Switch off'), findsOneWidget);
+        await tester.tap(find.text('Add-on…'));
+        await tester.pumpAndSettle();
+      }
+      // A multi-agent add-on must not open the first agent's activity.
+      expect(opened, ['agent:a']);
+    },
+  );
   test('group metadata never enters graph counts or AI-help facts', () {
     final graph = <String, dynamic>{'nodes': <dynamic>[], 'edges': <dynamic>[]};
     final before = jsonEncode(graph);

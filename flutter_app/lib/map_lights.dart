@@ -94,6 +94,36 @@ class MapLightClock extends ChangeNotifier implements ValueListenable<double> {
   }
 }
 
+/// A working agent remains visible even when its connections are hidden.
+/// Only the dot repaints. Reduced motion keeps the solid centre.
+class AgentPulsePainter extends CustomPainter {
+  AgentPulsePainter(this.clock, this.color, this.outline)
+    : super(repaint: clock);
+
+  final ValueListenable<double>? clock;
+  final Color color, outline;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final paint = Paint();
+    if (clock case final phase?) {
+      final t = phase.value;
+      canvas.drawCircle(
+        center,
+        5 + 5 * t,
+        paint..color = color.withValues(alpha: .65 * (1 - t)),
+      );
+    }
+    canvas.drawCircle(center, 5, paint..color = outline);
+    canvas.drawCircle(center, 3.75, paint..color = color);
+  }
+
+  @override
+  bool shouldRepaint(AgentPulsePainter old) =>
+      old.clock != clock || old.color != color || old.outline != outline;
+}
+
 /// Each tile owns its repaint signal; changing lights never repaints the Stack
 /// or the map behind it. Empty tiles only repaint once to erase departed marks.
 class MapLightTile extends ChangeNotifier {

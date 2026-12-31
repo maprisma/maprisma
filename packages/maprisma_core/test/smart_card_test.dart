@@ -1648,6 +1648,8 @@ void main() {
       environment: {
         'HOME': home.path,
         'PATH': bin.path,
+        'MAPRISMA_SCAN_SYSTEM_ROOT': home.path,
+        'MAPRISMA_SCAN_PROC': '${home.path}/proc',
         'MAPRISMA_DESKTOP': 'generic',
       },
     );
@@ -2236,7 +2238,11 @@ void main() {
           throwsFormatException,
         );
 
-        final envAgyPi = {'HOME': home.path, 'PATH': '/usr/bin:/bin'};
+        // A system Pi would win over the mise fixture and receive its input.
+        for (final utility in ['cat', 'setsid']) {
+          Link('${bin.path}/$utility').createSync('/usr/bin/$utility');
+        }
+        final envAgyPi = {'HOME': home.path, 'PATH': bin.path};
         final agy = smartAgent(
           {'command': 'agy'},
           adapter('agy'),

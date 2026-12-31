@@ -3,10 +3,12 @@ import 'dart:io';
 import 'windows_install.dart';
 import 'package:path/path.dart' as p;
 import 'agent_catalog.dart';
+import 'agent_details.dart' show verifyEffortArgv;
 import 'agent_start.dart' show isAgentSessionVar;
 import 'core_tasks.dart' show newHandle, coreHandle, HandleMap;
 import 'desktop.dart';
 import 'identity.dart';
+import 'installers.dart' show installationChild;
 import 'posix_ffi.dart';
 import 'prompt_input.dart';
 import 'pty_sessions.dart';
@@ -49,8 +51,10 @@ final class Step {
     this.installer = false,
     this.url = '',
     this.note = '',
+    this.binding = '',
   });
   final String kind, url, note;
+  final String binding;
   final List<String> commands;
   final List<List<String>>? run;
   final bool sudo, installer;
@@ -60,6 +64,30 @@ final class Recipes {
   Recipes(this.path);
   final String? path; // the PATH programs are looked up on
   bool has(String program) => whichIn(program, path) != null;
+
+  /// Only extend an already runnable, adapter-selected mise install. The
+  /// selected path is a single argv element, including when it has spaces.
+  static Step sharedInstall(Step step, String folder) {
+    final use = step.run?.singleOrNull;
+    if (step.kind != 'mise' ||
+        use == null ||
+        use.length != 5 ||
+        use.take(4).join(' ') != 'mise --yes use -g' ||
+        use.last.startsWith('-') ||
+        !_word.hasMatch(use.last)) {
+      throw const FormatException('Fixed installation folder');
+    }
+    final commands = [
+      ['mise', '--yes', 'install', '--shared', folder, use.last],
+      ['mise', 'settings', 'add', 'shared_install_dirs', folder],
+      use,
+    ];
+    return Step(
+      'mise',
+      commands: commands.map(shellJoin).toList(),
+      run: commands,
+    );
+  }
 
   String manager() => _managers.keys.firstWhere(has, orElse: () => '');
 
@@ -175,6 +203,47 @@ final class Recipes {
     return null;
   }
 
+  // Check the local sync databases only on an explicit Linux agent install
+  // (including revalidation at Apply). Never execute a PATH wrapper to probe.
+  static bool _pacmanHas(String name) {
+    try {
+      return Process.runSync(
+            '/usr/bin/timeout',
+            ['2s', '/usr/bin/pacman', '-Si', '--', name],
+            stdoutEncoding: null,
+            stderrEncoding: null,
+          ).exitCode ==
+          0;
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  Step? agentInstall(
+    List ways,
+    String homepage, {
+    bool Function(String) available = _pacmanHas,
+  }) {
+    final step = choose(ways, 'install', '');
+    final argv = step?.run?.singleOrNull;
+    if (step?.kind != 'package' ||
+        argv == null ||
+        argv[1] != 'pacman' ||
+        available(argv.last)) {
+      return step;
+    }
+    // Do not let the copy-only fallback resurrect an unavailable package.
+    return choose(
+      [
+        for (final way in ways.whereType<Map>())
+          if (way['kind'] != 'package') way,
+        {'kind': 'manual', 'url': homepage},
+      ],
+      'install',
+      '',
+    );
+  }
+
   /// choose: the way to install (update, remove) on this PC.
   Step? choose(List ways, String action, String source) {
     var list = ways
@@ -252,7 +321,13 @@ final class Recipes {
 }
 
 final class ActionPlan {
-  ActionPlan(this.public, this.argv, [this.step, this.stdin]);
+  ActionPlan(
+    this.public,
+    this.argv, [
+    this.step,
+    this.stdin,
+    this.programIdentity,
+  ]);
   final Map<String, dynamic> public;
   final List<String> argv;
   final Step? step;
@@ -260,7 +335,15 @@ final class ActionPlan {
   /// The test question's stdin mode (true, "agy-stream-json"), or null when
   /// its argv names the question's file instead (never the question itself).
   final Object? stdin;
-  String get signature => jsonEncode([public, argv, step?.run, stdin]);
+  final List<int>? programIdentity;
+  String get signature => jsonEncode([
+    public,
+    argv,
+    step?.run,
+    step?.binding,
+    stdin,
+    programIdentity,
+  ]);
 }
 
 /// flutter_agent_actions: reviewed agent actions; no command, argv or URL
@@ -373,8 +456,136 @@ final class AgentActions {
     }, argv);
   }
 
+  /// Never trust a cached command as evidence of who owns today's program.
+  /// Return exactly the reviewed steps, including the original shared root.
+  List<List<String>>? reviewedUpdate(String command, List<String> argv) {
+    final agent = catalog.scan().where((a) => a.command == command).firstOrNull;
+    if (agent == null || !agent.installed || argv.isEmpty) return null;
+    return _maintenance(agent, false, argv).run;
+  }
+
+  Step _maintenance(AgentRecord agent, bool repair, List<String>? found) {
+    final manual = Step(
+      'manual',
+      note:
+          'Use the original installer or package manager to repair or update this agent.',
+    );
+    final conflict = Step(
+      'manual',
+      note:
+          'This agent has multiple installations. Check the active program first.',
+    );
+    final command = agent.command;
+    final adapter = agent.adapter;
+    final program = catalog.resolveProgram(adapter);
+    final version = agent.version;
+    final files = catalog.files;
+    Step reviewed(List<String> argv, String target) => Step(
+      'maintenance',
+      commands: [shellJoin(argv)],
+      run: [argv],
+      binding: jsonEncode([
+        target,
+        files.posix.signature(target),
+        program,
+        if (program != null) files.posix.signature(program),
+      ]),
+    );
+    try {
+      if (agent.source == 'own' && !repair && version.isNotEmpty) {
+        final updater = adapter.table('update')['self'];
+        final own = files.expand('~/.local/bin/$command');
+        if (program != own) return program == null ? manual : conflict;
+        if (updater is! List ||
+            updater.firstOrNull != command ||
+            Recipes.runnable([updater]) == null ||
+            (found != null && jsonEncode(found) != jsonEncode(updater))) {
+          return manual;
+        }
+        // The native updater is only appropriate for its versioned install.
+        final target = files.expand(
+          '~/.local/share/$command/versions/$version',
+        );
+        if (File(own).resolveSymbolicLinksSync() != target) return manual;
+        return reviewed([own, ...updater.skip(1).cast<String>()], target);
+      }
+      if (agent.source != 'mise' ||
+          version.isEmpty ||
+          !Recipes(_env['PATH']).has('mise')) {
+        return manual;
+      }
+      final ways = (adapter.facts['install'] as List? ?? const [])
+          .whereType<Map>();
+      final spec = ways.where((w) => w['kind'] == 'mise').singleOrNull?['spec'];
+      if (spec is! String || !_word.hasMatch(spec) || spec.startsWith('-')) {
+        return manual;
+      }
+      if (found != null &&
+          jsonEncode(found) != jsonEncode(['mise', 'upgrade', spec])) {
+        return manual;
+      }
+      final requested = catalog.miseRequest(spec);
+      if (requested != 'latest' && !(repair && requested == version)) {
+        return manual;
+      }
+      final name = catalog.installCandidates(spec).firstOrNull;
+      if (name == null) return manual;
+      final roots = catalog
+          .miseRoots(spec)
+          .toSet()
+          .where((root) => Directory(p.join(root, name)).existsSync())
+          .toList();
+      if (roots.length > 1) return conflict;
+      if (roots.isEmpty) return manual;
+      final root = roots.single;
+      final target = p.join(root, name, version);
+      if (program != null &&
+          !p.isWithin(target, File(program).resolveSymbolicLinksSync())) {
+        return conflict;
+      }
+      if (program == null && !repair) return manual;
+      if (root.contains(RegExp(r'[\x00-\x1f\x7f:]')) ||
+          Directory(target).resolveSymbolicLinksSync() != target) {
+        return manual;
+      }
+      for (final path in [root, p.join(root, name), target]) {
+        final stat = files.posix.lstatFull(path);
+        if (stat == null ||
+            stat.uid != files.posix.uid ||
+            stat.mode & 0x12 != 0) {
+          return manual;
+        }
+      }
+      final shared = root != catalog.miseLocal;
+      return reviewed([
+        if (!repair) ...['env', 'MISE_USE_VERSIONS_HOST=0'],
+        'mise',
+        '--yes',
+        if (repair || shared) ...[
+          'install',
+          if (repair) '--force',
+          if (shared) ...['--shared', root],
+          repair ? '$spec@$version' : '$spec@latest',
+        ] else ...[
+          'upgrade',
+          '--global',
+          spec,
+        ],
+      ], target);
+    } on FileSystemException {
+      return manual;
+    }
+  }
+
   ActionPlan resolve(Map<String, dynamic> params) {
-    const allowed = {'command', 'action', 'login', 'kind'};
+    const allowed = {
+      'command',
+      'action',
+      'login',
+      'kind',
+      'install_root',
+      'effort',
+    };
     if (params.keys.any((k) => !allowed.contains(k)) ||
         !params.containsKey('command') ||
         !params.containsKey('action') ||
@@ -384,6 +595,21 @@ final class AgentActions {
     }
     final env = _env, path = env['PATH'];
     final kind = params['kind'] ?? 'agent';
+    final effort = params['effort'];
+    if (params.containsKey('effort') &&
+        (params['action'] != 'verify' ||
+            kind != 'agent' ||
+            effort is! String)) {
+      throw const FormatException('Invalid test effort');
+    }
+    final root = params['install_root'];
+    if (params.containsKey('install_root') &&
+        (root is! String ||
+            kind != 'agent' ||
+            params['action'] != 'install' ||
+            (!Platform.isLinux && root.isNotEmpty))) {
+      throw const FormatException('Invalid installation folder');
+    }
     if (kind != 'agent') {
       if (kind != 'tool' ||
           params['command'] != 'node' ||
@@ -427,8 +653,9 @@ final class AgentActions {
     }
     final command = params['command'] as String,
         action = params['action'] as String;
-    if (!const {
+    if (!{
       'install',
+      if (Platform.isLinux) 'repair',
       'update',
       'uninstall',
       'login',
@@ -455,8 +682,9 @@ final class AgentActions {
       'external': false,
       'logins': <String>[],
     };
-    if (const {'install', 'update', 'uninstall'}.contains(action)) {
+    if (const {'install', 'update', 'repair', 'uninstall'}.contains(action)) {
       if (params.containsKey('login') ||
+          Platform.isLinux && action == 'install' && agent.installed ||
           action != 'install' && !agent.installed) {
         throw const FormatException('Invalid lifecycle action');
       }
@@ -464,11 +692,18 @@ final class AgentActions {
         return _windowsInstall('agent', command, agent.name, agent.installed);
       }
       final found = action == 'update' ? foundUpdate?.call(command) : null;
-      final step = found != null
+      var step = Platform.isLinux && (action == 'repair' || action == 'update')
+          ? _maintenance(agent, action == 'repair', found)
+          : found != null
           ? Step(
               'found',
               commands: [shellJoin(found)],
               run: Recipes.runnable([found]),
+            )
+          : Platform.isLinux && action == 'install'
+          ? Recipes(path).agentInstall(
+              facts['install'] as List? ?? const [],
+              facts['homepage'] as String? ?? '',
             )
           : Recipes(path).choose(
               facts['install'] as List? ?? const [],
@@ -476,6 +711,17 @@ final class AgentActions {
               agent.source,
             );
       if (step == null) throw const FormatException('No installation recipe');
+      if (root is String && Platform.isLinux) {
+        if (!agent.installed && step.kind == 'mise' && step.run != null) {
+          final folder = root.isEmpty
+              ? ''
+              : installationChild(root, 'mise-installs');
+          if (folder.isNotEmpty) step = Recipes.sharedInstall(step, folder);
+          public['install_folder'] = folder;
+        } else if (root.isNotEmpty) {
+          throw const FormatException('Fixed installation folder');
+        }
+      }
       public
         ..['commands'] = step.commands
         ..['note'] = step.note
@@ -502,9 +748,13 @@ final class AgentActions {
         throw const FormatException('Invalid test request');
       }
       final table = agent.adapter.table('ask');
-      final ask = [for (final a in table['argv'] as List? ?? const []) '$a'];
+      final ask = effort is String
+          ? verifyEffortArgv(agent, effort)
+          : [for (final a in table['argv'] as List? ?? const []) '$a'];
+      if (ask == null) throw const FormatException('Unsupported test effort');
+      if (effort != null) public['effort'] = effort;
       // The question on stdin (from its file) or in its file named in argv;
-      // never in argv (2.2.4). Thinking time: the agent's default.
+      // never in argv (2.2.4). Omitted effort keeps the agent's default.
       stdin = validPromptStdin(table['stdin']) ? table['stdin'] : null;
       if (ask.isEmpty ||
           ask.any((a) => a.contains(promptPlaceholder)) ||
@@ -533,13 +783,30 @@ final class AgentActions {
       final note = logins[index]['note'];
       public['note'] = note is String && note.isNotEmpty ? translate(note) : '';
     }
-    final binary = argv.isEmpty ? null : whichIn(argv.first, path);
+    // Explicit reasoning trials require the active executable. A lazy shim
+    // could install a new version while running the approved question.
+    // Shared mise tools do not always have a shim. Only resolve a fallback
+    // for the registered agent itself, never a helper named by its recipe.
+    final binary = effort != null
+        ? catalog.resolveProgram(agent.adapter)
+        : argv.isEmpty
+        ? null
+        : whichIn(argv.first, path) ??
+              (agent.source == 'mise' && argv.first == command
+                  ? catalog.resolveProgram(agent.adapter)
+                  : null);
     if (binary == null) throw const FormatException('Program unavailable');
+    final programIdentity = effort == null
+        ? null
+        : catalog.files.posix.lstatFull(binary, follow: true)?.signature;
+    if (effort != null && programIdentity == null) {
+      throw const FormatException('Program unavailable');
+    }
     argv[0] = binary;
     public
       ..['commands'] = [shellJoin(argv)]
       ..['runnable'] = true;
-    return ActionPlan(public, argv, null, stdin);
+    return ActionPlan(public, argv, null, stdin, programIdentity);
   }
 
   Map<String, dynamic> preview(Map<String, dynamic> params) {
@@ -570,7 +837,7 @@ final class AgentActions {
         plan.signature != previous.signature) {
       throw const FormatException('Agent action changed; preview again');
     }
-    if (const {'update', 'uninstall'}.contains(params['action']) &&
+    if (const {'update', 'repair', 'uninstall'}.contains(params['action']) &&
         sessions.items.values.any(
           (s) => s.command == params['command'] && sessions.running(s),
         )) {
@@ -586,7 +853,7 @@ final class AgentActions {
       )) {
         throw const FormatException('No terminal available');
       }
-      if (params['action'] == 'update') {
+      if (params['action'] == 'update' || params['action'] == 'repair') {
         onUpdated?.call(params['command'] as String);
       }
       result = {'external': true};

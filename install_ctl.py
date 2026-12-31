@@ -1445,6 +1445,7 @@ class Vllm(Installer):
     needs ROCm builds that ship as containers; that is not offered here."""
     key, name, command, service = "vllm", "vLLM", "vllm", "vllm"
     bin_rel = "venv/bin/vllm"
+    can_install = False  # pip resolves its own downloads without a complete checksummed release.
     env_file = HOME / ".config/vllm/server.env"
     address = "127.0.0.1:8000"
 

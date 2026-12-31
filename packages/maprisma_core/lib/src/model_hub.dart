@@ -16,6 +16,7 @@ Future<(List<int>, bool)> boundedOutput(
   bool mergeStderr = false,
   Map<String, String>? environment,
   bool inheritEnvironment = true,
+  bool stopOnWorkerExit = false,
 }) async {
   if (Platform.isWindows) {
     return windowsBoundedOutput(argv, maxBytes, timeout, stdin, mergeStderr, {
@@ -38,6 +39,13 @@ Future<(List<int>, bool)> boundedOutput(
     return (<int>[], false);
   }
   final group = ProcessGroup(process.pid)..watch(); // held while it runs
+  final cancel = stopOnWorkerExit && Platform.isLinux
+      ? ProcessSignal.sigterm.watch().listen((_) {
+          group.signal(9);
+          process.kill(ProcessSignal.sigkill);
+          exit(143);
+        })
+      : null;
   if (stdin != null) {
     process.stdin.add(stdin);
   }
@@ -101,6 +109,7 @@ Future<(List<int>, bool)> boundedOutput(
       },
     );
   } finally {
+    await cancel?.cancel();
     group.close();
   }
   return (

@@ -75,6 +75,19 @@ them first, keeps a backup and offers Undo.
 `hooks.py` holds functions with fixed names (`adapter_data.HOOKS`), used where `agent.toml` says
 `"hook"`. An agent whose settings a reader of the app knows needs no `hooks.py` (most built-in ones).
 
+### ChatGPT and Claude Desktop on Omarchy
+
+The templates in `templates/agent-chatgpt` and `templates/agent-claude-desktop` describe
+desktop apps. Each has a separate identity from the command-line agents. Omarchy
+provides ChatGPT and Codex in one desktop package. The app handles sign-in and chats.
+
+To prepare a new version, copy each template's `agent.toml` and `addon.json` into a
+fresh directory named after the add-on. Review the version and package command,
+then have the author sign each directory separately. Import each signed ZIP in
+Maprisma and enable the add-on. Check the detected launcher in the agent details
+or review the package preview if the app is missing. Keep signed archives and
+local test results out of the templates.
+
 ## Trying it, and getting it signed
 
 Asterism loads only add-ons signed by its author (`addons.ALLOWED_SIGNERS`): before anything of an

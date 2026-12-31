@@ -1,13 +1,18 @@
+import 'setup_view.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:maprisma_core/maprisma_core.dart' show openWebPage, smartSource;
+import 'package:maprisma_core/maprisma_core.dart'
+    show configModel, configInt, openWebPage, smartSource;
 import 'package:maprisma_ui/voice.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'backend.dart' show failureText;
 import 'task_card.dart';
+
+part 'provider_draft_test.dart';
 
 /// The draft outlives a review, so Cancel preserves edits and AI provenance.
 class ProviderConfigurationView extends StatefulWidget {
@@ -47,6 +52,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       '${draft['profile'] ?? _facts['profile'] ?? 'balanced'}';
   String get providerKey => '${_facts['key']}';
   String tr(String value) => widget.tr(value);
+  final _confirmation = GlobalKey();
   final _focus = TextEditingController();
   final _focusNode = FocusNode();
   final _editors = <String, TextEditingController>{};
@@ -62,6 +68,23 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Map get helper =>
       helpers.where((h) => h['command'] == _helper).firstOrNull ?? const {};
   Map get current => _facts['current'] as Map? ?? const {};
+  String? get contextId =>
+      schema.where((s) => s['role'] == 'context').firstOrNull?['id'] as String?;
+  bool get needsConsent {
+    final id = contextId;
+    if (id == null ||
+        values[id] is! int ||
+        values[id] == draft['_approvedContext']) {
+      return false;
+    }
+    final next = values[id] as int;
+    final now = current[id];
+    return next > 0 &&
+        (now is int && (now == 0 || next < now) ||
+            draft['config_proposal'] != null &&
+                next < configInt(recommended(id)['recommended']));
+  }
+
   bool get writable => _facts['writable'] == true;
   List get errors => _check['errors'] as List? ?? const [];
   List get warnings => _check['warnings'] as List? ?? const [];
@@ -72,6 +95,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   void initState() {
     super.initState();
     _facts = draft['_facts'] as Map<String, dynamic>? ?? widget.facts;
+    _testModel = widget.facts['testModel'] as String?;
     draft.putIfAbsent('values', () => <String, dynamic>{});
     draft['values'] = Map<String, dynamic>.from(draft['values'] as Map);
     _helper = helpers.firstOrNull?['command'] as String?;
@@ -112,49 +136,474 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   Future<Map<String, dynamic>> _job(
     Future<Map<String, dynamic>> started,
-    int generation,
-  ) async {
+    int generation, {
+    void Function(Map status)? onProgress,
+  }) async {
+    final client = widget.client;
     final first = await started;
+    if (onProgress != null && first['error'] == 'stale') {
+      return {'refused': 'changed'};
+    }
     if (first['task'] is! String) {
       throw StateError('${first['error'] ?? 'No configuration task'}');
     }
     final task = first['task'] as String;
     if (!mounted || generation != _generation) {
-      await widget.client.tasksCancel(task: task);
+      await client.tasksCancel(task: task);
       throw StateError('Stopped');
     }
     _task = task;
     try {
       while (mounted && generation == _generation) {
-        final status = await widget.client.tasksStatus(task: task);
+        final status = await client.tasksStatus(task: task);
+        if (!mounted || generation != _generation) throw StateError('Stopped');
         if (status['state'] == 'done') {
           return Map<String, dynamic>.from(status['result'] as Map);
         }
         if (status['state'] != 'running') {
           throw StateError('${status['text'] ?? 'Stopped'}');
         }
+        onProgress?.call(status);
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       throw StateError('Stopped');
+    } catch (_) {
+      if (onProgress != null && mounted && _task == task) {
+        unawaited(
+          client.tasksCancel(task: task).catchError((_) => <String, dynamic>{}),
+        );
+      }
+      rethrow;
     } finally {
       if (_task == task) _task = null;
     }
+  }
+
+  bool _testingDraft = false, _comparingDraft = false;
+  Map? _draftResult, _draftMonitor;
+  double? _draftProgress;
+
+  List<String> get _modelNames => [
+    for (final entry
+        in (_facts['models'] as List? ?? const []).whereType<Map>())
+      if (entry['name'] case final String name when name.trim().isNotEmpty)
+        name,
+  ];
+
+  // Global providers still need a specific model for the private test.
+  // Keep the configuration scope empty for validation, preview and apply.
+  String get _selectedTestModel {
+    if (schema.firstOrNull?['scope'] != 'global') return model;
+    final names = _modelNames;
+    if (_agentBound || names.contains(_testModel)) return _testModel ?? '';
+    return names.firstOrNull ?? '';
+  }
+
+  bool get _ollama => providerKey == 'ollama';
+
+  // Strata exposes a read-only launch preset. The selected size is transient
+  // and must never enter the global configuration or its editable values.
+  int? _strataTarget;
+
+  _StrataComparison? get _strataComparison {
+    if (!Platform.isLinux ||
+        providerKey != 'strata' ||
+        writable ||
+        profile == 'several_agents' ||
+        _missingModel ||
+        schema.firstOrNull?['scope'] != 'global') {
+      return null;
+    }
+    final selected = _selectedTestModel;
+    if (selected.isEmpty || selected == '*') return null;
+    final entry = (_facts['models'] as List? ?? const [])
+        .whereType<Map>()
+        .where((m) => m['name'] == selected)
+        .singleOrNull;
+    final saved = entry?['comparison_context'];
+    final advertised = entry?['comparison_targets'];
+    const sizes = [32768, 65536, 131072];
+    if (saved is! int || !sizes.contains(saved) || advertised is! List) {
+      return null;
+    }
+    final available = advertised.whereType<int>().toSet();
+    final targets = [
+      for (final n in sizes)
+        if (n != saved && available.contains(n)) n,
+    ];
+    if (targets.isEmpty) return null;
+    return (
+      saved: saved,
+      targets: targets,
+      target: targets.contains(_strataTarget) ? _strataTarget! : targets.first,
+    );
+  }
+
+  bool get _draftEligible {
+    if (!Platform.isLinux ||
+        !writable ||
+        _missingModel ||
+        !schema.any((s) => s['verified'] == true)) {
+      return false;
+    }
+    final global = schema.firstOrNull?['scope'] == 'global';
+    if (_ollama) {
+      if (!global || model.isNotEmpty || profile == 'several_agents') {
+        return false;
+      }
+    } else if (providerKey != 'llamacpp' || global) {
+      return false;
+    }
+    final selected = _selectedTestModel;
+    return selected.isNotEmpty &&
+        selected != '*' &&
+        _modelNames.where((name) => name == selected).length == 1;
+  }
+
+  bool _ollamaReady(Map edits) {
+    Object? effective(String key) =>
+        edits.containsKey(key) ? edits[key] : current[key];
+    final context = effective('OLLAMA_CONTEXT_LENGTH');
+    return context is int &&
+        context >= 2048 &&
+        (effective('OLLAMA_NUM_PARALLEL') ?? 1) == 1 &&
+        (effective('OLLAMA_MAX_LOADED_MODELS') ?? 1) == 1;
+  }
+
+  bool get _draftReady {
+    if (_ollama) return _ollamaReady(values);
+    // A null edit removes an override. The UI doesn't receive inherited
+    // values, so leave those checks to the worker reading the pending INI.
+    bool valid(String key, bool Function(int) accepts) {
+      final edited = values.containsKey(key);
+      final value = edited ? values[key] : current[key];
+      return edited && value == null || value is int && accepts(value);
+    }
+
+    return valid('ctx-size', (n) => n > 0) && valid('parallel', (n) => n == 1);
+  }
+
+  bool get _canTestDraft =>
+      _draftEligible && _draftReady && changed && _canRunTest;
+
+  bool get _canRunTest =>
+      !_working && !_checking && errors.isEmpty && _message.isEmpty;
+
+  bool get _baselineReady => _ollama
+      ? _ollamaReady(const {})
+      : configInt(current['ctx-size']) >= 1024 && current['parallel'] == 1;
+
+  Future<void> _testDraft({bool compare = false}) async {
+    final strata = _strataComparison;
+    if (strata != null) {
+      if (!compare || !_canRunTest) return;
+    } else if (!_canTestDraft || compare && !_baselineReady) {
+      return;
+    }
+    final pending = strata == null
+        ? Map.of(values)
+        : <String, dynamic>{'context': strata.target};
+    final selected = _selectedTestModel, goal = profile;
+    final key = strata != null
+        ? 'context'
+        : _ollama
+        ? 'OLLAMA_CONTEXT_LENGTH'
+        : 'ctx-size';
+    final baseline = strata?.saved ?? current[key];
+    final expected = pending.containsKey(key) ? pending[key] : baseline;
+    final generation = ++_generation, validation = _validation;
+    bool active() => mounted && generation == _generation && _testingDraft;
+    setState(() {
+      _working = _testingDraft = true;
+      _comparingDraft = compare;
+      _draftProgress = null;
+      _draftMonitor = _draftResult = null;
+    });
+    var ticks = 0, sampling = false;
+    Future<void> readSensors() async {
+      sampling = true;
+      try {
+        final monitor = await widget.client.modelsMonitor(key: providerKey);
+        if (active() && monitor['current'] is Map) {
+          setState(() => _draftMonitor = {'current': monitor['current']});
+        }
+      } catch (_) {
+        // The worker enforces its own temperature guard.
+      } finally {
+        sampling = false;
+      }
+    }
+
+    Map result;
+    try {
+      result = await _job(
+        widget.client.modelsValidateDraft(
+          key: providerKey,
+          model: selected,
+          values: pending,
+          compare: compare ? true : null,
+        ),
+        generation,
+        onProgress: (status) {
+          final fraction = status['fraction'];
+          if (fraction is num && fraction.isFinite && fraction > 0) {
+            setState(() => _draftProgress = fraction.clamp(0, 1).toDouble());
+          }
+          if (ticks++ % 5 == 0 && !sampling) unawaited(readSensors());
+        },
+      );
+    } catch (_) {
+      result = const {'refused': 'probe'};
+    }
+    if (!active()) return;
+    final selectedSizes = _strataComparison;
+    final same =
+        validation == _validation &&
+        selected == _selectedTestModel &&
+        goal == profile &&
+        (strata == null
+            ? mapEquals(pending, values)
+            : strata.target == selectedSizes?.target &&
+                  strata.saved == selectedSizes?.saved);
+    if (result['refused'] != null) {
+      result = {'refused': result['refused']};
+    } else if (compare
+        ? !_DraftTestCard.validComparison(
+            result,
+            baseline,
+            expected,
+            provider: providerKey,
+          )
+        : result.containsKey('current') ||
+              result.containsKey('draft') ||
+              _ollama &&
+                  !_DraftTestCard.validSampleRow(
+                    result,
+                    expected,
+                    providerKey,
+                  )) {
+      result = const {'refused': 'probe'};
+    }
+    final stale = same && result['refused'] == 'changed';
+    if (stale) _staleAsk();
+    setState(() {
+      _testingDraft = _working = false;
+      _draftResult = same && !(stale && strata != null) ? result : null;
+    });
+  }
+
+  bool get _agentBound => widget.facts['testModel'] is String;
+  String? _testModel;
+  Map<String, dynamic>? _measurement;
+  bool _measuring = false;
+  Future<void> _measure(String name) async {
+    final generation = ++_generation;
+    setState(() {
+      _working = true;
+      _measuring = true;
+      _measurement = null;
+    });
+    try {
+      final result = await _job(
+        widget.client.modelsMeasure(
+          key: providerKey,
+          model: name,
+          profile: profile,
+        ),
+        generation,
+      );
+      if (mounted && generation == _generation) {
+        setState(() => _measurement = result);
+      }
+    } on Object {
+      if (mounted && generation == _generation) {
+        setState(
+          () => _measurement = {'refused': 'Could not verify a local result'},
+        );
+      }
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _working = false;
+          _measuring = false;
+        });
+      }
+    }
+  }
+
+  Widget _providerTest() {
+    final names = _modelNames.toSet();
+    final selected = _selectedTestModel;
+    if (!names.contains(selected) ||
+        _missingModel ||
+        profile == 'several_agents') {
+      return const SizedBox.shrink();
+    }
+    final global = schema.first['scope'] == 'global';
+    final strata = providerKey == 'strata', ollama = providerKey == 'ollama';
+    final result = _measurement;
+    final samples = (result?['samples'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (global)
+            DropdownButtonFormField<String>(
+              key: ValueKey('benchmark-model-$selected'),
+              initialValue: selected,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: tr('Model')),
+              items: [
+                for (final name in names)
+                  DropdownMenuItem(
+                    value: name,
+                    child: Text(name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: _working || _agentBound
+                  ? null
+                  : (v) => setState(() {
+                      _testModel = v;
+                      _strataTarget = null;
+                      _draftResult = null;
+                      _measurement = null;
+                    }),
+            ),
+          Text(
+            tr(
+              strata
+                  ? 'Strata tests this profile for about 20 minutes without saving a preset.'
+                  : ollama
+                  ? 'Start Ollama with no model loaded. Test context sizes for this model. Changes to the draft affect all Ollama models.'
+                  : 'Load this model first. Compare short and long requests on the local server.',
+            ),
+          ),
+          if (_measuring) const LinearProgressIndicator(),
+          TextButton(
+            key: const ValueKey('provider-measure'),
+            onPressed: _measuring
+                ? _cancel
+                : _working
+                ? null
+                : () => _measure(selected),
+            child: Text(
+              tr(
+                _measuring
+                    ? 'Cancel'
+                    : strata || ollama
+                    ? 'Measure and tune'
+                    : 'Test model',
+              ),
+            ),
+          ),
+          if (result?['refused'] is String)
+            Text(tr(result!['refused'] as String)),
+          for (final sample in samples)
+            Text(
+              [
+                if (sample['ctx'] != null) '${tr('Context')} ${sample['ctx']}',
+                if (sample['gpu'] != null) "GPU ${sample['gpu']}%",
+                if (sample['input'] != null)
+                  "${tr('Prompt')} ${sample['input']}",
+                "${(sample['tg'] as num).toStringAsFixed(1)} ${tr('tokens/s')}",
+              ].join(' · '),
+            ),
+          if (strata && samples.isNotEmpty)
+            SelectableText(
+              "${tr(result?['improved'] == true ? 'Faster settings found' : 'Current settings confirmed')} · strata tune report",
+            ),
+          if (ollama &&
+              contextId != null &&
+              writable &&
+              result?['recommended'] is int)
+            TextButton(
+              key: const ValueKey('use-tested-context'),
+              onPressed: _working
+                  ? null
+                  : () {
+                      _edit(contextId!, result!['recommended']);
+                      _syncEditors();
+                    },
+              child: Text(
+                "${tr('Use tested context in draft')} · ${result?['recommended']}",
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _cancel() async {
     _generation++;
     final task = _task;
     _task = null;
-    if (task != null) await widget.client.tasksCancel(task: task);
-    if (mounted) setState(() => _working = false);
+    var cancelled = true;
+    try {
+      if (task != null) await widget.client.tasksCancel(task: task);
+    } catch (_) {
+      cancelled = false;
+    }
+    if (mounted) {
+      setState(() {
+        if (_testingDraft) {
+          _draftResult = cancelled
+              ? const {'cancelled': true}
+              : const {'refused': 'probe'};
+          _testingDraft = false;
+        }
+        _working = false;
+        _measuring = false;
+      });
+    }
+  }
+
+  // The dialog may outlive a provider panel or a reload. Only the exact
+  // benchmark target can fill a clean draft, never switch to a fallback model.
+  VoidCallback? _benchmarkDraft(String name, String goal, int generation) {
+    bool ready() =>
+        mounted &&
+        generation == _generation &&
+        providerKey == widget.facts['key'] &&
+        !_working &&
+        !_checking &&
+        !_missingModel &&
+        _message.isEmpty &&
+        errors.isEmpty &&
+        writable &&
+        values.isEmpty &&
+        draft['config_proposal'] == null &&
+        schema.any(
+          (field) =>
+              field['verified'] == true &&
+              (goal != 'several_agents' || field['role'] == 'parallel'),
+        ) &&
+        (!_agentBound || _testModel == name) &&
+        configModel(
+              _facts,
+              schema.firstOrNull?['scope'] == 'global' ? '' : name,
+            )['name'] ==
+            name;
+    if (!ready()) return null;
+    return () {
+      if (!ready()) return;
+      final selected = schema.first['scope'] == 'global' ? '' : name;
+      unawaited(_load(selected, goal, fill: true, benchmarkModel: name));
+    };
   }
 
   Future<void> _load(
     String nextModel,
     String nextProfile, {
     bool preserveDraft = false,
+    bool fill = false,
+    String? benchmarkModel,
   }) async {
     final generation = ++_generation;
+    _measurement = null;
+    _strataTarget = null;
+    _draftResult = null;
     if (!preserveDraft) _dropProposal();
     setState(() {
       _working = true;
@@ -170,13 +619,28 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         generation,
       );
       if (!mounted || generation != _generation) return;
+      if (benchmarkModel != null &&
+          (facts['key'] != providerKey ||
+              facts['model'] != nextModel ||
+              facts['profile'] != nextProfile ||
+              draft['config_proposal'] != null ||
+              facts['writable'] != true ||
+              values.isNotEmpty ||
+              configModel(facts, nextModel)['name'] != benchmarkModel)) {
+        setState(
+          () => _message = tr('Read the configuration again before applying.'),
+        );
+        return;
+      }
       setState(() {
         _facts = facts;
         draft['_facts'] = facts;
         draft['model'] = facts['model'];
         draft['profile'] = nextProfile;
         if (!preserveDraft) {
-          draft['values'] = <String, dynamic>{};
+          draft['values'] = fill && !_missingModel
+              ? _suggested()
+              : <String, dynamic>{};
           draft.remove('reasons');
         }
         _check = {};
@@ -208,6 +672,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   void _dropProposal() {
+    draft.remove('_approvedContext');
     draft.remove('config_proposal');
     draft.remove('reasons');
     draft.remove('summary');
@@ -218,6 +683,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     setState(() {
       _dropProposal();
       values[id] = value;
+      if (id == contextId && _advanced && needsConsent) {
+        draft['_approvedContext'] = value;
+      }
     });
     _validate();
   }
@@ -238,8 +706,15 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   bool get _missingModel =>
-      schema.firstOrNull?['scope'] == 'per_model' && model.isEmpty;
+      (schema.firstOrNull?['scope'] == 'per_model' && model.isEmpty) ||
+      (_agentBound &&
+          (schema.firstOrNull?['scope'] == 'global'
+              ? !(_facts['models'] as List? ?? const []).whereType<Map>().any(
+                  (item) => item['name'] == _testModel,
+                )
+              : model != _testModel));
   void _validate({bool rebuild = true}) {
+    _draftResult = null;
     _debounce?.cancel();
     final generation = ++_validation;
     if (rebuild) {
@@ -261,10 +736,10 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           if (result['error'] == 'stale') {
             _check = {
               'errors': [
-                {'text': 'Read the configuration again before applying.'},
+                {'text': _staleMessage},
               ],
             };
-            _message = tr('Read the configuration again before applying.');
+            _message = tr(_staleMessage);
           }
         });
       } catch (_) {
@@ -283,18 +758,232 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     });
   }
 
+  bool get _hasEstimate =>
+      contextId != null &&
+      recommended(contextId!)['source'] != 'default' &&
+      recommended(contextId!)['recommended'] is int;
+  bool get _hasMemoryData {
+    final target = configModel(_facts, model);
+    return configInt(target['size']) > 0 &&
+        (target['meta'] as Map? ?? const {}).isNotEmpty;
+  }
+
+  Map<String, dynamic> _suggested() => !_hasEstimate
+      ? {}
+      : {
+          for (final r
+              in (_facts['recommended'] as List? ?? const []).cast<Map>())
+            if (schema.any((s) => s['id'] == r['id'] && s['verified'] == true))
+              '${r['id']}': r['recommended'],
+        };
+
   void _recommended() {
     setState(() {
       _dropProposal();
-      draft['values'] = <String, dynamic>{
-        for (final r
-            in (_facts['recommended'] as List? ?? const []).cast<Map>())
-          if (schema.any((s) => s['id'] == r['id'] && s['verified'] == true))
-            '${r['id']}': r['recommended'],
-      };
+      draft['values'] = _suggested();
       _syncEditors();
     });
     _validate();
+  }
+
+  Widget _goals() {
+    const choices = {
+      'balanced': (
+        'Everyday use',
+        'Balance response speed and memory use for everyday work.',
+      ),
+      'fast': (
+        'Quick replies',
+        'Prioritize how quickly the model writes its reply.',
+      ),
+      'sustained': (
+        'Long runs',
+        'Use smaller batches to keep the PC responsive during long tasks.',
+      ),
+      'long_context': (
+        'Large documents',
+        'Compress stored text where supported. More fits, but answers may be less precise.',
+      ),
+      'coding': ('Coding', 'Favor prompt processing for code and tool output.'),
+      'quiet': (
+        'Cool and quiet',
+        'Reduce CPU threads and batch sizes where supported.',
+      ),
+      'several_agents': (
+        'Several agents',
+        'Share memory across simultaneous requests. Each agent may have less room.',
+      ),
+    };
+    final field = schema.where((s) => s['role'] == 'context').firstOrNull;
+    final id = field?['id'];
+    final proposed = id == null ? null : recommended('$id')['recommended'];
+    final global = schema.firstOrNull?['scope'] == 'global';
+    final batch = profile == 'several_agents';
+    final target = configModel(_facts, model);
+    final meta = target['meta'] as Map? ?? const {};
+    final trained = configInt(
+      meta['${meta['general.architecture']}.context_length'],
+    );
+    final parallel = schema
+        .where((s) => s['role'] == 'parallel')
+        .firstOrNull?['id'];
+    final slots = configInt(recommended('$parallel')['recommended'], 1);
+    final shared = const {
+      'ini_defaults',
+      'jan_pair',
+    }.contains(schema.firstOrNull?['writer']);
+    final estimate = _facts['fit'] as Map? ?? const {};
+    final fits =
+        configInt(estimate['available']) > 0 &&
+        configInt(estimate['total']) <= configInt(estimate['available']);
+    String number(int n) => MaterialLocalizations.of(context).formatDecimal(n);
+
+    String window(dynamic n) =>
+        n is int && n > 0 ? number(n) : tr('Engine default');
+    final hasBatch = schema.any(
+      (s) => s['role'] == 'ubatch' && s['verified'] == true,
+    );
+    return SectionCard(
+      title: tr('What do you want to do?'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppSpace.sm,
+        children: [
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              for (final e in choices.entries)
+                if (e.key != 'several_agents' ||
+                    schema.any(
+                      (s) => s['role'] == 'parallel' && s['verified'] == true,
+                    ))
+                  ChoiceChip(
+                    key: ValueKey('profile-${e.key}'),
+                    label: Text(tr(e.value.$1)),
+                    selected: profile == e.key,
+                    onSelected: _working
+                        ? null
+                        : (_) => _load(model, e.key, fill: true),
+                  ),
+            ],
+          ),
+          if (!hasBatch && (profile == 'sustained' || profile == 'fast'))
+            Text(
+              tr(
+                'This provider manages its own processing speed. Different goals can give the same settings.',
+              ),
+            )
+          else
+            Text(tr((choices[profile] ?? choices['balanced']!).$2)),
+          if (global)
+            Text(tr('These settings affect every model in this provider.')),
+          if (id != null)
+            Wrap(
+              spacing: AppSpace.lg,
+              children: [
+                Text(
+                  tr(
+                    shared
+                        ? 'Context size (total)'
+                        : 'Context size per request',
+                  ),
+                ),
+                Text('${tr('Current')}: ${window(current[id])}'),
+                if (values.containsKey(id))
+                  Text('${tr('Your value')}: ${window(values[id])}'),
+              ],
+            ),
+          if (proposed is int &&
+              proposed > 0 &&
+              field?['verified'] == true &&
+              recommended('$id')['source'] != 'default' &&
+              fits) ...[
+            Text(
+              tr('Maximum that fits · about {0} tokens per request').replaceAll(
+                '{0}',
+                number(shared && slots > 1 ? proposed ~/ slots : proposed),
+              ),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (trained > 0)
+              Text(
+                tr(
+                  'Model limit · {0} tokens',
+                ).replaceAll('{0}', number(trained)),
+              ),
+            if (slots > 1)
+              Text(
+                tr(
+                  shared
+                      ? 'The total window is divided between {0} requests.'
+                      : 'Each of the {0} requests needs its own memory.',
+                ).replaceAll('{0}', number(slots)),
+              ),
+            if (trained > proposed)
+              Text(
+                tr(
+                  'The model supports more, but its weights and working memory also need space. A smaller model may fit more text.',
+                ),
+              ),
+          ] else
+            Text(
+              tr(
+                'No reliable estimate yet. Check the model details and free memory on this PC.',
+              ),
+            ),
+          Text(
+            tr(
+              'A token is a piece of a word or code. Instructions, files, chat history and the reply all share the window.',
+            ),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(tr('How does this work?')),
+            children: [
+              Text(
+                tr(
+                  'For example, if 24,000 of 32,000 tokens are already in use, about 8,000 remain for the reply and new messages.',
+                ),
+              ),
+              Text(
+                tr(
+                  'A bigger window remembers more. It can use more memory and slow replies. Choose a smaller window in Advanced.',
+                ),
+              ),
+            ],
+          ),
+          if (writable && needsConsent) ...[
+            Text(
+              tr(
+                'The proposed window is smaller. Confirm in Advanced or keep your current setting.',
+              ),
+              style: TextStyle(color: StatusColors.warnFor(context)),
+            ),
+            if (!_advanced)
+              TextButton(
+                key: const ValueKey('show-shorter'),
+                onPressed: () {
+                  setState(() => _advanced = true);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    final target = _confirmation.currentContext;
+                    if (target != null) {
+                      Scrollable.ensureVisible(target, alignment: 0.3);
+                    }
+                  });
+                },
+                child: Text(tr('Advanced')),
+              ),
+          ],
+          if (widget.onTune != null && !batch && profile != 'quiet')
+            Text(
+              tr(
+                'Measure and tune tests one request at a time with the GPU idle. Review the result before applying it.',
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _ask() async {
@@ -328,6 +1017,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         return;
       }
       setState(() {
+        draft.remove('_approvedContext');
         draft['values'] = Map<String, dynamic>.from(result['values'] as Map);
         for (final key in [
           'config_proposal',
@@ -359,21 +1049,28 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
+  String get _staleMessage => providerKey == 'strata'
+      ? 'The model or configuration changed. Read the settings again.'
+      : 'Read the configuration again before applying.';
+
   void _staleAsk() {
+    _draftResult = null;
     _debounce?.cancel();
     ++_validation;
     setState(() {
       _checking = false;
-      _message = tr('Read the configuration again before applying.');
+      _message = tr(_staleMessage);
       _check = {
         'errors': [
-          {'text': 'Read the configuration again before applying.'},
+          {'text': _staleMessage},
         ],
       };
     });
   }
 
   Future<void> _apply() async {
+    if (needsConsent) return;
+    _draftResult = null;
     setState(() => _working = true);
     try {
       final preview = await widget.client.modelsConfigPreview(
@@ -620,6 +1317,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           ),
       ],
     );
+    final suggested = s['role'] == 'context' && !_hasEstimate
+        ? tr('Unknown')
+        : display(r['recommended']);
     final recommendation = Tooltip(
       message: tr('$reason'),
       child: Row(
@@ -632,7 +1332,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
             size: 16,
           ),
           const SizedBox(width: AppSpace.xs),
-          Flexible(child: Text(display(r['recommended']))),
+          Flexible(child: Text(suggested)),
         ],
       ),
     );
@@ -657,7 +1357,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   spacing: AppSpace.lg,
                   children: [
                     Text('${tr('Current')}: ${display(current[id])}'),
-                    Text('${tr('Recommended')}: ${display(r['recommended'])}'),
+                    Text('${tr('Recommended')}: $suggested'),
                   ],
                 ),
                 const SizedBox(height: AppSpace.sm),
@@ -670,7 +1370,11 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Widget _fields(bool advanced) => LayoutBuilder(
     builder: (context, box) {
       final fields = schema
-          .where((s) => (s['importance'] == 'advanced') == advanced)
+          .where(
+            (s) =>
+                (s['importance'] == 'advanced' || s['role'] == 'context') ==
+                advanced,
+          )
           .toList();
       final specialCount = fields.fold<int>(0, (count, field) {
         final choices = (field['special'] as List? ?? const []).length;
@@ -712,18 +1416,23 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LinearProgressIndicator(
-            value: available > 0 ? (total / available).clamp(0, 1) : 0,
-            color: color,
-            minHeight: 8,
-          ),
+          if (_hasMemoryData && available > 0)
+            LinearProgressIndicator(
+              value: available > 0 ? (total / available).clamp(0, 1) : 0,
+              color: color,
+              minHeight: 8,
+            ),
           const SizedBox(height: AppSpace.sm),
           Wrap(
             spacing: AppSpace.lg,
             runSpacing: AppSpace.sm,
             children: [
-              Text('${tr('Model weights')}: ${gb(fit['weights'])}'),
-              Text('${tr('KV cache')}: ${gb(fit['kv'])}'),
+              Text(
+                '${tr('Model weights')}: ${_hasMemoryData ? gb(fit['weights']) : tr('Unknown')}',
+              ),
+              Text(
+                '${tr('KV cache')}: ${_hasMemoryData ? gb(fit['kv']) : tr('Unknown')}',
+              ),
               Text('${tr('Reserve')}: ${gb(fit['reserve'])}'),
               Text(
                 '${tr(fit['basis'] == 'ram' ? 'RAM available' : 'Video memory available')}: ${gb(available)}',
@@ -772,7 +1481,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 icon: const Icon(Icons.auto_awesome_outlined),
                 label: Text(tr('Ask AI')),
               ),
-              if (_working)
+              if (_working && !_testingDraft)
                 TextButton(onPressed: _cancel, child: Text(tr('Cancel'))),
             ],
           ),
@@ -870,15 +1579,41 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   @override
   Widget build(BuildContext context) {
     final hardware = _facts['hardware'] as Map? ?? const {};
+    final strata = _strataComparison;
+    final configurable = schema.any((s) => s['verified'] == true);
+    final generation = _generation;
+    final hasBasic = schema.any(
+      (s) => s['importance'] != 'advanced' && s['role'] != 'context',
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.goBack): widget.onClose,
       },
       child: TaskReview(
-        title: Text('${tr('Configuration')} · ${_facts['runtime']}'),
+        title: Text('${tr('Tune for this PC')} · ${_facts['runtime']}'),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (providerKey != 'strata' &&
+                widget.facts['comparison'] == true &&
+                !_DraftTestCard.completedDraft(_draftResult))
+              SectionCard(
+                child: Text(
+                  tr(
+                    'The comparison tested the current settings. The proposed changes still need testing.',
+                  ),
+                ),
+              ),
+            if (widget.facts['setup'] case final Map setup)
+              SetupPanel(
+                setup: setup,
+                tr: tr,
+                compact: true,
+                client: _working ? null : widget.client,
+                draftFor: (name, goal) =>
+                    _benchmarkDraft(name, goal, generation),
+                providerKey: providerKey,
+              ),
             SectionCard(
               child: Wrap(
                 spacing: AppSpace.xl,
@@ -902,24 +1637,6 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               ),
             ),
             const SizedBox(height: AppSpace.lg),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              children: [
-                for (final p in const {
-                  'balanced': 'Balanced',
-                  'long_context': 'Long context',
-                  'fast': 'Fast',
-                  'several_agents': 'Several agents',
-                }.entries)
-                  ChoiceChip(
-                    key: ValueKey('profile-${p.key}'),
-                    label: Text(tr(p.value)),
-                    selected: profile == p.key,
-                    onSelected: _working ? null : (_) => _load(model, p.key),
-                  ),
-              ],
-            ),
             if (schema.firstOrNull?['scope'] != 'global')
               Padding(
                 padding: const EdgeInsets.only(top: AppSpace.md),
@@ -938,14 +1655,65 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                         ),
                       ),
                   ],
-                  onChanged: _working
+                  onChanged: _working || _agentBound
                       ? null
                       : (v) {
-                          if (v != null) _load(v, profile);
+                          if (v != null) _load(v, profile, fill: true);
                         },
                 ),
               ),
             const SizedBox(height: AppSpace.lg),
+            if (configurable)
+              _goals()
+            else
+              Text(
+                tr(
+                  'Run strata launch to choose a model, tune it and save a launch preset.',
+                ),
+              ),
+            const SizedBox(height: AppSpace.lg),
+            if (Platform.isLinux &&
+                const {
+                  'ollama',
+                  'jan',
+                  'lmstudio',
+                  'koboldcpp',
+                  'strata',
+                  'vllm',
+                }.contains(providerKey))
+              _providerTest(),
+            if (strata != null || _draftEligible) ...[
+              _DraftTestCard(
+                model: _selectedTestModel,
+                ollama: _ollama,
+                strata: strata,
+                onTargetChanged: _working || strata == null
+                    ? null
+                    : (target) {
+                        if (!strata.targets.contains(target)) return;
+                        setState(() {
+                          _strataTarget = target;
+                          _draftResult = null;
+                        });
+                      },
+                gpu: _ollama ? null : hardware['gpu'] as String?,
+                tr: tr,
+                ready: _draftReady,
+                baselineReady: _baselineReady,
+                comparing: _testingDraft && _comparingDraft,
+                onTest: _canTestDraft ? _testDraft : null,
+                onCompare:
+                    (_canTestDraft && _baselineReady ||
+                        strata != null && _canRunTest)
+                    ? () => _testDraft(compare: true)
+                    : null,
+                onCancel: _testingDraft ? _cancel : null,
+                progress: _draftProgress,
+                monitor: _draftMonitor,
+                result: _draftResult,
+              ),
+              const SizedBox(height: AppSpace.lg),
+            ],
             if (!writable)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpace.md),
@@ -955,25 +1723,48 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   ),
                 ),
               ),
-            SectionCard(
-              title: tr('Model configuration'),
-              child: _fields(false),
-            ),
-            const SizedBox(height: AppSpace.lg),
-            SectionCard(
-              title: tr('Advanced'),
-              trailing: IconButton(
-                key: const ValueKey('config-advanced'),
-                tooltip: tr('Advanced'),
-                icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
-                onPressed: () => setState(() => _advanced = !_advanced),
+            if (hasBasic)
+              SectionCard(
+                title: tr('Model configuration'),
+                child: _fields(false),
               ),
-              child: _advanced
-                  ? _fields(true)
-                  : Text(tr('Threads, batches and other settings')),
-            ),
             const SizedBox(height: AppSpace.lg),
-            _fit(),
+            if (configurable)
+              SectionCard(
+                title: tr('Advanced'),
+                trailing: IconButton(
+                  key: const ValueKey('config-advanced'),
+                  tooltip: tr('Advanced'),
+                  icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
+                  onPressed: () => setState(() => _advanced = !_advanced),
+                ),
+                child: _advanced
+                    ? Column(
+                        children: [
+                          if (needsConsent ||
+                              draft['_approvedContext'] != null &&
+                                  values[contextId] ==
+                                      draft['_approvedContext'])
+                            KeyedSubtree(
+                              key: _confirmation,
+                              child: CheckboxListTile(
+                                key: const ValueKey('confirm-shorter'),
+                                title: Text(tr('Allow this smaller window')),
+                                value: !needsConsent,
+                                onChanged: (v) => setState(() {
+                                  draft['_approvedContext'] = v == true
+                                      ? values[contextId]
+                                      : null;
+                                }),
+                              ),
+                            ),
+                          _fields(true),
+                        ],
+                      )
+                    : Text(tr('Threads, batches and other settings')),
+              ),
+            const SizedBox(height: AppSpace.lg),
+            if (configurable) _fit(),
             const SizedBox(height: AppSpace.lg),
             if (!writable && (_check['snippet'] ?? _facts['snippet']) is String)
               SectionCard(
@@ -1000,7 +1791,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               ),
             for (final note in _facts['notes'] as List? ?? const [])
               Text(tr('$note')),
-            if (_working) const LinearProgressIndicator(),
+            if (_working && !_testingDraft) const LinearProgressIndicator(),
             if (_message.isNotEmpty)
               Row(
                 children: [
@@ -1019,49 +1810,62 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 ],
               ),
             const SizedBox(height: AppSpace.lg),
-            _ai(),
+            if (configurable) _ai(),
           ],
         ),
         actions: [
-          if (widget.onTune != null)
+          if (widget.onTune != null &&
+              profile != 'several_agents' &&
+              profile != 'quiet')
             TextButton(
               key: const ValueKey('tune-all'),
-              onPressed: _working
+              onPressed: _working || _missingModel
                   ? null
                   : () => widget.onTune!(model == '*' ? null : [model]),
               child: Text(tr('Measure and tune')),
             ),
-          TextButton(
-            key: const ValueKey('config-reset'),
-            onPressed: _working
-                ? null
-                : () {
-                    setState(() {
-                      _dropProposal();
-                      draft['values'] = <String, dynamic>{};
-                      _syncEditors();
-                    });
-                    _validate();
-                  },
-            child: Text(tr('Reset')),
-          ),
-          TextButton(
-            key: const ValueKey('config-undo'),
-            onPressed:
-                _working || draft['_undo'] == null || widget.onUndo == null
-                ? null
-                : _undo,
-            child: Text(tr('Undo')),
-          ),
-          OutlinedButton(
-            key: const ValueKey('config-recommended'),
-            onPressed: _working || _missingModel ? null : _recommended,
-            child: Text(tr('Use recommended')),
-          ),
+          if (configurable)
+            TextButton(
+              key: const ValueKey('config-reset'),
+              onPressed: _working
+                  ? null
+                  : () {
+                      setState(() {
+                        _dropProposal();
+                        draft['values'] = <String, dynamic>{};
+                        _syncEditors();
+                      });
+                      _validate();
+                    },
+              child: Text(tr('Reset')),
+            ),
+          if (configurable)
+            TextButton(
+              key: const ValueKey('config-undo'),
+              onPressed:
+                  _working || draft['_undo'] == null || widget.onUndo == null
+                  ? null
+                  : _undo,
+              child: Text(tr('Undo')),
+            ),
+          if (configurable)
+            OutlinedButton(
+              key: const ValueKey('config-recommended'),
+              onPressed: _working || _missingModel || !_hasEstimate
+                  ? null
+                  : _recommended,
+              child: Text(tr('Use recommended')),
+            ),
           if (writable)
             FilledButton(
               key: const ValueKey('config-apply'),
-              onPressed: _working || _checking || errors.isNotEmpty || !changed
+              onPressed:
+                  _working ||
+                      _checking ||
+                      _missingModel ||
+                      errors.isNotEmpty ||
+                      !changed ||
+                      needsConsent
                   ? null
                   : _apply,
               child: Text(tr('Apply')),

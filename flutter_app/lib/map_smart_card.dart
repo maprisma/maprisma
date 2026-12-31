@@ -201,6 +201,24 @@ const smartPromptExamples = <(String, IconData, String, String)>[
     'Move models to another folder',
     'Move models to another folder',
   ),
+  (
+    'providers',
+    Icons.bolt_outlined,
+    'Quick replies',
+    'Tune my local provider for quick replies on this PC. Explain how much conversation will fit.',
+  ),
+  (
+    'providers',
+    Icons.timer_outlined,
+    'Long runs',
+    'Tune my local provider for long coding sessions on this PC. Leave memory for other apps.',
+  ),
+  (
+    'providers',
+    Icons.description_outlined,
+    'Large documents',
+    'Tune my local provider for large documents on this PC. Ask which model to use and explain the memory limit.',
+  ),
 ];
 
 /// At most this many suggestions per category (setting ask_prompts).

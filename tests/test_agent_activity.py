@@ -41,6 +41,8 @@ class ActivityTest(unittest.TestCase):
         os.symlink(self.proc / "other.sqlite", self.proc / "20" / "fd" / "8")
         rollout.write_text('{"type":"event_msg","payload":{"type":"task_started"}}\n'
                            '{"type":"response_item","payload":{"type":"reasoning"}}\n')
+        with rollout.open("a") as handle:
+            handle.write('{"type":"response_item","data":"' + 'x' * 700000 + '"}\n')
         now = rollout.stat().st_mtime
         self.assertTrue(agent_activity.in_turn(20, str(self.proc), wall=now + 60))       # thinking, quiet for a minute
         self.assertFalse(agent_activity.in_turn(20, str(self.proc), wall=now + agent_activity.TURN_STALE + 1))

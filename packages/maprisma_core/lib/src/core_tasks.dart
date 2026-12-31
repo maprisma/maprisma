@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,8 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
 import 'line_diff.dart';
+import 'tuning_temperature.dart';
+import 'tuning_monitor.dart';
 import 'protocol.dart' show ServiceError;
 
 /// Handles this core made start with this prefix, so a Devel router can send
@@ -244,6 +247,7 @@ final class CoreTask {
   final String operation;
   final Map<String, dynamic> Function(Map<String, dynamic>)? finalize;
   String state = 'running', text = '';
+  String? _measurementOutcome;
   double fraction = 0;
   Map<String, dynamic> result = {};
   Process? process;
@@ -253,7 +257,21 @@ final class CoreTask {
 /// Python flutter_tasks.Tasks for the operations this core runs: a worker
 /// process per commit, its progress and result lines, commits never cancelled.
 final class CoreTasks {
-  CoreTasks(this.workerCommand);
+  CoreTasks(
+    this.workerCommand, {
+    String? stateDir,
+    bool Function()? tooHot,
+    TuningSample Function() sample = readTuningSensors,
+  }) : _monitor = TuningMonitor(
+         stateDir: stateDir,
+         tooHot: tooHot,
+         sample: sample,
+       );
+  final TuningMonitor _monitor;
+
+  Map<String, dynamic> monitor(String key) => _monitor.snapshot(key);
+
+  bool _measuring = false;
   final List<String> workerCommand;
 
   /// Called when a worker task ended (done or failed): what it changed is on
@@ -277,10 +295,55 @@ final class CoreTasks {
     Map<String, dynamic> Function(Map<String, dynamic>)? finalize,
   ]) {
     final ident = _slot(operation, finalize);
-    items[ident]!.completion = _run(
-      items[ident]!,
+    final task = items[ident]!;
+    final measure =
+        Platform.isLinux &&
+        (operation == 'models.validate_draft' ||
+            operation == 'models.measure' ||
+            operation == 'models.tune' ||
+            operation == 'models.benchmark' ||
+            operation == 'models.compare');
+    // The provider key identifies a monitor record but is not part of
+    // models.tune's private worker request.
+    final names = params['models'];
+    final model = names is List && names.length == 1
+        ? names.single
+        : params['model'];
+    final monitorKey = operation == 'models.compare'
+        ? 'comparison'
+        : '${params['key']}';
+    if (measure && (_measuring || _monitor.begin(monitorKey, model))) {
+      _refuseTest(
+        task,
+        _measuring
+            ? 'Another measurement is running'
+            : 'Temperature limit reached. Let the PC cool down before retrying.',
+      );
+      task.completion = Future.value();
+      return {'task': ident};
+    }
+    final requireReadings =
+        operation == 'models.validate_draft' ||
+        operation == 'models.benchmark' &&
+            const {'long_context', 'session'}.contains(params['goal']);
+    if (requireReadings && measure && !_monitor.hasTemperatures) {
+      _refuseTest(task, 'sensors');
+      _monitor.finish('refused');
+      task.completion = Future.value();
+      return {'task': ident};
+    }
+    if (measure) _measuring = true;
+    task.completion = _run(
+      task,
       null,
-      request: {'operation': operation, 'params': params},
+      measure: measure,
+      requireReadings: requireReadings,
+      request: {
+        'operation': operation,
+        'params': operation == 'models.tune'
+            ? (Map.of(params)..remove('key'))
+            : params,
+      },
     );
     return {'task': ident};
   }
@@ -330,12 +393,32 @@ final class CoreTasks {
     return {'task': ident};
   }
 
+  void _refuseTest(CoreTask task, String reason) {
+    final result = <String, dynamic>{'refused': reason};
+    task.result = task.finalize?.call(result) ?? result;
+    task.state = 'done';
+  }
+
   Future<void> _run(
     CoreTask task,
     List<int>? body, {
     Map<String, dynamic>? request,
+    bool measure = false,
+    bool requireReadings = false,
   }) async {
+    Timer? watch;
+    var thermal = false;
+    Directory? relay;
     try {
+      // The parent also removes the socket after a forced worker stop.
+      if (request?['operation'] == 'models.benchmark' ||
+          request?['operation'] == 'models.compare') {
+        relay = Directory('/tmp').createTempSync('maprisma-check-');
+        request!['params'] = {
+          ...request['params'] as Map,
+          '_relay': relay.path,
+        };
+      }
       final process = await Process.start(workerCommand.first, [
         ...workerCommand.skip(1),
         if (body != null) '--plan-stdin',
@@ -345,6 +428,23 @@ final class CoreTasks {
         _stop(process); // cancelled while starting
         await process.exitCode;
         return;
+      }
+      if (measure) {
+        watch = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (task.state == 'running' && _monitor.sampleNow()) {
+            thermal = true;
+            _refuseTest(
+              task,
+              'Temperature limit reached. Let the PC cool down before retrying.',
+            );
+            _stop(process);
+          } else if (task.state == 'running' &&
+              requireReadings &&
+              !_monitor.hasTemperatures) {
+            _refuseTest(task, 'sensors');
+            _stop(process);
+          }
+        });
       }
       process.stderr.drain<void>();
       if (body != null) {
@@ -378,8 +478,29 @@ final class CoreTasks {
       await process.exitCode;
     } catch (_) {
       if (task.state == 'running') task.state = 'failed';
+    } finally {
+      watch?.cancel();
+      if (relay != null) {
+        try {
+          relay.deleteSync(recursive: true);
+        } on FileSystemException {
+          // A missing temporary socket does not change the result.
+        }
+      }
+      if (task.state == 'running') task.state = 'failed';
+      if (measure) {
+        _measuring = false;
+        _monitor.finish(
+          thermal
+              ? 'thermal'
+              : task.result['refused'] != null
+              ? 'refused'
+              : task.state == 'done'
+              ? task._measurementOutcome ?? 'done'
+              : task.state,
+        );
+      }
     }
-    if (task.state == 'running') task.state = 'failed';
     // Every way a worker task ends (done, failed, oversized, crashed,
     // stopped): whatever it changed is on disk now.
     onEnded?.call();
@@ -395,6 +516,20 @@ final class CoreTasks {
         if (task.text.length > 300) task.text = task.text.substring(0, 300);
       } else if (message['type'] == 'result' && message['result'] is Map) {
         final result = Map<String, dynamic>.from(message['result'] as Map);
+        if (task.operation == 'models.validate_draft' &&
+            !result.containsKey('refused')) {
+          result['peaks'] = _monitor.peakTemperatures;
+        }
+        // The tuning preview can keep an existing context and move a
+        // measured model to its skipped list. Count actual measurements
+        // here, before the preview filters the proposed changes.
+        if (task.operation == 'models.tune' && result['refused'] == null) {
+          if ((result['models'] as List? ?? const []).isEmpty) {
+            task._measurementOutcome = 'skipped';
+          } else if ((result['skipped'] as List? ?? const []).isNotEmpty) {
+            task._measurementOutcome = 'partial';
+          }
+        }
         task.result = task.finalize == null ? result : task.finalize!(result);
         task.state = 'done';
       } else {

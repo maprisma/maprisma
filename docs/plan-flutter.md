@@ -373,8 +373,8 @@ first-agent guide and remaining agent install/sign-in/configure actions.
 `docs/history/review-claude-2026-10-27-recheck-responses.md` records N1–N7 individually.
 The map scanner is persistent, isolated from work slots, and defaults to full
 scans no more often than every six seconds while visible. Settings now allows
-manual-only or 6/15/30/60/120/300 seconds; automatic scans pause while unfocused
-by default. Automatic targets can be selected independently: activity/subagents,
+manual-only or 6/15/30/60/120/300 seconds; automatic scans continue while unfocused
+by default, with an optional pause. Automatic targets can be selected independently: activity/subagents,
 agent details, and combined model/MCP/skill inventory. Other groups retain their
 cached state. Startup/first map load and explicit Refresh always refresh all
 three groups; manual-only mode still polls an explicitly requested scan to

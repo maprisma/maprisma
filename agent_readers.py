@@ -162,8 +162,7 @@ def codex(details: "ad.Details"):
     if isinstance(providers, dict):
         for name, entry in list(providers.items())[:50]:
             if isinstance(entry, dict):
-                details.providers.append(ad.provider_for_url(ad._text(entry.get("name"), 40) or name,
-                                                                entry.get("base_url"), active=name == chosen))
+                details.providers.append(ad.provider_for_url(name, entry.get("base_url"), active=name == chosen))
     if not details.model and not chosen:
         # None set: Codex's own default, as its last session ran it, or before any session the model its
         # models cache lists first.

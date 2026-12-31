@@ -188,6 +188,21 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
 
   Widget addon(Map<String, dynamic> item) {
     final blocked = widget.busy;
+    final provides = item['provides'] as List? ?? const [];
+    // Keep activity controls on a single installed agent without guessing
+    // which agent is intended for a multi-agent add-on.
+    final node = item['enabled'] == true
+        ? widget.nodes
+              .where(
+                (n) =>
+                    n['status'] != 'missing' &&
+                    (n['kind'] == 'agent' || n['kind'] == 'runtime') &&
+                    provides.contains(
+                      '${n['id']}'.split(':').skip(1).join(':'),
+                    ),
+              )
+              .singleOrNull
+        : null;
     final lock = lockOf(item);
     // Switching on is always allowed; switching off waits for the agent.
     final offLock = item['enabled'] == true ? lock : null;
@@ -200,7 +215,13 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
         )
         .firstOrNull;
     return GestureDetector(
-      onSecondaryTap: () => widget.onMenu(context, item),
+      onSecondaryTap: () {
+        if (widget.onNodeMenu != null && node != null) {
+          widget.onNodeMenu!(context, node);
+        } else {
+          widget.onMenu(context, item);
+        }
+      },
       child: Card(
         child: Column(
           children: [

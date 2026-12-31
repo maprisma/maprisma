@@ -79,6 +79,22 @@ void main() {
       );
     },
   );
+  test(
+    'a valid measurement with missing metadata has no artificial goal cap',
+    () {
+      final facts = configFixture();
+      (facts['models'] as List).single['meta'] = <String, dynamic>{};
+      facts['measurements'] = {
+        'model': {'mark': 'build-1', 'ctx': 65536, 'ubatch': 512},
+      };
+      for (final profile in ['fast', 'balanced', 'sustained']) {
+        expect(
+          ConfigMath(facts, 'model').recommend(profile)['values']['ctx-size'],
+          65536,
+        );
+      }
+    },
+  );
   test('schemas include every local provider and carry wire types', () {
     for (final key in [
       'llamacpp',
@@ -149,6 +165,19 @@ void main() {
         ..['measurements'] = {
           'model': {'mark': 'build-1', 'ctx': 8192, 'ubatch': 4096},
         };
+      final quiet = ConfigMath(measured, 'model').recommend('quiet');
+      expect(quiet['values']['batch-size'], 512);
+      expect(quiet['values']['ubatch-size'], 128);
+      expect(
+        ConfigMath(
+          configFixture(),
+          'model',
+        ).recommend('coding')['values']['ubatch-size'],
+        1024,
+      );
+      final sustained = ConfigMath(measured, 'model').recommend('sustained');
+      expect(sustained['values']['ubatch-size'], 256);
+      expect(sustained['values']['ctx-size'], 8192);
       final rec = ConfigMath(measured, 'model').recommend('balanced');
       expect((rec['values'] as Map)['batch-size'], 4096);
       expect(
@@ -169,6 +198,74 @@ void main() {
       expect(mixed, (20992, 322437120));
     },
   );
+  for (final key in [
+    'ollama',
+    'llamacpp',
+    'jan',
+    'lmstudio',
+    'koboldcpp',
+    'vllm',
+  ]) {
+    test('$key goals stop at the trained or last fitting context step', () {
+      // Full placement on a synthetic card avoids changing placement as the
+      // window grows. Use the resulting cache and slot count for both probes.
+      for (final trained in [8192, 1048576]) {
+        final facts = configFixture(key: key, trained: trained);
+        final global = configSchema(key).first['scope'] == 'global';
+        final math = ConfigMath(facts, global ? '' : 'model');
+        for (final goal in configProfiles) {
+          final rec = math.recommend(goal);
+          final values = rec['values'] as Map;
+          final tokens = math.role(values, 'context') as int;
+          final fit = rec['fit'] as Map;
+          final why = '$key $goal trained=$trained';
+          expect(math.validate(values)['errors'], isEmpty, reason: why);
+          expect(
+            fit['total'],
+            lessThanOrEqualTo(fit['available'] as int),
+            reason: why,
+          );
+          expect(tokens, inInclusiveRange(1, trained), reason: why);
+          if (trained == 8192) {
+            expect(tokens, trained, reason: why);
+          } else {
+            expect(tokens % step, 0, reason: why);
+            final larger = math.fit({
+              ...values,
+              math.id('context')!: tokens + step,
+            });
+            // Ollama can place fewer weights on the card when the cache grows.
+            expect(
+              (fit['weights'] as int) + (larger['kv'] as int) + reserve,
+              greaterThan(fit['available'] as int),
+              reason: why,
+            );
+          }
+        }
+      }
+    });
+  }
+
+  test('temporary pressure warns without changing a larger saved window', () {
+    final facts = configFixture()
+      ..['settings'] = {
+        'model': {'ctx-size': 131072, 'parallel': 1},
+      };
+    final math = ConfigMath(facts, 'model');
+    final saved = math.recommend('balanced')['values'] as Map;
+    expect(math.role(saved, 'context'), 131072);
+    (facts['hardware'] as Map)['vram_available'] = 8 * gib;
+    final check = math.validate(saved);
+    expect(check['errors'], isEmpty);
+    expect(
+      (check['warnings'] as List).map((w) => w['text']),
+      contains('Configuration exceeds currently available memory'),
+    );
+    expect(math.recommend('balanced')['values']['ctx-size'], lessThan(131072));
+    expect(math.current['ctx-size'], 131072);
+    (facts['hardware'] as Map)['vram_available'] = 23 * gib;
+    expect(math.recommend('balanced')['values']['ctx-size'], 131072);
+  });
   test('fixed sizing vectors cover hardware and all profiles', () {
     final cases = [
       (24, 23, 4, 32, 131072, 131072, 131072, 131072),
@@ -188,20 +285,21 @@ void main() {
         );
         final result = ConfigMath(facts, 'model').recommend(profile),
             v = result['values'] as Map;
-        expect(
-          v['ctx-size'],
-          profile == 'long_context'
-              ? c.$7
-              : profile == 'several_agents'
-              ? c.$8
-              : c.$6,
-          reason: '$c / $profile',
-        );
+        expect(v['ctx-size'], switch (profile) {
+          'long_context' => c.$7,
+          'several_agents' => c.$8,
+          'sustained' => c.$3 == 18 && c.$1 == 24 || c.$1 == 8 ? 65536 : c.$6,
+          _ => c.$6,
+        }, reason: '$c / $profile');
         expect(v['parallel'], profile == 'several_agents' ? 4 : 1);
         expect(
           v['gpu-layers'],
           c.$3 > c.$2
               ? 0
+              : profile == 'sustained' && c.$3 == 18
+              ? 46
+              : profile == 'sustained' && c.$1 == 8
+              ? 18
               : c.$3 == 18 && profile == 'several_agents'
               ? 62
               : 'all',
@@ -231,7 +329,7 @@ void main() {
       trained: 131072,
     );
     final r = ConfigMath(f, 'model').recommend('balanced')['values'] as Map;
-    expect(r['ctx-size'], 8192);
+    expect(r['ctx-size'], 16384);
     expect(r['gpu-layers'], lessThan(33));
     final tiny = configFixture(trained: 2048);
     expect(
@@ -245,6 +343,13 @@ void main() {
           as Map)['OLLAMA_CONTEXT_LENGTH'],
       8192,
     );
+    final noSize = configFixture(weights: 0);
+    final rows =
+        ConfigMath(noSize, 'model').recommend('balanced')['recommended']
+            as List;
+    for (final id in ['ctx-size', 'gpu-layers']) {
+      expect(rows.singleWhere((r) => r['id'] == id)['source'], 'default');
+    }
     final unknown = configFixture(key: 'koboldcpp');
     (unknown['models'] as List).single['meta'] = <String, dynamic>{};
     expect(
@@ -289,6 +394,49 @@ void main() {
     expect(nf['available'], 8 * gib);
     expect(nf['reserve'], reserve);
   });
+  test(
+    'verified server footprint wins only for the matching single-slot preset',
+    () {
+      final facts = configFixture(weights: 19 * gib);
+      facts['measurements'] = {
+        'model': {
+          'mark': 'build-1',
+          'probe': 'checked',
+          'ctx': 98304,
+          'batch': 2048,
+          'ubatch': 1024,
+          'cache_k': 'q8_0',
+          'cache_v': 'q8_0',
+          'flash': 'on',
+          'vram': 24 * gib,
+          'used': 22 * gib,
+          'reserve': gib ~/ 2,
+        },
+      };
+      final math = ConfigMath(facts, 'model');
+      final draft = math.recommend('balanced');
+      expect(draft['values']['ctx-size'], 98304);
+      facts['measurements']['model']['sourceProbe'] = 'larger preset';
+      expect(math.recommend('long_context')['values']['ctx-size'], 98304);
+      facts['measurements']['model'].remove('sourceProbe');
+      expect(draft['fit']['total'], 22 * gib + gib ~/ 2);
+      expect(draft['recommended'].first['source'], 'measured');
+      expect(math.validate(draft['values'])['errors'], isEmpty);
+      expect(
+        math.recommend('several_agents')['recommended'].first['source'],
+        'calculated',
+      );
+      expect(
+        math.fit({...draft['values'] as Map, 'cache-type-k': 'f16'})['total'],
+        isNot(draft['fit']['total']),
+      );
+      facts['hardware']['vram_available'] = 20 * gib;
+      expect(
+        math.recommend('balanced')['recommended'].first['source'],
+        'calculated',
+      );
+    },
+  );
   test(
     'measurements win only for matching build/cache/parallel and persist reserve',
     () {
@@ -457,6 +605,30 @@ void main() {
           ..installed = true
           ..models = [model];
     test(
+      'a model inherits the explicit default window for shrink protection',
+      () async {
+        write(
+          '${home.path}/.config/llama.cpp/models.ini',
+          '[*]\nctx-size = 131072\n[model]\nthreads = 4\n',
+        );
+        final facts = await store.collect(
+          runtime('llamacpp'),
+          built: LlamaBuild('', {}, 'vulkan', 'fixture'),
+          hardware: Map<String, dynamic>.from(
+            configFixture()['hardware'] as Map,
+          ),
+        );
+        expect(
+          store.view(facts, 'model', 'fast')['current']['ctx-size'],
+          131072,
+        );
+        expect(
+          store.view(facts, 'model', 'fast')['overrides'],
+          isNot(contains('ctx-size')),
+        );
+      },
+    );
+    test(
       'llama comments, override removal, own flags, backup and Undo/reload',
       () async {
         final ini = '${home.path}/.config/llama.cpp/models.ini',
@@ -481,10 +653,24 @@ void main() {
               as Map)['flash-attn'],
           'on',
         );
-        final changes = store.changes(runtime('llamacpp'), 'model', {
+        final before = {
+          for (final path in [ini, unit]) path: File(path).readAsBytesSync(),
+        };
+        void unchanged() {
+          for (final entry in before.entries) {
+            expect(File(entry.key).readAsBytesSync(), entry.value);
+          }
+        }
+
+        List<Change> preview() => store.changes(runtime('llamacpp'), 'model', {
           'ctx-size': null,
           'threads': 8,
         });
+        // Dismiss one preview, then prepare the same edit for Apply.
+        preview();
+        unchanged();
+        final changes = preview();
+        unchanged();
         expect(changes.first.next, contains('ctx-size = 8192 ; default'));
         expect(changes.first.next, contains('# own'));
         expect(changes.first.next, contains('threads = 8'));
@@ -509,6 +695,7 @@ void main() {
           daemonReload: () => reloads++,
         );
         expect(reloads, 1);
+        expect(File(ini).readAsStringSync(), changes.first.next);
         expect(File(unit).readAsStringSync(), changes.last.next);
         final connections = CoreConnections(
           config,
@@ -519,7 +706,7 @@ void main() {
         final undo = connections.registerBackup(result)['undo'] as String;
         connections.undo(undo);
         expect(reloads, 2);
-        expect(File(unit).readAsStringSync(), changes.last.old);
+        unchanged();
       },
     );
     test('foreign unit remains untouched; missing override can be created', () {
@@ -939,6 +1126,52 @@ void main() {
       ],
       'action_rules': allow,
     };
+    test('Ask AI turns a local tuning goal into a checked proposal', () async {
+      for (final (goal, request) in [
+        ('fast', 'Tune llama.cpp for quick replies on this PC.'),
+        ('sustained', 'Tune Ollama for long coding sessions on this PC.'),
+        ('long_context', 'Fit long documents on this PC.'),
+      ]) {
+        final key = goal == 'sustained' ? 'ollama' : 'llamacpp';
+        final global = key == 'ollama';
+        final input = facts()..['request'] = request;
+        (input['providers'] as List).single['config_scope'] = global
+            ? 'global'
+            : 'default';
+        var calls = 0;
+        final result = await smartProviders(
+          input,
+          (prompt) async {
+            if (++calls == 1) {
+              expect(prompt, contains('sustained'));
+              return jsonEncode({
+                'action': 'provider_config',
+                'provider': 'local',
+                'profile': goal,
+                if (!global) 'model': 'model',
+              });
+            }
+            expect(prompt, contains(request));
+            expect(prompt, contains('"hardware"'));
+            expect(prompt, contains('"profile":"$goal"'));
+            return jsonEncode({
+              'summary': 'Fits this PC',
+              'values': {
+                (global ? 'OLLAMA_CONTEXT_LENGTH' : 'ctx-size'): 16384,
+              },
+            });
+          },
+          configFacts: (provider, model, profile) async {
+            expect(profile, goal);
+            expect(model, global ? null : 'model');
+            return {...configFixture(key: key), 'model': model ?? ''};
+          },
+        );
+        expect(result['status'], 'proposal');
+        expect((result['candidates'] as List).single['profile'], goal);
+        expect(calls, 2);
+      }
+    });
     test(
       'one classification and one proposal, with early refusals and no retry',
       () async {

@@ -9,6 +9,7 @@ import 'agent_halt.dart' show agentInstancePids;
 import 'agent_projects.dart';
 import 'desktop.dart';
 import 'identity.dart';
+import 'local_agent_session.dart';
 import 'pty_sessions.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
@@ -93,8 +94,29 @@ final class AgentStart {
     }
   }
 
+  Map<String, dynamic> ollamaModels(Map<String, dynamic> params) {
+    final command = params['command'];
+    if (params.length != 1 || command is! String) {
+      throw const FormatException('Invalid agent');
+    }
+    final agent = catalog.scan().where((a) => a.command == command).firstOrNull;
+    if (agent == null ||
+        !ollamaSessionAgent(agent) ||
+        catalog.resolveProgram(agent.adapter) == null) {
+      throw const FormatException('Unsupported local agent');
+    }
+    final result = localOllamaModels(_scans);
+    return {'running': result.running, 'models': result.models};
+  }
+
   Map<String, dynamic> start(Map<String, dynamic> params) {
-    if (params.length != 3 ||
+    final local = params.containsKey('ollama_model');
+    final model = params['ollama_model'];
+    if (params.length != (local ? 4 : 3) ||
+        local &&
+            (params['outside'] != false ||
+                model is! String ||
+                !validLocalModel(model)) ||
         !const {'command', 'path', 'outside'}.every(params.containsKey) ||
         params['outside'] is! bool) {
       throw const FormatException('Invalid start request');
@@ -108,6 +130,14 @@ final class AgentStart {
     final facts = agent?.adapter.facts ?? const {};
     if (agent == null || facts['chat_app'] == true) {
       throw const FormatException('No terminal program for this agent');
+    }
+    if (model is String &&
+        (!ollamaSessionAgent(agent) ||
+            !localOllamaModels(
+              _scans,
+              selected: model,
+            ).models.contains(model))) {
+      throw const FormatException('Local model unavailable');
     }
     final saved = settings.load();
     final chosen =
@@ -123,7 +153,29 @@ final class AgentStart {
     env['COLORTERM'] = 'truecolor';
     env.remove('MAPRISMA_PAGE');
     env.remove('MAPRISMA_VIEW');
-    final program = whichIn(command, env['PATH']);
+    var program = whichIn(command, env['PATH']);
+    // A desktop session may see only the mise shim, even when an agent is
+    // installed on the user's environment.d PATH. Resolve before spawning
+    // so a failed launch never causes a second interactive session.
+    if (Platform.isLinux &&
+        (local || program == null || catalog.lazyLauncher(program))) {
+      final resolved = catalog.resolveProgram(agent.adapter);
+      if (local && resolved == null) {
+        throw const FormatException('Program unavailable');
+      }
+      if (resolved != null) {
+        program = resolved;
+        // Keep the runtime and child invocations on the same installation,
+        // even if its directory already followed the shim on PATH.
+        final dir = p.dirname(resolved);
+        final path = pathEnvValue(helperEnvironment(env, identity.home));
+        env['PATH'] = [
+          dir,
+          for (final entry in path.split(':'))
+            if (entry.isNotEmpty && entry != dir) entry,
+        ].join(':');
+      }
+    }
     if (program == null) throw const FormatException('Program unavailable');
     final argv = [
       program,
@@ -155,6 +207,15 @@ final class AgentStart {
           ], folder)) {
         throw const FileSystemException('Terminal could not be opened');
       }
+    } else if (model is String) {
+      ident = startOllamaSession(
+        sessions,
+        command,
+        program,
+        model,
+        folder,
+        env,
+      );
     } else {
       ident = sessions.start(command, argv, folder, env);
     }

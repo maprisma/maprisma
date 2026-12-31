@@ -158,7 +158,7 @@ SCHEMA: dict[str, Setting] = {
                                   "the System Map's column filters"),
     "map_scan_interval": Setting(6, lambda v: type(v) is int and v in MAP_SCAN_INTERVALS,
                                  "Automatic map scan interval in seconds; 0: manual only"),
-    "map_scan_pause_unfocused": Setting(True, _bool, "Pause automatic map scans while the window is unfocused"),
+    "map_scan_pause_unfocused": Setting(False, _bool, "Pause automatic map scans while the window is unfocused"),
     "map_scan_targets": Setting(list(MAP_SCAN_TARGETS), lambda v: _texts(v) and set(v) <= set(MAP_SCAN_TARGETS),
                                 "Background scan groups; startup/manual Refresh always refresh everything"),
     "map_animations": Setting("all", _one_of(*MAP_ANIMATIONS), "Settings › Map animations"),
@@ -207,6 +207,7 @@ SCHEMA: dict[str, Setting] = {
     "web_sources": Setting({}, _mapping, "the user's own search sites per kind (web_sources.py)"),
     "web_source": Setting({}, _mapping, "the search site picked last per kind (web_sources.py)"),
     # Local LLMs and models
+    "llama_auto_tune": Setting(False, _bool, "Settings › Automatically tune llama.cpp models"),
     "providers_with_agents": Setting(True, _bool, "Settings › Start local LLMs with their agents"),
     "models_root": Setting(None, _text, "Settings › Models folder"),
     "removed_models_folders": Setting({}, _mapping, "{local LLM: its models folder} of local LLMs uninstalled here"),

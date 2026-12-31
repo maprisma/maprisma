@@ -132,9 +132,17 @@ def check(agent_list, runtimes, now: float | None = None, cache: Path = CACHE, s
     # mise
     mise_agents = {a.command for a in installed.values() if a.source == "mise"}
     if mise_agents:
-        for tool, (current, latest) in (sources.get("mise") or mise_outdated)().items():
-            agent = installed.get(mise_command_of(tool))
-            if agent is not None and agent.command in mise_agents:
+        outdated = (sources.get("mise") or mise_outdated)()
+        for h in harnesses.all_harnesses():
+            if h.command not in mise_agents:
+                continue
+            specs = [way.spec for way in h.install if way.kind == "mise"]
+            if len(specs) != 1 or not _TOOL.fullmatch(specs[0]):
+                continue
+            tool = specs[0]
+            agent = installed[h.command]
+            if tool in outdated and outdated[tool][0] == agent.version:
+                current, latest = outdated[tool]
                 found.append(Update("agent", agent.command, agent.name, current, latest,
                                     command=["mise", "upgrade", tool]))
     # Agents with an updater of their own (Claude Code: its own channel, as its "Update available!"

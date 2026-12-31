@@ -266,6 +266,7 @@ final class PtySession {
   int? code;
   DateTime? exitedAt, groupSeen;
   final children = <int, String>{};
+  void Function()? onDispose;
 }
 
 final class PtySessions {
@@ -629,6 +630,7 @@ final class PtySessions {
       } finally {
         _close(session.master);
         if (session.pidfd >= 0) _close(session.pidfd);
+        session.onDispose?.call();
       }
     }
     return {};

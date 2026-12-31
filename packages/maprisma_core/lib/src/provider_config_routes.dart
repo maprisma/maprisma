@@ -14,8 +14,9 @@ extension ProviderConfigurationRoutes on CoreService {
   ];
   Map<String, dynamic> configRoute(String method, Map<String, dynamic> params) {
     final allowed = switch (method) {
-      'models.config' => const {'key', 'model', 'profile'},
+      'models.config' || 'models.measure' => const {'key', 'model', 'profile'},
       'models.config_check' => const {'key', 'model', 'values'},
+      'models.validate_draft' => const {'key', 'model', 'values', 'compare'},
       'models.config_preview' => const {
         'key',
         'model',
@@ -45,6 +46,12 @@ extension ProviderConfigurationRoutes on CoreService {
       return rt;
     }
 
+    if (method == 'models.measure') {
+      if (!validMeasureRequest(params, runtime())) {
+        throw const FormatException('Invalid measurement request');
+      }
+      return tasks.start(method, params, (result) => result);
+    }
     final store = ProviderConfigFiles(reads.files, config);
     if (method == 'models.config') {
       runtime();
@@ -58,9 +65,21 @@ extension ProviderConfigurationRoutes on CoreService {
         };
       });
     }
+    if (method == 'models.validate_draft' && !validDraftRequest(params)) {
+      throw const FormatException('Invalid draft test');
+    }
     final facts = configCache.get(key);
     if (facts == null) return {'error': 'stale'};
-    final model = store.select(facts, params['model'] as String?);
+    // Global providers still need an explicit model for a private test.
+    final testingGlobal =
+        method == 'models.validate_draft' &&
+        const {'ollama', 'strata'}.contains(key);
+    final model = testingGlobal
+        ? params['model'] as String
+        : store.select(facts, params['model'] as String?);
+    if (testingGlobal && configModel(facts, model).isEmpty) {
+      return {'error': 'stale'};
+    }
     if (method == 'models.config_ask') {
       final command = params['command'], focus = params['focus'] ?? '';
       if (command is! String ||
@@ -111,7 +130,28 @@ extension ProviderConfigurationRoutes on CoreService {
         )) {
       throw const FormatException('Invalid configuration values');
     }
+    if (testingGlobal && key == 'strata') {
+      final revision = (facts['_strataRevisions'] as Map?)?[model];
+      final targets = configModel(facts, model)['comparison_targets'];
+      if (revision is! String ||
+          targets is! List ||
+          !targets.contains(values['context'])) {
+        throw const FormatException('Unsupported context comparison');
+      }
+      return tasks.start(method, {...params, '_revision': revision});
+    }
     final check = ConfigMath(facts, model).validate(values);
+    if (method == 'models.validate_draft') {
+      if ((check['errors'] as List).isNotEmpty ||
+          !store.canWrite(facts, model)) {
+        throw const FormatException('Invalid draft test');
+      }
+      final rt = runtime();
+      return tasks.start(method, {
+        ...params,
+        '_revision': draftRevision(store, rt, facts, model),
+      });
+    }
     if (method == 'models.config_check') {
       final snippet =
           facts['writable'] != true && (check['errors'] as List).isEmpty

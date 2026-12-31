@@ -46,7 +46,7 @@ MAP_SCAN_SETTINGS = (
 PROTOCOL = 2
 MAX_REQUEST = 64 * 1024
 MAP_REUSE = 5.0                 # seconds a self-built map serves previews and task focus
-UI_SETTINGS = frozenset(("action_rules", "action_rule_hints", "skin", "flutter_theme_mode", "map_light_fps", "flutter_map_layout", "map_animations", "language", "look", "agent_folder", "map_layers", "system_map_columns", "subagents_minutes", "subagents_kept", "addons_online", "map_scan_interval", "map_scan_pause_unfocused", "map_scan_targets", "providers_with_agents", "ai_checks_agent", "warn_notify",
+UI_SETTINGS = frozenset(("action_rules", "action_rule_hints", "skin", "flutter_theme_mode", "map_light_fps", "flutter_map_layout", "map_animations", "language", "look", "agent_folder", "map_layers", "system_map_columns", "subagents_minutes", "subagents_kept", "addons_online", "map_scan_interval", "map_scan_pause_unfocused", "map_scan_targets", "providers_with_agents", "llama_auto_tune", "ai_checks_agent", "warn_notify",
                          "cost_currency", "cost_limit", "warn_yellow", "warn_red", "terminal_tabs", "screenshot_key", "screenshot_folder", "smart_helper", "dictation", "dictation_engine", "dictation_whisper_model",
                          "usage_box", "usage_box_items", "usage_box_size",
                          "ai_activity_log", "ai_activity_log_days", "ai_activity_import", "ai_activity_import_topics", "ai_activity_topics_helper", "ai_report_helpers",
@@ -703,6 +703,19 @@ class Service:
             step = install_recipes.choose(harness.install, action, agent.source) if harness else None
             choices[action] = bool(step and (step.commands or step.url) and
                                    (action == 'install' or agent.installed))
+        if agent.installed:
+            choices['install'] = False
+        if sys.platform.startswith('linux'):
+            desktop = harness and harness.chat_app and (agent.command, harness.package) in {
+                ('chatgpt', 'openai-codex-desktop'), ('claude-desktop', 'claude-desktop')}
+            choices['repair'] = choices['update'] = bool(agent.installed and not desktop)
+            if (agent.installed and harness and harness.supports_ollama_session
+                    and agents.real_program(agent.command, (harness.spec,) if harness.spec else ())):
+                choices['ollama_session'] = True
+            if (agent.installed and harness and harness.ask and not harness.local_llm
+                    and {'quick', 'normal', 'deep'} <= dict(harness.effort).keys()
+                    and agents.real_program(agent.command, (harness.spec,) if harness.spec else ())):
+                choices['verify_effort'] = True
         return {**choices, 'managed_install':bool(not agent.installed and agent.command in __import__('install_ctl').AGENT_INSTALLERS), 'login':bool(agent.installed and access and access.logins),
                 'verify':bool(agent.installed and harness and harness.ask),
                 # An API key the agent reads: handed to its own command, or written to its .env file.

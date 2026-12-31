@@ -1,4 +1,9 @@
+import 'agent_benchmark.dart';
+import 'comparison_evidence.dart';
+import 'scenario_history.dart';
+import 'setup_comparison.dart';
 import 'provider_config.dart';
+import 'draft_validation.dart';
 import 'features/portable_posix.dart';
 import 'provider_config_files.dart';
 import 'reports_generate.dart';
@@ -48,7 +53,11 @@ import 'llm_tuning.dart';
 import 'health_report.dart' show pcInfo;
 import 'agent_updates.dart' show AgentUpdates;
 import 'context.dart' show ContextReader;
-import 'llama_tune.dart' show LlamaTuner, readTuningRecord, untunedModels;
+import 'tuning_goals.dart';
+import 'provider_measure.dart';
+import 'setup_diagnostics.dart';
+import 'llama_tune.dart'
+    show LlamaTuner, matchingTuningRecord, readTuningRecord, untunedModels;
 import 'model_hub.dart' show netFetch;
 import 'model_downloads.dart' show DownloadError;
 import 'provider_ops.dart';
@@ -653,6 +662,119 @@ Future<int> runWorker(List<String> args) async {
       send({'type': 'result', 'result': result});
       return 0;
     }
+    if (args.isEmpty && request['operation'] == 'models.candidates') {
+      if ((request['params'] as Map).isNotEmpty) {
+        throw const FormatException('Invalid candidates request');
+      }
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        send({
+          'type': 'result',
+          'result': await setupCandidates(service.reads),
+        });
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
+    if (args.isEmpty && request['operation'] == 'models.scenarios') {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final target = request['params'] as Map;
+        if (!Platform.isLinux || !validScenario(target)) {
+          throw const FormatException();
+        }
+        final facts = await comparisonEvidence(service.reads, target);
+        final result = ScenarioHistory(
+          service.settings,
+        ).lookup(target, scenarioStamp(facts));
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
+    if (args.isEmpty &&
+        const {
+          'models.benchmark',
+          'models.compare',
+        }.contains(request['operation'])) {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final run = request['operation'] == 'models.compare'
+            ? compareSetups
+            : benchmarkAgent;
+        final params = request['params'] as Map;
+        final relay = params.remove('_relay') as String;
+        final target = Map.of(params)..remove('goal');
+        Future<String?> stamp() async =>
+            scenarioStamp(await comparisonEvidence(service.reads, target));
+        final benchmark = request['operation'] == 'models.benchmark';
+        final before = benchmark ? await stamp() : null;
+        if (benchmark && params['goal'] == 'session' && before == null) {
+          send({
+            'type': 'result',
+            'result': {'refused': 'unavailable'},
+          });
+          return 0;
+        }
+        var result = await run(
+          service.reads,
+          params,
+          relay,
+          (fraction) => send({'type': 'progress', 'fraction': fraction}),
+        );
+        if (before != null && !result.containsKey('refused')) {
+          result = await stamp() == before
+              ? {...result, '_scenarioStamp': before}
+              : {'refused': 'unavailable'};
+        }
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
+    if (args.isEmpty && request['operation'] == 'models.setup') {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final result = await diagnoseSetup(
+          service.reads,
+          request['params'] as Map,
+        );
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
+    if (args.isEmpty && request['operation'] == 'models.validate_draft') {
+      final result = await validateDraft(
+        ScanFiles(AppIdentity()),
+        request['params'] as Map,
+        (fraction) => send({'type': 'progress', 'fraction': fraction}),
+      );
+      send({'type': 'result', 'result': result});
+      return 0;
+    }
+    if (args.isEmpty && request['operation'] == 'models.measure') {
+      final params = request['params'] as Map;
+      final files = ScanFiles(AppIdentity());
+      final scans = ProviderScans(files);
+      final rt = scans.scan().where((r) => r.key == params['key']).firstOrNull;
+      if (rt == null || !validMeasureRequest(params, rt)) {
+        throw const FormatException('Invalid measurement request');
+      }
+      final result = await measureProvider(
+        files,
+        scans,
+        rt,
+        params['model'] as String,
+        params['profile'] as String,
+      );
+      send({'type': 'result', 'result': result});
+      return 0;
+    }
     // llm_tuning.collect: a local LLM's performance facts (its devices are
     // asked of llama-server, bounded; GGUF headers read).
     if (args.isEmpty && request['operation'] == 'models.config') {
@@ -749,9 +871,24 @@ Future<int> runWorker(List<String> args) async {
         facts['build_path'] = built?.binary ?? '';
         facts['untuned'] = <String>[];
         if (built != null && !built.script) {
-          final record = readTuningRecord(
-            p.join(identity.stateDir, 'llm-tuning.json'),
+          final record = matchingTuningRecord(
+            readTuningRecord(p.join(identity.stateDir, 'llm-tuning.json')),
+            built,
+            ContextReader(files, ConfigFiles(Posix(), identity.home)),
+            files.expand(rt.modelsDir),
+            rt.models,
+            facts['vram'] as int,
           );
+          for (final m in facts['models'] as List) {
+            final saved = record['models'][m['name']];
+            if (saved is Map &&
+                saved['mark'] == built.mark &&
+                saved['probe'] != null &&
+                saved['ctx'] is int &&
+                saved['ctx'] <= m['trained']) {
+              m['best'] = saved['ctx'];
+            }
+          }
           final mark = built.mark;
           facts['untuned'] = untunedModels(record, rt.models, mark);
           facts['measuredBuild'] = built.kind;
@@ -765,7 +902,8 @@ Future<int> runWorker(List<String> args) async {
     // build the service runs; numbers only, the core makes the preview.
     if (args.isEmpty && request['operation'] == 'models.tune') {
       final params = request['params'] as Map;
-      if (params.length != 3 ||
+      if (params.length != (params.containsKey('goal') ? 4 : 3) ||
+          params.containsKey('goal') && !validLlamaGoal(params['goal']) ||
           params['models'] is! List ||
           params['models_dir'] is! String ||
           params['address'] is! String) {
@@ -794,6 +932,7 @@ Future<int> runWorker(List<String> args) async {
               params['address'] as String,
               ini,
               reader.llamaModelFile,
+              goal: params['goal'] as String?,
             );
       } on FormatException catch (refused) {
         // The card is in use, no llama-bench, …: the answer says why (rule 3).

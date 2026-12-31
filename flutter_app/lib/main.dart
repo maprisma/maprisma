@@ -1,3 +1,6 @@
+import 'setup_view.dart';
+import 'online_agent_setup.dart';
+import 'comparison_review.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
@@ -14,6 +17,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:maprisma_core/maprisma_core.dart'
     show
         InstanceLockState,
+        runtimeInstallAvailable,
         windowsInstallAvailable,
         maprismaVersion,
         takeInstanceLock,
@@ -23,6 +27,7 @@ import 'package:maprisma_ui/settings.dart' show TrayStrings, WindowsTrayClient;
 import 'package:maprisma_ui/update.dart';
 
 import 'backend.dart';
+import 'linux_window_binding.dart';
 import 'map_benchmark.dart';
 import 'map_snapshot.dart';
 import 'task_card.dart';
@@ -31,6 +36,7 @@ import 'agent_terminal.dart';
 import 'agent_map.dart';
 import 'agent_list_view.dart';
 import 'agent_details_view.dart';
+import 'launch_dialogs.dart';
 import 'agent_usage.dart';
 import 'usage_sweep.dart';
 import 'cost_card.dart';
@@ -101,6 +107,7 @@ void main(List<String> args) async {
     runApp(MapBenchmark(options: options));
     return;
   }
+  final linuxBinding = Platform.isLinux ? LinuxWindowBinding() : null;
   WidgetsFlutterBinding.ensureInitialized();
   installMaprismaErrorHandlers(appId: 'maprisma');
   await windowManager.ensureInitialized();
@@ -120,6 +127,7 @@ void main(List<String> args) async {
   if (size != null) await windowManager.setSize(size);
   runApp(
     MaprismaApp(
+      finishLinuxFrame: linuxBinding?.finishFrame,
       windowSizes: sizes,
       followWindowStyle: true,
       startUpdater: true,
@@ -178,6 +186,7 @@ class InstallBusyApp extends StatelessWidget {
 class MaprismaApp extends StatefulWidget {
   const MaprismaApp({
     super.key,
+    this.finishLinuxFrame,
     this.connectBackend,
     this.supportsModelTuning,
     this.windowShots,
@@ -190,6 +199,9 @@ class MaprismaApp extends StatefulWidget {
   /// App windows (~/.config/maprisma/windows.json, chosen in Maprisma
   /// Settings): main() follows it; tests leave it out and stay solid.
   final bool followWindowStyle;
+
+  /// Linux waits for the last frames before GTK tears down its renderer.
+  final Future<void> Function()? finishLinuxFrame;
 
   /// Remembers the window's size after a resize; tests leave it out.
   final WindowSizeStore? windowSizes;
@@ -1502,18 +1514,121 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     // Only now is the close certain: a "Discard" takes effect.
     commitProject?.call();
+    final finishFrame = widget.finishLinuxFrame;
     await _backend?.shutdown();
+    if (finishFrame != null) await LinuxWindowBinding.drain(finishFrame);
     await windowManager.destroy();
   }
 
-  Future<void> _start(Map<String, dynamic> choice) async {
+  String? _desktopClient(String command) =>
+      _catalog
+              .where(
+                (row) => row['command'] == command && row['installed'] == true,
+              )
+              .firstOrNull?['desktop_client']
+          as String?;
+
+  Future<void> _launchClient(String id, String target) async {
+    if (_busy || !mounted || !Platform.isLinux) return;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.desktopLaunchClient(id: id, target: target);
+      if (result['opened'] != true) _actionFailed();
+    } catch (error) {
+      _actionFailed(error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openDesktopClients() async {
+    if (_busy || !mounted || !Platform.isLinux) return;
+    ClientChoice? client;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.desktopClients();
+      if (!mounted) return;
+      client = await _review(
+        () => chooseDesktopClient(
+          _navigator.currentContext!,
+          result['clients'] as List,
+          tr,
+        ),
+      );
+    } catch (error) {
+      _actionFailed(error);
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted || client == null) return;
+    if (client.target == 'install') {
+      await _agentAction(client.id, 'install');
+    } else {
+      await _launchClient(client.id, client.target);
+    }
+  }
+
+  Future<void> _startWithOllama(String command) async {
+    String? folder() =>
+        ((_snapshot?['projects'] as Map?)?[command] as Map?)?['default']
+            as String?;
+    final project = folder();
+    bool current() =>
+        mounted &&
+        _offersAgentAction(command, 'ollama_session') &&
+        folder() == project;
+    if (_busy || project == null || project.isEmpty || !current()) return;
+    final agent = _catalog.firstWhere((row) => row['command'] == command);
+    String? model;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.agentsOllamaModels(command: command);
+      if (!current()) return;
+      final models = (result['models'] as List)
+          .whereType<String>()
+          .toSet()
+          .toList();
+      model = await _review(
+        () => chooseOllamaModel(
+          _navigator.currentContext!,
+          agent: agent['name'] as String,
+          project: project,
+          running: result['running'] == true,
+          models: models,
+          tr: tr,
+        ),
+      );
+      if (model == null || !models.contains(model) || !current()) return;
+    } catch (error) {
+      _actionFailed(error);
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _start({
+      'command': command,
+      'outside': false,
+      'path': project,
+    }, ollamaModel: model);
+  }
+
+  Future<void> _start(
+    Map<String, dynamic> choice, {
+    String? ollamaModel,
+  }) async {
     if (_busy || !mounted) return;
     final command = choice['command'] as String;
+    if (_desktopClient(command) case final String client) {
+      if (ollamaModel == null) await _launchClient(client, 'desktop');
+      return;
+    }
     setState(() => _busy = true);
     try {
       final result = await _client.sessionsStart(
         command: command,
         outside: choice['outside'] as bool,
+        ollamaModel: ollamaModel,
         path: choice['path'],
       );
       if (!mounted) return;
@@ -1784,8 +1899,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       final pending = _graph?['pending'] == true;
       if (!pending &&
           (interval == 0 ||
-              (settings['map_scan_pause_unfocused'] != false &&
-                  !_windowFocused) ||
+              mapPaused(settings, focused: _windowFocused) ||
               (_nextMapScan?.isAfter(DateTime.now()) ?? false))) {
         return;
       }
@@ -1852,6 +1966,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (!mounted || revision != _settingsRevision) return;
       setState(() => (_snapshot?['settings'] as Map?)?.addAll(values));
       await _refresh();
+      if (values.containsKey('llama_auto_tune')) _scheduleAutoTune();
       if (values.containsKey('ai_checks')) unawaited(_checkMcp());
       if (values.containsKey('ai_local_helper') ||
           values.containsKey('ai_checks_agent')) {
@@ -2027,8 +2142,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             (addon['capabilities'] as List? ?? const []).contains('installer'))
           for (final key in (addon['provides'] as List? ?? const []))
             if (key is String &&
-                (!Platform.isWindows ||
-                    windowsInstallAvailable('runtime', key)) &&
+                runtimeInstallAvailable(key) &&
                 !onMap.contains('runtime:$key') &&
                 seen.add('runtime:$key'))
               {
@@ -2172,6 +2286,120 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
+  bool _offersEffort(String agent) =>
+      _offersAgentAction(agent, 'verify_effort');
+
+  bool _offersAgentAction(String agent, String action) =>
+      Platform.isLinux &&
+      agent == _selected &&
+      _agentInfo?['command'] == agent &&
+      (_agentInfo?['actions'] as Map?)?[action] == true &&
+      _catalog.any(
+        (row) => row['command'] == agent && row['installed'] == true,
+      );
+
+  Future<void> _openAgentSetup(String agent, String choice) async {
+    if (_busy || !mounted || agent != _selected) return;
+    final keys = setupProviders(_mapGraph, agent);
+    final trial = _offersEffort(agent);
+    if (keys.isEmpty && !trial) return;
+    // Local provider keys are nonempty. An empty selection uses the agent's
+    // own defaults, without overriding its configured provider or model.
+    final selected = keys.isEmpty
+        ? ''
+        : keys.length == 1 && !trial
+        ? keys.single
+        : await _review(
+            () => showDialog<String>(
+              context: _navigator.currentContext!,
+              builder: (dialog) => SimpleDialog(
+                title: Text(
+                  tr(trial ? 'Choose a provider' : 'Choose a local provider'),
+                ),
+                children: [
+                  if (trial)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialog, ''),
+                      child: Text(tr('Agent default')),
+                    ),
+                  for (final id in keys)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialog, id),
+                      child: Text(
+                        '${(_mapGraph['nodes'] as List).whereType<Map>().where((n) => n['id'] == 'runtime:$id').firstOrNull?['label'] ?? id}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+    if (selected == null || !mounted || _busy || _selected != agent) return;
+    if (selected.isEmpty) {
+      if (!_offersEffort(agent)) return;
+      final row = _catalog.firstWhere((row) => row['command'] == agent);
+      final info = _agentInfo!;
+      final effort = await _review(
+        () => showDialog<String>(
+          context: _navigator.currentContext!,
+          builder: (_) => OnlineAgentSetup(
+            agent: row,
+            info: info,
+            tuning: choice == 'tune',
+            tr: tr,
+          ),
+        ),
+      );
+      if (mounted && effort != null && _offersEffort(agent)) {
+        await _agentAction(agent, 'verify', effort: effort);
+      }
+      return;
+    }
+    final runtime = await _localRuntime(selected);
+    if (!mounted || _busy) return;
+    if (runtime == null || runtime['installed'] != true) {
+      _actionFailed();
+      return;
+    }
+    final provider = Map<String, dynamic>.from(runtime);
+    if (choice == 'diagnose' || runtime['configurable'] != true) {
+      await _providerDiagnostics(provider, agent: agent);
+    } else {
+      await _performance(provider, agent: agent);
+    }
+  }
+
+  Future<Map<String, dynamic>> _setupFacts(
+    String key,
+    String provider,
+    String? agent,
+  ) async {
+    try {
+      final result = await _awaitTask(
+        'models.setup',
+        await _client.modelsSetup(key: key, agent: agent),
+      );
+      return {...result, 'provider': provider, 'selectedAgent': ?agent};
+    } catch (_) {
+      return {'unavailable': true, 'selectedAgent': ?agent};
+    }
+  }
+
+  /// Resolve a unique exact model for an agent. Never silently pick a
+  /// different installed model when a connection disappeared or is ambiguous.
+  String? _boundModel(Map setup) {
+    final paths = (setup['paths'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    final active = paths.where((p) => p['active'] == true);
+    final choices = active.isEmpty ? paths : active;
+    if (choices.any((p) => p['available'] == false)) return null;
+    final names = choices.map((p) => p['model']).toSet();
+    if (names.length != 1 || names.single is! String || names.single == '') {
+      return null;
+    }
+    return names.single as String;
+  }
+
   void _nodeMenu(BuildContext context, Map<String, dynamic> node) {
     final id = (node['id'] as String).split(':').skip(1).join(':');
     final item = _addons
@@ -2182,6 +2410,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _addonMenu(
         context,
         item,
+        providerNode: node['kind'] == 'runtime' ? node : null,
         activityCommand: node['kind'] == 'agent' ? id : null,
         activityInstance: instances?.length == 1
             ? instances!.single['id'] as String?
@@ -2196,6 +2425,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     BuildContext context,
     Map<String, dynamic> item, {
     String? activityCommand,
+    Map<String, dynamic>? providerNode,
     String? activityInstance,
   }) async {
     final update = (_addonEntries ?? [])
@@ -2236,7 +2466,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     style: Theme.of(sheet).textTheme.titleLarge,
                   ),
                   AddonDetails(item: item, tr: tr),
-                  if (configurableRuntime != null)
+                  if (providerNode != null)
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheet, 'details'),
+                      child: Text(tr('Details')),
+                    )
+                  else if (configurableRuntime != null)
                     TextButton.icon(
                       icon: const Icon(Icons.speed),
                       onPressed: blocked
@@ -2344,6 +2579,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
       ),
     );
+    if (choice == 'details' && providerNode != null) {
+      _aiNode(providerNode);
+      return;
+    }
     if (choice == 'configuration' && configurableRuntime != null) {
       await _performance(Map<String, dynamic>.from(configurableRuntime));
       return;
@@ -2425,8 +2664,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   Future<Map<String, dynamic>?> _addonOperation(
     String method,
-    Map<String, dynamic> params,
-  ) async {
+    Map<String, dynamic> params, {
+    String? title,
+  }) async {
     if (_busy) return null;
     setState(() {
       _busy = true;
@@ -2439,17 +2679,19 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         operation: method,
         params: const {},
         existingTask: started['task'] as String,
-        title: tr(
-          (method.startsWith('existing.') || method == 'system.refresh')
-              ? 'Find existing AI'
-              : method == 'system.move_undo'
-              ? 'Undo'
-              : method == 'guide.snapshot'
-              ? 'Your first agent'
-              : method.startsWith('installers.')
-              ? 'Install'
-              : 'Add-ons',
-        ),
+        title:
+            title ??
+            tr(
+              (method.startsWith('existing.') || method == 'system.refresh')
+                  ? 'Find existing AI'
+                  : method == 'system.move_undo'
+                  ? 'Undo'
+                  : method == 'guide.snapshot'
+                  ? 'Your first agent'
+                  : method.startsWith('installers.')
+                  ? 'Install'
+                  : 'Add-ons',
+            ),
       );
     } catch (_) {
       _actionFailed();
@@ -2622,11 +2864,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   void _configurationApplied(Map<String, dynamic> draft, {String? undo}) {
     final model = draft['model'],
         profile = draft['profile'],
-        source = draft['_source_proposal'];
+        source = draft['_source_proposal'],
+        bound = draft['_bound'];
     draft.clear();
     if (model != null) draft['model'] = model;
     if (profile != null) draft['profile'] = profile;
     if (source != null) draft['_source_proposal'] = source;
+    if (bound != null) draft['_bound'] = bound;
     draft['_reload'] = true;
     if (undo != null) draft['_undo'] = undo;
   }
@@ -2682,7 +2926,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onTune: _supportsModelTuning && key == 'llamacpp'
           ? (models) => aside(
               () => _reviewAside(() async {
-                if (await _measureAndTune(key, models)) {
+                if (await _measureAndTune(
+                  key,
+                  models,
+                  draft['profile'] as String? ?? 'balanced',
+                )) {
                   _configurationApplied(draft);
                 } else {
                   draft['_reload'] = 'facts';
@@ -2694,13 +2942,50 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  /// Keep measurement and configuration in their existing review flows.
-  /// Refresh the provider and hardware snapshot after returning from either.
-  Future<void> _providerDiagnostics(Map<String, dynamic> runtime) async {
+  /// Diagnostics only reads status and previously recorded measurements.
+  void _comparisonChanged() => _mapNote(
+    tr('This setup changed or already has a draft. Open Tuning to review it.'),
+  );
+
+  Future<bool> _comparisonCurrent(Map winner) async {
+    try {
+      final result = await _awaitTask(
+        'models.candidates',
+        await _client.modelsCandidates(),
+      );
+      return mounted && comparisonCurrent(winner, result);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _reviewComparison(Map<String, dynamic> winner) async {
+    final key = winner['key'] as String, agent = winner['agent'] as String;
+    final runtime = await _localRuntime(key);
+    if (!mounted || _busy) return;
+    if (runtime == null ||
+        runtime['installed'] != true ||
+        runtime['configurable'] != true ||
+        hasSetupEdits(_configurationDrafts['agent:$agent:$key']) ||
+        hasSetupEdits(_configurationDrafts[key])) {
+      _comparisonChanged();
+      return;
+    }
+    await _performance(
+      Map<String, dynamic>.from(runtime),
+      agent: agent,
+      comparison: winner,
+    );
+  }
+
+  Future<void> _providerDiagnostics(
+    Map<String, dynamic> runtime, {
+    String? agent,
+  }) async {
     if (_busy) return;
     final key = runtime['key'] as String;
     final title = '${tr('Diagnostics')} · ${runtime['name']}';
-    String? selected, refused;
+    String? selected;
     while (mounted && (_backend?.isConnected ?? false)) {
       final facts = <String, dynamic>{'key': key};
       setState(() {
@@ -2747,9 +3032,25 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             // Diagnostics remain available when the driver cannot be queried.
           }
         }
+        if (runtime['installed'] == true) {
+          if (runtime['configurable'] == true) {
+            final setup = await _setupFacts(key, '${runtime['name']}', agent);
+            facts['setup'] = setup;
+            if (agent != null) {
+              facts['agentBound'] = true;
+              selected = _boundModel(setup);
+            }
+          }
+          if (Platform.isLinux) {
+            try {
+              facts['monitor'] = await _client.modelsMonitor(key: key);
+            } catch (_) {
+              // An older core may not expose sensors.
+            }
+          }
+        }
         facts['provider'] = runtime;
         facts['selectedModel'] = selected;
-        facts['refused'] = refused;
       } catch (error) {
         if (mounted) {
           setState(() => _card = null);
@@ -2760,12 +3061,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         if (mounted) setState(() => _busy = false);
       }
       if (!mounted) return;
-      var refresh = false, configure = false, measure = false;
-      List<String>? models;
+      var refresh = false;
+      Map<String, dynamic>? winner;
       await _cardReview(
         title,
         (yes, no) => TaskReview(
           content: ProviderDiagnosticsView(
+            client: _client,
             facts: facts,
             tr: tr,
             onSelected: (name) => selected = name,
@@ -2773,75 +3075,164 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               refresh = true;
               no();
             },
-            onConfigure:
-                runtime['installed'] == true && runtime['configurable'] == true
-                ? () {
-                    configure = true;
-                    no();
-                  }
-                : null,
-            onTune:
-                Platform.isLinux &&
-                    key == 'llamacpp' &&
-                    runtime['tunable'] == true
-                ? (names) {
-                    models = names;
-                    selected = names?.firstOrNull ?? selected;
-                    measure = true;
-                    no();
-                  }
-                : null,
           ),
-          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+          actions: [
+            if (Platform.isLinux &&
+                facts['setup'] is Map &&
+                (facts['setup']['paths'] as List? ?? const [])
+                    .whereType<Map>()
+                    .any((p) => p['benchmark'] == true))
+              OutlinedButton.icon(
+                key: const ValueKey('compare-setups'),
+                icon: const Icon(Icons.compare_arrows),
+                label: Text(tr('Compare setups')),
+                onPressed: () async {
+                  final result = await _review(
+                    () =>
+                        compareSetups(_navigator.currentContext!, _client, tr),
+                  );
+                  if (!mounted || result == null) return;
+                  winner = result;
+                  no();
+                },
+              ),
+            TextButton(onPressed: no, child: Text(tr('Close'))),
+          ],
         ),
       );
       if (!mounted) return;
-      refused = null;
-      if (configure) {
-        await _performance(runtime);
-      } else if (measure) {
-        if (!await _reviewAside(
-          () => _measureAndTune(
-            key,
-            models,
-            onRefused: (reason) => refused = reason,
-          ),
-        )) {
-          return;
-        }
-      } else if (!refresh) {
+      if (winner != null) {
+        await _reviewComparison(winner!);
         return;
       }
+      if (!refresh) return;
     }
   }
 
   Future<void> _performance(
     Map<String, dynamic> runtime, {
+    String? agent,
     Map<String, dynamic>? prefill,
+    Map<String, dynamic>? comparison,
   }) async {
     if (_busy) return;
     final key = '${runtime['key']}',
-        draft = _configurationDraft('${runtime['key']}', prefill);
-    Map<String, dynamic> facts;
-    setState(() {
-      _busy = true;
-      _card = TaskCardSpec(
-        title: '${tr('Configuration')} · ${runtime['name']}',
-        closable: false,
-        child: const Center(child: CircularProgressIndicator()),
-      );
-    });
-    try {
-      facts = await _readConfiguration(key, draft);
-    } catch (error) {
-      if (mounted) {
-        setState(() => _card = null);
-        _actionFailed(error);
+        draft = comparison != null
+            ? <String, dynamic>{
+                '_bound': comparison['model'],
+                'profile': comparison['goal'],
+              }
+            : agent == null
+            ? _configurationDraft(key, prefill)
+            : _configurationDrafts.putIfAbsent(
+                'agent:$agent:$key',
+                () => <String, dynamic>{},
+              );
+    late Map<String, dynamic> facts;
+    Future<T> loading<T>(Future<T> Function() read) async {
+      setState(() {
+        _busy = true;
+        _card = TaskCardSpec(
+          title: '${tr('Tune for this PC')} · ${runtime['name']}',
+          closable: false,
+          child: const Center(child: CircularProgressIndicator()),
+        );
+      });
+      try {
+        return await read();
+      } finally {
+        if (mounted) {
+          setState(() {
+            _card = null;
+            _busy = false;
+          });
+        }
       }
-      return;
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
+
+    Future<Map<String, dynamic>> readBound() async {
+      final setup = await _setupFacts(key, '${runtime['name']}', agent);
+      final model = agent == null ? null : _boundModel(setup);
+      if (agent != null && model == null) {
+        throw StateError('unresolved binding');
+      }
+      if (comparison != null &&
+          (model != comparison['model'] ||
+              !await _comparisonCurrent(comparison))) {
+        throw StateError('changed comparison');
+      }
+      if (agent != null && draft['_bound'] != model) {
+        draft.clear();
+        draft['_bound'] = model;
+      }
+      var data = await _readConfiguration(key, draft);
+      if (model != null) {
+        final names = (data['models'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => e['name']);
+        if (!names.contains(model)) throw StateError('missing model');
+        final global = (data['schema'] as List).first['scope'] == 'global';
+        if (!global && data['model'] != model) {
+          draft
+            ..clear()
+            ..['model'] = model
+            ..['_bound'] = model;
+          if (comparison != null) draft['profile'] = comparison['goal'];
+          data = await _readConfiguration(key, draft);
+          if (data['model'] != model) throw StateError('changed model');
+        }
+        data['testModel'] = model;
+      }
+      if (comparison != null && !draft.containsKey('values')) {
+        final values = comparisonValues(comparison, data);
+        if (values == null) throw StateError('comparison draft unavailable');
+        draft['values'] = values;
+        data['comparison'] = true;
+      }
+      data['setup'] = setup;
+      return data;
+    }
+
+    Future<bool> reload() async {
+      try {
+        facts = await loading(readBound);
+        return mounted;
+      } catch (error) {
+        if (mounted && (_backend?.isConnected ?? false)) {
+          if (comparison != null) {
+            _comparisonChanged();
+          } else if (agent != null && error is StateError) {
+            await _providerDiagnostics(runtime, agent: agent);
+          } else {
+            _actionFailed(error);
+          }
+        }
+        return false;
+      }
+    }
+
+    var lostBinding = false;
+    Future<List<String>?> reviewSetup() async {
+      final observed = await loading(
+        () => _setupFacts(key, '${runtime['name']}', agent),
+      );
+      if (!mounted) return null;
+      if (agent != null && _boundModel(observed) != draft['_bound']) {
+        lostBinding = true;
+        await _providerDiagnostics(runtime, agent: agent);
+        return null;
+      }
+      final peers = (observed['shared'] as List? ?? const [])
+          .whereType<String>();
+      return [
+        if (observed['unavailable'] == true)
+          tr('Connection details unavailable. Refresh the map.'),
+        if (peers.isNotEmpty)
+          "${tr('Agents using this provider')} · ${peers.join(', ')}",
+      ];
+    }
+
+    if (!await reload()) return;
     while (mounted) {
       Map<String, dynamic>? preview, options;
       String? undo;
@@ -2849,7 +3240,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       var tuneAsked = false;
       draft.remove('_reload');
       await _cardReview(
-        '${tr('Configuration')} · ${runtime['name']}',
+        '${tr('Tune for this PC')} · ${runtime['name']}',
         (yes, no) => PerformanceView(
           facts: facts,
           tr: tr,
@@ -2868,7 +3259,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             no();
             return false;
           },
-          onTune: _supportsModelTuning && key == 'llamacpp'
+          onTune:
+              comparison == null && _supportsModelTuning && key == 'llamacpp'
               ? (models) {
                   tune = models;
                   tuneAsked = true;
@@ -2881,20 +3273,46 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       var refresh = false, preserveDraft = false;
       String? applyUndo;
       if (preview != null) {
+        final notes = await reviewSetup();
+        if (notes == null || !mounted) return;
+        preview = {
+          ...preview!,
+          'notes': [...notes, ...?preview!['notes'] as List?],
+        };
+        final winner = comparison;
         refresh = await _connectionPreview(
           const {},
           method: 'models.config_preview',
           ready: preview,
           configuration: options,
+          beforeApply: winner == null
+              ? null
+              : () async {
+                  lostBinding = !await _comparisonCurrent(winner);
+                  return !lostBinding;
+                },
           onApplied: (undo) => applyUndo = undo,
         );
+        // A cancelled preview can return to the same draft. A stale
+        // comparison must leave review before displaying the warning.
+        if (lostBinding) {
+          _comparisonChanged();
+          return;
+        }
+        if (refresh) comparison = null;
       } else if (undo != null) {
         refresh = await _undoConnection(token: undo);
       } else if (tuneAsked) {
         await _reviewAside(() async {
-          preserveDraft = !await _measureAndTune(key, tune);
+          preserveDraft = !await _measureAndTune(
+            key,
+            tune,
+            draft['profile'] as String? ?? 'balanced',
+            reviewSetup: reviewSetup,
+          );
           return null;
         });
+        if (lostBinding) return;
         refresh = true;
       } else {
         return;
@@ -2902,12 +3320,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (!mounted || !(_backend?.isConnected ?? false)) return;
       if (refresh) {
         if (!preserveDraft) _configurationApplied(draft, undo: applyUndo);
-        try {
-          facts = await _readConfiguration(key, draft);
-        } catch (error) {
-          if (mounted && (_backend?.isConnected ?? false)) _actionFailed(error);
-          return;
-        }
+        if (!await reload()) return;
       }
     }
   }
@@ -3098,8 +3511,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// while the map is open without an agent's details (round 2 #15). In the
   /// background, one sweep at a time; true when a record was renewed.
   Future<bool> _sweepUsage() => _usage.sweep([
-    for (final agent in _catalog.where((a) => a['installed'] == true))
-      agent['command'] as String,
+    for (final agent in _catalog)
+      if (agent['installed'] == true && agent['desktop_client'] == null)
+        agent['command'] as String,
   ], (command) async => mounted && await _askUsage(command));
 
   Future<void> _loadBadges() async {
@@ -3385,6 +3799,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       case ('agents', 'key' || 'security'):
         unawaited(_agentAction(key, '${c['step']}'));
       case ('agents', 'start'):
+        if (_desktopClient(key) case final String client) {
+          unawaited(_launchClient(client, 'desktop'));
+          return;
+        }
         final projects = (_snapshot?['projects'] as Map?)?[key] as Map?;
         if (projects == null) {
           _selectAgent(key);
@@ -3583,11 +4001,19 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Update: its own command in a terminal, or the app's install review.
   Future<void> _runUpdate(Map<String, dynamic> update) async {
-    if ((update['command'] as List? ?? const []).isEmpty) {
-      await _installProgram(
-        update['kind'] == 'runtime' ? 'runtime' : 'agent',
-        '${update['key']}',
-      );
+    if (update['page'] == true ||
+        (update['command'] as List? ?? const []).isEmpty) {
+      final kind = update['kind'] == 'runtime' ? 'runtime' : 'agent';
+      final key = '${update['key']}';
+      if (Platform.isLinux && kind == 'agent') {
+        await _agentAction(key, 'update');
+      } else {
+        await _installProgram(
+          kind,
+          key,
+          maintenance: Platform.isLinux ? 'update' : null,
+        );
+      }
       if (mounted) unawaited(_checkUpdates());
       return;
     }
@@ -3864,6 +4290,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   final _usage = UsageSweep();
 
   Future<void> _refreshUsage(String command) async {
+    if (_desktopClient(command) != null) return;
     if (_usage.take(command)) await _askUsage(command);
   }
 
@@ -5243,19 +5670,73 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// A program the app installs itself (mise, a local LLM): the release is
   /// looked up, reviewed (build, service) and installed in the worker.
-  Future<bool> _installProgram(String kind, String key) async {
+  Future<bool> _installProgram(
+    String kind,
+    String key, {
+    String? maintenance,
+  }) async {
     if (_busy) return false;
-    Map<String, dynamic> params = {'kind': kind, 'key': key};
+    final verb = switch (maintenance) {
+      'update' => tr('Update'),
+      'repair' => tr('Repair'),
+      _ => null,
+    };
+    var root = '';
+    InstallerChoice? previous;
     while (true) {
-      final preview = await _addonOperation('installers.preview', params);
+      final preview = await _addonOperation('installers.preview', {
+        'kind': kind,
+        'key': key,
+        if (maintenance == null)
+          'install_root': root
+        else
+          'maintenance': maintenance,
+        if (previous != null) 'build': previous.build,
+      }, title: verb);
       if (!mounted || preview == null) return false;
-      final choice = InstallerChoice(preview['build'] as String? ?? '');
-      final title = tr('Install {0}').replaceAll('{0}', '${preview['name']}');
+      final title = verb == null
+          ? tr('Install {0}').replaceAll('{0}', '${preview['name']}')
+          : '$verb · ${preview['name']}';
+      // A stale or incompatible core must not turn a repair or update
+      // request into a fresh installation with a different destination.
+      if (maintenance != null &&
+          (preview['manual'] == true ||
+              preview['maintenance'] != maintenance ||
+              preview['key'] != key ||
+              preview['kind'] != kind ||
+              preview['command'] != null ||
+              (preview['installer'] as String? ?? '').isEmpty ||
+              (preview['folder'] as String? ?? '').isEmpty)) {
+        await _cardReview(
+          title,
+          (_, close) => TaskReview(
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr(maintenanceNotice(preview['reason']))),
+                if (preview['path'] case final String path when path.isNotEmpty)
+                  SelectableText(path),
+              ],
+            ),
+            actions: [TextButton(onPressed: close, child: Text(tr('Close')))],
+          ),
+        );
+        return false;
+      }
+      final choice = InstallerChoice(preview['build'] as String? ?? '')
+        ..startNow = previous?.startNow ?? false
+        ..startAtLogin = previous?.startAtLogin ?? false;
+      String? next;
       if (!await _cardReview(
             title,
             (yes, no) => InstallerReview(
               preview: preview,
               choice: choice,
+              root: root,
+              onFolder: (folder) {
+                next = folder;
+                yes();
+              },
               tr: tr,
               onConfirm: yes,
               onCancel: no,
@@ -5265,21 +5746,34 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         if (mounted) setState(() => _card = null);
         return false;
       }
-      if (choice.build != (preview['build'] ?? '')) {
-        params = {...params, 'build': choice.build};
-        continue; // another build: its release is looked up again
+      if (next != null || choice.build != (preview['build'] ?? '')) {
+        root = next ?? root;
+        previous = choice;
+        continue;
       }
       final result = await _addonOperation('installers.install', {
         'installer': preview['installer'],
         'start_now': choice.startNow,
         'start_at_login': choice.startAtLogin,
-      });
+      }, title: verb);
       if (!mounted || result == null) return false;
-      setState(() => _card = null);
+      setState(() {
+        _card = null;
+        if (maintenance != null) {
+          _updates = [
+            for (final update in _updates)
+              if (update['key'] != key || update['kind'] != kind) update,
+          ];
+        }
+      });
       ScaffoldMessenger.of(_navigator.currentContext!).showSnackBar(
         SnackBar(
           content: Text(
-            tr('{0} is installed.').replaceAll('{0}', '${preview['name']}'),
+            verb == null
+                ? tr(
+                    '{0} is installed.',
+                  ).replaceAll('{0}', '${preview['name']}')
+                : '$title · ${tr('Completed')}',
           ),
         ),
       );
@@ -5410,7 +5904,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String command,
     String action, {
     String? kind,
+    String? effort,
   }) async {
+    if (effort != null &&
+        (action != 'verify' ||
+            !_offersEffort(command) ||
+            !effortLabels.containsKey(effort))) {
+      return false;
+    }
     if (action == 'activity') {
       await _openAgentActivity(command);
       return true;
@@ -5430,8 +5931,27 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         command: command,
         action: action,
         kind: kind,
+        effort: effort,
+        installRoot: action == 'install' && kind == null ? '' : null,
       );
       if (!mounted) return false;
+      if (effort != null &&
+          (plan['effort'] != effort ||
+              plan['command'] != command ||
+              plan['action'] != action ||
+              plan['runnable'] != true ||
+              (plan['commands'] as List? ?? const []).isEmpty ||
+              (plan['preview'] as String? ?? '').isEmpty ||
+              plan['install_folder'] != null ||
+              !_offersEffort(command))) {
+        _mapNote(tr('Not available in this version'));
+        return false;
+      }
+      if (Platform.isLinux &&
+          (action == 'repair' || action == 'update') &&
+          (plan['command'] != command || plan['action'] != action)) {
+        throw StateError('Unexpected maintenance preview');
+      }
       if (action == 'login' && (plan['logins'] as List).length > 1) {
         int? index;
         final chosen = await _cardReview(
@@ -5459,18 +5979,44 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           login: index,
         );
       }
-      if (!mounted ||
-          !await _cardReview(
-            tr(actionLabel(action)),
-            (yes, no) => AgentActionReview(
-              plan: plan,
-              tr: tr,
-              onConfirm: yes,
-              onCancel: no,
-            ),
-          )) {
-        return false;
+      var root = '';
+      var folderUnavailable = false;
+      while (mounted) {
+        String? next;
+        if (!await _cardReview(
+          tr(actionLabel(action)),
+          (yes, no) => AgentActionReview(
+            plan: plan,
+            root: root,
+            folderUnavailable: folderUnavailable,
+            onFolder: (folder) {
+              next = folder;
+              yes();
+            },
+            tr: tr,
+            onConfirm: yes,
+            onCancel: no,
+          ),
+        )) {
+          return false;
+        }
+        if (next == null || !mounted) break;
+        try {
+          plan = await _client.agentsActionPreview(
+            command: command,
+            action: action,
+            kind: kind,
+            installRoot: next,
+          );
+          root = next!;
+          folderUnavailable = false;
+        } catch (_) {
+          if (!mounted) return false;
+          // Keep the last reviewed path and commands together for another pick.
+          folderUnavailable = true;
+        }
       }
+      if (!mounted) return false;
       final result = await _client.agentsActionApply(preview: plan['preview']);
       _mapStale = true;
       if (!mounted) return false;
@@ -5540,6 +6086,18 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   bool _tuneAfterBusy = false, _tuning = false;
   Timer? _tuneTimer;
 
+  bool get _autoTuneEnabled =>
+      mounted &&
+      _supportsModelTuning &&
+      (_snapshot?['settings'] as Map?)?['llama_auto_tune'] == true;
+
+  void _scheduleAutoTune() {
+    _tuneTimer?.cancel();
+    if (_autoTuneEnabled) {
+      _tuneTimer = Timer(tuneDelay, () => unawaited(_tuneUntuned()));
+    }
+  }
+
   /// The measurement's lines for the review and the message.
   List<String> _tuneLines(Map<String, dynamic> plan) => [
     for (final m in (plan['models'] as List? ?? const []).cast<Map>())
@@ -5549,24 +6107,33 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           .replaceAll('{2}', '${m['pp']}')
           .replaceAll('{3}', '${m['tg']}'),
     for (final s in (plan['skipped'] as List? ?? const []).cast<Map>())
-      tr(
-        'Not measured: {0}',
-      ).replaceAll('{0}', '${s['name']} (${s['reason']})'),
+      if (s['ctx'] is int && s['ubatch'] is int)
+        "${s['name']} · ${tr('Measured context')} ${s['ctx']} · "
+            "${tr('Physical batch size')} ${s['ubatch']}\n${tr(s['reason'] as String)}"
+      else
+        tr(
+          'Not measured: {0}',
+        ).replaceAll('{0}', '${s['name']} (${tr(s['reason'] as String)})'),
   ];
 
   /// Measure and tune, asked for in the Performance view: the measurement
   /// runs with its progress shown, then the preview to apply (backup, Undo).
   Future<bool> _measureAndTune(
     String key,
-    List<String>? models, {
-    ValueChanged<String>? onRefused,
+    List<String>? models,
+    String goal, {
+    Future<List<String>?> Function()? reviewSetup,
   }) async {
     if (_busy) return false;
     final title = tr('Measure and tune');
     Map<String, dynamic>? plan;
     setState(() => _busy = true);
     try {
-      final started = await _client.modelsTune(key: key, models: models);
+      final started = await _client.modelsTune(
+        key: key,
+        models: models,
+        goal: goal,
+      );
       if (!mounted) return false;
       plan = await _runTask(
         operation: 'models.tune',
@@ -5584,10 +6151,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     if (!mounted || plan == null) return false;
     if (plan['refused'] is String) {
-      if (onRefused != null) {
-        onRefused(plan['refused'] as String);
-        return false;
-      }
       // Configuration returns to its draft when the user closes the reason.
       final reason = tr(plan['refused'] as String);
       await _cardReview(
@@ -5602,28 +6165,44 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       );
       return false;
     }
+    if ((plan['models'] as List? ?? const []).isEmpty &&
+        (plan['skipped'] as List? ?? const []).isNotEmpty) {
+      await _cardReview(
+        title,
+        (yes, no) => TaskReview(
+          content: Text(_tuneLines(plan!).join('\n')),
+          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+        ),
+      );
+      return false;
+    }
     if (plan['plan'] is! String) return false;
+    final notes = reviewSetup == null ? const <String>[] : await reviewSetup();
+    if (!mounted || notes == null) return false;
     return _connectionPreview(
       const {},
       ready: {
         ...plan,
-        'notes': [..._tuneLines(plan), ...(plan['notes'] as List? ?? const [])],
+        'notes': [
+          ...notes,
+          ..._tuneLines(plan),
+          ...(plan['notes'] as List? ?? const []),
+        ],
       },
     );
   }
 
-  /// Task 029: llama.cpp models not measured for the build the service runs
-  /// (new ones, or all of them after the build changed) are measured and
-  /// tuned in the background when the card is idle; a message offers Undo.
-  /// A busy card, a failure or no llama.cpp (models.tuning is refused)
-  /// waits for the next time.
+  /// When enabled, test new models and retest after a llama.cpp build
+  /// change. A busy GPU or missing installation defers the work. The
+  /// message after applying settings offers Undo.
   Future<void> _tuneUntuned() async {
-    if (!_supportsModelTuning || _tuning) return;
+    if (!_autoTuneEnabled || _tuning) return;
     _tuning = true;
     try {
       // Refused while the core runs four tasks: tried again a few times.
       Map<String, dynamic>? facts;
       for (var tries = 0; facts == null; tries++) {
+        if (!_autoTuneEnabled) return;
         try {
           facts = await _readTuning('llamacpp');
         } on BackendError {
@@ -5633,14 +6212,23 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         }
       }
       final untuned = (facts['untuned'] as List? ?? const []).cast<String>();
-      if (untuned.isEmpty || !mounted) return;
-      final plan = await _quietTask('models.tune', {
-        'key': 'llamacpp',
-        'models': untuned,
-      });
+      if (untuned.isEmpty || !_autoTuneEnabled || _busy) return;
+      final started = await _client.modelsTune(
+        key: 'llamacpp',
+        models: untuned,
+      );
+      final plan = await _awaitTask(
+        'models.tune',
+        started,
+        stopped: () {
+          if (_autoTuneEnabled) return false;
+          if (mounted) unawaited(_cancelTask(started['task'] as String));
+          return true;
+        },
+      );
       // An open card (a review's result with its Undo) is never applied
       // behind: its Undo would change, and Ask AI waits for it (Codex).
-      if (!mounted ||
+      if (!_autoTuneEnabled ||
           _busy ||
           _card != null ||
           plan['refused'] is String ||
@@ -5737,7 +6325,18 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                 size: 16,
               ),
             ),
-          if (node['kind'] == 'agent') ...[
+          if (_desktopClient(command) case final String client
+              when node['kind'] == 'agent')
+            IconButton(
+              key: ValueKey('start-agent-$command'),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: compact,
+              tooltip: tr('Open app'),
+              onPressed: () => _launchClient(client, 'desktop'),
+              icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+            )
+          else if (node['kind'] == 'agent') ...[
             IconButton(
               key: ValueKey('usage-agent-$command'),
               padding: EdgeInsets.zero,
@@ -6170,6 +6769,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String? mapLine,
     Map<String, dynamic>? ready,
     Map<String, dynamic>? configuration,
+    Future<bool> Function()? beforeApply,
     void Function(String? undo)? onApplied,
   }) async {
     setState(() => _busy = true);
@@ -6251,6 +6851,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               ),
             );
       if (apply) {
+        if (beforeApply != null && !await beforeApply()) {
+          // Confirming left a progress card for the write that we just refused.
+          if (mounted) setState(() => _card = null);
+          return false;
+        }
+        if (!mounted) return false;
         setState(() => _taskActive = true);
         var result = await _client.connectionsApply(
           plan: plan['plan'] as String,
@@ -7058,9 +7664,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         unawaited(_checkMcp());
         // After the other start-up checks: the core runs at most four
         // tasks at once (task 029 review).
-        if (_supportsModelTuning) {
-          _tuneTimer ??= Timer(tuneDelay, () => unawaited(_tuneUntuned()));
-        }
+        _scheduleAutoTune();
         _mcpTimer ??= Timer.periodic(
           const Duration(hours: 1),
           (_) => unawaited(_checkMcp()),
@@ -7304,6 +7908,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           enabled: !_keysBlocked,
           onSelected: (choice) {
             switch (choice) {
+              case 'desktop-clients':
+                _openDesktopClients();
               case 'reports':
                 _openReports();
               case 'help':
@@ -7315,6 +7921,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             }
           },
           itemBuilder: (context) => [
+            if (Platform.isLinux)
+              PopupMenuItem(
+                value: 'desktop-clients',
+                enabled: !pagesOff && !_busy,
+                child: Text(tr('Desktop apps')),
+              ),
             PopupMenuItem(
               value: 'reports',
               enabled: !pagesOff,
@@ -7334,6 +7946,27 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           ],
         )
       else ...[
+        if (Platform.isLinux)
+          Builder(
+            builder: (context) {
+              final open = pagesOff || _busy ? null : _openDesktopClients;
+              const key = ValueKey('desktop-clients');
+              const icon = Icon(Icons.apps_outlined);
+              return MediaQuery.sizeOf(context).width >= 1180
+                  ? TextButton.icon(
+                      key: key,
+                      onPressed: open,
+                      icon: icon,
+                      label: Text(tr('Desktop apps')),
+                    )
+                  : IconButton(
+                      key: key,
+                      tooltip: tr('Desktop apps'),
+                      icon: icon,
+                      onPressed: open,
+                    );
+            },
+          ),
         IconButton(
           key: const ValueKey('reports-open'),
           tooltip: tr(MaprismaFeatures.reports.title),
@@ -7795,6 +8428,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                         tr: tr,
                                         onInstall: (key) =>
                                             _installProgram('runtime', key),
+                                        onMaintenance: Platform.isLinux
+                                            ? (key, action) => _installProgram(
+                                                'runtime',
+                                                key,
+                                                maintenance: action,
+                                              )
+                                            : null,
                                         onOperation: _providerOperation,
                                         onConfirm: (title, runtime) => _cardReview(
                                           title,
@@ -8178,11 +8818,21 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     tr: tr,
     onBack: _goBack,
     onStart: _start,
+    onOllama:
+        _selected != null && _offersAgentAction(_selected!, 'ollama_session')
+        ? _startWithOllama
+        : null,
     startMenu: _startMenu,
     onProjectAction: _projectAction,
     onSubagents: _openSubagents,
     onAction: _agentAction,
     onConnections: () => _guideAction(_selected ?? '', 'connections'),
+    onSetup:
+        _selected != null &&
+            (_offersEffort(_selected!) ||
+                setupProviders(_mapGraph, _selected!).isNotEmpty)
+        ? _openAgentSetup
+        : null,
     onCall: (method, params) => _backend!.call(method, params),
   );
 }
@@ -8300,10 +8950,11 @@ class _ShotNoteState extends State<_ShotNote> {
   }
 }
 
-/// Effective map light animation mode: respects `map_animations`, pausing
-/// while unfocused only when `map_scan_pause_unfocused` is enabled (default).
+/// Scanning and light playback follow the same opt-in pause setting.
+bool mapPaused(Map settings, {required bool focused}) =>
+    !focused && settings['map_scan_pause_unfocused'] == true;
+
 String effectiveMapAnimate(Map settings, {required bool focused}) {
-  final pauseUnfocused = settings['map_scan_pause_unfocused'] != false;
-  if (!focused && pauseUnfocused) return 'off';
+  if (mapPaused(settings, focused: focused)) return 'off';
   return settings['map_animations'] as String? ?? 'all';
 }

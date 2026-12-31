@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:maprisma/settings_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,19 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('automatic tuning defaults off and saves explicit consent', (
+    tester,
+  ) async {
+    Map<String, dynamic>? updated;
+    await tester.pumpWidget(view({}, [], (values) => updated = values));
+    final tile = find.byKey(const ValueKey('llama-auto-tune'));
+    await tester.scrollUntilVisible(tile, 250, scrollable: settingsList);
+    final control = tester.widget<SwitchListTile>(tile);
+    expect(control.value, isFalse);
+    control.onChanged!(true);
+    expect(updated, {'llama_auto_tune': true});
+  }, skip: !Platform.isLinux);
 
   testWidgets('local LLMs with their agents and the agent for AI checks', (
     tester,

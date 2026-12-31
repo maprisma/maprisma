@@ -751,7 +751,8 @@ final class ProviderScans {
           rt.installed =
               rt.service.isNotEmpty ||
               Directory(root).existsSync() ||
-              which('jan');
+              which('jan') ||
+              which('jan-desktop');
           for (final process in processesNow) {
             if (process.comm == 'jan-llama-worke' ||
                 process.argv.isNotEmpty &&

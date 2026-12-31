@@ -51,6 +51,7 @@ Future<void> mount(
   Map<String, dynamic>? graph,
   Map<String, dynamic>? saved,
   ValueChanged<Map<String, dynamic>>? onLayout,
+  ValueChanged<Map<String, dynamic>>? onOpen,
   bool active = false,
   bool reduced = false,
   String mode = 'all',
@@ -80,6 +81,7 @@ Future<void> mount(
         child: Scaffold(
           body: MapEditor(
             graph: g,
+            onOpen: onOpen,
             saved: saved ?? {},
             onLayout: onLayout,
             onEdit: (e) async {
@@ -962,6 +964,58 @@ void main() {
     await mount(tester, edits: [], graph: graph);
     expect(card, findsNothing);
   });
+  testWidgets('map menus keep Details and Connect without setup shortcuts', (
+    tester,
+  ) async {
+    final edits = <Map<String, dynamic>>[];
+    final opened = <String>[];
+    await mount(
+      tester,
+      edits: edits,
+      onOpen: (n) => opened.add(n['id'] as String),
+    );
+    Future<void> open(String id) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('map-node-$id')),
+          matching: find.byType(PopupMenuButton<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final id in ['agent:a', 'runtime:r', 'agent:b']) {
+      await open(id);
+      expect(find.text('Diagnostics'), findsNothing);
+      expect(find.text('Tuning'), findsNothing);
+      expect(find.text('Connect'), findsOneWidget);
+      await tester.tap(find.text('Details'));
+      await tester.pumpAndSettle();
+    }
+    expect(opened, ['agent:a', 'runtime:r', 'agent:b']);
+    expect(edits, isEmpty);
+  });
+
+  testWidgets('a secondary click on a local connection leaves it alone', (
+    tester,
+  ) async {
+    final edits = <Map<String, dynamic>>[];
+    final graph = fixtureGraph();
+    (graph['edges'] as List).removeWhere((e) => e['kind'] == 'default');
+    await mount(tester, edits: edits, graph: graph);
+    final hooks = find.byTooltip(
+      'Move this connection to another compatible box, or to empty space to disconnect.',
+    );
+    await tester.tap(find.text('agent:a'));
+    await tester.pumpAndSettle();
+    final onLine = tester.getCenter(hooks.first);
+    await tester.tap(find.text('agent:a'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(onLine, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    expect(edits, isEmpty);
+    expect(hooks, findsNothing);
+  });
   testWidgets('a click on a line shows its hook; empty space hides it', (
     tester,
   ) async {
@@ -1187,6 +1241,54 @@ void main() {
       expect(saved.last['collapsed'], isNotEmpty);
       expect(edits, isEmpty);
       expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'a working agent shares the line clock and pulses without lines',
+    (tester) async {
+      final edits = <Map<String, dynamic>>[];
+      final dot = find.byKey(const ValueKey('working-agent:a'));
+      final paint = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is AgentPulsePainter,
+      );
+      AgentPulsePainter pulse() =>
+          tester.widget<CustomPaint>(paint).painter as AgentPulsePainter;
+      Map<String, dynamic> graph(bool lines) => {
+        ...fixtureGraph(active: lines),
+        'activity': {
+          'a': {'working': true},
+          'b': {'working': false},
+        },
+        if (!lines) 'edges': [],
+      };
+      await mount(tester, edits: edits, graph: graph(true));
+      expect(dot, findsOneWidget);
+      expect(find.byKey(const ValueKey('working-agent:b')), findsNothing);
+      final layer = tester.widget<MapLightLayer>(find.byType(MapLightLayer));
+      final clock = layer.clock as MapLightClock;
+      expect(pulse().clock, same(clock));
+      final paths = MapLightTiles(layer.layout, layer.mode);
+      expect(
+        paths.curves.map((c) => c.edge['kind']),
+        containsAll(['uses', 'serves']),
+      );
+      paths.dispose();
+      await mount(tester, edits: edits, graph: graph(false));
+      expect(find.byType(MapLightLayer), findsNothing);
+      expect(pulse().clock, same(clock));
+      final initial = clock.value;
+      await tester.pump(const Duration(milliseconds: 125));
+      expect(clock.value, isNot(initial));
+      await mount(tester, edits: edits);
+      expect(dot, findsNothing);
+      expect(clock.enabled, isFalse);
+      await mount(tester, edits: edits, graph: graph(true), reduced: true);
+      expect(pulse().clock, isNull);
+      expect(clock.enabled, isFalse);
+      await mount(tester, edits: edits, graph: graph(true), mode: 'off');
+      expect(dot, findsNothing);
+      expect(find.byType(MapLightLayer), findsNothing);
+      expect(clock.enabled, isFalse);
     },
   );
   testWidgets(

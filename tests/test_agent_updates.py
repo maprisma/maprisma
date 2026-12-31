@@ -88,8 +88,9 @@ class AgentUpdatesTest(unittest.TestCase):
         with mock.patch.object(au.shutil, "which", return_value="/usr/bin/mise"):
             found = au.check(agent_list, [], now=1000, cache=self.cache, sources={"mise": lambda: au.mise_outdated(self.run_mise())})
         self.assertEqual([(u.key, u.available, u.command) for u in found],
-                         [("cursor-agent", "2026.10.16-e3cb207", ["mise", "upgrade", "cursor-agent"]),
-                          ("muse", "1.4.10-R6427.1", ["mise", "upgrade", "http:muse"])])
+                         [("cursor-agent", "2026.10.16-e3cb207", ["mise", "upgrade", "cursor-agent"])])
+        # A short alias cannot replace Muse's pinned URL recipe.
+        self.assertNotIn("muse", {u.key for u in found})
         self.assertEqual(self.cache.stat().st_mode & 0o777, 0o600)
 
     def test_check_is_cached_and_drops_what_was_installed_since(self):

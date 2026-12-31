@@ -27,6 +27,7 @@ const uiSettings = {
   'map_scan_pause_unfocused',
   'map_scan_targets',
   'providers_with_agents',
+  'llama_auto_tune',
   'ai_checks_agent',
   'warn_notify',
   'cost_currency',
@@ -460,6 +461,10 @@ final class SettingsStore {
   /// worker): an exclusive flock on settings.json.lock beside the settings
   /// around read, change and write, so no save undoes another's. The lock
   /// file is this account's own regular file, never a link.
+  /// Share the config lock with the local benchmark history, kept separate
+  /// from settings so user notes are never part of a settings snapshot.
+  T withConfigLock<T>(T Function() body) => _locked(body);
+
   T _locked<T>(T Function() body) {
     if (posix is _WindowsSettingsIo) {
       return withPinnedWindowsDirectory(

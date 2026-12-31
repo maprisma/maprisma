@@ -349,19 +349,46 @@
   "agents.action_preview": {
    "area": "agents",
    "kind": "preview",
-   "note": "",
+   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. For existing Linux installations, repair and update must respect the detected installation method. A manual step has runnable false and no executable preview. On supported Linux agents only, verify accepts quick, normal or deep effort for this request only. An explicit selection must be echoed before approval.",
    "optional": [
+    "effort",
+    "install_root",
     "kind",
     "login"
    ],
    "params": {
-    "action": "?",
-    "command": "?",
-    "kind": "?",
-    "login": "?"
+    "action": "string",
+    "command": "string",
+    "effort": "string",
+    "install_root": "string",
+    "kind": "string",
+    "login": "int"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "action": "string",
+    "command": "string",
+    "commands": [
+     "string"
+    ],
+    "data": [
+     "string"
+    ],
+    "effort": "string?",
+    "external": "bool",
+    "install_folder": "string?",
+    "installed": "bool",
+    "logins": [
+     "string"
+    ],
+    "name": "string",
+    "note": "string",
+    "preview": "string|null",
+    "runnable": "bool",
+    "source": "string",
+    "url": "string",
+    "version": "string"
+   },
+   "source": "manual"
   },
   "agents.activity": {
    "area": "agents",
@@ -489,12 +516,31 @@
   "agents.details": {
    "area": "agents",
    "kind": "read",
-   "note": "",
+   "note": "Capabilities include actions.repair and, for compatible installations, actions.verify_effort and actions.ollama_session on Linux. An available action can return manual instructions when ownership is uncertain.",
    "params": {
-    "command": "?"
+    "command": "string"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "acp": "object",
+    "actions": "object",
+    "active_days": "int|null",
+    "command": "string",
+    "extra_usage": "object",
+    "last_used": "null|string",
+    "limits": [
+     "object"
+    ],
+    "model": "string",
+    "plan": "string",
+    "providers": [
+     "object"
+    ],
+    "today_prompts": "int|null",
+    "today_sessions": "int|null",
+    "today_tokens": "int|null",
+    "total_sessions": "int|null"
+   },
+   "source": "manual"
   },
   "agents.halt_apply": {
    "area": "agents",
@@ -544,6 +590,21 @@
    },
    "result": null,
    "source": null
+  },
+  "agents.ollama_models": {
+   "area": "agents",
+   "kind": "read",
+   "note": "Local models eligible for one Linux agent session. Only a recognized local Ollama installation can supply choices.",
+   "params": {
+    "command": "string"
+   },
+   "result": {
+    "running": "bool",
+    "models": [
+     "string"
+    ]
+   },
+   "source": "manual"
   },
   "agents.progress": {
    "area": "agents",
@@ -677,10 +738,22 @@
   "app.snapshot": {
    "area": "app",
    "kind": "read",
-   "note": "",
+   "note": "The optional desktop_client in an agent row uses a graphical launcher instead of a terminal.",
    "params": {},
-   "result": null,
-   "source": null
+   "result": {
+    "agents": [
+     "object"
+    ],
+    "fonts": "object",
+    "language": "string",
+    "migration_error": "null|string",
+    "projects": "object",
+    "protocol": "int",
+    "settings": "object",
+    "setup_needed": "bool",
+    "theme": "object"
+   },
+   "source": "manual"
   },
   "app.theme": {
    "area": "app",
@@ -1025,6 +1098,31 @@
    "params": {},
    "result": null,
    "source": null
+  },
+  "desktop.clients": {
+   "area": "desktop",
+   "kind": "read",
+   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. Optional shared_app identifies a combined launcher. Optional install_command identifies an enabled desktop agent add-on with a first-install recipe.",
+   "params": {},
+   "result": {
+    "clients": [
+     "object"
+    ]
+   },
+   "source": "manual"
+  },
+  "desktop.launch_client": {
+   "area": "desktop",
+   "kind": "change",
+   "note": "Open a fixed desktop or web target for a known id only. No path, URL or arguments accepted.",
+   "params": {
+    "id": "string",
+    "target": "string"
+   },
+   "result": {
+    "opened": "bool"
+   },
+   "source": "manual"
   },
   "desktop.snapshot": {
    "area": "desktop",
@@ -1458,10 +1556,23 @@
   "installers.preview": {
    "area": "installers",
    "kind": "preview",
-   "note": "",
-   "params": {},
-   "result": null,
-   "source": null
+   "note": "Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change. On Linux, maintenance (repair or update) targets an existing provider and excludes install_root. A manual response offers guidance without an installer handle.",
+   "optional": [
+    "build",
+    "install_root",
+    "maintenance"
+   ],
+   "params": {
+    "build": "string",
+    "install_root": "string",
+    "key": "string",
+    "maintenance": "string",
+    "kind": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
   },
   "jobs.continue": {
    "area": "jobs",
@@ -1880,10 +1991,33 @@
    },
    "source": "manual"
   },
+  "models.candidates": {
+   "area": "models",
+   "kind": "read",
+   "note": "Passive Linux discovery of active benchmark connections across installed local providers. Task result contains candidates with key, agent, model and opaque revision. No model loads or settings changes.",
+   "params": {},
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.compare": {
+   "area": "models",
+   "kind": "read",
+   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms, combined_ms (medians, combined uses paired agent and file times), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner.",
+   "params": {
+    "candidates": "list",
+    "goal": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
   "models.config": {
    "area": "models",
    "kind": "read",
-   "note": "Read-only job. Result: schema[], scope_models[], current{}, recommended[{id,current,recommended,reason,source}], fit{weights,kv,reserve,total,available,basis}, hardware{}, models[] (at most 40), helpers[], can_control, running, untuned[], focus, writable, read_only_reason?, snippet?, restart, notes[]. Fills the configuration facts cache for 10 minutes; profiles balanced, long_context, fast, several_agents. model * is only a shared-default scope. Unset current values are null (engine defaults, not invented live values); overrides lists only the selected model’s explicit keys. No-model per-model providers return an empty selection with a clear read-only reason.",
+   "note": "Read-only job. Result: schema[], scope_models[], current{}, recommended[{id,current,recommended,reason,source}], fit{weights,kv,reserve,total,available,basis}, hardware{}, models[] (at most 40), helpers[], can_control, running, untuned[], focus, writable, read_only_reason?, snippet?, restart, notes[]. Fills the configuration facts cache for 10 minutes; profiles balanced, long_context, fast, sustained, coding, quiet, several_agents. model * is only a shared-default scope. Unset current values are null (engine defaults, not invented live values); overrides lists only the selected model’s explicit keys. No-model per-model providers return an empty selection with a clear read-only reason. Eligible Linux Strata model rows also include comparison_context (saved integer window) and comparison_targets (alternative integer windows).",
    "optional": [
     "model",
     "profile"
@@ -2070,11 +2204,143 @@
    },
    "source": "observed"
   },
+  "models.scenarios": {
+   "area": "models",
+   "kind": "read",
+   "note": "Linux task returning entries for a local setup. Each entry contains goal, note and runs (latest first, each with opaque id, at in epoch milliseconds, current, and result containing benchmark scores and advice). Current requires matching verified evidence.",
+   "params": {
+    "agent": "string",
+    "key": "string",
+    "model": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+   "models.scenario_delete": {
+    "area": "models",
+    "kind": "change",
+    "note": "Delete only selected local test results by opaque id for one agent, provider and model. Accepts 1 to 21 distinct ids. A stale selection leaves all entries unchanged. User notes and settings are preserved.",
+    "params": {
+     "agent": "string",
+     "ids": [
+      "string"
+     ],
+     "key": "string",
+     "model": "string"
+    },
+    "result": {
+     "deleted": "bool"
+    },
+    "source": "manual"
+   },
+  "models.scenario_note": {
+   "area": "models",
+   "kind": "change",
+   "note": "Save a local user hint for this setup and goal. Empty text removes the hint. Up to 500 characters. Never sent to a provider.",
+   "params": {
+    "agent": "string",
+    "key": "string",
+    "model": "string",
+    "goal": "string",
+    "note": "string"
+   },
+   "result": {
+    "saved": "bool"
+   },
+   "source": "manual"
+  },
+  "models.benchmark": {
+   "area": "models",
+   "kind": "read",
+   "note": "Explicit Linux benchmark for an active Pi, Hermes, OpenClaw, Oh My Pi, OpenCode or DeepSeek Harness connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). For long_context the single setup test also returns documents (ordered samples with direct and agent_run scores including optional input token counts and startup_ms to the agent’s first chat request) and documents_passed (all three sample pairs verified, never full-window proof). The single-setup session goal (Pi or Oh My Pi RPC, Hermes ACP or OpenClaw ACP) instead returns agent, model, goal, turns (three scores), advice. Completed benchmarks may save local numeric evidence and verdicts (saved false on storage failure). Does not apply provider changes.",
+   "params": {
+    "agent": "string",
+    "goal": "string",
+    "key": "string",
+    "model": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.measure": {
+   "area": "models",
+   "kind": "read",
+   "note": "Explicit local test of one installed model on Linux. Ollama tries per-request contexts on an idle server. Strata runs native quick tuning without saving a preset. Jan, LM Studio, KoboldCpp and vLLM compare synthetic requests to an already loaded model. The task returns model, samples (tg with optional ctx, gpu or input), optional improved and recommended fields or a refusal. No settings are applied.",
+   "params": {
+    "key": "string",
+    "model": "string",
+    "profile": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.monitor": {
+   "area": "models",
+   "kind": "read",
+   "note": "Passive hardware readings and last local measurement for this provider or the comparison run (key comparison). Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. Skipped and partial runs are distinct from completed measurements. No model is started.",
+   "params": {
+    "key": "string"
+   },
+   "result": {
+    "current": {},
+    "history": [
+     {}
+    ],
+    "state": "string",
+    "model": "string"
+   },
+   "source": "manual"
+  },
+  "models.setup": {
+   "area": "models",
+   "kind": "read",
+   "note": "Read-only task for an installed local provider and optionally one connected agent. Returns paths with agent, model, agent_ctx, agent_min_ctx, below_minimum, provider_ctx, trained_ctx, measured_ctx, usable_ctx, limiting, endpoint, benchmark (true when a local benchmark is offered) and compatibility facts when known, and shared agent names. Missing information is unknown. Never performs inference or writes settings.",
+   "optional": [
+    "agent"
+   ],
+   "params": {
+    "agent": "string",
+    "key": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.validate_draft": {
+   "area": "models",
+   "kind": "read",
+   "note": "Linux llama.cpp, Ollama and supported Strata HIP models. Test a draft on a temporary private server without changing the saved configuration or restarting the live service. A stale configuration may return error=stale instead of a task. Task returns refused or context, tested_tokens, device (private test GPU), startup_ms, warm_ms (median request time), tokens_per_second (median generation), rounds, complete (false for a capped prompt), and peaks (recorded CPU, GPU, hotspot and memory temperatures in Celsius when available). No generated text. Uses models.monitor with the provider key. Optional compare=true runs the saved settings then the proposed draft on the same input. Result is refused or {current, draft, peaks}, with each row containing context, tested_tokens, device, startup_ms, warm_ms, tokens_per_second, rounds, complete and retrieved (three booleans in early, middle, late order). For llama.cpp tested input is min(32768, smaller context minus 256). Ollama requires an explicit context of at least 2048 for each tested configuration and a single loaded model and request. Each isolated server receives the requested cache and flash settings. The workload overrides request context and verifies the loaded window and GPU use. It returns measured prompt counts up to the same cap, always complete=false, with equal counts across a pair. Strata requires compare=true, a local run configuration id and values containing only context from comparison_targets. Both servers use one slot and at least 3072 MiB of VRAM reserve. The two rows use device Strata GPU, equal measured prompt counts up to 2048 tokens and complete=false. Only exact code retrieval is checked. No prompt, code or answer is returned.",
+   "optional": [
+    "compare"
+   ],
+   "params": {
+    "compare": "bool",
+    "key": "string",
+    "model": "string",
+    "values": {}
+   },
+   "result": {
+    "error": "string?",
+    "task": "string?"
+   },
+   "source": "manual"
+  },
   "models.tune": {
    "area": "models",
    "kind": "read",
-   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench in the worker); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Each measurement is kept in llm-tuning.json (state folder, owner only).",
+   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench or an isolated llama-server for split and advanced Linux presets); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained, coding or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only). A skipped row for a measured context withheld to protect a larger saved window can include ctx and ubatch (integers) for review in Advanced.",
+   "optional": [
+    "goal"
+   ],
    "params": {
+    "goal": "string",
     "key": "string",
     "models": "null|[string]"
    },
@@ -2530,14 +2796,22 @@
   "sessions.start": {
    "area": "sessions",
    "kind": "change",
-   "note": "",
+   "note": "The optional ollama_model selects a local model for one compatible Linux agent and internal terminal. Rechecked at launch.",
+   "optional": [
+    "ollama_model"
+   ],
    "params": {
     "command": "string",
+    "ollama_model": "string",
     "outside": "bool",
     "path": "string|null"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "command": "string",
+    "path": "string",
+    "session": "null|string"
+   },
+   "source": "manual"
   },
   "sessions.stop": {
    "area": "sessions",
@@ -2604,6 +2878,7 @@
     },
     "flutter_theme_mode": "string",
     "language": "string",
+    "llama_auto_tune": "bool",
     "look": "string",
     "main_tab": "string|null",
     "map_animations": "string",
@@ -2685,6 +2960,7 @@
     },
     "flutter_theme_mode": "string",
     "language": "string",
+    "llama_auto_tune": "bool",
     "look": "string",
     "main_tab": "string|null",
     "map_animations": "string",

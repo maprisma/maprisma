@@ -214,6 +214,11 @@ class Harness:
     session_files: str = ""           # its [sessions] reader ("pi-files", "claude-files"): session_follow.py follows those
     asks_setting: str = ""            # the security setting that says when it asks before acting
 
+    @property
+    def supports_ollama_session(self) -> bool:
+        """CLI adapters with a session-only Ollama launcher in the Dart core."""
+        return not self.chat_app and self.details is not None and self.command in ('codex', 'claude')
+
 
 # --- helpers for the adapters ----------------------------------------------------------------------
 

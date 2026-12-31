@@ -1,8 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
-import 'adapter_assets.g.dart' show providerFacts;
 import 'desktop.dart' show whichIn;
-import 'installers.dart' show detectGpu;
+import 'installers.dart' show detectGpu, Installers;
 import 'local_helper.dart' show lastRuntimes;
 import 'posix_ffi.dart';
 import 'provider_facts.dart' show visibleProviderFacts;
@@ -138,12 +137,7 @@ String firstLocalLlm() {
     ...local.where((k) => !lastRuntimes.containsKey(k)),
     ...local.where(lastRuntimes.containsKey),
   ];
-  final engines = providerFacts['engines'] as Map;
-  return ordered
-          .where((k) => (engines[k] as Map?)?['can_install'] != null)
-          .firstOrNull ??
-      ordered.firstOrNull ??
-      '';
+  return ordered.where(Installers.canInstallRuntime).firstOrNull ?? '';
 }
 
 /// health.pc_info: the card, the memory, the free space in model folders.
@@ -441,6 +435,7 @@ final class HealthReport {
 
     // Local LLMs and models
     final localArea = <Map<String, dynamic>>[];
+    final first = firstLocalLlm();
     if (rts.isEmpty) {
       localArea.add(
         finding(
@@ -449,7 +444,7 @@ final class HealthReport {
           tr(
             'Optional: a local LLM such as llama.cpp serves downloaded models with your graphics card, without the API tokens of an online service. Right-click llama.cpp on the map → Install.',
           ),
-          ['install', firstLocalLlm()],
+          first.isEmpty ? const [] : ['install', first],
           'providers',
         ),
       );
@@ -783,7 +778,7 @@ final class HealthReport {
           tr(
             'A small model (2–4 GB) in a local LLM answers simple questions without the API tokens of an online service.',
           ),
-          ['install', firstLocalLlm()],
+          first.isEmpty ? const [] : ['install', first],
           'providers',
         ),
       );

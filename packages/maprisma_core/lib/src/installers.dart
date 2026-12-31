@@ -19,6 +19,8 @@ import 'scan_files.dart' show ScanFiles;
 import 'tar_check.dart';
 import 'core_tasks.dart' show HandleMap;
 
+part 'provider_maintenance.dart';
+
 /// install_ctl: first installs of local LLMs and tools into a folder of their
 /// own, from registered releases whose checksums the release lists. Layout:
 /// `<folder>/<version>/…`, `<folder>/current -> <version>`, the marker
@@ -373,11 +375,23 @@ Future<bool> runWithDiskBudget(
   List<String> argv,
   String cwd,
   int budget,
-  Duration timeout,
-) async {
+  Duration timeout, {
+  File? input,
+}) async {
   final process = await Process.start('setsid', argv, workingDirectory: cwd);
   final group = ProcessGroup(process.pid)..watch(); // never by number
-  process.stdin.close();
+  Future<bool> feed() async {
+    try {
+      if (input != null) await process.stdin.addStream(input.openRead());
+      await process.stdin.close();
+      return true;
+    } on IOException {
+      group.signal(9);
+      return false;
+    }
+  }
+
+  final sent = feed();
   process.stdout.drain<void>();
   process.stderr.drain<void>();
   final deadline = DateTime.now().add(timeout);
@@ -386,7 +400,9 @@ Future<bool> runWithDiskBudget(
   try {
     while (true) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (code != null) return code == 0 && folderBytes(cwd, budget) <= budget;
+      if (code != null) {
+        return code == 0 && await sent && folderBytes(cwd, budget) <= budget;
+      }
       if (DateTime.now().isAfter(deadline) ||
           folderBytes(cwd, budget) > budget) {
         return false;
@@ -395,8 +411,9 @@ Future<bool> runWithDiskBudget(
   } finally {
     // Always the whole group, also after the program itself has ended.
     group.signal(9);
-    group.close();
     await process.exitCode;
+    await sent;
+    group.close();
   }
 }
 
@@ -482,6 +499,34 @@ void checkTrusted(String path, [Posix? posix]) {
     folderOk(next, st.mode, parts.isEmpty);
     current = next;
   }
+}
+
+/// The chooser supplies an existing parent, never a program name. In
+/// particular, don't recreate a missing mount under the system disk.
+String installationChild(String root, String name) {
+  if (!Platform.isLinux ||
+      root.isEmpty ||
+      root != p.normalize(root) ||
+      root.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
+      root.contains(':') ||
+      name.isEmpty ||
+      name == '.' ||
+      name == '..' ||
+      name.contains('/')) {
+    throw const FormatException('Invalid installation folder');
+  }
+  final folder = p.join(root, name);
+  checkEnvValue('$folder/current/models');
+  checkTrusted(root);
+  checkTrusted(folder);
+  for (final path in [root, folder]) {
+    final st = _posix.lstatFull(path);
+    if (st == null && path == folder) continue;
+    if (st == null || st.uid != _posix.uid || st.mode & 0x1C0 != 0x1C0) {
+      throw StateError('Choose an existing folder you own and can write');
+    }
+  }
+  return folder;
 }
 
 /// install_ctl.open_verified: a downloaded file opened once (no link), this
@@ -614,6 +659,26 @@ abstract class Installer {
 
   String get home => host.home;
   String get defaultFolder => '$home/.local/share/maprisma/$key';
+  bool get canChooseFolder => Platform.isLinux;
+
+  String programFolder(String root) {
+    if (root.isEmpty) return defaultFolder;
+    if (!canChooseFolder) throw const FormatException('Fixed program folder');
+    final path = installationChild(root, key);
+    if (Directory(path).existsSync() &&
+        Directory(path).listSync(followLinks: false).isNotEmpty) {
+      final mark = readMarker(path);
+      if (mark == null ||
+          mark['versions'] is! List ||
+          (mark['versions'] as List).isNotEmpty ||
+          _lexists('$path/current') ||
+          _isLink('$path/models')) {
+        throw StateError('$path is already in use');
+      }
+    }
+    return path;
+  }
+
   String defaultBuild(Gpu gpu) => builds.isEmpty ? '' : builds.first.$1;
   Future<Release> latest(Gpu gpu, String build);
 
@@ -700,17 +765,35 @@ abstract class Installer {
   String? installedFolder() {
     final link = '${host.binDir}/$command';
     if (!_isLink(link)) return null;
-    var target = Link(link).targetSync();
-    while (true) {
-      final parent = p.dirname(target);
-      if (parent == target || parent == '.') return null;
-      target = parent;
-      if (p.basename(target) == 'current') {
-        final folder = p.dirname(target);
-        return _exists('$folder/$marker') || _exists('$folder/$legacyMarker')
-            ? folder
-            : null;
+    try {
+      final target = Link(link).targetSync();
+      final suffix = '/current/$binRel';
+      if (binRel.isEmpty ||
+          !target.endsWith(suffix) ||
+          !p.isAbsolute(target) ||
+          p.normalize(target) != target) {
+        return null;
       }
+      final folder = target.substring(0, target.length - suffix.length);
+      if (folder.isEmpty || !p.isAbsolute(folder)) return null;
+      checkTrusted(folder, host.posix);
+      final file = _lexists('$folder/$marker')
+          ? '$folder/$marker'
+          : '$folder/$legacyMarker';
+      final st = host.posix.lstatOwn(file);
+      if (st == null ||
+          st.uid != host.posix.uid ||
+          st.nlink != 1 ||
+          st.mode & 0xf000 != 0x8000 ||
+          st.mode & 0x12 != 0 ||
+          _readMarker(file) == null) {
+        return null;
+      }
+      return folder;
+    } on FileSystemException {
+      return null;
+    } on StateError {
+      return null;
     }
   }
 
@@ -721,7 +804,9 @@ abstract class Installer {
 
   String currentVersionIn(String folder) {
     try {
-      return Link('$folder/current').targetSync();
+      return Link(
+        '$folder/current',
+      ).targetSync().replaceFirst(_repairSuffix, '');
     } on FileSystemException {
       return '';
     }
@@ -903,48 +988,14 @@ abstract class Installer {
       Directory(models).createSync(recursive: true);
     }
     final downloads = '$folder/downloads';
-    final files = ModelFiles(host.posix);
-    var done = 0;
-    for (final (asset, url, size) in release.assets) {
-      progress(done / (release.size < 1 ? 1 : release.size), 'download $asset');
-      final target = '$downloads/$asset';
-      final digest = release.digests[asset]!;
-      if (!(files.ownRegularFile(target) &&
-          files.digestOf(target, digest) == digest)) {
-        await files.download(
-          url,
-          target,
-          size,
-          progress,
-          doneBefore: done,
-          total: release.size,
-          sha256: digest,
-        );
-      }
-      done += size;
-    }
-    progress(1.0, 'unpack');
     final partial = '$folder/.${release.version}.partial';
-    makeRoom(folder, partial, models);
-    Directory(partial).createSync();
-    for (final (asset, _, _) in release.assets) {
-      // The checked bytes, not whatever has that name now: opened once, its
-      // checksum checked on that descriptor, read through /proc/<pid>/fd.
-      final fd = openVerified(
-        files,
-        '$downloads/$asset',
-        release.digests[asset]!,
-      );
-      try {
-        await unpack('/proc/$pid/fd/$fd', partial, name: asset);
-      } finally {
-        host.posix.close(fd);
-      }
-    }
-    if (!_exists('$partial/$binRel')) flatten(partial);
-    if (!_exists('$partial/$binRel')) {
-      throw StateError('the download has no $binRel');
-    }
+    await _stageRelease(
+      release,
+      downloads,
+      partial,
+      progress,
+      () => makeRoom(folder, partial, models),
+    );
     final versionDir = '$folder/${release.version}';
     makeRoom(folder, versionDir, models);
     Directory(partial).renameSync(versionDir);
@@ -972,6 +1023,56 @@ abstract class Installer {
     }
   }
 
+  Future<void> _stageRelease(
+    Release release,
+    String downloads,
+    String partial,
+    Progress progress,
+    void Function() preparePartial,
+  ) async {
+    final files = ModelFiles(host.posix);
+    var done = 0;
+    for (final (asset, url, size) in release.assets) {
+      progress(done / (release.size < 1 ? 1 : release.size), 'download $asset');
+      final target = '$downloads/$asset';
+      final digest = release.digests[asset]!;
+      if (!(files.ownRegularFile(target) &&
+          files.digestOf(target, digest) == digest)) {
+        await files.download(
+          url,
+          target,
+          size,
+          progress,
+          doneBefore: done,
+          total: release.size,
+          sha256: digest,
+        );
+      }
+      done += size;
+    }
+    progress(1.0, 'unpack');
+    preparePartial();
+    Directory(partial).createSync();
+    for (final (asset, _, _) in release.assets) {
+      // The checked bytes, not whatever has that name now: opened once, its
+      // checksum checked on that descriptor, read through /proc/<pid>/fd.
+      final fd = openVerified(
+        files,
+        '$downloads/$asset',
+        release.digests[asset]!,
+      );
+      try {
+        await unpack('/proc/$pid/fd/$fd', partial, name: asset);
+      } finally {
+        host.posix.close(fd);
+      }
+    }
+    if (!_exists('$partial/$binRel')) flatten(partial);
+    if (!_exists('$partial/$binRel')) {
+      throw StateError('the download has no $binRel');
+    }
+  }
+
   /// switch: `current` and the ~/.local/bin link to the version.
   void switchTo(String folder, String version) {
     recordVersion(folder, version);
@@ -983,7 +1084,7 @@ abstract class Installer {
     Directory(host.binDir).createSync(recursive: true);
     final link = '${host.binDir}/$command';
     final owner = installedFolder();
-    if (_lexists(link) && owner != null && owner != folder) {
+    if (_lexists(link) && owner != folder) {
       throw StateError('$link belongs to another install; not replaced');
     }
     if (_exists(link) && !_isLink(link)) {
@@ -1853,7 +1954,22 @@ final class JanInstaller extends Installer {
   @override
   String get service => 'jan';
   @override
-  String get binRel => 'squashfs-root/AppRun';
+  String get binRel => 'jan-desktop';
+
+  /// Jan's AppRun looks up adjacent files relative to dirname($0). Resolve
+  /// the user-facing symlink before handing control to the AppImage.
+  void writeLauncher(String folder) {
+    if (!_exists('$folder/squashfs-root/AppRun') ||
+        _lexists('$folder/$binRel')) {
+      throw StateError('unexpected Jan AppImage layout');
+    }
+    host.write('$folder/$binRel', r'''#!/bin/sh
+set -eu
+launcher=$(readlink -f -- "$0")
+exec "$(dirname -- "$launcher")/squashfs-root/AppRun" "$@"
+''', 0x1ed);
+  }
+
   @override
   String get typeName => 'install_ctl.Jan';
   static const workerRel = 'squashfs-root/usr/lib/Jan/resources/bin';
@@ -1899,7 +2015,6 @@ final class JanInstaller extends Installer {
   /// unpack_appimage: its own --appimage-extract, closed in by bubblewrap.
   @override
   Future<void> unpack(String archive, String folder, {String? name}) async {
-    host.posix.chmodPath(archive, 0x1ed);
     try {
       final bwrap = whichIn('bwrap', host.path);
       if (bwrap == null) {
@@ -1931,8 +2046,12 @@ final class JanInstaller extends Installer {
         '/dev',
         '--tmpfs',
         '/tmp',
-        '--ro-bind',
-        archive,
+        // A sandbox cannot necessarily open the worker's /proc/<pid>/fd.
+        // Stream the verified descriptor directly into a read-only mount.
+        '--perms',
+        '0555',
+        '--ro-bind-data',
+        '0',
         '/in/app.AppImage',
         '--bind',
         folder,
@@ -1948,9 +2067,11 @@ final class JanInstaller extends Installer {
         folder,
         maxUnpacked,
         const Duration(seconds: 900),
+        input: File(archive),
       )) {
         throw StateError('unpacking the AppImage failed');
       }
+      writeLauncher(folder);
       checkUnpackedSize(folder);
     } catch (_) {
       _rmtree(folder);
@@ -2055,6 +2176,8 @@ Terminal=false
 /// marked as the app's install. Strata's engines, run configs and models stay.
 final class StrataInstaller extends Installer {
   StrataInstaller(super.host);
+  @override
+  bool get canChooseFolder => false;
   @override
   String get key => 'strata';
   @override
@@ -2317,22 +2440,15 @@ final class MiseInstaller extends Installer {
 /// release (LM Studio, Bionic: none published; vLLM, dsh: pip/npm; agy: no
 /// size), so a preview of them is always refused.
 final class RefusedInstaller extends Installer {
-  RefusedInstaller(
-    super.host,
-    this.key,
-    this.name,
-    this.command, {
-    this.installable = true,
-  });
+  RefusedInstaller(super.host, this.key, this.name, this.command);
   @override
   final String key, name, command;
-  final bool installable;
   @override
   String get binRel => '';
   @override
   String get typeName => '';
   @override
-  bool get canInstall => installable;
+  bool get canInstall => false;
   @override
   bool get hasService => false;
   @override
@@ -2344,9 +2460,12 @@ const maxPlan = 128 * 1024;
 
 /// flutter_installers: the registered installers, previews and installs.
 final class Installers {
-  Installers(this.files, {String? settingsPath})
+  Installers(this.files, {String? settingsPath, this.releaseLookup})
     : settingsPath = settingsPath ?? '';
   final ScanFiles files;
+
+  /// Offline tests supply release metadata. Routes can never specify assets.
+  final Future<Release> Function(Installer, Gpu, String)? releaseLookup;
   final String settingsPath;
   late final host = InstallHost(
     files.identity.home,
@@ -2387,7 +2506,6 @@ final class Installers {
           'lmstudio',
           'LM Studio',
           'lm-studio',
-          installable: false,
         ),
         _ => null,
       };
@@ -2409,7 +2527,7 @@ final class Installers {
   /// installer(selection): a missing program this app can install.
   Installer installer(Map selection) {
     if (selection.keys.any(
-          (k) => !const {'kind', 'key', 'build'}.contains(k),
+          (k) => !const {'kind', 'key', 'build', 'install_root'}.contains(k),
         ) ||
         !selection.containsKey('kind') ||
         !selection.containsKey('key') ||
@@ -2460,8 +2578,15 @@ final class Installers {
 
   /// prepare: the release to install, checked, as the preview's record.
   Future<Map<String, dynamic>> prepare(Map selection) async {
+    if (selection.containsKey('maintenance')) {
+      return _maintenancePreview(selection);
+    }
     if (Platform.isWindows) {
       final key = selection['key'];
+      if (selection.containsKey('install_root') &&
+          selection['install_root'] == '') {
+        selection = Map.of(selection)..remove('install_root');
+      }
       if (selection.length != 2 ||
           selection['kind'] != 'runtime' ||
           key is! String) {
@@ -2492,6 +2617,9 @@ final class Installers {
       };
     }
     final inst = installer(selection);
+    final folder = inst.programFolder(
+      selection['install_root'] as String? ?? '',
+    );
     final gpu = inst.usesModels ? await detectGpu() : Gpu();
     final build = (selection['build'] ?? inst.defaultBuild(gpu)) as String;
     if (!{
@@ -2500,7 +2628,9 @@ final class Installers {
     }.contains(build)) {
       throw const FormatException('Unavailable hardware build');
     }
-    final release = await inst.latest(gpu, build);
+    final release =
+        await (releaseLookup?.call(inst, gpu, build) ??
+            inst.latest(gpu, build));
     final checked = Release.fromJson(release.toJson());
     if (checked.assets.isEmpty ||
         jsonEncode(checked.toJson()) != jsonEncode(release.toJson()) ||
@@ -2509,7 +2639,6 @@ final class Installers {
         )) {
       throw const FormatException('No complete checksummed release');
     }
-    final folder = inst.defaultFolder;
     final record = <String, dynamic>{
       'version': 1,
       'settings_path': settingsPath.isEmpty ? null : settingsPath,
@@ -2521,6 +2650,8 @@ final class Installers {
       'release': checked.toJson(),
       'gpu': gpu.toJson(),
       'folder': folder,
+      if (selection.containsKey('install_root') && inst.canChooseFolder)
+        'install_folder': folder,
       'models': inst.usesModels ? '$folder/models' : null,
       'source': {
         'type': inst.typeName,
@@ -2586,6 +2717,14 @@ final class Installers {
         'key': current['selection']['key'],
       };
     }
+    if (current.containsKey('maintenance')) {
+      if (plan['start_now'] == true || plan['start_at_login'] == true) {
+        throw const FormatException(
+          'Maintenance cannot change service settings',
+        );
+      }
+      return _maintain(current, progress);
+    }
     final inst = installer(record['selection'] as Map);
     if (!inst.hasService &&
         (plan['start_now'] == true || plan['start_at_login'] == true)) {
@@ -2616,6 +2755,14 @@ final class InstallerPlans {
   final items = HandleMap<(DateTime, Map<String, dynamic>)>();
 
   Map<String, dynamic> register(Map<String, dynamic> record) {
+    if (record['manual'] == true &&
+        record['kind'] == 'runtime' &&
+        record.keys.every(
+          const {'manual', 'name', 'key', 'kind', 'reason', 'path'}.contains,
+        ) &&
+        utf8.encode(jsonEncode(record)).length <= maxPlan) {
+      return record;
+    }
     if (record['version'] != 1 ||
         utf8.encode(jsonEncode(record)).length > maxPlan) {
       throw const FormatException('Invalid installer preview');
@@ -2649,14 +2796,20 @@ final class InstallerPlans {
       'key': selection['key'],
       'name': record['name'],
       'version': release.version,
+      if (record.containsKey('maintenance')) ...{
+        'maintenance': record['maintenance'],
+        'current_version': record['current_version'],
+      },
       'size': release.size,
       'files': [
         for (final a in release.assets) {'name': a.$1, 'size': a.$3},
       ],
       'folder': record['folder'],
+      if (record.containsKey('install_folder'))
+        'install_folder': record['install_folder'],
       'models': record['models'],
       'gpu': record['gpu'],
-      'build': selection['build'],
+      'build': selection['build'] ?? record['status']?['build'],
       'builds': record['builds'],
       'has_service': source['has_service'],
     };

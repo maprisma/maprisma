@@ -4,7 +4,7 @@ import 'model_guard.dart' show GpuUsage;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'windows_install.dart';
+import 'installers.dart' show Installers;
 import 'package:path/path.dart' as p;
 import 'acp_detection.dart';
 import 'activity_readers.dart';
@@ -345,23 +345,24 @@ final class ReadService {
         inventory.providers.which('lms') ||
         FileSystemEntity.isFileSync(files.expand('~/.lmstudio/bin/lms'));
     final local = <Map<String, dynamic>>[];
+    final installers = Installers(files);
     for (final rt in inventory.providers.scan()) {
+      // A broken executable can still have a trusted owner and launcher.
+      // Keep Repair accessible without enabling control of a missing binary.
+      final installed =
+          rt.installed ||
+          (Platform.isLinux &&
+              installers.find('runtime', rt.key)?.installedFolder() != null);
       final engine = engines[rt.key] as Map? ?? const {};
       final removable = engine['removable'] as String? ?? '';
       final download = engine['download'] as String? ?? '';
       local.add({
         'key': rt.key,
         'name': rt.name,
-        'installed': rt.installed,
+        'installed': installed,
         'installable':
-            !rt.installed &&
-            (Platform.isWindows
-                ? windowsInstallAvailable(
-                    'runtime',
-                    rt.key,
-                    files.identity.environment,
-                  )
-                : engine['can_install'] == true),
+            !installed &&
+            Installers.canInstallRuntime(rt.key, files.identity.environment),
         'running': rt.running,
         'server_off': rt.serverOff,
         'address': rt.address,

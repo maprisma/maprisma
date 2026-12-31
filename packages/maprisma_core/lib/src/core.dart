@@ -1,4 +1,10 @@
+import 'scenario_history.dart';
 import 'provider_config.dart';
+import 'draft_validation.dart' show draftRevision, validDraftRequest;
+import 'setup_comparison.dart' show validComparison;
+import 'agent_benchmark.dart' show validBenchmarkRequest;
+import 'provider_measure.dart' show validMeasureRequest;
+import 'tuning_goals.dart';
 import 'provider_config_files.dart';
 
 import 'dart:convert';
@@ -6,6 +12,7 @@ import 'dart:io';
 
 import 'acp_detection.dart';
 import 'desktop.dart';
+import 'desktop_clients.dart';
 import 'identity.dart';
 import 'keyring.dart';
 import 'posix_ffi.dart';
@@ -75,7 +82,8 @@ import 'mcp_catalog.dart';
 import 'skills_web.dart';
 import 'llm_tuning.dart';
 import 'local_llm.dart' show LocalLlm;
-import 'llama_tune.dart' show readTuningRecord, tunedIniText, withMeasurement;
+import 'llama_tune.dart'
+    show readTuningRecord, tunedIniText, withMeasurement, wouldShrinkContext;
 import 'core_jobs.dart';
 import 'setup_checks.dart';
 import 'health_report.dart';
@@ -126,6 +134,9 @@ const portedRoutes = {
   'app.theme',
   'app.identity',
   'desktop.snapshot',
+  'desktop.clients',
+  'desktop.launch_client',
+  'agents.ollama_models',
   'i18n.lookup',
   'map.smart_helpers',
   'map.smart_ask',
@@ -199,6 +210,16 @@ const portedRoutes = {
   'skills.web_fetch',
   'skills.web_preview',
   'models.config',
+  'models.candidates',
+  'models.compare',
+  'models.benchmark',
+  'models.scenarios',
+  'models.scenario_note',
+  'models.scenario_delete',
+  'models.measure',
+  'models.validate_draft',
+  'models.setup',
+  'models.monitor',
   'models.config_check',
   'models.config_preview',
   'models.config_ask',
@@ -385,8 +406,10 @@ final class CoreService {
     reads,
   );
   String? migrationError;
-  late final tasks = CoreTasks(defaultWorkerCommand(identity.environment))
-    ..onEnded = growDiscovery;
+  late final tasks = CoreTasks(
+    defaultWorkerCommand(identity.environment),
+    stateDir: identity.stateDir,
+  )..onEnded = growDiscovery;
   late final config = ConfigFiles(Posix(), identity.home);
   late final connections =
       CoreConnections(
@@ -2503,8 +2526,22 @@ final class CoreService {
     final before = config.read(reader.modelsIni);
     final rows = [
       for (final m in measured['models'] as List? ?? const [])
-        Map<String, dynamic>.from(m as Map),
+        Map<String, dynamic>.from(m as Map)
+          ..remove('probe')
+          ..remove('sourceProbe')
+          ..remove('vram'),
     ];
+    final skipped = [...measured['skipped'] as List? ?? const []];
+    rows.removeWhere((m) {
+      if (!wouldShrinkContext(before, m)) return false;
+      skipped.add({
+        'name': m['name'],
+        'ctx': m['ctx'],
+        'ubatch': m['ubatch'],
+        'reason': 'Current context kept. To shorten it, use Advanced.',
+      });
+      return true;
+    });
     var ini = before;
     for (final m in rows) {
       ini = tunedIniText(ini, m);
@@ -2556,7 +2593,7 @@ final class CoreService {
       'build_path': measured['build_path'],
       'version': measured['version'],
       'models': rows,
-      'skipped': measured['skipped'] ?? const [],
+      'skipped': skipped,
       'notes': [
         'Changes apply when the runtime next starts. Running services are not restarted.',
       ],
@@ -2607,7 +2644,12 @@ final class CoreService {
     }
     if (method == 'models.tune') {
       final models = params['models'];
-      if (params.length != 2 ||
+      final goal = params['goal'];
+      if (!params.containsKey('models') ||
+          params.keys.any(
+            (k) => !const {'key', 'models', 'goal'}.contains(k),
+          ) ||
+          params.containsKey('goal') && !validLlamaGoal(goal) ||
           rt.key != 'llamacpp' ||
           models != null &&
               (models is! List ||
@@ -2622,6 +2664,8 @@ final class CoreService {
       if (names.isEmpty) throw const FormatException('No model to measure');
       return {
         ...tasks.start('models.tune', {
+          'key': rt.key,
+          'goal': ?goal,
           'models': names,
           'models_dir': rt.modelsDir,
           'address': rt.address,
@@ -3145,6 +3189,31 @@ final class CoreService {
     );
   }
 
+  // A cached notification is not authority to replace another copy found
+  // later. Recheck the version as well as the current installation method.
+  bool _sameAgentVersion(Map update) => reads.catalog.scan().any(
+    (a) =>
+        a.command == update['key'] &&
+        a.installed &&
+        a.version.isNotEmpty &&
+        a.version == update['current'],
+  );
+
+  List<List<String>> _reviewedUpdate(Map found, List<String> argv) {
+    if (found['kind'] != 'agent' || !_sameAgentVersion(found)) {
+      throw const FormatException(
+        'Installation changed. Check for updates again.',
+      );
+    }
+    final steps = actions.reviewedUpdate(found['key'] as String, argv);
+    if (steps == null || steps.isEmpty) {
+      throw const FormatException(
+        'Installation changed. Check for updates again.',
+      );
+    }
+    return steps;
+  }
+
   /// updates.check / updates.run (agent_updates and the GTK hint area's
   /// "X is available (you have Y)" with Update).
   Map<String, dynamic> updatesRoute(
@@ -3188,7 +3257,32 @@ final class CoreService {
       final task = _updateHelper('$key');
       if (task == null) throw const FormatException('Helper unavailable');
       _enforce([ActionCheck('start', 'agents', task)]);
-      final prompt = taskPrompt(found);
+      var reviewed = found;
+      if (Platform.isLinux && (found['command'] as List).isNotEmpty) {
+        final argv = (found['command'] as List).cast<String>();
+        final steps = _reviewedUpdate(found, argv);
+        // Never put local installation paths into an AI prompt. Only the
+        // standard global mise command has no machine-specific arguments.
+        if (argv.length != 3 ||
+            argv.first != 'mise' ||
+            argv[1] != 'upgrade' ||
+            !toolRe.hasMatch(argv.last) ||
+            steps.length != 1 ||
+            jsonEncode(steps.single) !=
+                jsonEncode([
+                  'env',
+                  'MISE_USE_VERSIONS_HOST=0',
+                  'mise',
+                  '--yes',
+                  'upgrade',
+                  '--global',
+                  argv.last,
+                ])) {
+          throw const FormatException('Review the update on the agent page.');
+        }
+        reviewed = {...found, 'command': steps.single};
+      }
+      final prompt = taskPrompt(reviewed);
       final adapter = addons.adapters
           .where((a) => a.command == task)
           .firstOrNull;
@@ -3238,13 +3332,11 @@ final class CoreService {
     }
     // mise's version service can lag behind a release: read the versions
     // from the source (still checksummed), as the reference does.
-    final words = [
-      if (argv.first == 'mise') ...['env', 'MISE_USE_VERSIONS_HOST=0'],
-      ...argv,
-    ];
-    if (!desktop.runStepsInTerminal([
-      words,
-    ], i18n.text('Done. Press Enter to close.'))) {
+    final steps = Platform.isLinux ? _reviewedUpdate(found, argv) : [argv];
+    if (!desktop.runStepsInTerminal(
+      steps,
+      i18n.text('Done. Press Enter to close.'),
+    )) {
       throw const FormatException('No terminal available');
     }
     _forgetUpdates();
@@ -3483,11 +3575,27 @@ final class CoreService {
         throw const FormatException('An installation is already running');
       }
       // Only the shape here; the release is looked up in the worker.
-      if (params.keys.any((k) => !const {'kind', 'key', 'build'}.contains(k)) ||
+      if (params.keys.any(
+            (k) => !const {
+              'kind',
+              'key',
+              'build',
+              'install_root',
+              'maintenance',
+            }.contains(k),
+          ) ||
           !params.containsKey('kind') ||
           !params.containsKey('key') ||
           params.values.any((v) => v is! String)) {
         throw const FormatException('Invalid installer selection');
+      }
+      if (params.containsKey('maintenance') &&
+          (!Platform.isLinux ||
+              params['kind'] != 'runtime' ||
+              !const {'repair', 'update'}.contains(params['maintenance']) ||
+              params.containsKey('install_root') ||
+              params.containsKey('build'))) {
+        throw const FormatException('Invalid maintenance selection');
       }
       return tasks.start('installers.preview', {
         'selection': params,
@@ -3772,15 +3880,22 @@ final class CoreService {
                 const [])
           '$w',
       ];
+      if (Platform.isLinux &&
+          argv.isNotEmpty &&
+          !lastUpdates.any(
+            (u) =>
+                u['kind'] == 'agent' &&
+                u['key'] == command &&
+                _sameAgentVersion(u),
+          )) {
+        return null;
+      }
       if (argv.isEmpty ||
           !allowedUpdate(argv, addons.adapters) ||
           !argv.every(toolRe.hasMatch)) {
         return null;
       }
-      return [
-        if (argv.first == 'mise') ...['env', 'MISE_USE_VERSIONS_HOST=0'],
-        ...argv,
-      ];
+      return argv;
     };
     made.onUpdated = (command) {
       _forgetUpdates();
@@ -4396,6 +4511,32 @@ final class CoreService {
     if (method.startsWith('setup.') || method.startsWith('guide.')) {
       return setupRoute(method, params);
     }
+    if (method == 'desktop.clients') {
+      final result = DesktopClients(identity).list(params);
+      // The registry contains only verified, enabled add-ons. A generic web
+      // shortcut must not imply that an install recipe is available.
+      final agents = reads.catalog.scan();
+      for (final row in result['clients'] as List) {
+        if (row['installed'] == true) continue;
+        final agent = agents
+            .where((a) => a.desktopClient == row['id'])
+            .singleOrNull;
+        if (agent != null &&
+            !agent.installed &&
+            reads.details.actions(agent)['install'] == true) {
+          row['install_command'] = agent.command;
+        }
+      }
+      return result;
+    }
+    if (method == 'desktop.launch_client') {
+      return DesktopClients(identity).launch(
+        params,
+        authorizeApp: (command) =>
+            _enforce([ActionCheck('start', 'agents', command)]),
+      );
+    }
+    if (method == 'agents.ollama_models') return starter.ollamaModels(params);
     if (method == 'sessions.start') return starter.start(params);
     if (method == 'agents.action_preview') {
       return {
@@ -4708,7 +4849,67 @@ final class CoreService {
       if (manual == null) throw const FormatException('No user manual here');
       return {'opened': openDocument(manual, identity.environment['PATH'])};
     }
-    if (method == 'models.config' ||
+    if (method == 'models.candidates' || method == 'models.compare') {
+      if (!Platform.isLinux ||
+          (method == 'models.candidates'
+              ? params.isNotEmpty
+              : !validComparison(params))) {
+        throw const FormatException('Invalid comparison request');
+      }
+      return tasks.start(method, params);
+    }
+    if (method == 'models.monitor' || method == 'models.setup') {
+      if (method == 'models.monitor' &&
+          params.length == 1 &&
+          params['key'] == 'comparison' &&
+          Platform.isLinux) {
+        return tasks.monitor('comparison');
+      }
+      final key = params['key'], agent = params['agent'];
+      if (key is! String ||
+          !configurable(key) ||
+          params.keys.any(
+            (k) => k != 'key' && (method != 'models.setup' || k != 'agent'),
+          ) ||
+          params.containsKey('agent') &&
+              (agent is! String || agent.isEmpty || agent.length > 128)) {
+        throw const FormatException('Invalid diagnostic request');
+      }
+      if (method == 'models.monitor') return tasks.monitor(key);
+      return tasks.start(method, params, (facts) => facts);
+    }
+    if (method == 'models.scenario_delete') {
+      if (!Platform.isLinux) {
+        throw const FormatException('Unsupported operation');
+      }
+      return {'deleted': ScenarioHistory(settings).deleteRuns(params)};
+    }
+    if (method == 'models.scenario_note') {
+      if (!Platform.isLinux) {
+        throw const FormatException('Unsupported operation');
+      }
+      return {'saved': ScenarioHistory(settings).saveNote(params)};
+    }
+    if (method == 'models.scenarios') {
+      if (!Platform.isLinux || !validScenario(params)) {
+        throw const FormatException('Invalid scenario request');
+      }
+      return tasks.start(method, params);
+    }
+    if (method == 'models.benchmark') {
+      if (!Platform.isLinux || !validBenchmarkRequest(params)) {
+        throw const FormatException('Invalid benchmark request');
+      }
+      final target = Map<String, dynamic>.of(params);
+      return tasks.start(
+        method,
+        params,
+        (result) => ScenarioHistory(settings).finish(target, result),
+      );
+    }
+    if (method == 'models.validate_draft' ||
+        method == 'models.measure' ||
+        method == 'models.config' ||
         method == 'models.config_check' ||
         method == 'models.config_preview' ||
         method == 'models.config_ask') {

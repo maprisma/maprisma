@@ -6,12 +6,15 @@ import 'dart:io';
 import 'package:maprisma/backend.dart';
 import 'package:maprisma_core/maprisma_core.dart' show windowsInstallAvailable;
 import 'package:maprisma/first_agent_view.dart';
+import 'package:maprisma/install_folder.dart';
 import 'package:maprisma/action_rules_window.dart';
 import 'package:maprisma/overlay_window.dart';
 import 'package:maprisma/agent_map.dart';
+import 'package:maprisma/agent_details_view.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/main.dart';
+import 'package:maprisma/online_agent_setup.dart';
 import 'package:maprisma/map_welcome.dart' show SetupProgress, UseCaseCards;
 import 'package:maprisma/connections_view.dart';
 import 'package:maprisma/test_shots.dart';
@@ -21,6 +24,7 @@ import 'package:maprisma/mcp_catalog_view.dart';
 import 'package:maprisma/providers_view.dart' show ModelBrowser;
 import 'package:maprisma/map_smart_card.dart';
 import 'package:maprisma/performance_view.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,11 +60,15 @@ nodes=[{'id':ident,'kind':kind,'column':column,'label':label,'detail':''}
 def configuration(key,model='*',profile='balanced'):
  schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'default' if Path('config_default').exists() else 'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
  return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':['Freshly measured configuration'] if Path('tune_applied').exists() else []}
+desktop_installed=Path('desktop_installed').exists()
+desktop_addons=[{**addon,'id':'agent-'+cmd,'name':name,'enabled':desktop_installed,'provides':[cmd]} for cmd,name in [('chatgpt','ChatGPT'),('claude-desktop','Claude Desktop')]] if Path('desktop_addons').exists() else []
+desktop_agents=[{'command':a['provides'][0],'name':a['name'],'version':'1.0','installed':True,'desktop_client':'chatgpt' if a['id']=='agent-chatgpt' else 'claude'} for a in desktop_addons] if desktop_installed else []
+nodes.extend({'id':'agent:'+a['command'],'kind':'agent','column':1,'label':a['name'],'detail':''} for a in desktop_agents)
 tasks={};slow_polls=[];cancelled=set()
 for line in sys.stdin:
  q=json.loads(line);m=q['method'];p=q.get('params',{})
  with open('requests.jsonl','a') as log:log.write(json.dumps(q)+'\n')
- if m=='app.snapshot':r={'agents':[{'command':'test','name':'Test agent','version':'1.0','installed':True}]+([{'command':'codex','name':'Codex','version':'','installed':False}] if Path('missing_program').exists() else []),
+ if m=='app.snapshot':r={'agents':desktop_agents+[{'command':'test','name':'Test agent','version':'1.0','installed':not Path('no_cli').exists()}]+([{'command':'codex','name':'Codex','version':'','installed':False}] if Path('missing_program').exists() else []),
   'projects':{'test':{'history':[],'default':'/home/u','pinned':''}},'settings':settings,'language':'en','setup_needed':welcome,'theme':{}}
  elif m=='settings.update':settings.update(p['values']);r=settings
  elif m=='features.summary' and Path('slow_summary').exists():Path('slow_summary').unlink();time.sleep(4);r=json.loads(Path('summary.json').read_text())
@@ -82,12 +90,34 @@ for line in sys.stdin:
  elif m=='window.popup':r={'placed':True,'x':10,'y':40,'width':p['width'],'height':p['height']}
  elif m=='agents.usage_refresh':tasks['usage']={'ok':True};r={'task':'usage'}
  elif m=='app.theme':r={'theme':json.loads(Path('theme.json').read_text()) if Path('theme.json').exists() else {}}
- elif m=='addons.list':r={'addons':[addon]+([new_addon] if installed else [])+([{**addon,'id':'agent-codex','name':'Codex','enabled':True,'state':'loaded','loaded':True,'provides':['codex']}] if Path('missing_program').exists() else [])+([{**addon,'id':'llm-vllm','name':'vLLM','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['vllm'],'capabilities':['provider','installer']},{**addon,'id':'llm-fixture','name':'Fixture provider','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['fixture'],'capabilities':['provider','installer']},{**addon,'id':'providers-online','name':'Online providers','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['anthropic'],'capabilities':['provider']}] if Path('missing_runtime').exists() else [])}
+ elif m=='addons.set_enabled' and desktop_addons:
+  chosen=next(a for a in desktop_addons if a['id']==p['id']);chosen.update(enabled=p['enabled'],state='loaded');r={'addons':desktop_addons}
+ elif m=='addons.list':r={'addons':[addon]+desktop_addons+([new_addon] if installed else [])+([{**addon,'id':'agent-codex','name':'Codex','enabled':True,'state':'loaded','loaded':True,'provides':['codex']}] if Path('missing_program').exists() else [])+([{**addon,'id':'llm-ollama','name':'Ollama','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['ollama'],'capabilities':['provider','installer']},{**addon,'id':'llm-vllm','name':'vLLM','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['vllm'],'capabilities':['provider','installer']},{**addon,'id':'llm-fixture','name':'Fixture provider','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['fixture'],'capabilities':['provider','installer']},{**addon,'id':'providers-online','name':'Online providers','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['anthropic'],'capabilities':['provider']}] if Path('missing_runtime').exists() else [])}
  elif m=='system.cached':r={'nodes':[],'edges':[],'notes':[],'helpers':[]}
  elif m=='map.snapshot' and Path('switch').exists():r={'nodes':nodes+[{'id':'model:runtime:fixture:other-model','kind':'model','column':3,'label':'other-model','detail':''}],'edges':[{'source':'agent:test','target':'runtime:fixture','kind':'uses'},{'source':'agent:test','target':'model:runtime:fixture:example-model','kind':'default'}]+[{'source':'runtime:fixture','target':'model:runtime:fixture:'+n,'kind':'serves'} for n in ('example-model','other-model')],'activity':{},'pending':False}
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
- elif m=='agents.action_preview':r={'action':p['action'],'name':'Codex','command':p['command'],'commands':['mise use -g codex'],'data':[],'runnable':True,'note':'','url':''}
+ elif m=='agents.action_preview' and desktop_addons:
+  chosen=next(a for a in desktop_addons if a['provides']==[p['command']] and a['enabled'])
+  r={**p,'name':chosen['name'],'commands':['review '+p['command']],'data':[],'runnable':True,'external':True,'preview':'agent-handle','url':'','note':''}
+ elif m=='agents.action_preview' and 'effort' in p:
+  r={**p,'name':'Test agent','commands':['test --effort '+p['effort']],'data':[],'runnable':True,'note':'Please answer.','preview':'trial','url':''}
+  if Path('trial_mismatch').exists():
+   key=Path('trial_mismatch').read_text()
+   if key=='missing':del r['effort']
+   else:r[key]='wrong'
+ elif m=='agents.action_apply' and p.get('preview')=='trial':r={'ok':True}
+ elif m=='agents.action_preview' and p['action'] in ('repair','update'):
+  manual=Path('manual_action').exists()
+  r={'action':p['action'],'name':'Test agent','command':p['command'],'commands':[] if manual else ['mise install --force test@1.0' if p['action']=='repair' else 'mise upgrade test'],'data':[],'runnable':not manual,'note':'Use the original installer or package manager to repair or update this agent.' if manual else '','preview':None if manual else 'agent-handle','url':'','external':True}
+ elif m=='agents.action_apply' and p.get('preview')=='agent-handle':r={'external':True}
+ elif m=='agents.action_preview':
+  if p.get('install_root')=='/bad':print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
+  r={'action':p['action'],'name':'Codex','command':p['command'],'commands':['mise use -g codex'],'data':[],'runnable':True,'note':'','url':''}
+  if 'install_root' in p:
+   root=p['install_root']
+   r['install_folder']=root+'/mise-installs' if root else ''
+   if root:r['commands']=['mise install --shared '+r['install_folder']+' codex']
  elif m=='agents.traffic':r={'available':True,'agents':{}}
  elif m=='agents.halt_preview':r={'instances':[{'label':'PID 42','preview':'halt-42'}]}
  elif m=='system.refresh':
@@ -133,6 +163,7 @@ for line in sys.stdin:
   if not Path('cancel_ignored').exists():cancelled.add(p['task'])
   r={'ok':True}
  elif m=='tasks.status' and p['task'] in cancelled:r={'state':'cancelled'}
+ elif m=='tasks.status' and p['task']=='measure' and Path('hold_measurement').exists():r={'state':'running'}
  elif m=='tasks.status' and p['task']=='guide' and Path('guide_status_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='guide.snapshot':
   cancelled.discard('guide')
@@ -148,9 +179,26 @@ for line in sys.stdin:
   tasks['ipreview']={'installer':'inst-1','kind':p['kind'],'key':p['key'],'name':'llama.cpp','version':'b9000-'+p.get('build','vulkan'),'size':10,
    'files':[{'name':'llama.tar.gz','size':10}],'folder':'/home/u/.local/share/maprisma/llamacpp','models':'/home/u/.local/share/maprisma/llamacpp/models',
    'gpu':{'vendor':'amd','name':'AMD · card1'},'build':p.get('build','vulkan'),'builds':[['vulkan','Vulkan'],['cpu','CPU']],'has_service':True}
+  if 'install_root' in p:
+   dest=(p['install_root'] or '/home/u/.local/share/maprisma')+'/llamacpp'
+   tasks['ipreview'].update(install_folder=dest,folder=dest,models=dest+'/models')
+   if p['install_root']:tasks['ipreview']['installer']='new-location'
+  if 'maintenance' in p:
+   tasks['ipreview'].update(maintenance=p['maintenance'],current_version='b8000-vulkan',install_folder='/drive/llamacpp',folder='/drive/llamacpp')
+   if Path('manual_action').exists():tasks['ipreview']={'manual':True,'kind':p['kind'],'key':p['key'],'name':'llama.cpp','reason':'external','path':'/original/llama-server'}
+   if Path('legacy_preview').exists():tasks['ipreview'].pop('maintenance',None)
   r={'task':'ipreview'}
  elif m=='installers.install':installed_runtime=True;tasks['iinstall']={'ok':True,'kind':'runtime','key':'llamacpp','version':'b9000'};r={'task':'iinstall'}
- elif m=='agents.details':r={'model':'','plan':'','providers':[],'limits':[],'today_prompts':0,'today_sessions':0,'today_tokens':0,'actions':{}}
+ elif m=='desktop.clients' and desktop_addons:
+  r={'clients':[{'id':'chatgpt' if a['id']=='agent-chatgpt' else 'claude','name':a['name'],'installed':desktop_installed,'web_url':'https://example.test/','install_command':a['provides'][0] if a['enabled'] else None} for a in desktop_addons]}
+ elif m=='desktop.clients':r={'clients':[{'id':i,'name':n,'installed':i!='chatgpt','shared_app':'ChatGPT' if i=='codex' else None,'web_url':'https://example.test/'+i} for i,n in [('codex','Codex'),('chatgpt','ChatGPT'),('claude','Claude')]]}
+ elif m=='desktop.launch_client':r={'opened':True}
+ elif m=='agents.ollama_models':r={'running':not Path('stopped').exists(),'models':[] if Path('empty_models').exists() else ['small:1b','test:2b']}
+ elif m=='agents.details' and desktop_addons:
+  r={'command':p['command'],'actions':{'install':not desktop_installed,'repair':False,'update':False}}
+ elif m=='agents.details' and Path('trial_details').exists():
+  r={'command':'other' if Path('wrong_agent').exists() else p['command'],'model':'Moon','plan':'','providers':[{'name':'Cloud','active':True,'local':False},{'name':'Other','active':False,'local':False}],'limits':[],'today_prompts':0,'today_tokens':42,'actions':{'verify_effort':not Path('trial_disabled').exists(),'ollama_session':Path('offer_ollama').exists()}}
+ elif m=='agents.details':r={'model':'','plan':'','providers':[],'limits':[],'today_prompts':0,'today_sessions':0,'today_tokens':0,'actions':{'update':True,'repair':True,'install':True} if Path('agent_maintenance').exists() else {}}
  elif m=='agents.security':r={'agent':'test','name':'Test agent','known':True,'level':'high','rules':[],'files':[],'note':'',
   'settings':[{'key':'ask','title':'Asks first','explain':'','editable':True,'current':'never','default':'always','recommended':'always',
    'choices':[{'value':'always','label':'Always','explain':'','risk':1},{'value':'never','label':'Never','explain':'','risk':3}]}],
@@ -163,6 +211,24 @@ for line in sys.stdin:
     'publisher':{'kind':'','who':''},'options':[{'option':'opt-time','kind':'pypi','label':'pypi · mcp-server-time 1.0','runnable':True,'command':'uvx',
      'args':['mcp-server-time==1.0'],'env':[],'url':'','headers':[],'needs':[],'on_command_line':[]}]}}]}
   r={'task':'mcpcat'}
+ elif m=='models.setup' and Path('switch').exists():
+  tasks['setup']={'paths':[{'agent':'test','model':'example-model','active':True,'available':True}],'shared':['test']};r={'task':'setup'}
+ elif m=='models.setup' and Path('comparison').exists():
+  tasks['setup']={'paths':[{'agent':'pi','model':'Big','active':True,'available':True,'loaded':True,'benchmark':True}],'shared':['pi']};r={'task':'setup'}
+ elif m=='models.candidates':
+  tasks['discover']={'candidates':[{'agent':'pi','key':'llamacpp','model':'Big','revision':'changed' if Path('stale_comparison').exists() else 'initial'},{'agent':'hermes','key':'ollama','model':'Small','revision':'second'}]};r={'task':'discover'}
+ elif m=='models.compare':
+  tasks['compare']={'goal':p['goal'],'rows':[{**v,'passed':3 if v['agent']=='pi' else 1,'agent_ms':123,'file_ms':123,'combined_ms':246} for v in p['candidates']],'winner':0};r={'task':'compare'}
+ elif m=='models.config' and Path('switch').exists():
+  v=configuration(p['key']);v['models']=[{'name':'example-model','size':1<<30,'meta':{}}]
+  tasks['config']=v;r={'task':'config'}
+ elif m=='models.config' and Path('comparison').exists():
+  v=configuration(p['key'],'Big',p.get('profile','balanced'));v.update(models=[{'name':'Big','size':1<<30,'meta':{}}],scope_models=['Big'])
+  v['schema'][0]['scope']='per_model'
+  v['schema'].append({'id':'ctx-size','role':'context','label':'Context','scope':'per_model','verified':True,'type':'int','default':4096,'importance':'main','writer':'fixture','restart':'service'})
+  v['current']['ctx-size']=4096
+  v['recommended'].append({'id':'ctx-size','recommended':4096,'current':4096,'source':'calculated','reason':'OK'})
+  tasks['config']=v;r={'task':'config'}
  elif m=='models.config' and Path('config_busy').exists():print(json.dumps({'id':q['id'],'error':{'code':'busy'}}),flush=True);continue
  elif m=='models.config' and Path('model_gone').exists() and p.get('model')=='gone-model':r={'task':'config_gone'}
  elif m=='models.config':tasks['config']=configuration(p['key'],p.get('model','*'),p.get('profile','balanced'));tasks['tune_slow']=tasks['config'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'config'}
@@ -171,6 +237,7 @@ for line in sys.stdin:
  elif m=='models.config_preview':r={'ok':True,'plan':'opaque-tune','empty':False,'files':[{'path':'~/.config/x.ini','added':1,'removed':0}],'links_add':[],'links_remove':[],'item':'Fixture provider','notes':[],'warnings':[],'restart':'service','focus':['runtime:fixture']}
  elif m=='models.tuning' and Path('slots_full').exists():Path('slots_full').unlink();print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='models.tuning' and p.get('key')=='llamacpp' and Path('llama').exists():tasks['tune']={'runtime':'llama.cpp','key':'llamacpp','gpu':'GPU','vram':24<<30,'stacks':['Vulkan'],'build':'vulkan','builds':[],'devices':'','settings':{'*':{}},'tuning':{},'per_model':True,'models':[],'loaded':[],'vram_used':0,'helpers':[],'build_path':'/x/llama-server','untuned':[] if Path('tuned').exists() else ['Big']};r={'task':'tune'}
+ elif m=='models.tune' and Path('smaller_trial').exists():tasks['measure']={'plan':'opaque-measure','empty':True,'item':'llama.cpp','models':[],'skipped':[{'name':'Big','reason':'Current context kept. To shorten it, use Advanced.','ctx':90112,'ubatch':512}],'notes':[]};r={'task':'measure'}
  elif m=='models.tune' and Path('card_busy').exists():tasks['measure']={'refused':'The card is in use: a model is loaded in llama.cpp. Measure again when it is idle.','item':'llama.cpp','models':[],'skipped':[],'notes':[]};r={'task':'measure'}
  elif m=='models.tune':tasks['measure']={'plan':'opaque-measure','empty':False,'files':[{'path':'~/.config/llama.cpp/models.ini','added':5,'removed':1}],'links_add':[],'links_remove':[],'item':'llama.cpp','build':'vulkan','models':[{'name':'Big','ctx':131072,'ubatch':1024,'batch':2048,'pp':8500,'tg':235}],'skipped':[],'notes':[],'focus':['runtime:llamacpp']};r={'task':'measure'}
  elif m=='models.tuning':tasks['tune']={'runtime':'Fixture provider','key':'fixture','gpu':'GPU','vram':8<<30,'stacks':[],'build':'','builds':[],'devices':'','settings':{'*':{}},'tuning':{'mode':['a|b','A mode']},'per_model':False,'models':[],'loaded':[],'vram_used':0,'helpers':[{'command':'test','name':'Test agent'}]};tasks['tune_slow']=tasks['tune'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'tune'}
@@ -179,6 +246,7 @@ for line in sys.stdin:
  elif m=='models.slots_preview' and Path('no-slots').exists():r={'empty':True}
  elif m=='models.slots_preview':r={'plan':'opaque-slots','empty':False,'files':[{'path':'~/.config/llama.cpp/server.env','added':1,'removed':0}],'links_add':[],'links_remove':[],'notes':['Fixture provider keeps 2 models loaded at once'],'warnings':['Too big together.'],'reload':True,'focus':['runtime:fixture']}
  elif m=='models.slots_reload':r={'ok':True}
+ elif m=='updates.check' and Path('provider_update').exists():tasks['up']={'updates':[{'kind':'runtime','column':'providers','key':'llamacpp','name':'llama.cpp','current':'b8000','available':'b9000','command':[],'page':True}]};r={'task':'up'}
  elif m=='updates.check':tasks['up']={'updates':[{'kind':'agent','column':'agents','key':'test','name':'Test agent','current':'1.0','available':'1.1','command':['mise','upgrade','test'],'page':False}]};r={'task':'up'}
  elif m=='updates.run':r=({'started':True} if p.get('running_ok') else {'started':False,'running':1,'here':0})
  elif m=='checks.mcp_check':tasks['mcpc']={'on':True,'summary':'1 update','servers':2,'agent':'Test agent','task_agent':'Test agent','due':False,'updates':[{'name':'fetch','column':'mcp','app':'@acme/fetch-mcp','current':'1.4.2','latest':'1.5.0','url':'https://www.npmjs.com/package/@acme/fetch-mcp','notes':'Faster.','source':'npm','program':'','on_pc':False,'text':'MCP server fetch 1.5.0 is available (you have 1.4.2)'}]};r={'task':'mcpc'}
@@ -500,8 +568,11 @@ void main() {
         beforeStart: (dir) => File('${dir.path}/missing_runtime').createSync(),
       );
       await settleService(tester);
-      if (Platform.isWindows && !windowsInstallAvailable('runtime', 'vllm')) {
+      if (Platform.isLinux) {
         expect(find.byKey(const ValueKey('card-missing-vllm')), findsNothing);
+      }
+      if (Platform.isWindows && !windowsInstallAvailable('runtime', 'ollama')) {
+        expect(find.byKey(const ValueKey('card-missing-ollama')), findsNothing);
         expect(
           requests(dir).where((q) => q['method'] == 'installers.preview'),
           isEmpty,
@@ -509,19 +580,23 @@ void main() {
         await unmountApp(tester);
         return;
       }
-      expect(find.byKey(const ValueKey('card-missing-vllm')), findsOneWidget);
+      expect(find.byKey(const ValueKey('card-missing-ollama')), findsOneWidget);
       // Installed (a box on the map) or no installer: no such card.
       expect(find.byKey(const ValueKey('card-missing-fixture')), findsNothing);
       expect(
         find.byKey(const ValueKey('card-missing-anthropic')),
         findsNothing,
       );
-      await tester.tap(find.text('vLLM · Not installed'));
+      await tester.tap(find.text('Ollama · Not installed'));
       await settleService(tester);
       final asked = requests(
         dir,
       ).where((q) => q['method'] == 'installers.preview').toList();
-      expect(asked.single['params'], {'kind': 'runtime', 'key': 'vllm'});
+      expect(asked.single['params'], {
+        'kind': 'runtime',
+        'key': 'ollama',
+        'install_root': '',
+      });
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleService(tester);
       await unmountApp(tester);
@@ -558,6 +633,24 @@ void main() {
       expect(asked.single['params'], containsPair('action', 'install'));
       // The normal review shows what runs before anything is installed.
       expect(find.text('mise use -g codex'), findsOneWidget);
+      tester
+          .widget<InstallFolder>(find.byType(InstallFolder))
+          .onChanged('/bad');
+      await settleService(tester);
+      expect(find.text('Folder unavailable'), findsOneWidget);
+      expect(find.text('mise use -g codex'), findsOneWidget);
+      tester
+          .widget<InstallFolder>(find.byType(InstallFolder))
+          .onChanged('/drive');
+      await settleService(tester);
+      expect(
+        find.text('mise install --shared /drive/mise-installs codex'),
+        findsOneWidget,
+      );
+      expect(
+        requests(dir).where((q) => q['method'] == 'agents.action_apply'),
+        isEmpty,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleService(tester);
       await unmountApp(tester);
@@ -809,13 +902,75 @@ void main() {
     },
   );
 
+  void enableAutomaticTuning(Directory dir) {
+    File(
+      '${dir.path}/start-settings.json',
+    ).writeAsStringSync(jsonEncode({'llama_auto_tune': true}));
+  }
+
   testWidgets(
-    'llama.cpp models not measured for the build are tuned once at start, with Undo',
+    'automatic tuning stays off on startup and resumed download by default',
     (tester) async {
       final dir = await mountApp(
         tester,
         supportsModelTuning: true,
         beforeStart: (dir) => File('${dir.path}/llama').writeAsStringSync(''),
+        interrupted: true,
+      );
+      await settleService(tester);
+      await tester.tap(find.text('Continue').first);
+      await settleService(tester);
+      final methods = requests(dir).map((q) => q['method']);
+      expect(methods, contains('jobs.continue'));
+      expect(methods, isNot(contains('models.tuning')));
+      expect(methods, isNot(contains('models.tune')));
+      expect(methods, isNot(contains('connections.apply')));
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'turning off automatic tuning cancels an active measurement without applying',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        supportsModelTuning: true,
+        beforeStart: (dir) {
+          enableAutomaticTuning(dir);
+          File('${dir.path}/llama').writeAsStringSync('');
+          File('${dir.path}/hold_measurement').writeAsStringSync('');
+        },
+      );
+      await settleService(tester, waitForReplies: false);
+      expect(requests(dir).any((q) => q['method'] == 'models.tune'), isTrue);
+      await tester.tap(find.byTooltip('Settings').first);
+      await settleService(tester, waitForReplies: false);
+      final view = tester.widget<SettingsView>(find.byType(SettingsView));
+      unawaited(view.onUpdate({'llama_auto_tune': false}));
+      await settleService(tester);
+      final log = requests(dir);
+      expect(
+        log.where(
+          (q) =>
+              q['method'] == 'tasks.cancel' && q['params']['task'] == 'measure',
+        ),
+        hasLength(1),
+      );
+      expect(log.where((q) => q['method'] == 'connections.apply'), isEmpty);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'opted-in llama.cpp models are tuned once per build at startup, with Undo',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        supportsModelTuning: true,
+        beforeStart: (dir) {
+          enableAutomaticTuning(dir);
+          File('${dir.path}/llama').writeAsStringSync('');
+        },
       );
       List<Map> calls(String method) =>
           requests(dir).where((q) => q['method'] == method).toList();
@@ -861,6 +1016,7 @@ void main() {
         tester,
         supportsModelTuning: true,
         beforeStart: (dir) {
+          enableAutomaticTuning(dir);
           File('${dir.path}/llama').writeAsStringSync('');
           File('${dir.path}/slots_full').writeAsStringSync('');
         },
@@ -900,6 +1056,7 @@ void main() {
       tester,
       supportsModelTuning: true,
       beforeStart: (dir) {
+        enableAutomaticTuning(dir);
         File('${dir.path}/llama').writeAsStringSync('');
         File('${dir.path}/tuned').writeAsStringSync(''); // nothing at start
       },
@@ -1801,6 +1958,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('performance-fixture')));
     await settleService(tester);
     expect(find.text('A mode'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('config-mode')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('b').last);
@@ -1852,7 +2011,48 @@ void main() {
     await unmountApp(tester);
   }, skip: !Platform.isWindows);
 
-  testWidgets('diagnostics keeps a refused measurement visible', (
+  testWidgets(
+    'a changed comparison winner exits review and keeps the warning visible',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final name in ['llama', 'tuned', 'card_busy', 'comparison']) {
+            File('${dir.path}/$name').createSync();
+          }
+        },
+      );
+      await openFromHelp(tester, 'Providers and models');
+      Future<void> tap(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await settleService(tester);
+      }
+
+      await tap(find.byKey(const ValueKey('diagnostics-llamacpp')));
+      await tap(find.byKey(const ValueKey('compare-setups')));
+      await tap(find.text('Run comparison'));
+      await tap(find.text('Review in Tuning'));
+      final apply = find.byKey(const ValueKey('config-apply'));
+      await tap(apply);
+      File('${dir.path}/stale_comparison').createSync();
+      await tap(find.widgetWithText(FilledButton, 'Apply'));
+      expect(apply, findsNothing);
+      expect(find.textContaining('This setup changed'), findsOneWidget);
+      expect(find.text('Preview'), findsNothing);
+      // A refused Apply must also release the modal progress card.
+      await tap(find.byKey(const ValueKey('diagnostics-llamacpp')));
+      expect(find.byKey(const ValueKey('compare-setups')), findsOneWidget);
+      expect(
+        requests(dir).where((q) => q['method'] == 'connections.apply'),
+        isEmpty,
+      );
+      await unmountApp(tester);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  testWidgets('diagnostics never starts tuning or applies changes', (
     tester,
   ) async {
     final dir = await mountApp(
@@ -1868,21 +2068,48 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await settleService(tester);
-    final test = find.widgetWithText(FilledButton, 'Measure and tune');
-    await tester.ensureVisible(test);
-    await tester.tap(test);
-    await settleService(tester);
+    expect(find.text('Measure and tune'), findsNothing);
+    expect(find.text('Test all models'), findsNothing);
     expect(
-      find.textContaining('a model is loaded in llama.cpp'),
-      findsOneWidget,
+      requests(dir).where(
+        (q) => [
+          'models.tune',
+          'connections.apply',
+          'models.config_preview',
+        ].contains(q['method']),
+      ),
+      isEmpty,
     );
-    expect(test, findsOneWidget);
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('Measure and tune shows a smaller result without applying it', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      supportsModelTuning: true,
+      beforeStart: (dir) {
+        for (final name in ['llama', 'tuned', 'smaller_trial']) {
+          File('${dir.path}/$name').createSync();
+        }
+      },
+    );
+    await openFromHelp(tester, 'Providers and models');
+    await tester.tap(find.byKey(const ValueKey('performance-llamacpp')));
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('tune-all')));
+    await settleService(tester);
+    expect(find.textContaining('Measured context 90112'), findsOneWidget);
+    expect(find.textContaining('Physical batch size 512'), findsOneWidget);
+    expect(find.textContaining('To shorten it, use Advanced.'), findsOneWidget);
+    expect(find.textContaining('Not measured:'), findsNothing);
     expect(
       requests(dir).where((q) => q['method'] == 'connections.apply'),
       isEmpty,
     );
     await unmountApp(tester);
-  }, skip: !Platform.isLinux);
+  });
 
   testWidgets('Measure and tune says why when the card is in use', (
     tester,
@@ -1936,6 +2163,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('gone-model').last);
         await settleService(tester);
+        await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('config-mode')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('b').last);
@@ -1990,6 +2219,8 @@ void main() {
     await openFromHelp(tester, 'Providers and models');
     await tester.tap(find.byKey(const ValueKey('performance-fixture')));
     await settleService(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('config-mode')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('config-mode')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('b').last);
@@ -2175,7 +2406,7 @@ void main() {
     await settleService(tester);
     expect(
       requests(dir).lastWhere((q) => q['method'] == 'models.tune')['params'],
-      {'key': 'llamacpp', 'models': null},
+      {'key': 'llamacpp', 'models': null, 'goal': 'balanced'},
     );
     expect(
       find.textContaining(
@@ -2625,6 +2856,175 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets(
+    'provider maintenance fixes destination, build and service without a fresh install',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          File('${dir.path}/llama').createSync();
+        },
+      );
+      await openFromHelp(tester, 'Providers and models');
+      for (final (action, label) in [
+        ('repair', 'Repair'),
+        ('update', 'Update'),
+      ]) {
+        final button = find.byKey(ValueKey('provider-$action-llamacpp'));
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await settleService(tester);
+        expect(
+          requests(
+            dir,
+          ).lastWhere((q) => q['method'] == 'installers.preview')['params'],
+          {'kind': 'runtime', 'key': 'llamacpp', 'maintenance': action},
+        );
+        expect(
+          find.textContaining('b8000-vulkan → b9000-vulkan'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('/drive/llamacpp'), findsOneWidget);
+        expect(find.byType(InstallFolder), findsNothing);
+        expect(find.text('Start at login'), findsNothing);
+        expect(find.text('Start now'), findsNothing);
+        expect(find.text('CPU'), findsNothing);
+        expect(
+          requests(dir).any((q) => q['method'] == 'installers.install'),
+          isFalse,
+        );
+        final confirm = find.widgetWithText(FilledButton, label);
+        expect(confirm, findsOneWidget);
+        await tester.tap(
+          action == 'repair' ? find.text('Cancel').last : confirm,
+        );
+        await settleService(tester);
+      }
+      expect(
+        requests(
+          dir,
+        ).singleWhere((q) => q['method'] == 'installers.install')['params'],
+        {'installer': 'inst-1', 'start_now': false, 'start_at_login': false},
+      );
+      await unmountApp(tester);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  testWidgets(
+    'provider maintenance update from the map uses a fixed preview and stops for manual or incompatible installs',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          File('${dir.path}/provider_update').createSync();
+          File('${dir.path}/manual_action').createSync();
+        },
+      );
+      await settleService(tester);
+      tester
+          .widget<AgentMap>(find.byKey(const ValueKey('ai-map')))
+          .onNodeUpdate!({'id': 'runtime:llamacpp'}, 'update_now');
+      await settleService(tester);
+      expect(
+        requests(
+          dir,
+        ).singleWhere((q) => q['method'] == 'installers.preview')['params'],
+        {'kind': 'runtime', 'key': 'llamacpp', 'maintenance': 'update'},
+      );
+      expect(find.textContaining('Use the original installer'), findsOneWidget);
+      expect(find.text('/original/llama-server'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Update'), findsNothing);
+      await tester.tap(find.text('Close').last);
+      await settleService(tester);
+      File('${dir.path}/manual_action').deleteSync();
+      File('${dir.path}/legacy_preview').createSync();
+      await settleService(tester);
+      tester
+          .widget<AgentMap>(find.byKey(const ValueKey('ai-map')))
+          .onNodeUpdate!({'id': 'runtime:llamacpp'}, 'update_now');
+      await settleService(tester);
+      expect(
+        find.textContaining('could not verify this installation'),
+        findsOneWidget,
+      );
+      expect(
+        requests(dir).any(
+          (q) =>
+              q['method'] == 'installers.install' ||
+              q['method'] == 'updates.run',
+        ),
+        isFalse,
+      );
+      await tester.tap(find.text('Close').last);
+      await settleService(tester);
+      await unmountApp(tester);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  testWidgets(
+    'agent maintenance reviews the active installer or gives manual guidance',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          File('${dir.path}/agent_maintenance').createSync();
+        },
+      );
+      tester
+          .widget<AgentMap>(find.byKey(const ValueKey('ai-map')))
+          .onAgent('test');
+      await settleService(tester);
+      expect(find.text('Install'), findsNothing);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Repair'));
+      await settleService(tester);
+      expect(
+        requests(
+          dir,
+        ).singleWhere((q) => q['method'] == 'agents.action_preview')['params'],
+        {'action': 'repair', 'command': 'test'},
+      );
+      expect(find.text('mise install --force test@1.0'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Repair'), findsOneWidget);
+      await tester.tap(find.text('Cancel').last);
+      await settleService(tester);
+      File('${dir.path}/manual_action').createSync();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Update'));
+      await settleService(tester);
+      expect(find.textContaining('Use the original installer'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Update'), findsNothing);
+      expect(
+        requests(dir).any(
+          (q) =>
+              q['method'] == 'agents.action_apply' ||
+              q['method'] == 'installers.preview',
+        ),
+        isFalse,
+      );
+      await tester.tap(find.text('Close').last);
+      await settleService(tester);
+      File('${dir.path}/manual_action').deleteSync();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Update'));
+      await settleService(tester);
+      expect(find.text('mise upgrade test'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Update'));
+      await settleService(tester);
+      expect(
+        requests(
+          dir,
+        ).singleWhere((q) => q['method'] == 'agents.action_apply')['params'],
+        {'preview': 'agent-handle'},
+      );
+      expect(
+        find.textContaining('This runs in a separate terminal'),
+        findsOneWidget,
+      );
+      await unmountApp(tester);
+    },
+    skip: !Platform.isLinux,
+  );
+
   testWidgets('steps taken from the guide return to it, refreshed', (
     tester,
   ) async {
@@ -2640,6 +3040,15 @@ void main() {
     await tester.ensureVisible(find.text('Start at login'));
     await tester.tap(find.text('Start at login'));
     await tester.pump();
+    tester
+        .widget<InstallFolder>(find.byType(InstallFolder))
+        .onChanged('/drive');
+    await settleService(tester);
+    expect(find.text('/drive/llamacpp/models'), findsOneWidget);
+    expect(
+      requests(dir).where((q) => q['method'] == 'installers.install'),
+      isEmpty,
+    );
     await tester.ensureVisible(find.widgetWithText(FilledButton, 'Install'));
     await tester.tap(find.widgetWithText(FilledButton, 'Install'));
     await settleService(tester);
@@ -2647,7 +3056,7 @@ void main() {
       dir,
     ).lastWhere((q) => q['method'] == 'installers.install');
     expect(install['params'], {
-      'installer': 'inst-1',
+      'installer': 'new-location',
       'start_now': false,
       'start_at_login': true,
     });
@@ -3709,6 +4118,495 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets(
+    'online trial reports missing usage and ignores inactive providers',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OnlineAgentSetup(
+              agent: const {'name': 'Fixture', 'version': ''},
+              info: const {
+                'providers': [
+                  {'name': 'Unavailable', 'active': false},
+                ],
+              },
+              tuning: true,
+              tr: (key) => key,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('not known'), findsNWidgets(4));
+      expect(find.text('Unavailable'), findsNothing);
+      expect(find.textContaining('online quota'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  Future<Directory> trialDetails(
+    WidgetTester tester, [
+    List<String> flags = const [],
+  ]) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        for (final flag in ['trial_details', ...flags]) {
+          File('${dir.path}/$flag').createSync();
+        }
+      },
+    );
+    tester
+        .widget<AgentMap>(find.byKey(const ValueKey('ai-map')))
+        .onAgent('test');
+    await settleService(tester);
+    return dir;
+  }
+
+  testWidgets(
+    'desktop clients keep installed and website choices separate without a CLI',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/no_cli').createSync(),
+      );
+      List<dynamic> launches() => requests(dir)
+          .where((q) => q['method'] == 'desktop.launch_client')
+          .map((q) => q['params'])
+          .toList();
+      await tester.tap(find.byKey(const ValueKey('desktop-clients')));
+      await settleService(tester);
+      expect(find.text('Open app'), findsOneWidget);
+      expect(find.text('Open app · ChatGPT'), findsOneWidget);
+      expect(find.text('Open website'), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('app-chatgpt')), findsNothing);
+      expect(launches(), isEmpty);
+      await tester.tap(find.byKey(const ValueKey('web-chatgpt')));
+      await settleService(tester);
+      tester.view.physicalSize = const Size(680, 900);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Desktop apps'));
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('app-claude')));
+      await settleService(tester);
+      expect(launches(), [
+        {'id': 'chatgpt', 'target': 'web'},
+        {'id': 'claude', 'target': 'desktop'},
+      ]);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'desktop add-ons enable independently and require install review',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/desktop_addons').createSync(),
+      );
+      List<dynamic> params(String method) => requests(
+        dir,
+      ).where((q) => q['method'] == method).map((q) => q['params']).toList();
+      final clients = find.byKey(const ValueKey('desktop-clients'));
+      await tester.tap(clients);
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('install-claude')), findsNothing);
+      await tester.tap(find.text('Close').last);
+      await settleService(tester);
+      tester.widget<AgentMap>(find.byType(AgentMap)).onExpandGroup!(1);
+      await settleService(tester);
+      for (final name in ['Claude Desktop', 'ChatGPT']) {
+        final row = find.widgetWithText(ListTile, '$name · 1.0');
+        await tester.ensureVisible(row);
+        await tester.tap(
+          find.descendant(of: row, matching: find.byTooltip('Actions')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Switch on'));
+        await settleService(tester);
+      }
+      expect(params('addons.set_enabled'), [
+        {'id': 'agent-claude-desktop', 'enabled': true},
+        {'id': 'agent-chatgpt', 'enabled': true},
+      ]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await settleService(tester);
+      for (final (id, command) in [
+        ('claude', 'claude-desktop'),
+        ('chatgpt', 'chatgpt'),
+      ]) {
+        await tester.tap(clients);
+        await settleService(tester);
+        await tester.tap(find.byKey(ValueKey('install-$id')));
+        await settleService(tester);
+        expect(params('agents.action_preview').last['command'], command);
+        expect(find.text('review $command'), findsOneWidget);
+        expect(params('agents.action_apply'), isEmpty);
+        await tester.tap(
+          find.text(id == 'claude' ? 'Cancel' : 'Continue').last,
+        );
+        await settleService(tester);
+      }
+      expect(params('agents.action_apply'), [
+        {'preview': 'agent-handle'},
+      ]);
+      expect(params('desktop.launch_client'), isEmpty);
+      expect(params('sessions.start'), isEmpty);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets('desktop add-ons open apps without terminal actions', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        File('${dir.path}/desktop_addons').createSync();
+        File('${dir.path}/desktop_installed').createSync();
+      },
+    );
+    final map = tester.widget<AgentMap>(find.byType(AgentMap));
+    final launch = tester.widget<IconButton>(
+      find.byKey(const ValueKey('start-agent-claude-desktop')),
+    );
+    expect(launch.tooltip, 'Open app');
+    expect(
+      find.byKey(const ValueKey('usage-agent-claude-desktop')),
+      findsNothing,
+    );
+    launch.onPressed!();
+    await settleService(tester);
+    for (final command in ['claude-desktop', 'chatgpt']) {
+      map.onAgent(command);
+      await settleService(tester);
+      final details = find.byType(AgentDetailsView);
+      for (final text in [
+        'Start',
+        'Start with Ollama',
+        'Repair',
+        'Update',
+        'Install',
+        'Connections',
+      ]) {
+        expect(
+          find.descendant(of: details, matching: find.text(text)),
+          findsNothing,
+        );
+      }
+      await tester.tap(
+        find.descendant(of: details, matching: find.text('Open app')),
+      );
+      await settleService(tester);
+    }
+    final calls = requests(dir);
+    expect(
+      calls
+          .where((q) => q['method'] == 'desktop.launch_client')
+          .map((q) => q['params']),
+      [
+        {'id': 'claude', 'target': 'desktop'},
+        {'id': 'claude', 'target': 'desktop'},
+        {'id': 'chatgpt', 'target': 'desktop'},
+      ],
+    );
+    expect(
+      calls.where(
+        (q) =>
+            q['method'] == 'agents.usage_refresh' &&
+            q['params']['command'] != 'test',
+      ),
+      isEmpty,
+    );
+    expect(calls.where((q) => q['method'] == 'sessions.start'), isEmpty);
+    expect(find.byType(TerminalView), findsNothing);
+    await unmountApp(tester);
+  });
+
+  testWidgets('temporary Ollama requires an explicit model and confirmation', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
+    List<dynamic> starts() => requests(dir)
+        .where((q) => q['method'] == 'sessions.start')
+        .map((q) => q['params'])
+        .toList();
+    final open = find.text('Start with Ollama');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await settleService(tester);
+    final start = find.byKey(const ValueKey('start-ollama-approved'));
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    expect(find.text('Default folder · /home/u'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settleService(tester);
+    expect(starts(), isEmpty);
+    await tester.tap(open);
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('ollama-model')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('test:2b').last);
+    await tester.pumpAndSettle();
+    expect(starts(), isEmpty);
+    await tester.tap(start);
+    await settleService(tester);
+    expect(starts(), [
+      {
+        'command': 'test',
+        'path': '/home/u',
+        'outside': false,
+        'ollama_model': 'test:2b',
+      },
+    ]);
+    await unmountApp(tester);
+  });
+
+  testWidgets('temporary Ollama leaves ordinary Start unchanged', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
+    await tester.ensureVisible(find.text('Start with Ollama'));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start · Default folder'));
+    await settleService(tester);
+    final calls = requests(dir);
+    expect(calls.where((q) => q['method'] == 'agents.ollama_models'), isEmpty);
+    expect(
+      calls.singleWhere((q) => q['method'] == 'sessions.start')['params'],
+      {'command': 'test', 'path': '/home/u', 'outside': false},
+    );
+    await unmountApp(tester);
+  });
+
+  for (final flag in ['stopped', 'empty_models', 'wrong_agent']) {
+    testWidgets('temporary Ollama never starts with $flag', (tester) async {
+      final dir = await trialDetails(tester, ['offer_ollama', flag]);
+      final open = find.text('Start with Ollama');
+      await tester.drag(find.byType(AgentDetailsView), const Offset(0, -550));
+      await settleService(tester);
+      if (flag == 'wrong_agent') {
+        expect(open, findsNothing);
+      } else {
+        await tester.ensureVisible(open);
+        await tester.tap(open);
+        await settleService(tester);
+        expect(
+          find.text(
+            flag == 'stopped'
+                ? 'Start Ollama, then try again.'
+                : 'Add a local model in Ollama, then try again.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('start-ollama-approved')),
+          findsNothing,
+        );
+      }
+      expect(
+        requests(dir).where((q) => q['method'] == 'sessions.start'),
+        isEmpty,
+      );
+      await unmountApp(tester);
+    });
+  }
+
+  testWidgets('online trial uses local observations then a separate review', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester);
+    final panel = find.byKey(const ValueKey('online-agent-setup'));
+    List<Map> calls(String method) =>
+        requests(dir).where((q) => q['method'] == method).toList();
+    await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+    await tester.pumpAndSettle();
+    for (final value in ['Cloud', 'Moon', '1.0', 'Prompts 0 · Tokens 42']) {
+      expect(
+        find.descendant(of: panel, matching: find.text(value)),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.descendant(of: panel, matching: find.text('Other')),
+      findsNothing,
+    );
+    expect(find.textContaining('cannot confirm sign-in'), findsOneWidget);
+    expect(find.byKey(const ValueKey('effort-review')), findsNothing);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    expect(calls('agents.action_preview'), isEmpty);
+
+    for (final effort in ['deep', 'quick']) {
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-normal')))
+            .selected,
+        isTrue,
+      );
+      expect(find.textContaining('online quota'), findsOneWidget);
+      final chip = find.byKey(ValueKey('effort-$effort'));
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('effort-review')));
+      await settleService(tester);
+      expect(calls('agents.action_preview').last['params'], {
+        'command': 'test',
+        'action': 'verify',
+        'effort': effort,
+      });
+      expect(calls('agents.action_apply'), isEmpty);
+      expect(find.textContaining('default account and model'), findsOneWidget);
+      expect(find.text('test --effort $effort'), findsOneWidget);
+      await tester.tap(
+        find.text(effort == 'deep' ? 'Cancel' : 'Continue').last,
+      );
+      await settleService(tester);
+    }
+    expect(calls('agents.action_apply').single['params'], {'preview': 'trial'});
+    expect(calls('settings.update'), isEmpty);
+    expect(calls('models.benchmark'), isEmpty);
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('online trial rejects old or mismatched previews', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester);
+    for (final mismatch in ['missing', 'command', 'action', 'effort']) {
+      File('${dir.path}/trial_mismatch').writeAsStringSync(mismatch);
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('effort-review')));
+      await settleService(tester);
+      expect(find.text('Please answer.'), findsNothing);
+    }
+    expect(
+      requests(dir).where((q) => q['method'] == 'agents.action_preview'),
+      hasLength(4),
+    );
+    expect(
+      requests(dir).any((q) => q['method'] == 'agents.action_apply'),
+      isFalse,
+    );
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('online trial checks identity and keeps local diagnostics', (
+    tester,
+  ) async {
+    for (final flag in ['wrong_agent', 'trial_disabled']) {
+      await trialDetails(tester, [flag]);
+      expect(find.byKey(const ValueKey('setup-tune')), findsNothing);
+      expect(find.byKey(const ValueKey('setup-diagnose')), findsNothing);
+      await unmountApp(tester);
+    }
+    final dir = await trialDetails(tester, ['switch']);
+    await tester.tap(find.byKey(const ValueKey('setup-tune')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Agent default'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('effort-review')), findsOneWidget);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent default'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text('Fixture provider'),
+      ),
+    );
+    await settleService(tester);
+    expect(find.byType(ProviderDiagnosticsView), findsOneWidget);
+    expect(
+      requests(dir).any((q) => q['method'] == 'agents.action_preview'),
+      isFalse,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets(
+    'right-click keeps management and connected agent Details offers setup',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final marker in ['switch', 'missing_runtime']) {
+            File('${dir.path}/$marker').createSync();
+          }
+        },
+      );
+      await settleService(tester);
+      for (final id in ['runtime:fixture', 'agent:test']) {
+        await tester.tap(
+          find.byKey(ValueKey('map-node-$id')),
+          buttons: kSecondaryMouseButton,
+        );
+        await settleService(tester);
+        final sheet = find.byType(BottomSheet);
+        expect(sheet, findsOneWidget);
+        for (final label in ['Diagnostics', 'Tuning', 'Setup']) {
+          expect(
+            find.descendant(of: sheet, matching: find.text(label)),
+            findsNothing,
+          );
+        }
+        await tester.tap(
+          find.descendant(
+            of: sheet,
+            matching: find.widgetWithText(TextButton, 'Details'),
+          ),
+        );
+        await settleService(tester);
+        if (id == 'runtime:fixture') {
+          expect(
+            find.byKey(const ValueKey('diagnostics-fixture')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('performance-fixture')),
+            findsOneWidget,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleService(tester);
+        }
+      }
+      expect(
+        requests(dir).where((q) => q['method'] == 'models.setup'),
+        isEmpty,
+      );
+      expect(find.byKey(const ValueKey('setup-tune')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+      await settleService(tester);
+      expect(find.byType(ProviderDiagnosticsView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await settleService(tester);
+      expect(
+        requests(
+          dir,
+        ).lastWhere((q) => q['method'] == 'models.config')['params']['key'],
+        'fixture',
+      );
+      final paths = requests(dir).where((q) => q['method'] == 'models.setup');
+      expect(paths.length, greaterThanOrEqualTo(2));
+      for (final path in paths) {
+        expect(path['params'], {'key': 'fixture', 'agent': 'test'});
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      await unmountApp(tester);
+    },
+  );
   testWidgets('Back, Esc and Backspace lead from details to the map', (
     tester,
   ) async {
@@ -3724,6 +4622,8 @@ void main() {
       await tester.tap(details);
       await settleService(tester);
       expect(find.text('Back'), findsOneWidget);
+      expect(find.byKey(const ValueKey('setup-diagnose')), findsNothing);
+      expect(find.byKey(const ValueKey('setup-tune')), findsNothing);
       await back();
       await settleService(tester);
       expect(find.text('Select an agent'), findsNothing);

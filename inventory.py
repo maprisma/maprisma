@@ -618,7 +618,7 @@ def jan(processes) -> Runtime:
     user service jan.service on JAN_PORT, serving the models of Jan's data folder."""
     rt = Runtime("jan", "Jan")
     rt.service, _env = unit_named("jan")
-    rt.installed = bool(rt.service) or JAN_ROOT.is_dir() or bool(shutil.which("jan"))
+    rt.installed = bool(rt.service) or JAN_ROOT.is_dir() or bool(shutil.which("jan") or shutil.which("jan-desktop"))
     # The port its service starts the engine on, else the usual one.
     unit = ad._read(HOME / ".config/systemd/user/jan.service") or "" if rt.service else ""
     found = re.search(r"--port[= ]+(\d{1,5})\b", unit)
