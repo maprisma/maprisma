@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'connect_apply.dart';
 import 'context.dart';
 import 'model_guard.dart';
+import 'llama_tune.dart' show trustedTuneProgram;
 import 'model_hub.dart' show boundedOutput;
 import 'provider_config.dart';
 import 'provider_config_files.dart';
@@ -275,6 +276,14 @@ Future<Map<String, dynamic>> _nativeStrata(
   String name,
   String goal,
 ) async {
+  if (Platform.isLinux) {
+    try {
+      binary = File(binary).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return _failed;
+    }
+    if (!trustedTuneProgram(binary)) return _failed;
+  }
   final (bytes, ok) = await boundedOutput(
     [
       binary,

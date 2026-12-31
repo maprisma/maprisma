@@ -70,6 +70,17 @@ void main() {
       )['ready'],
       isTrue,
     );
+    final modern = companion.renameSync(
+      companion.path.replaceFirst('claude-code-acp', 'claude-agent-acp'),
+    );
+    final detected = detectAgentAcp(
+      claude,
+      installed: true,
+      environment: {'PATH': modern.parent.path},
+    );
+    expect(detected['ready'], isTrue);
+    expect(detected['argv'], ['claude-agent-acp']);
+    expect(detected['project_enforced'], isFalse);
   });
 
   test(

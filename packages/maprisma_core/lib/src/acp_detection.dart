@@ -35,13 +35,22 @@ Map<String, dynamic> detectAgentAcp(
     for (final word in acp['argv'] as List? ?? const [])
       if (word is String) word,
   ];
-  final companion = acp['companion'] as String?;
+  var companion = acp['companion'] as String?;
   final caps = <String, bool>{
     for (final entry in (acp['capabilities'] as Map? ?? const {}).entries)
       if (entry.key is String && entry.value is bool)
         entry.key as String: entry.value as bool,
   };
   final pathEnv = _envValue(environment, 'PATH') ?? '';
+  // Keep the installed signed adapter usable with either generation of
+  // the Claude bridge. Never change project enforcement during discovery.
+  if (companion == 'claude-code-acp' &&
+      argv.length == 1 &&
+      argv.first == companion &&
+      whichIn('claude-agent-acp', pathEnv) != null) {
+    companion = 'claude-agent-acp';
+    argv[0] = companion;
+  }
   final companionFound = companion == null || companion.isEmpty
       ? installed
       : (whichIn(companion, pathEnv) != null);

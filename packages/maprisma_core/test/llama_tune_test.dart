@@ -70,6 +70,13 @@ void main() {
     binary = p.join(root.path, 'llama', 'llama-server');
     File(binary).writeAsStringSync('');
     File('${root.path}/llama/llama-bench').writeAsStringSync('');
+    if (Platform.isLinux) {
+      Process.runSync('/usr/bin/chmod', [
+        '700',
+        binary,
+        '${root.path}/llama/llama-bench',
+      ]);
+    }
     File('${root.path}/server.env').writeAsStringSync(
       '# comment\nLLAMA_ARG_PORT=8080\nGGML_VK_VISIBLE_DEVICES=0\n',
     );
@@ -218,6 +225,9 @@ void main() {
       File(execPath).writeAsStringSync(
         '#!/usr/bin/env bash\nexport LD_LIBRARY_PATH=/rocm/lib\nexec $binary "\$@"\n',
       );
+      if (Platform.isLinux) {
+        Process.runSync('/usr/bin/chmod', ['700', execPath]);
+      }
       // Stopped: the script is all there is; its build is not known.
       var built = (await tuner().build())!;
       expect(built.script, isTrue);
