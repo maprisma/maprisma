@@ -637,6 +637,9 @@ class CoreClient {
     'profile': profile,
   });
 
+  Future<Map<String, dynamic>> modelsMonitor({required String key}) =>
+      transport.call('models.monitor', {'key': key});
+
   Future<Map<String, dynamic>> modelsRemoveApply({required Object? removal}) =>
       transport.call('models.remove_apply', {'removal': removal});
 
@@ -644,6 +647,11 @@ class CoreClient {
     required Object? key,
     required Object? model,
   }) => transport.call('models.remove_preview', {'key': key, 'model': model});
+
+  Future<Map<String, dynamic>> modelsSetup({
+    String? agent,
+    required String key,
+  }) => transport.call('models.setup', {'agent': ?agent, 'key': key});
 
   Future<Map<String, dynamic>> modelsSlotsPreview([
     Map<String, dynamic> params = const {},
