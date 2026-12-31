@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,9 +104,15 @@ void main() {
         ),
       );
       final transport = _ClosingTransport(connected: true);
+      final drained = Completer<void>();
+      final shutdownsAtDrain = <int>[];
       await tester.pumpWidget(
         MaprismaApp(
           connectBackend: () async => Backend.fromTransport(transport),
+          finishLinuxFrame: () {
+            shutdownsAtDrain.add(transport.shutdowns);
+            return drained.future;
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -113,14 +121,60 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(destroyed, isFalse);
       expect(transport.shutdowns, 0);
+      expect(shutdownsAtDrain, isEmpty);
       transport.refuseShutdown = false;
       state.onWindowClose();
       await tester.pump(const Duration(milliseconds: 100));
+      expect(shutdownsAtDrain, [1]);
+      expect(destroyed, isFalse);
+      drained.complete();
+      await tester.pump();
+      expect(shutdownsAtDrain, [1, 1]);
       expect(destroyed, isTrue);
       expect(transport.shutdowns, 1);
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  for (final stalls in [true, false]) {
+    testWidgets(
+      'a renderer that ${stalls ? "stalls" : "fails"} cannot trap close',
+      (tester) async {
+        var destroyed = false;
+        const channel = MethodChannel('window_manager');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'destroy') destroyed = true;
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final transport = _ClosingTransport(connected: false);
+        final lateFrame = Completer<void>();
+        var frames = 0;
+        await tester.pumpWidget(
+          MaprismaApp(
+            connectBackend: () async => Backend.fromTransport(transport),
+            finishLinuxFrame: () {
+              frames++;
+              if (stalls) return lateFrame.future;
+              throw StateError('Renderer unavailable');
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        final dynamic state = tester.state(find.byType(MaprismaApp));
+        state.onWindowClose();
+        await tester.pump();
+        expect(destroyed, !stalls);
+        await tester.pump(const Duration(seconds: 2));
+        expect(destroyed, isTrue);
+        lateFrame.complete();
+        await tester.pump();
+        expect(frames, 1);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   testWidgets(
     'a failed summary keeps the running agents for the close question',
@@ -144,9 +198,13 @@ void main() {
         ..summaries = [
           {'running': 1, 'pausing': 0, 'connected': true},
         ];
+      var draining = false;
       await tester.pumpWidget(
         MaprismaApp(
           connectBackend: () async => Backend.fromTransport(transport),
+          finishLinuxFrame: () async {
+            draining = true;
+          },
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));
@@ -163,6 +221,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(destroyed, isFalse);
+      expect(draining, isFalse);
       await tester.pumpWidget(const SizedBox());
     },
   );

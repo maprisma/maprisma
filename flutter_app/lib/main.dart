@@ -27,6 +27,7 @@ import 'package:maprisma_ui/settings.dart' show TrayStrings, WindowsTrayClient;
 import 'package:maprisma_ui/update.dart';
 
 import 'backend.dart';
+import 'linux_window_binding.dart';
 import 'map_benchmark.dart';
 import 'map_snapshot.dart';
 import 'task_card.dart';
@@ -106,6 +107,7 @@ void main(List<String> args) async {
     runApp(MapBenchmark(options: options));
     return;
   }
+  final linuxBinding = Platform.isLinux ? LinuxWindowBinding() : null;
   WidgetsFlutterBinding.ensureInitialized();
   installMaprismaErrorHandlers(appId: 'maprisma');
   await windowManager.ensureInitialized();
@@ -125,6 +127,7 @@ void main(List<String> args) async {
   if (size != null) await windowManager.setSize(size);
   runApp(
     MaprismaApp(
+      finishLinuxFrame: linuxBinding?.finishFrame,
       windowSizes: sizes,
       followWindowStyle: true,
       startUpdater: true,
@@ -183,6 +186,7 @@ class InstallBusyApp extends StatelessWidget {
 class MaprismaApp extends StatefulWidget {
   const MaprismaApp({
     super.key,
+    this.finishLinuxFrame,
     this.connectBackend,
     this.supportsModelTuning,
     this.windowShots,
@@ -195,6 +199,9 @@ class MaprismaApp extends StatefulWidget {
   /// App windows (~/.config/maprisma/windows.json, chosen in Maprisma
   /// Settings): main() follows it; tests leave it out and stay solid.
   final bool followWindowStyle;
+
+  /// Linux waits for the last frames before GTK tears down its renderer.
+  final Future<void> Function()? finishLinuxFrame;
 
   /// Remembers the window's size after a resize; tests leave it out.
   final WindowSizeStore? windowSizes;
@@ -1507,7 +1514,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
     // Only now is the close certain: a "Discard" takes effect.
     commitProject?.call();
+    final finishFrame = widget.finishLinuxFrame;
     await _backend?.shutdown();
+    if (finishFrame != null) await LinuxWindowBinding.drain(finishFrame);
     await windowManager.destroy();
   }
 
