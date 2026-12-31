@@ -1600,6 +1600,13 @@ class _MapEditorState extends State<MapEditor>
       _cursor = null;
     }
     final colors = Theme.of(context).colorScheme;
+    final working = <String, Rect>{
+      if (widget.animate != 'off')
+        for (final entry in (widget.graph['activity'] as Map? ?? {}).entries)
+          if (entry.value['working'] == true)
+            if (layout.boxes['agent:${entry.key}'] case final rect?)
+              'agent:${entry.key}': rect,
+    };
     final active =
         widget.animate != 'off' &&
         layout.curves.any(
@@ -1611,13 +1618,13 @@ class _MapEditorState extends State<MapEditor>
     final collaborating = layout.curves.any(
       (c) => c.edge['collab'] == true && c.edge['active'] == true,
     );
-    final flowing =
-        active &&
+    final motion =
         TickerMode.valuesOf(context).enabled &&
         !MediaQuery.disableAnimationsOf(context);
+    final flowing = active && motion;
     _phase.framesPerSecond = widget.lightFps;
     _phase.refreshRate = View.of(context).display.refreshRate;
-    _phase.enabled = flowing;
+    _phase.enabled = motion && (active || working.isNotEmpty);
     final seed = {..._selected, if (_draggingBox == null) ?_hover};
     final pinned = {...(_saved['pins'] as List? ?? []).cast<String>()};
     // A hidden column or a box a card leaves out has no lines to light.
@@ -2106,6 +2113,25 @@ class _MapEditorState extends State<MapEditor>
                                 ),
                               ),
                             ),
+                            for (final entry in working.entries)
+                              Positioned(
+                                key: ValueKey('working-${entry.key}'),
+                                left: entry.value.right - 18,
+                                top: entry.value.center.dy - 10,
+                                width: 20,
+                                height: 20,
+                                child: IgnorePointer(
+                                  child: RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: AgentPulsePainter(
+                                        motion ? _phase : null,
+                                        colors.primary,
+                                        colors.surface,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             if (flowing)
                               Positioned.fill(
                                 child: MapLightLayer(

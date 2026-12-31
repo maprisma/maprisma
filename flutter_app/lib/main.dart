@@ -1890,8 +1890,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       final pending = _graph?['pending'] == true;
       if (!pending &&
           (interval == 0 ||
-              (settings['map_scan_pause_unfocused'] != false &&
-                  !_windowFocused) ||
+              mapPaused(settings, focused: _windowFocused) ||
               (_nextMapScan?.isAfter(DateTime.now()) ?? false))) {
         return;
       }
@@ -8938,10 +8937,11 @@ class _ShotNoteState extends State<_ShotNote> {
   }
 }
 
-/// Effective map light animation mode: respects `map_animations`, pausing
-/// while unfocused only when `map_scan_pause_unfocused` is enabled (default).
+/// Scanning and light playback follow the same opt-in pause setting.
+bool mapPaused(Map settings, {required bool focused}) =>
+    !focused && settings['map_scan_pause_unfocused'] == true;
+
 String effectiveMapAnimate(Map settings, {required bool focused}) {
-  final pauseUnfocused = settings['map_scan_pause_unfocused'] != false;
-  if (!focused && pauseUnfocused) return 'off';
+  if (mapPaused(settings, focused: focused)) return 'off';
   return settings['map_animations'] as String? ?? 'all';
 }

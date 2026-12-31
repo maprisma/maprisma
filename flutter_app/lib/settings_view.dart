@@ -1560,7 +1560,7 @@ class SettingsView extends StatelessWidget {
         ),
         SwitchListTile(
           title: Text(_t('Pause scans while unfocused')),
-          value: settings['map_scan_pause_unfocused'] as bool? ?? true,
+          value: settings['map_scan_pause_unfocused'] == true,
           onChanged: busy
               ? null
               : (value) => onUpdate({'map_scan_pause_unfocused': value}),

@@ -1244,6 +1244,54 @@ void main() {
     },
   );
   testWidgets(
+    'a working agent shares the line clock and pulses without lines',
+    (tester) async {
+      final edits = <Map<String, dynamic>>[];
+      final dot = find.byKey(const ValueKey('working-agent:a'));
+      final paint = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is AgentPulsePainter,
+      );
+      AgentPulsePainter pulse() =>
+          tester.widget<CustomPaint>(paint).painter as AgentPulsePainter;
+      Map<String, dynamic> graph(bool lines) => {
+        ...fixtureGraph(active: lines),
+        'activity': {
+          'a': {'working': true},
+          'b': {'working': false},
+        },
+        if (!lines) 'edges': [],
+      };
+      await mount(tester, edits: edits, graph: graph(true));
+      expect(dot, findsOneWidget);
+      expect(find.byKey(const ValueKey('working-agent:b')), findsNothing);
+      final layer = tester.widget<MapLightLayer>(find.byType(MapLightLayer));
+      final clock = layer.clock as MapLightClock;
+      expect(pulse().clock, same(clock));
+      final paths = MapLightTiles(layer.layout, layer.mode);
+      expect(
+        paths.curves.map((c) => c.edge['kind']),
+        containsAll(['uses', 'serves']),
+      );
+      paths.dispose();
+      await mount(tester, edits: edits, graph: graph(false));
+      expect(find.byType(MapLightLayer), findsNothing);
+      expect(pulse().clock, same(clock));
+      final initial = clock.value;
+      await tester.pump(const Duration(milliseconds: 125));
+      expect(clock.value, isNot(initial));
+      await mount(tester, edits: edits);
+      expect(dot, findsNothing);
+      expect(clock.enabled, isFalse);
+      await mount(tester, edits: edits, graph: graph(true), reduced: true);
+      expect(pulse().clock, isNull);
+      expect(clock.enabled, isFalse);
+      await mount(tester, edits: edits, graph: graph(true), mode: 'off');
+      expect(dot, findsNothing);
+      expect(find.byType(MapLightLayer), findsNothing);
+      expect(clock.enabled, isFalse);
+    },
+  );
+  testWidgets(
     'lights stop with reduced motion, off setting and widget removal',
     (tester) async {
       final edits = <Map<String, dynamic>>[];

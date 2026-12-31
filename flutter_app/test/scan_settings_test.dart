@@ -158,7 +158,6 @@ void main() {
               'look': 'adwaita',
               'map_layers': ['agents'],
               'map_scan_interval': 0,
-              'map_scan_pause_unfocused': true,
               'map_scan_targets': ['activity'],
             },
             busy: false,
@@ -197,17 +196,22 @@ void main() {
     final pause = tester.widget<SwitchListTile>(
       find.widgetWithText(SwitchListTile, 'Pause scans while unfocused'),
     );
-    expect(pause.value, isTrue);
-    pause.onChanged!(false);
-    expect(updated, {'map_scan_pause_unfocused': false});
+    expect(pause.value, isFalse);
+    pause.onChanged!(true);
+    expect(updated, {'map_scan_pause_unfocused': true});
   });
 
   test(
     'effectiveMapAnimate keeps lights flowing unfocused when pause is off',
     () {
+      expect(effectiveMapAnimate({}, focused: false), 'all');
       expect(
-        effectiveMapAnimate({'map_animations': 'all'}, focused: false),
+        effectiveMapAnimate({'map_scan_pause_unfocused': true}, focused: false),
         'off',
+      );
+      expect(
+        effectiveMapAnimate({'map_scan_pause_unfocused': true}, focused: true),
+        'all',
       );
       expect(
         effectiveMapAnimate({
