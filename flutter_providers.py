@@ -34,7 +34,7 @@ def snapshot(settings_path: Path | None = None) -> dict:
         rt = provider.detect(processes)
         engine = llm_engine.of(rt)
         local.append({'key': rt.key, 'name': rt.name, 'installed': rt.installed,
-                      'installable':bool(not rt.installed and (inst := install_ctl.INSTALLERS.get(rt.key)) and inst.can_install),
+                      'installable':bool(not rt.installed and rt.key != 'vllm' and (inst := install_ctl.INSTALLERS.get(rt.key)) and inst.can_install),
                       'running': rt.running, 'server_off': rt.server_off, 'address': rt.address,
                       'models_dir': rt.models_dir, 'models': [m for m in rt.models if isinstance(m, str)],
                       'can_control': runtime_ctl.can_control(rt), 'can_load': bool(engine.can_load),

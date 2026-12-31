@@ -338,7 +338,7 @@ List<ActionCheck> actionChecks(
     case 'agents.action_preview':
       final name = switch (text('action')) {
         'install' => 'install',
-        'update' => 'update',
+        'repair' || 'update' => 'update',
         'uninstall' => 'remove',
         'verify' => 'start',
         'logout' => 'disconnect',
@@ -367,7 +367,8 @@ List<ActionCheck> actionChecks(
       final kind = text('kind');
       return [
         ActionCheck(
-          facts.installed?.call(kind, text('key')) == true
+          p.containsKey('maintenance') ||
+                  facts.installed?.call(kind, text('key')) == true
               ? 'update'
               : 'install',
           kind == 'runtime' ? 'providers' : 'agents',

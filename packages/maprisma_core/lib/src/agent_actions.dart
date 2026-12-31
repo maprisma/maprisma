@@ -50,8 +50,10 @@ final class Step {
     this.installer = false,
     this.url = '',
     this.note = '',
+    this.binding = '',
   });
   final String kind, url, note;
+  final String binding;
   final List<String> commands;
   final List<List<String>>? run;
   final bool sudo, installer;
@@ -285,7 +287,8 @@ final class ActionPlan {
   /// The test question's stdin mode (true, "agy-stream-json"), or null when
   /// its argv names the question's file instead (never the question itself).
   final Object? stdin;
-  String get signature => jsonEncode([public, argv, step?.run, stdin]);
+  String get signature =>
+      jsonEncode([public, argv, step?.run, step?.binding, stdin]);
 }
 
 /// flutter_agent_actions: reviewed agent actions; no command, argv or URL
@@ -398,6 +401,127 @@ final class AgentActions {
     }, argv);
   }
 
+  /// Never trust a cached command as evidence of who owns today's program.
+  /// Return exactly the reviewed steps, including the original shared root.
+  List<List<String>>? reviewedUpdate(String command, List<String> argv) {
+    final agent = catalog.scan().where((a) => a.command == command).firstOrNull;
+    if (agent == null || !agent.installed || argv.isEmpty) return null;
+    return _maintenance(agent, false, argv).run;
+  }
+
+  Step _maintenance(AgentRecord agent, bool repair, List<String>? found) {
+    final manual = Step(
+      'manual',
+      note:
+          'Use the original installer or package manager to repair or update this agent.',
+    );
+    final conflict = Step(
+      'manual',
+      note:
+          'This agent has multiple installations. Check the active program first.',
+    );
+    final command = agent.command;
+    final adapter = agent.adapter;
+    final program = catalog.resolveProgram(adapter);
+    final version = agent.version;
+    final files = catalog.files;
+    Step reviewed(List<String> argv, String target) => Step(
+      'maintenance',
+      commands: [shellJoin(argv)],
+      run: [argv],
+      binding: jsonEncode([
+        target,
+        files.posix.signature(target),
+        program,
+        if (program != null) files.posix.signature(program),
+      ]),
+    );
+    try {
+      if (agent.source == 'own' && !repair && version.isNotEmpty) {
+        final updater = adapter.table('update')['self'];
+        final own = files.expand('~/.local/bin/$command');
+        if (program != own) return program == null ? manual : conflict;
+        if (updater is! List ||
+            updater.firstOrNull != command ||
+            Recipes.runnable([updater]) == null ||
+            (found != null && jsonEncode(found) != jsonEncode(updater))) {
+          return manual;
+        }
+        // The native updater is only appropriate for its versioned install.
+        final target = files.expand(
+          '~/.local/share/$command/versions/$version',
+        );
+        if (File(own).resolveSymbolicLinksSync() != target) return manual;
+        return reviewed([own, ...updater.skip(1).cast<String>()], target);
+      }
+      if (agent.source != 'mise' ||
+          version.isEmpty ||
+          !Recipes(_env['PATH']).has('mise')) {
+        return manual;
+      }
+      final ways = (adapter.facts['install'] as List? ?? const [])
+          .whereType<Map>();
+      final spec = ways.where((w) => w['kind'] == 'mise').singleOrNull?['spec'];
+      if (spec is! String || !_word.hasMatch(spec) || spec.startsWith('-')) {
+        return manual;
+      }
+      if (found != null &&
+          jsonEncode(found) != jsonEncode(['mise', 'upgrade', spec])) {
+        return manual;
+      }
+      final requested = catalog.miseRequest(spec);
+      if (requested != 'latest' && !(repair && requested == version)) {
+        return manual;
+      }
+      final name = catalog.installCandidates(spec).firstOrNull;
+      if (name == null) return manual;
+      final roots = catalog
+          .miseRoots(spec)
+          .toSet()
+          .where((root) => Directory(p.join(root, name)).existsSync())
+          .toList();
+      if (roots.length > 1) return conflict;
+      if (roots.isEmpty) return manual;
+      final root = roots.single;
+      final target = p.join(root, name, version);
+      if (program != null &&
+          !p.isWithin(target, File(program).resolveSymbolicLinksSync())) {
+        return conflict;
+      }
+      if (program == null && !repair) return manual;
+      if (root.contains(RegExp(r'[\x00-\x1f\x7f:]')) ||
+          Directory(target).resolveSymbolicLinksSync() != target) {
+        return manual;
+      }
+      for (final path in [root, p.join(root, name), target]) {
+        final stat = files.posix.lstatFull(path);
+        if (stat == null ||
+            stat.uid != files.posix.uid ||
+            stat.mode & 0x12 != 0) {
+          return manual;
+        }
+      }
+      final shared = root != catalog.miseLocal;
+      return reviewed([
+        if (!repair) ...['env', 'MISE_USE_VERSIONS_HOST=0'],
+        'mise',
+        '--yes',
+        if (repair || shared) ...[
+          'install',
+          if (repair) '--force',
+          if (shared) ...['--shared', root],
+          repair ? '$spec@$version' : '$spec@latest',
+        ] else ...[
+          'upgrade',
+          '--global',
+          spec,
+        ],
+      ], target);
+    } on FileSystemException {
+      return manual;
+    }
+  }
+
   ActionPlan resolve(Map<String, dynamic> params) {
     const allowed = {'command', 'action', 'login', 'kind', 'install_root'};
     if (params.keys.any((k) => !allowed.contains(k)) ||
@@ -460,8 +584,9 @@ final class AgentActions {
     }
     final command = params['command'] as String,
         action = params['action'] as String;
-    if (!const {
+    if (!{
       'install',
+      if (Platform.isLinux) 'repair',
       'update',
       'uninstall',
       'login',
@@ -488,8 +613,9 @@ final class AgentActions {
       'external': false,
       'logins': <String>[],
     };
-    if (const {'install', 'update', 'uninstall'}.contains(action)) {
+    if (const {'install', 'update', 'repair', 'uninstall'}.contains(action)) {
       if (params.containsKey('login') ||
+          Platform.isLinux && action == 'install' && agent.installed ||
           action != 'install' && !agent.installed) {
         throw const FormatException('Invalid lifecycle action');
       }
@@ -497,7 +623,9 @@ final class AgentActions {
         return _windowsInstall('agent', command, agent.name, agent.installed);
       }
       final found = action == 'update' ? foundUpdate?.call(command) : null;
-      var step = found != null
+      var step = Platform.isLinux && (action == 'repair' || action == 'update')
+          ? _maintenance(agent, action == 'repair', found)
+          : found != null
           ? Step(
               'found',
               commands: [shellJoin(found)],
@@ -621,7 +749,7 @@ final class AgentActions {
         plan.signature != previous.signature) {
       throw const FormatException('Agent action changed; preview again');
     }
-    if (const {'update', 'uninstall'}.contains(params['action']) &&
+    if (const {'update', 'repair', 'uninstall'}.contains(params['action']) &&
         sessions.items.values.any(
           (s) => s.command == params['command'] && sessions.running(s),
         )) {
@@ -637,7 +765,7 @@ final class AgentActions {
       )) {
         throw const FormatException('No terminal available');
       }
-      if (params['action'] == 'update') {
+      if (params['action'] == 'update' || params['action'] == 'repair') {
         onUpdated?.call(params['command'] as String);
       }
       result = {'external': true};

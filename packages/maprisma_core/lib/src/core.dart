@@ -3182,6 +3182,31 @@ final class CoreService {
     );
   }
 
+  // A cached notification is not authority to replace another copy found
+  // later. Recheck the version as well as the current installation method.
+  bool _sameAgentVersion(Map update) => reads.catalog.scan().any(
+    (a) =>
+        a.command == update['key'] &&
+        a.installed &&
+        a.version.isNotEmpty &&
+        a.version == update['current'],
+  );
+
+  List<List<String>> _reviewedUpdate(Map found, List<String> argv) {
+    if (found['kind'] != 'agent' || !_sameAgentVersion(found)) {
+      throw const FormatException(
+        'Installation changed. Check for updates again.',
+      );
+    }
+    final steps = actions.reviewedUpdate(found['key'] as String, argv);
+    if (steps == null || steps.isEmpty) {
+      throw const FormatException(
+        'Installation changed. Check for updates again.',
+      );
+    }
+    return steps;
+  }
+
   /// updates.check / updates.run (agent_updates and the GTK hint area's
   /// "X is available (you have Y)" with Update).
   Map<String, dynamic> updatesRoute(
@@ -3225,7 +3250,32 @@ final class CoreService {
       final task = _updateHelper('$key');
       if (task == null) throw const FormatException('Helper unavailable');
       _enforce([ActionCheck('start', 'agents', task)]);
-      final prompt = taskPrompt(found);
+      var reviewed = found;
+      if (Platform.isLinux && (found['command'] as List).isNotEmpty) {
+        final argv = (found['command'] as List).cast<String>();
+        final steps = _reviewedUpdate(found, argv);
+        // Never put local installation paths into an AI prompt. Only the
+        // standard global mise command has no machine-specific arguments.
+        if (argv.length != 3 ||
+            argv.first != 'mise' ||
+            argv[1] != 'upgrade' ||
+            !toolRe.hasMatch(argv.last) ||
+            steps.length != 1 ||
+            jsonEncode(steps.single) !=
+                jsonEncode([
+                  'env',
+                  'MISE_USE_VERSIONS_HOST=0',
+                  'mise',
+                  '--yes',
+                  'upgrade',
+                  '--global',
+                  argv.last,
+                ])) {
+          throw const FormatException('Review the update on the agent page.');
+        }
+        reviewed = {...found, 'command': steps.single};
+      }
+      final prompt = taskPrompt(reviewed);
       final adapter = addons.adapters
           .where((a) => a.command == task)
           .firstOrNull;
@@ -3275,13 +3325,11 @@ final class CoreService {
     }
     // mise's version service can lag behind a release: read the versions
     // from the source (still checksummed), as the reference does.
-    final words = [
-      if (argv.first == 'mise') ...['env', 'MISE_USE_VERSIONS_HOST=0'],
-      ...argv,
-    ];
-    if (!desktop.runStepsInTerminal([
-      words,
-    ], i18n.text('Done. Press Enter to close.'))) {
+    final steps = Platform.isLinux ? _reviewedUpdate(found, argv) : [argv];
+    if (!desktop.runStepsInTerminal(
+      steps,
+      i18n.text('Done. Press Enter to close.'),
+    )) {
       throw const FormatException('No terminal available');
     }
     _forgetUpdates();
@@ -3521,12 +3569,26 @@ final class CoreService {
       }
       // Only the shape here; the release is looked up in the worker.
       if (params.keys.any(
-            (k) => !const {'kind', 'key', 'build', 'install_root'}.contains(k),
+            (k) => !const {
+              'kind',
+              'key',
+              'build',
+              'install_root',
+              'maintenance',
+            }.contains(k),
           ) ||
           !params.containsKey('kind') ||
           !params.containsKey('key') ||
           params.values.any((v) => v is! String)) {
         throw const FormatException('Invalid installer selection');
+      }
+      if (params.containsKey('maintenance') &&
+          (!Platform.isLinux ||
+              params['kind'] != 'runtime' ||
+              !const {'repair', 'update'}.contains(params['maintenance']) ||
+              params.containsKey('install_root') ||
+              params.containsKey('build'))) {
+        throw const FormatException('Invalid maintenance selection');
       }
       return tasks.start('installers.preview', {
         'selection': params,
@@ -3811,15 +3873,22 @@ final class CoreService {
                 const [])
           '$w',
       ];
+      if (Platform.isLinux &&
+          argv.isNotEmpty &&
+          !lastUpdates.any(
+            (u) =>
+                u['kind'] == 'agent' &&
+                u['key'] == command &&
+                _sameAgentVersion(u),
+          )) {
+        return null;
+      }
       if (argv.isEmpty ||
           !allowedUpdate(argv, addons.adapters) ||
           !argv.every(toolRe.hasMatch)) {
         return null;
       }
-      return [
-        if (argv.first == 'mise') ...['env', 'MISE_USE_VERSIONS_HOST=0'],
-        ...argv,
-      ];
+      return argv;
     };
     made.onUpdated = (command) {
       _forgetUpdates();

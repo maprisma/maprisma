@@ -703,6 +703,10 @@ class Service:
             step = install_recipes.choose(harness.install, action, agent.source) if harness else None
             choices[action] = bool(step and (step.commands or step.url) and
                                    (action == 'install' or agent.installed))
+        if agent.installed:
+            choices['install'] = False
+        if sys.platform.startswith('linux'):
+            choices['repair'] = choices['update'] = bool(agent.installed)
         return {**choices, 'managed_install':bool(not agent.installed and agent.command in __import__('install_ctl').AGENT_INSTALLERS), 'login':bool(agent.installed and access and access.logins),
                 'verify':bool(agent.installed and harness and harness.ask),
                 # An API key the agent reads: handed to its own command, or written to its .env file.

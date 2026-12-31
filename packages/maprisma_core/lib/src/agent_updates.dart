@@ -307,17 +307,27 @@ final class AgentUpdates {
         if (a['source'] == 'mise') '${a['command']}',
     };
     if (!Platform.isWindows && miseAgents.isNotEmpty) {
-      for (final e in (await (mise ?? () => miseOutdated(path))()).entries) {
-        final agent = installed[miseCommandOf(e.key)];
-        if (agent != null && miseAgents.contains(agent['command'])) {
+      // Some mise tool names differ from the executable (e.g. omp).
+      // Match the exact adapter spec, never a basename from another package.
+      final outdated = await (mise ?? () => miseOutdated(path))();
+      for (final adapter in adapters) {
+        final agent = installed[adapter.command];
+        if (agent == null || !miseAgents.contains(adapter.command)) continue;
+        final spec = (adapter.facts['install'] as List? ?? const [])
+            .whereType<Map>()
+            .where((w) => w['kind'] == 'mise')
+            .singleOrNull?['spec'];
+        if (spec is! String || !toolRe.hasMatch(spec)) continue;
+        final versions = outdated[spec];
+        if (versions != null && versions.$1 == agent['version']) {
           found.add(
             update(
               'agent',
               '${agent['command']}',
               '${agent['name']}',
-              e.value.$1,
-              e.value.$2,
-              command: ['mise', 'upgrade', e.key],
+              versions.$1,
+              versions.$2,
+              command: ['mise', 'upgrade', spec],
             ),
           );
         }

@@ -19,6 +19,8 @@ import 'scan_files.dart' show ScanFiles;
 import 'tar_check.dart';
 import 'core_tasks.dart' show HandleMap;
 
+part 'provider_maintenance.dart';
+
 /// install_ctl: first installs of local LLMs and tools into a folder of their
 /// own, from registered releases whose checksums the release lists. Layout:
 /// `<folder>/<version>/…`, `<folder>/current -> <version>`, the marker
@@ -763,17 +765,35 @@ abstract class Installer {
   String? installedFolder() {
     final link = '${host.binDir}/$command';
     if (!_isLink(link)) return null;
-    var target = Link(link).targetSync();
-    while (true) {
-      final parent = p.dirname(target);
-      if (parent == target || parent == '.') return null;
-      target = parent;
-      if (p.basename(target) == 'current') {
-        final folder = p.dirname(target);
-        return _exists('$folder/$marker') || _exists('$folder/$legacyMarker')
-            ? folder
-            : null;
+    try {
+      final target = Link(link).targetSync();
+      final suffix = '/current/$binRel';
+      if (binRel.isEmpty ||
+          !target.endsWith(suffix) ||
+          !p.isAbsolute(target) ||
+          p.normalize(target) != target) {
+        return null;
       }
+      final folder = target.substring(0, target.length - suffix.length);
+      if (folder.isEmpty || !p.isAbsolute(folder)) return null;
+      checkTrusted(folder, host.posix);
+      final file = _lexists('$folder/$marker')
+          ? '$folder/$marker'
+          : '$folder/$legacyMarker';
+      final st = host.posix.lstatOwn(file);
+      if (st == null ||
+          st.uid != host.posix.uid ||
+          st.nlink != 1 ||
+          st.mode & 0xf000 != 0x8000 ||
+          st.mode & 0x12 != 0 ||
+          _readMarker(file) == null) {
+        return null;
+      }
+      return folder;
+    } on FileSystemException {
+      return null;
+    } on StateError {
+      return null;
     }
   }
 
@@ -784,7 +804,9 @@ abstract class Installer {
 
   String currentVersionIn(String folder) {
     try {
-      return Link('$folder/current').targetSync();
+      return Link(
+        '$folder/current',
+      ).targetSync().replaceFirst(_repairSuffix, '');
     } on FileSystemException {
       return '';
     }
@@ -966,48 +988,14 @@ abstract class Installer {
       Directory(models).createSync(recursive: true);
     }
     final downloads = '$folder/downloads';
-    final files = ModelFiles(host.posix);
-    var done = 0;
-    for (final (asset, url, size) in release.assets) {
-      progress(done / (release.size < 1 ? 1 : release.size), 'download $asset');
-      final target = '$downloads/$asset';
-      final digest = release.digests[asset]!;
-      if (!(files.ownRegularFile(target) &&
-          files.digestOf(target, digest) == digest)) {
-        await files.download(
-          url,
-          target,
-          size,
-          progress,
-          doneBefore: done,
-          total: release.size,
-          sha256: digest,
-        );
-      }
-      done += size;
-    }
-    progress(1.0, 'unpack');
     final partial = '$folder/.${release.version}.partial';
-    makeRoom(folder, partial, models);
-    Directory(partial).createSync();
-    for (final (asset, _, _) in release.assets) {
-      // The checked bytes, not whatever has that name now: opened once, its
-      // checksum checked on that descriptor, read through /proc/<pid>/fd.
-      final fd = openVerified(
-        files,
-        '$downloads/$asset',
-        release.digests[asset]!,
-      );
-      try {
-        await unpack('/proc/$pid/fd/$fd', partial, name: asset);
-      } finally {
-        host.posix.close(fd);
-      }
-    }
-    if (!_exists('$partial/$binRel')) flatten(partial);
-    if (!_exists('$partial/$binRel')) {
-      throw StateError('the download has no $binRel');
-    }
+    await _stageRelease(
+      release,
+      downloads,
+      partial,
+      progress,
+      () => makeRoom(folder, partial, models),
+    );
     final versionDir = '$folder/${release.version}';
     makeRoom(folder, versionDir, models);
     Directory(partial).renameSync(versionDir);
@@ -1035,6 +1023,56 @@ abstract class Installer {
     }
   }
 
+  Future<void> _stageRelease(
+    Release release,
+    String downloads,
+    String partial,
+    Progress progress,
+    void Function() preparePartial,
+  ) async {
+    final files = ModelFiles(host.posix);
+    var done = 0;
+    for (final (asset, url, size) in release.assets) {
+      progress(done / (release.size < 1 ? 1 : release.size), 'download $asset');
+      final target = '$downloads/$asset';
+      final digest = release.digests[asset]!;
+      if (!(files.ownRegularFile(target) &&
+          files.digestOf(target, digest) == digest)) {
+        await files.download(
+          url,
+          target,
+          size,
+          progress,
+          doneBefore: done,
+          total: release.size,
+          sha256: digest,
+        );
+      }
+      done += size;
+    }
+    progress(1.0, 'unpack');
+    preparePartial();
+    Directory(partial).createSync();
+    for (final (asset, _, _) in release.assets) {
+      // The checked bytes, not whatever has that name now: opened once, its
+      // checksum checked on that descriptor, read through /proc/<pid>/fd.
+      final fd = openVerified(
+        files,
+        '$downloads/$asset',
+        release.digests[asset]!,
+      );
+      try {
+        await unpack('/proc/$pid/fd/$fd', partial, name: asset);
+      } finally {
+        host.posix.close(fd);
+      }
+    }
+    if (!_exists('$partial/$binRel')) flatten(partial);
+    if (!_exists('$partial/$binRel')) {
+      throw StateError('the download has no $binRel');
+    }
+  }
+
   /// switch: `current` and the ~/.local/bin link to the version.
   void switchTo(String folder, String version) {
     recordVersion(folder, version);
@@ -1046,7 +1084,7 @@ abstract class Installer {
     Directory(host.binDir).createSync(recursive: true);
     final link = '${host.binDir}/$command';
     final owner = installedFolder();
-    if (_lexists(link) && owner != null && owner != folder) {
+    if (_lexists(link) && owner != folder) {
       throw StateError('$link belongs to another install; not replaced');
     }
     if (_exists(link) && !_isLink(link)) {
@@ -2402,22 +2440,15 @@ final class MiseInstaller extends Installer {
 /// release (LM Studio, Bionic: none published; vLLM, dsh: pip/npm; agy: no
 /// size), so a preview of them is always refused.
 final class RefusedInstaller extends Installer {
-  RefusedInstaller(
-    super.host,
-    this.key,
-    this.name,
-    this.command, {
-    this.installable = true,
-  });
+  RefusedInstaller(super.host, this.key, this.name, this.command);
   @override
   final String key, name, command;
-  final bool installable;
   @override
   String get binRel => '';
   @override
   String get typeName => '';
   @override
-  bool get canInstall => installable;
+  bool get canInstall => false;
   @override
   bool get hasService => false;
   @override
@@ -2429,9 +2460,12 @@ const maxPlan = 128 * 1024;
 
 /// flutter_installers: the registered installers, previews and installs.
 final class Installers {
-  Installers(this.files, {String? settingsPath})
+  Installers(this.files, {String? settingsPath, this.releaseLookup})
     : settingsPath = settingsPath ?? '';
   final ScanFiles files;
+
+  /// Offline tests supply release metadata. Routes can never specify assets.
+  final Future<Release> Function(Installer, Gpu, String)? releaseLookup;
   final String settingsPath;
   late final host = InstallHost(
     files.identity.home,
@@ -2472,7 +2506,6 @@ final class Installers {
           'lmstudio',
           'LM Studio',
           'lm-studio',
-          installable: false,
         ),
         _ => null,
       };
@@ -2545,6 +2578,9 @@ final class Installers {
 
   /// prepare: the release to install, checked, as the preview's record.
   Future<Map<String, dynamic>> prepare(Map selection) async {
+    if (selection.containsKey('maintenance')) {
+      return _maintenancePreview(selection);
+    }
     if (Platform.isWindows) {
       final key = selection['key'];
       if (selection.containsKey('install_root') &&
@@ -2592,7 +2628,9 @@ final class Installers {
     }.contains(build)) {
       throw const FormatException('Unavailable hardware build');
     }
-    final release = await inst.latest(gpu, build);
+    final release =
+        await (releaseLookup?.call(inst, gpu, build) ??
+            inst.latest(gpu, build));
     final checked = Release.fromJson(release.toJson());
     if (checked.assets.isEmpty ||
         jsonEncode(checked.toJson()) != jsonEncode(release.toJson()) ||
@@ -2679,6 +2717,14 @@ final class Installers {
         'key': current['selection']['key'],
       };
     }
+    if (current.containsKey('maintenance')) {
+      if (plan['start_now'] == true || plan['start_at_login'] == true) {
+        throw const FormatException(
+          'Maintenance cannot change service settings',
+        );
+      }
+      return _maintain(current, progress);
+    }
     final inst = installer(record['selection'] as Map);
     if (!inst.hasService &&
         (plan['start_now'] == true || plan['start_at_login'] == true)) {
@@ -2709,6 +2755,14 @@ final class InstallerPlans {
   final items = HandleMap<(DateTime, Map<String, dynamic>)>();
 
   Map<String, dynamic> register(Map<String, dynamic> record) {
+    if (record['manual'] == true &&
+        record['kind'] == 'runtime' &&
+        record.keys.every(
+          const {'manual', 'name', 'key', 'kind', 'reason', 'path'}.contains,
+        ) &&
+        utf8.encode(jsonEncode(record)).length <= maxPlan) {
+      return record;
+    }
     if (record['version'] != 1 ||
         utf8.encode(jsonEncode(record)).length > maxPlan) {
       throw const FormatException('Invalid installer preview');
@@ -2742,6 +2796,10 @@ final class InstallerPlans {
       'key': selection['key'],
       'name': record['name'],
       'version': release.version,
+      if (record.containsKey('maintenance')) ...{
+        'maintenance': record['maintenance'],
+        'current_version': record['current_version'],
+      },
       'size': release.size,
       'files': [
         for (final a in release.assets) {'name': a.$1, 'size': a.$3},
@@ -2751,7 +2809,7 @@ final class InstallerPlans {
         'install_folder': record['install_folder'],
       'models': record['models'],
       'gpu': record['gpu'],
-      'build': selection['build'],
+      'build': selection['build'] ?? record['status']?['build'],
       'builds': record['builds'],
       'has_service': source['has_service'],
     };

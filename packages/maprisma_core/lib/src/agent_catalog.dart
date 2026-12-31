@@ -226,16 +226,28 @@ final class AgentCatalog {
 
   // Read only global mise configuration. Project settings and inactive tools
   // must never cause a new executable to be selected by a map scan.
-  Iterable<String> _miseRoots(String spec) sync* {
-    yield files.expand('~/.local/share/mise/installs');
-    if (!Platform.isLinux) return;
+  Map _miseConfig() {
     final env = files.identity.environment;
     final override = env['MISE_CONFIG_DIR'] ?? '';
     final xdg = env['XDG_CONFIG_HOME'] ?? '';
     final dir = p.isAbsolute(override)
         ? override
         : p.join(p.isAbsolute(xdg) ? xdg : files.expand('~/.config'), 'mise');
-    final config = files.toml(p.join(dir, 'config.toml'));
+    return files.toml(p.join(dir, 'config.toml'));
+  }
+
+  String get miseLocal => p.join(_miseData, 'installs');
+
+  String? miseRequest(String spec) {
+    final tools = _miseConfig()['tools'];
+    final request = tools is Map ? tools[spec] : null;
+    return request is String ? request : null;
+  }
+
+  Iterable<String> miseRoots(String spec) sync* {
+    yield miseLocal;
+    if (!Platform.isLinux) return;
+    final config = _miseConfig();
     final settings = config['settings'], tools = config['tools'];
     if (settings is! Map || tools is! Map || !tools.containsKey(spec)) return;
     final roots = settings['shared_install_dirs'];
@@ -278,10 +290,14 @@ final class AgentCatalog {
     if (nested.length == 1) yield nested.single;
   }
 
-  String? miseInstall(String spec, {String? command}) {
+  String? miseInstall(
+    String spec, {
+    String? command,
+    bool includeDamaged = false,
+  }) {
     final names = installCandidates(spec);
-    final local = files.expand('~/.local/share/mise/installs');
-    for (final root in _miseRoots(spec)) {
+    final local = miseLocal;
+    for (final root in miseRoots(spec)) {
       for (final name in names) {
         final path = p.join(root, name);
         if (FileSystemEntity.typeSync(path, followLinks: false) !=
@@ -308,6 +324,19 @@ final class AgentCatalog {
         for (final bin in _miseBins(path, version, command)) {
           final program = whichIn(command, bin);
           if (program != null && !lazyLauncher(program)) return path;
+        }
+        // A selected shared install can lose its executable. Require mise's
+        // local version link in addition to the global registration. A mere
+        // partial download is neither a launchable agent nor a repair target.
+        if (includeDamaged && miseRequest(spec) == 'latest') {
+          try {
+            final link = Link(p.join(path, 'latest'));
+            if (link.resolveSymbolicLinksSync() == p.join(path, version)) {
+              return path;
+            }
+          } on FileSystemException {
+            // Unregistered, missing or broken link.
+          }
         }
       }
     }
@@ -677,7 +706,7 @@ final class AgentCatalog {
         command: command,
       );
       if (folder != null) return (true, miseVersion(folder), 'mise');
-      return onSystemPath(command) ? (true, '', 'system') : (false, '', '');
+      return _fallback(command, a, a.facts['spec'] as String? ?? command);
     }
     final only = a?.facts['package_only'] == true;
     // Any program by the name, or only one proven the agent's (package_only,
@@ -706,10 +735,34 @@ final class AgentCatalog {
       if (found != null) return (true, found, 'package');
     }
     if (folder != null) return (true, miseVersion(folder), 'mise');
+    return _fallback(command, a, only ? null : spec);
+  }
+
+  (bool, String, String) _fallback(
+    String command,
+    Adapter? adapter,
+    String? spec,
+  ) {
     final program = systemProgram(command);
-    return program != null && (anything || proven(program, marks))
-        ? (true, '', 'system')
-        : (false, '', '');
+    if (program != null &&
+        (adapter == null || _trustedProgram(program, adapter))) {
+      return (true, '', 'system');
+    }
+    if (Platform.isLinux && adapter != null) {
+      final npm = whichIn(command, files.expand('~/.npm-global/bin'));
+      if (npm != null && _trustedProgram(npm, adapter)) {
+        return (true, '', 'system');
+      }
+      if (spec != null && miseRequest(spec) == 'latest') {
+        final damaged = miseInstall(
+          spec,
+          command: command,
+          includeDamaged: true,
+        );
+        if (damaged != null) return (true, miseVersion(damaged), 'mise');
+      }
+    }
+    return (false, '', '');
   }
 
   /// The app's own version-folder install (install_ctl): `current` of

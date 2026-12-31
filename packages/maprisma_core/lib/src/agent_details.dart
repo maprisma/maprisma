@@ -1279,8 +1279,9 @@ final class DetailReaders {
     }
 
     return {
-      'install': choice('install'),
-      'update': agent.installed && choice('update'),
+      'install': !agent.installed && choice('install'),
+      if (Platform.isLinux) 'repair': agent.installed,
+      'update': agent.installed && (Platform.isLinux || choice('update')),
       'uninstall': agent.installed && choice('uninstall'),
       'managed_install':
           !Platform.isWindows &&

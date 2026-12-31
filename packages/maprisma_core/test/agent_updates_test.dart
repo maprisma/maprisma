@@ -58,6 +58,8 @@ void main() {
           'message',
           Platform.isWindows
               ? 'This update opens its install page'
+              : Platform.isLinux
+              ? 'Installation changed. Check for updates again.'
               : 'No terminal available',
         ),
       ),
@@ -171,7 +173,7 @@ void main() {
         command: ['claude', 'update'],
       ),
     ];
-    expect(commandsOf(), ['claude update']);
+    expect(commandsOf(), Platform.isLinux ? isEmpty : ['claude update']);
     core.lastUpdates = [
       update(
         'agent',
@@ -185,6 +187,9 @@ void main() {
     if (Platform.isWindows) {
       // The Windows update allowlist excludes Linux mise recipes.
       expect(commandsOf, throwsFormatException);
+    } else if (Platform.isLinux) {
+      // A stale check cannot convert an arbitrary PATH executable to mise.
+      expect(commandsOf(), isEmpty);
     } else {
       expect(commandsOf(), [
         'env MISE_USE_VERSIONS_HOST=0 mise upgrade claude',
