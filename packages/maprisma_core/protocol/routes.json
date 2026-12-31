@@ -2335,7 +2335,7 @@
   "models.tune": {
    "area": "models",
    "kind": "read",
-   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench or an isolated llama-server for split and advanced Linux presets); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained, coding or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only).",
+   "note": "Measures llama.cpp models on this card with the build the service runs (llama-bench or an isolated llama-server for split and advanced Linux presets); the task result is a preview applied with connections.apply, or refused (a text: the card is in use, no llama-bench, a wrapper script while the service is stopped) with nothing changed. Optional goal (balanced, fast, sustained, coding or long_context) selects a single-session recommendation bounded by model and measured capacity. Each measurement is kept in llm-tuning.json (state folder, owner only). A skipped row for a measured context withheld to protect a larger saved window can include ctx and ubatch (integers) for review in Advanced.",
    "optional": [
     "goal"
    ],
