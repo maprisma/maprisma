@@ -22,6 +22,8 @@ class AgentDetailsView extends StatelessWidget {
     this.onSubagents,
     this.onAction,
     this.onConnections,
+    this.connectedItems = const [],
+    this.onItem,
     this.onSetup,
     this.onOllama,
     this.onCall,
@@ -39,6 +41,8 @@ class AgentDetailsView extends StatelessWidget {
   final ValueChanged<String>? onSubagents;
   final void Function(String, String)? onAction;
   final VoidCallback? onConnections;
+  final List<Map<String, dynamic>> connectedItems;
+  final ValueChanged<Map<String, dynamic>>? onItem;
   final ValueChanged<String>? onOllama;
   final void Function(String command, String choice)? onSetup;
 
@@ -138,39 +142,26 @@ class AgentDetailsView extends StatelessWidget {
             onChoose: (choice) => onSetup!(command, choice),
           ),
         ],
-        if (info?['acp'] case final Map acp when acp['supported'] == true) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              Chip(
-                key: const ValueKey('agent-acp-chip'),
-                visualDensity: VisualDensity.compact,
-                avatar: Icon(
-                  acp['ready'] == true
-                      ? Icons.verified_user_outlined
-                      : Icons.shield_outlined,
-                  size: 16,
-                ),
-                label: Text(
-                  tr(acp['ready'] == true ? 'ACP ready' : 'ACP supported'),
-                ),
-              ),
-              for (final client in acp['clients'] as List? ?? const [])
-                if (client is Map)
-                  Chip(
-                    key: ValueKey('agent-acp-client-${client['id']}'),
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      client['configured'] == true
-                          ? '${client['name']} (${tr('configured')})'
-                          : '${client['name']}',
-                    ),
+        if (connectedItems.isNotEmpty && onItem != null)
+          Card(
+            child: ExpansionTile(
+              title: Text(tr('MCP servers and skills')),
+              leading: const Icon(Icons.hub_outlined),
+              children: [
+                for (final node in connectedItems)
+                  ListTile(
+                    title: Text('${node['label']}'),
+                    subtitle: Text('${node['detail'] ?? ''}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: busy ? null : () => onItem!(node),
                   ),
-            ],
+              ],
+            ),
           ),
-        ],
+        if (info?['acp'] case final Map acp
+            when acp['supported'] == true &&
+                (info?['command'] == null || info?['command'] == command))
+          _EditorLinks(acp: acp, installed: agent['installed'] == true, tr: tr),
         if (onCall != null && agent['installed'] == true)
           HealthCard(
             key: ValueKey('health-$command'),
@@ -373,6 +364,85 @@ class AgentDetailsView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Only passive evidence from agents.details. An editor extension or bridge
+/// on PATH does not establish a working connection to this particular agent.
+class _EditorLinks extends StatelessWidget {
+  const _EditorLinks({
+    required this.acp,
+    required this.installed,
+    required this.tr,
+  });
+
+  final Map acp;
+  final bool installed;
+  final String Function(String) tr;
+
+  @override
+  Widget build(BuildContext context) {
+    final helper = acp['companion'] as String? ?? '';
+    final ready = installed && acp['ready'] == true;
+    final clients = (acp['clients'] as List? ?? const []).whereType<Map>();
+    final String state;
+    if (!installed) {
+      state = tr('Not installed');
+    } else if (ready) {
+      state = tr('Agent software found');
+    } else if (helper.isNotEmpty &&
+        (acp['argv'] as List? ?? const []).isNotEmpty) {
+      state = tr('Helper needed');
+    } else {
+      state = tr('Not set up');
+    }
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.code),
+        title: Text(tr('Editor links (ACP)')),
+        subtitle: Text(
+          key: const ValueKey('agent-acp-chip'),
+          helper.isEmpty ? state : '$state · $helper',
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            tr(
+              'ACP lets a code editor talk to this agent. Check the link in your editor. Maprisma only looked for local files.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (clients.isEmpty)
+            Text(tr('No editor detected.'))
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final client in clients)
+                  Chip(
+                    key: ValueKey('agent-acp-client-${client['id']}'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      client['configured'] == true
+                          ? '${client['name']} (${tr('settings found')})'
+                          : '${client['name']}',
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              ready && acp['project_enforced'] == true
+                  ? 'This agent supports ACP in managed projects.'
+                  : 'ACP is unavailable for managed projects with this setup.',
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

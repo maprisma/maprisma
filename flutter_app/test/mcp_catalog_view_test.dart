@@ -114,10 +114,13 @@ void main() {
   Future<(List<(String, Map)>, List<Map<String, dynamic>>)> pump(
     WidgetTester tester, {
     Map<String, dynamic> Function(Map params)? search,
+    Map<String, dynamic>? initialServer,
+    Map<String, dynamic>? initialPick,
+    double width = 900,
   }) async {
     final calls = <(String, Map)>[];
     final previews = <Map<String, dynamic>>[];
-    await tester.binding.setSurfaceSize(const Size(900, 2400));
+    await tester.binding.setSurfaceSize(Size(width, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
@@ -143,6 +146,8 @@ void main() {
                 return search!(params);
               },
               onPreview: (params) async => previews.add(params),
+              initialServer: initialServer,
+              initialPick: initialPick,
               onClose: () {},
             ),
           ),
@@ -171,12 +176,23 @@ void main() {
       '~/Documents',
     );
     await tester.pump();
+    expect(
+      find.text('Read-only access is unverified for this version.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('mcp-allow-write')));
+    await tester.pumpAndSettle();
     // Only agents that take MCP servers, all ticked.
     expect(find.text('No MCP'), findsNothing);
     await tester.tap(find.text('Codex'));
     await tester.pump();
     final test = find.byKey(const ValueKey('mcp-catalog-test'));
     await tester.tap(test);
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(1));
+    expect(find.textContaining('download and run'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mcp-confirm-test')));
     await tester.pumpAndSettle();
     expect(calls.last.$1, 'mcp.option_test');
     expect(calls.last.$2, {
@@ -265,7 +281,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'tokens'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Anyone can publish'), findsOneWidget);
+    expect(find.textContaining('publisher name alone'), findsOneWidget);
     expect(find.text('GitHub account someone'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('mcp-need-token')), 's');
     await tester.pump();
@@ -325,4 +341,133 @@ void main() {
     expect(find.text('a0'), findsOneWidget);
     expect([for (final c in calls.skip(1)) c.$2['cursor']], ['', 'c1', '']);
   });
+
+  testWidgets(
+    'Discover reuses the result and only grants chosen agents access',
+    (tester) async {
+      final pick = (_catalog['picks'] as List).first as Map<String, dynamic>;
+      final server = _server('filesystem', [
+        {
+          ..._option(
+            'read',
+            'npm',
+            needs: [_need('arg:3', required: true, description: 'Folder')],
+          ),
+          'args': [
+            '-y',
+            '@modelcontextprotocol/server-filesystem@2.6.0',
+            '--read-only',
+            '--confine-roots',
+            '--',
+            '{arg:3}',
+          ],
+        },
+        {
+          ..._option(
+            'write',
+            'npm',
+            needs: [_need('arg:2', required: true, description: 'Folder')],
+          ),
+          'args': [
+            '-y',
+            '@modelcontextprotocol/server-filesystem@2.6.0',
+            '--confine-roots',
+            '--',
+            '{arg:2}',
+          ],
+        },
+      ]);
+      final (calls, previews) = await pump(
+        tester,
+        initialServer: server,
+        initialPick: pick,
+      );
+      expect(calls, isEmpty);
+      expect(find.textContaining('Read only'), findsOneWidget);
+      expect(find.textContaining('For one invoice'), findsOneWidget);
+      final preview = find.widgetWithText(FilledButton, 'Preview');
+      await tester.enterText(
+        find.byKey(const ValueKey('mcp-need-arg:3')),
+        '~/Bills',
+      );
+      await tester.pump();
+      expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+      await tester.tap(find.text('Codex'));
+      await tester.pump();
+      await tester.tap(preview);
+      await tester.pump();
+      expect(previews.single, {
+        'option': 'read',
+        'agents': ['codex'],
+        'name': 'filesystem',
+        'values': {'arg:3': '~/Bills'},
+      });
+      await tester.tap(find.byKey(const ValueKey('mcp-option-1')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('mcp-allow-write')));
+      await tester.pump();
+      // Selecting the path without changing its value preserves consent.
+      final folder = tester.widget<TextField>(
+        find.byKey(const ValueKey('mcp-need-arg:2')),
+      );
+      folder.controller!.selection = const TextSelection.collapsed(offset: 2);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(preview).onPressed, isNotNull);
+      await tester.tap(preview);
+      await tester.pump();
+      expect(previews.last['option'], 'write');
+      expect(previews.last['values'], {'arg:2': '~/Bills'});
+      await tester.enterText(
+        find.byKey(const ValueKey('mcp-need-arg:2')),
+        '~/Other',
+      );
+      await tester.pump();
+      expect(tester.widget<FilledButton>(preview).onPressed, isNull);
+      // Discover owns the return to results.
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'narrow remote test requires explicit consent and hides secrets',
+    (tester) async {
+      final pick = (_catalog['picks'] as List).last as Map<String, dynamic>;
+      final (calls, _) = await pump(
+        tester,
+        initialServer: pick['server'] as Map<String, dynamic>,
+        initialPick: pick,
+        width: 320,
+      );
+      final field = find.byKey(const ValueKey('mcp-need-GITHUB_TOKEN'));
+      await tester.enterText(field, 'private-token');
+      await tester.pump();
+      final test = find.byKey(const ValueKey('mcp-catalog-test'));
+      await tester.ensureVisible(test);
+      await tester.tap(test);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('sends any credentials'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.textContaining('private-token'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(test);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mcp-confirm-test')));
+      await tester.pumpAndSettle();
+      expect(calls.single.$1, 'mcp.option_test');
+      expect(find.text('read_file'), findsOneWidget);
+      await tester.enterText(field, 'new-token');
+      await tester.pumpAndSettle();
+      expect(find.text('read_file'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

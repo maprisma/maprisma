@@ -132,4 +132,85 @@ void main() {
     expect(find.text('Close'), findsNothing);
     expect(closed, isFalse);
   });
+
+  testWidgets('empty cached tools do not turn an MCP server into a skill', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ItemDetailsView(
+            tr: (key) => key,
+            details: const {
+              'server': 'files~2',
+              'title': 'MCP server files',
+              'intro': 'An MCP server gives agents tools.',
+              'sections': [
+                {
+                  'heading': 'Not set up',
+                  'rows': [
+                    ['Type', 'cannot be read', ''],
+                  ],
+                },
+              ],
+              'missing': '',
+              'tools': [],
+            },
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('No saved tools.'), findsOneWidget);
+    expect(find.textContaining('SKILL.md'), findsNothing);
+    expect(find.text('cannot be read'), findsOneWidget);
+  });
+
+  testWidgets('show skills before readers on a narrow panel with large type', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.7)),
+            child: SizedBox(
+              width: 260,
+              child: ItemDetailsView(
+                tr: (key) => key,
+                details: const {
+                  'title': 'Skills in ~/my-skills',
+                  'intro': 'Skills teach your agents how to do a task.',
+                  'sections': [
+                    {
+                      'heading': 'Used by',
+                      'rows': [
+                        ['Example agent', 'reads the folder', ''],
+                      ],
+                    },
+                    {
+                      'heading': '1 skill',
+                      'rows': [
+                        ['invoice-report', 'Make a report', ''],
+                      ],
+                    },
+                  ],
+                  'missing': '',
+                  'tools': [],
+                },
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('SKILL.md'), findsOneWidget);
+    expect(find.textContaining('No saved tools.'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Make a report')).dy,
+      lessThan(tester.getTopLeft(find.text('Used by')).dy),
+    );
+  });
 }

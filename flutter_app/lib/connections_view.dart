@@ -20,6 +20,7 @@ class ConnectionsView extends StatefulWidget {
     required this.onPreview,
     required this.onBack,
     this.onUndo,
+    this.onDiscover,
     this.onAuthorPreview,
     this.onCatalogTask,
     this.onCatalogPreview,
@@ -50,6 +51,7 @@ class ConnectionsView extends StatefulWidget {
   onCatalogTask;
   final Future<void> Function(Map<String, dynamic>)? onCatalogPreview;
   final Future<void> Function(Map<String, dynamic>)? onAuthorPreview;
+  final VoidCallback? onDiscover;
   final bool hosted;
   final Map<String, dynamic> data;
   final bool busy;
@@ -349,6 +351,12 @@ class _ConnectionsViewState extends State<ConnectionsView> {
               spacing: 8,
               runSpacing: 8,
               children: [
+                if (widget.onDiscover != null)
+                  FilledButton.icon(
+                    onPressed: widget.busy ? null : widget.onDiscover,
+                    icon: const Icon(Icons.explore_outlined),
+                    label: Text(widget.tr('Discover')),
+                  ),
                 if (widget.onCatalogTask != null &&
                     widget.onCatalogPreview != null)
                   FilledButton.tonalIcon(
@@ -551,6 +559,12 @@ class _ConnectionReviewState extends State<ConnectionReview> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(tr('Configuration values stay private.')),
+            if (plan['kind'] == 'mcp' || plan['kind'] == 'skills')
+              Text(
+                tr(
+                  'Undo restores local changes. It cannot recall shared data or reverse actions in another service.',
+                ),
+              ),
             for (final note in plan['notes'] as List? ?? [])
               Text(tr(note as String)),
             for (final context in plan['contexts'] as List? ?? [])

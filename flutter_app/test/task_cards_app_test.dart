@@ -469,6 +469,48 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
+  testWidgets(
+    'Discover opens from the map and returns to the search before leaving',
+    (tester) async {
+      final dir = await mountApp(tester);
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('discover-open')));
+      await settleService(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('discover-search')),
+        'invoices',
+      );
+      await settleService(tester);
+      await tester.tap(find.text('Filesystem'));
+      await settleService(tester);
+      expect(find.text('Check setup online'), findsOneWidget);
+      expect(
+        requests(dir).where(
+          (q) => [
+            'mcp.search',
+            'mcp.catalog',
+            'skills.web_search',
+          ].contains(q['method']),
+        ),
+        isEmpty,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('discover-search')))
+            .controller!
+            .text,
+        'invoices',
+      );
+      expect(find.text('Check setup online'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('task-back')));
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('discover-search')), findsNothing);
+      await unmountApp(tester);
+    },
+  );
+
   setUp(() {
     tuneDelay = const Duration(milliseconds: 10);
     tuneTries = 3;
@@ -2699,7 +2741,12 @@ void main() {
     await settleService(tester);
     await tester.tap(find.byKey(const ValueKey('skill-a/skills/pdf')));
     await settleService(tester);
-    final preview = find.widgetWithText(FilledButton, 'Preview');
+    final download = find.byKey(const ValueKey('skills-web-download'));
+    await tester.ensureVisible(download);
+    await tester.pumpAndSettle();
+    await tester.tap(download);
+    await settleService(tester);
+    final preview = find.widgetWithText(FilledButton, 'Review installation');
     await tester.ensureVisible(preview);
     await tester.pumpAndSettle();
     await tester.tap(preview);
@@ -2733,6 +2780,8 @@ void main() {
     await settleService(tester);
     expect(find.textContaining('Not asked yet.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('mcp-ask-known-server')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mcp-confirm-test')));
     await settleService(tester);
     expect(
       requests(dir).lastWhere((q) => q['method'] == 'mcp.tools')['params'],
