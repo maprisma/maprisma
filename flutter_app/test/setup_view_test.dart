@@ -283,7 +283,13 @@ void main() {
     (tester) async {
       const thermal =
           'Temperature limit reached. Let the PC cool down before retrying.';
-      final refusals = [thermal, 'busy', 'unavailable', 'private error'];
+      final refusals = [
+        thermal,
+        'busy',
+        'unavailable',
+        'no_reply',
+        'private error',
+      ];
       final client = CoreClient.fromCall((method, data) async {
         if (method == 'models.benchmark') return {'task': 'task'};
         return {
@@ -298,10 +304,11 @@ void main() {
         thermal,
         'provider is busy',
         'active connection',
+        'without a visible reply',
         'Could not verify',
       ]) {
         await tester.tap(
-          find.text(refusals.length == 4 ? 'Run benchmark' : 'Test again'),
+          find.text(refusals.length == 5 ? 'Run benchmark' : 'Test again'),
         );
         await tester.pumpAndSettle();
         expect(find.textContaining(expected), findsOneWidget);

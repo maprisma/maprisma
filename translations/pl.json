@@ -4576,6 +4576,7 @@
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Sprawdź trzy kody w coraz dłuższych przykładowych dokumentach, bezpośrednio i za pośrednictwem agenta. Test kończy się przy pierwszym błędnym lub pominiętym kodzie albo po osiągnięciu limitu kontekstu.",
   "Agent startup": "Uruchamianie agenta",
   "Document sample": "Przykładowy dokument",
+  "The agent finished without a visible reply. Try a different model.": "Agent zakończył pracę bez widocznej odpowiedzi. Wypróbuj inny model.",
   "Both follow-ups were faster in this test. Keep the session open for related questions.": "W tym teście obie kolejne odpowiedzi były szybsze. Przy powiązanych pytaniach pozostaw sesję otwartą.",
   "The test finished, but its scores could not be saved.": "Test się zakończył, ale nie udało się zapisać wyników.",
   "Test history and notes": "Historia testów i notatki",

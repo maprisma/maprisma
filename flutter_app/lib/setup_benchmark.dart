@@ -53,6 +53,8 @@ const _thermal =
     'Temperature limit reached. Let the PC cool down before retrying.';
 
 String _benchmarkRefusal(Object? reason) => switch (reason) {
+  'no_reply' =>
+    'The agent finished without a visible reply. Try a different model.',
   'unavailable' => 'Check the active connection and load the selected model.',
   'sensors' => 'Temperature readings are unavailable. The test cannot start.',
   'busy' => 'The provider is busy. Try again when it is idle.',

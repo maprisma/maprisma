@@ -4495,6 +4495,7 @@
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Controleer drie codes in steeds langere voorbeelddocumenten, rechtstreeks en via de agent. De test stopt bij de eerste gemiste code of zodra de contextlimiet is bereikt.",
   "Agent startup": "Opstarttijd van de agent",
   "Document sample": "Voorbeelddocument",
+  "The agent finished without a visible reply. Try a different model.": "De agent is klaar zonder zichtbaar antwoord. Probeer een ander model.",
   "Both follow-ups were faster in this test. Keep the session open for related questions.": "Beide vervolgantwoorden waren sneller in deze test. Houd de sessie open voor gerelateerde vragen.",
   "The test finished, but its scores could not be saved.": "De test is voltooid, maar de resultaten konden niet worden opgeslagen.",
   "Test history and notes": "Testgeschiedenis en notities",
