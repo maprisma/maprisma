@@ -1,4 +1,6 @@
 import 'agent_benchmark.dart';
+import 'comparison_evidence.dart';
+import 'scenario_history.dart';
 import 'setup_comparison.dart';
 import 'provider_config.dart';
 import 'draft_validation.dart';
@@ -675,6 +677,23 @@ Future<int> runWorker(List<String> args) async {
         service.dispose();
       }
     }
+    if (args.isEmpty && request['operation'] == 'models.scenarios') {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final target = request['params'] as Map;
+        if (!Platform.isLinux || !validScenario(target)) {
+          throw const FormatException();
+        }
+        final facts = await comparisonEvidence(service.reads, target);
+        final result = ScenarioHistory(
+          service.settings,
+        ).lookup(target, scenarioStamp(facts));
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
     if (args.isEmpty &&
         const {
           'models.benchmark',
@@ -685,12 +704,31 @@ Future<int> runWorker(List<String> args) async {
         final run = request['operation'] == 'models.compare'
             ? compareSetups
             : benchmarkAgent;
-        final result = await run(
+        final params = request['params'] as Map;
+        final relay = params.remove('_relay') as String;
+        final target = Map.of(params)..remove('goal');
+        Future<String?> stamp() async =>
+            scenarioStamp(await comparisonEvidence(service.reads, target));
+        final benchmark = request['operation'] == 'models.benchmark';
+        final before = benchmark ? await stamp() : null;
+        if (benchmark && params['goal'] == 'session' && before == null) {
+          send({
+            'type': 'result',
+            'result': {'refused': 'unavailable'},
+          });
+          return 0;
+        }
+        var result = await run(
           service.reads,
-          request['params'] as Map,
-          request['params'].remove('_relay') as String,
+          params,
+          relay,
           (fraction) => send({'type': 'progress', 'fraction': fraction}),
         );
+        if (before != null && !result.containsKey('refused')) {
+          result = await stamp() == before
+              ? {...result, '_scenarioStamp': before}
+              : {'refused': 'unavailable'};
+        }
         send({'type': 'result', 'result': result});
         return 0;
       } finally {

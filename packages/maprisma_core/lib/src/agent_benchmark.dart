@@ -13,6 +13,8 @@ import 'provider_scans.dart';
 import 'read_service.dart';
 import 'setup_diagnostics.dart';
 
+part 'pi_session.dart';
+
 const _question = 'What is 7 plus 5? Reply only with the number.';
 const _file =
     'Read /project/proof.txt once using your file reading tool. Reply with the six digits inside the file only. Omit line numbers.';
@@ -24,14 +26,16 @@ bool validBenchmarkRequest(Map params) =>
     benchmarkAgents.contains(params['agent']) &&
     benchmarkProviders.contains(params['key']) &&
     validBenchmarkModel(params['model']) &&
-    const {
-      'balanced',
-      'fast',
-      'coding',
-      'long_context',
-      'several_agents',
-      'quiet',
-    }.contains(params['goal']);
+    (params['goal'] == 'session'
+        ? params['agent'] == 'pi'
+        : const {
+            'balanced',
+            'fast',
+            'coding',
+            'long_context',
+            'several_agents',
+            'quiet',
+          }.contains(params['goal']));
 
 Future<Map<String, dynamic>> benchmarkAgent(
   ReadService reads,
@@ -42,6 +46,7 @@ Future<Map<String, dynamic>> benchmarkAgent(
 }) async {
   if (!Platform.isLinux ||
       !validBenchmarkRequest(params) ||
+      comparison && params['goal'] == 'session' ||
       !RegExp(r'^/tmp/maprisma-check-[A-Za-z0-9]+$').hasMatch(relay)) {
     throw const FormatException('Invalid benchmark');
   }
@@ -102,24 +107,40 @@ Future<Map<String, dynamic>> benchmarkAgent(
     }
     if (!await ready()) return unavailable;
     final documents = goal == 'long_context' && !comparison;
+    final session = goal == 'session';
+    final verify = documents || session;
     final identity = {'key': key, 'agent': agent, 'model': model};
-    final initial = documents
-        ? await comparisonEvidence(reads, identity)
-        : null;
-    if (documents && initial?['stamp'] == null) return unavailable;
+    final initial = verify ? await comparisonEvidence(reads, identity) : null;
+    if (verify && initial?['stamp'] == null) return unavailable;
     var changed = false;
     Future<bool> current() async {
       if (changed) return false;
       final valid =
           await ready() &&
-          (!documents ||
+          (!verify ||
               (await comparisonEvidence(reads, identity))['stamp'] ==
                   initial?['stamp']);
-      if (documents && !valid) changed = true;
+      if (verify && !valid) changed = true;
       return valid;
     }
 
     progress(.08);
+    if (session) {
+      final result = await runPiSession(
+        program: program,
+        home: reads.files.identity.home,
+        socket: '$relay/pi-rpc',
+        model: model,
+        context: path['usable_ctx'] ?? path['agent_ctx'],
+        port: port,
+        uid: uid,
+        ollama: key == 'ollama',
+        ready: current,
+        progress: progress,
+      );
+      if (!await current()) return unavailable;
+      return result;
+    }
     Future<Map<String, dynamic>> ask([DocumentTask? sample]) async {
       final direct = BenchmarkRun(
         port,
@@ -294,10 +315,12 @@ final class BenchmarkRun {
     this.model, {
     this.marker = '',
     this.document,
+    this.sessionMessages,
     this.ready,
     this.ollama = false,
   });
   final DocumentTask? document;
+  final List<String>? sessionMessages;
   int? _input, _startup;
   final bool ollama;
   final Future<bool> Function()? ready;
@@ -411,6 +434,10 @@ final class BenchmarkRun {
       throw const FormatException();
     }
     final messages = input['messages'] as List;
+    if (sessionMessages != null &&
+        !piSessionMatches(messages, sessionMessages!)) {
+      throw const FormatException();
+    }
     final question = document?.prompt ?? (marker.isEmpty ? _question : _file);
     bool containsQuestion(Object? content) =>
         content is String && content.contains(question) ||

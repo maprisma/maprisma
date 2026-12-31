@@ -323,7 +323,8 @@ final class CoreTasks {
     }
     final requireReadings =
         operation == 'models.validate_draft' ||
-        operation == 'models.benchmark' && params['goal'] == 'long_context';
+        operation == 'models.benchmark' &&
+            const {'long_context', 'session'}.contains(params['goal']);
     if (requireReadings && measure && !_monitor.hasTemperatures) {
       _refuseTest(task, 'sensors');
       _monitor.finish('refused');

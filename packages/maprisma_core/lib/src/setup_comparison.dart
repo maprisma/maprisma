@@ -17,7 +17,8 @@ typedef Trial = Future<Candidate> Function(Candidate, void Function(double));
 
 bool validComparison(Map params) {
   final rows = params['candidates'];
-  if (params.length != 2 ||
+  if (params['goal'] == 'session' ||
+      params.length != 2 ||
       rows is! List ||
       rows.length < 2 ||
       rows.length > 6) {

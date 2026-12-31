@@ -1,3 +1,4 @@
+import 'scenario_history.dart';
 import 'provider_config.dart';
 import 'draft_validation.dart' show draftRevision, validDraftRequest;
 import 'setup_comparison.dart' show validComparison;
@@ -208,6 +209,8 @@ const portedRoutes = {
   'models.candidates',
   'models.compare',
   'models.benchmark',
+  'models.scenarios',
+  'models.scenario_note',
   'models.measure',
   'models.validate_draft',
   'models.setup',
@@ -4772,11 +4775,28 @@ final class CoreService {
       if (method == 'models.monitor') return tasks.monitor(key);
       return tasks.start(method, params, (facts) => facts);
     }
+    if (method == 'models.scenario_note') {
+      if (!Platform.isLinux) {
+        throw const FormatException('Unsupported operation');
+      }
+      return {'saved': ScenarioHistory(settings).saveNote(params)};
+    }
+    if (method == 'models.scenarios') {
+      if (!Platform.isLinux || !validScenario(params)) {
+        throw const FormatException('Invalid scenario request');
+      }
+      return tasks.start(method, params);
+    }
     if (method == 'models.benchmark') {
       if (!Platform.isLinux || !validBenchmarkRequest(params)) {
         throw const FormatException('Invalid benchmark request');
       }
-      return tasks.start(method, params);
+      final target = Map<String, dynamic>.of(params);
+      return tasks.start(
+        method,
+        params,
+        (result) => ScenarioHistory(settings).finish(target, result),
+      );
     }
     if (method == 'models.validate_draft' ||
         method == 'models.measure' ||

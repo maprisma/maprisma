@@ -71,6 +71,14 @@ final class _Redactor {
   }
 
   Object? _field(String name, Object? value) {
+    if (name == 'note' &&
+        const {
+          'models.scenario_note',
+          'models.scenarios',
+          'tasks.status',
+        }.contains(method)) {
+      return secret(value);
+    }
     if (_secretField(name)) return secret(value);
     if ((name == 'env' || name == 'headers') && value is Map) {
       return valuesOf(value);

@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 
 /// Run a catalog-resolved CLI in a disposable filesystem and network namespace.
 /// The caller owns the child, its time limit and the HTTP policy on [socket].
-/// An empty [marker] requests the arithmetic trial.
+/// In Pi RPC mode stdin carries only the controlled session commands.
 Future<Process> launchBenchmarkAgent({
   required String agent,
   required String program,
@@ -15,6 +15,7 @@ Future<Process> launchBenchmarkAgent({
   required int context,
   required String prompt,
   required String marker,
+  bool piRpc = false,
 }) async {
   if (!Platform.isLinux ||
       !const {'pi', 'hermes', 'openclaw'}.contains(agent) ||
@@ -29,7 +30,9 @@ Future<Process> launchBenchmarkAgent({
       model.isEmpty ||
       model.length > 512 ||
       context <= 0 ||
-      prompt.isEmpty) {
+      (piRpc
+          ? agent != 'pi' || marker.isNotEmpty || prompt.isNotEmpty
+          : prompt.isEmpty)) {
     throw const FormatException('Invalid agent benchmark');
   }
   final binary = File(program).resolveSymbolicLinksSync();
@@ -67,14 +70,14 @@ Future<Process> launchBenchmarkAgent({
         'defaultModel': model,
       };
       args.addAll([
-        '--print',
+        if (piRpc) ...['--mode', 'rpc', '--no-mcp'] else '--print',
         '--no-session',
         '--no-extensions',
         '--no-skills',
         '--thinking',
         'off',
         if (read) ...['--tools', 'read'] else '--no-tools',
-        prompt,
+        if (!piRpc) prompt,
       ]);
     case 'hermes':
       // JSON is a YAML subset. Never interpolate a model into a YAML key.
@@ -182,9 +185,7 @@ Future<Process> launchBenchmarkAgent({
       '/project',
       '--tmpfs',
       profile,
-      '--ro-bind-data',
-      '0',
-      '/project/proof.txt',
+      if (!piRpc) ...['--ro-bind-data', '0', '/project/proof.txt'],
       '--ro-bind',
       binary,
       '/cli/$agent',
@@ -232,6 +233,7 @@ Future<Process> launchBenchmarkAgent({
     includeParentEnvironment: false,
     environment: const {'PATH': '/usr/bin:/bin'},
   );
+  if (piRpc) return child;
   // Send proof only to the read-only file. Keeping it off argv and out of
   // the environment also hides it from process listings and tool metadata.
   try {
@@ -264,7 +266,7 @@ until grep -q '0100007F:1F90 .* 0A ' /proc/net/tcp; do
   kill -0 "$relay"
   sleep 0.01
 done
-exec "$@" </dev/null
+exec "$@"
 ''';
 
 // The installed launchers use absolute paths to packaged runtimes. Expose
