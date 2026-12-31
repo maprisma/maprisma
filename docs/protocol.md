@@ -64,7 +64,7 @@ A parameter written `name?` may be left out.
 |---|---|---|---|
 | `app.identity` | read | — | `app_id`, `cache_dir`, `config_dir`, `name`, `short_name` |
 | `app.settings_changed` | change | — | ? |
-| `app.snapshot` | read | — | ? |
+| `app.snapshot` | read | — | `agents`, `fonts`, `language`, `migration_error`, `projects`, `protocol`, `settings`, `setup_needed`, `theme` The optional desktop_client in an agent row uses a graphical launcher instead of a terminal. |
 | `app.theme` | read | — | `fonts`, `theme` |
 
 ## changes
@@ -106,7 +106,7 @@ A parameter written `name?` may be left out.
 
 | Route | Kind | Params | Result |
 |---|---|---|---|
-| `desktop.clients` | read | — | `clients` Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. |
+| `desktop.clients` | read | — | `clients` Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. Optional shared_app identifies a combined launcher. Optional install_command identifies an enabled desktop agent add-on with a first-install recipe. |
 | `desktop.launch_client` | change | `id`: string, `target`: string | `opened` Open a fixed desktop or web target for a known id only. No path, URL or arguments accepted. |
 | `desktop.snapshot` | read | — | `name`, `theme_dir` |
 

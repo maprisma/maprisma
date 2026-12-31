@@ -738,10 +738,22 @@
   "app.snapshot": {
    "area": "app",
    "kind": "read",
-   "note": "",
+   "note": "The optional desktop_client in an agent row uses a graphical launcher instead of a terminal.",
    "params": {},
-   "result": null,
-   "source": null
+   "result": {
+    "agents": [
+     "object"
+    ],
+    "fonts": "object",
+    "language": "string",
+    "migration_error": "null|string",
+    "projects": "object",
+    "protocol": "int",
+    "settings": "object",
+    "setup_needed": "bool",
+    "theme": "object"
+   },
+   "source": "manual"
   },
   "app.theme": {
    "area": "app",
@@ -1090,7 +1102,7 @@
   "desktop.clients": {
    "area": "desktop",
    "kind": "read",
-   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application.",
+   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. Optional shared_app identifies a combined launcher. Optional install_command identifies an enabled desktop agent add-on with a first-install recipe.",
    "params": {},
    "result": {
     "clients": [
