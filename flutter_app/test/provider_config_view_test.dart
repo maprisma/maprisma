@@ -872,6 +872,245 @@ void main() {
         );
       });
     });
+
+    group('Strata contexts', () {
+      const compare = ValueKey('strata-compare-contexts');
+      const table = ValueKey('config-draft-comparison');
+      const measurement = {
+        'tested_tokens': 1749,
+        'rounds': 3,
+        'complete': false,
+        'device': 'Strata GPU',
+        'startup_ms': 730,
+        'warm_ms': 341,
+        'tokens_per_second': 164.5,
+        'retrieved': [true, false, true],
+      };
+      const saved = {...measurement, 'context': 131072};
+      const target = {...measurement, 'context': 32768};
+      late Map entry;
+      setUp(() {
+        facts = configurationFixture('strata')..['writable'] = false;
+        entry = (facts['models'] as List).single as Map;
+        entry['comparison_context'] = 131072;
+        entry['comparison_targets'] = [32768, 65536];
+        jobs['draft-test'] = {'current': saved, 'draft': target};
+      });
+
+      Future<void> open(WidgetTester tester, {double width = 1050}) async {
+        await mount(tester, width: width);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(calls.where((c) => c.$1 == 'models.validate_draft'), isEmpty);
+      }
+
+      testWidgets(
+        'compares only a chosen window and keeps the launch preset read-only',
+        (tester) async {
+          entry['comparison_targets'] = [
+            131072,
+            16384,
+            '65536',
+            32768,
+            32768,
+            65536,
+          ];
+          jobs['draft-test'] = {
+            'current': saved,
+            'draft': {...measurement, 'context': 65536},
+            'peaks': {'gpu_c': 76},
+          };
+          await open(tester, width: 460);
+          expect(find.text('Saved context · 131,072 tokens'), findsOneWidget);
+          expect(find.textContaining('Bubblewrap'), findsOneWidget);
+          expect(find.textContaining('3,072 MiB'), findsOneWidget);
+          expect(find.textContaining('up to 2,048 tokens'), findsOneWidget);
+          expect(find.text('Measure and tune'), findsOneWidget);
+          expect(find.text('Test draft'), findsNothing);
+          expect(find.byKey(const ValueKey('config-apply')), findsNothing);
+          final picker = find.byType(DropdownButtonFormField<int>);
+          final items = tester
+              .widget<DropdownButton<int>>(
+                find.descendant(
+                  of: picker,
+                  matching: find.byType(DropdownButton<int>),
+                ),
+              )
+              .items!;
+          expect(items.map((item) => item.value), [32768, 65536]);
+          await tap(tester, const ValueKey('strata-target-Qwen 7B Q4-32768'));
+          await tester.tap(find.text('65,536 tokens').last);
+          await tester.pumpAndSettle();
+          await tap(tester, compare);
+          expect(
+            calls.where((c) => c.$1 == 'models.validate_draft').single.$2,
+            {
+              'key': 'strata',
+              'model': 'Qwen 7B Q4',
+              'values': {'context': 65536},
+              'compare': true,
+            },
+          );
+          expect(find.byKey(table), findsOneWidget);
+          expect(find.text('Draft'), findsNothing);
+          expect(find.text('1,749 tokens · Partial'), findsNWidgets(2));
+          expect(find.text('2 / 3'), findsNWidgets(2));
+          expect(find.text('Peak readings · GPU 76.0 °C'), findsOneWidget);
+          expect(
+            find.textContaining('The full window remains unverified.'),
+            findsOneWidget,
+          );
+          await tap(tester, const ValueKey('strata-target-Qwen 7B Q4-65536'));
+          await tester.tap(find.text('32,768 tokens').last);
+          await tester.pumpAndSettle();
+          expect(find.byKey(table), findsNothing);
+          expect(draft['values'], isEmpty);
+          expect(calls.where((c) => c.$1 == 'models.config_preview'), isEmpty);
+        },
+      );
+
+      testWidgets('changing models drops the old comparison and target', (
+        tester,
+      ) async {
+        (facts['models'] as List).add({'name': 'Unsupported'});
+        await open(tester);
+        await tap(tester, compare);
+        expect(find.byKey(table), findsOneWidget);
+        await tap(tester, const ValueKey('benchmark-model-Qwen 7B Q4'));
+        await tester.tap(find.text('Unsupported').last);
+        await tester.pumpAndSettle();
+        expect(find.byKey(table), findsNothing);
+        expect(find.byKey(compare), findsNothing);
+        await tap(tester, const ValueKey('provider-measure'));
+        expect(
+          calls.where((c) => c.$1 == 'models.measure').single.$2['model'],
+          'Unsupported',
+        );
+      });
+
+      testWidgets(
+        'agent-bound model and no fallback on missing or invalid windows',
+        (tester) async {
+          facts['testModel'] = 'Agent model';
+          await open(tester);
+          expect(find.byKey(compare), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          final agent = <String, Object>{
+            'name': 'Agent model',
+            'comparison_context': 131072,
+            'comparison_targets': [131072, 8192, '65536'],
+          };
+          (facts['models'] as List).add(agent);
+          await open(tester);
+          expect(find.byKey(compare), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          agent['comparison_targets'] = [32768];
+          agent['comparison_context'] = 8192;
+          await open(tester);
+          expect(find.byKey(compare), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          agent['comparison_context'] = 131072;
+          await open(tester);
+          await tap(tester, compare);
+          expect(
+            calls
+                .where((c) => c.$1 == 'models.validate_draft')
+                .single
+                .$2['model'],
+            'Agent model',
+          );
+          expect(find.byKey(table), findsOneWidget);
+        },
+      );
+
+      testWidgets('monitoring and cancellation ignore late measurements', (
+        tester,
+      ) async {
+        final original = client;
+        final done = Completer<Map<String, dynamic>>();
+        var statusCalls = 0;
+        client = CoreClient.fromCall((method, params) async {
+          if (method == 'tasks.status') {
+            if (statusCalls++ == 0) {
+              return {'state': 'running', 'fraction': .63};
+            }
+            return done.future;
+          }
+          if (method == 'models.monitor') {
+            calls.add((method, params));
+            return {
+              'current': {'gpu_busy_percent': 41},
+            };
+          }
+          return original.transport.call(method, params);
+        });
+        await open(tester);
+        await tap(tester, compare);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('63%'), findsOneWidget);
+        expect(find.textContaining('GPU load 41%'), findsOneWidget);
+        expect(calls.where((c) => c.$1 == 'models.monitor').single.$2, {
+          'key': 'strata',
+        });
+        expect(
+          tester
+              .widget<DropdownButtonFormField<int>>(
+                find.byType(DropdownButtonFormField<int>),
+              )
+              .onChanged,
+          isNull,
+        );
+        await tap(tester, compare);
+        expect(calls.where((c) => c.$1 == 'tasks.cancel').single.$2, {
+          'task': 'draft-test',
+        });
+        done.complete({'state': 'done', 'result': jobs['draft-test']});
+        await tester.pumpAndSettle();
+        expect(find.byKey(table), findsNothing);
+        expect(find.text('Cancelled'), findsOneWidget);
+      });
+
+      testWidgets('rejects invalid results and stale settings', (tester) async {
+        await open(tester);
+        for (final bad in [
+          {'tested_tokens': 2049},
+          {'tested_tokens': 0},
+          {'complete': true},
+          {'context': 65536},
+          {'device': 'Ollama GPU'},
+          {
+            'retrieved': [true, false],
+          },
+        ]) {
+          jobs['draft-test'] = {
+            'current': {...saved, if (bad.containsKey('tested_tokens')) ...bad},
+            'draft': {...target, ...bad},
+          };
+          await tap(tester, compare);
+          expect(find.byKey(table), findsNothing);
+          expect(
+            find.textContaining('could not compare these contexts'),
+            findsOneWidget,
+          );
+        }
+        jobs['draft-test'] = {
+          'current': saved,
+          'draft': {...target, 'tested_tokens': 1748},
+        };
+        await tap(tester, compare);
+        expect(find.byKey(table), findsNothing);
+        jobs['draft-test'] = {'refused': 'changed'};
+        await tap(tester, compare);
+        expect(
+          find.textContaining('The model or configuration changed'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<OutlinedButton>(find.byKey(compare)).onPressed,
+          isNull,
+        );
+      });
+    });
   }
 
   Future<void> runBenchmark(WidgetTester tester) async {

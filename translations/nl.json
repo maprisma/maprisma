@@ -4483,5 +4483,13 @@
   "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Stel een context van minstens 2.048 tokens in. Beperk het aantal geladen modellen en gelijktijdige verzoeken elk tot één.",
   "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Voor de vergelijking moeten deze limieten ook gelden in de opgeslagen instellingen. De context moet daar expliciet op minstens 2.048 tokens zijn ingesteld.",
   "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama meldt de gemeten invoerlengte. De test kan niet bevestigen welke GPU of welk cachetype is gebruikt en of Flash Attention actief was.",
-  "The comparison checks the same three hidden codes on both runs.": "Bij de vergelijking worden in beide tests dezelfde drie verborgen codes gecontroleerd."
+  "The comparison checks the same three hidden codes on both runs.": "Bij de vergelijking worden in beide tests dezelfde drie verborgen codes gecontroleerd.",
+  "Compare contexts": "Contextgroottes vergelijken",
+  "Test context": "Testcontext",
+  "Saved context": "Opgeslagen context",
+  "Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.": "Strata laadt de lokale HIP-versie twee keer na elkaar, telkens in een eigen Bubblewrap-omgeving. Dit gebruikt GPU-geheugen en kan de temperatuur verhogen.",
+  "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.": "Beide tests verwerken één verzoek tegelijk en reserveren minstens 3.072 MiB videogeheugen. De opgeslagen configuratie blijft ongewijzigd.",
+  "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.": "Beide tests controleren drie verborgen codes in dezelfde voorbeeldinvoer van maximaal 2.048 tokens. Het volledige contextvenster blijft ongetest.",
+  "The private server could not compare these contexts.": "De privéserver kon deze contextgroottes niet vergelijken.",
+  "There is not enough memory to compare these contexts safely.": "Er is onvoldoende geheugen om deze contextgroottes veilig te vergelijken."
 }

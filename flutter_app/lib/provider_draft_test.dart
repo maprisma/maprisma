@@ -1,11 +1,15 @@
 part of 'provider_config_view.dart';
 
+typedef _StrataComparison = ({int saved, List<int> targets, int target});
+
 /// The worker reports actual prompt coverage separately from the requested
 /// window. Keep this result in the panel only, never in the editable draft.
 class _DraftTestCard extends StatelessWidget {
   const _DraftTestCard({
     required this.model,
     required this.ollama,
+    required this.strata,
+    required this.onTargetChanged,
     required this.gpu,
     required this.tr,
     required this.ready,
@@ -22,6 +26,10 @@ class _DraftTestCard extends StatelessWidget {
   final String model;
   final String? gpu;
   final String Function(String) tr;
+  final _StrataComparison? strata;
+  final ValueChanged<int?>? onTargetChanged;
+  String get _baselineLabel => strata != null ? 'Saved context' : 'Current';
+  String get _targetLabel => strata != null ? 'Test context' : 'Draft';
   final bool ollama, ready, baselineReady, comparing;
   final VoidCallback? onTest, onCompare, onCancel;
   final double? progress;
@@ -60,17 +68,19 @@ class _DraftTestCard extends StatelessWidget {
     return codes is List && codes.length == 3 && codes.every((v) => v is bool);
   }
 
-  // Ollama reports the tokenized input, which can be shorter than the target.
-  // This sample never verifies the entire configured window.
-  static bool validOllamaRow(Map row, Object? expected) =>
-      expected is int &&
-      expected >= 2048 &&
-      measured(row) &&
-      row['context'] == expected &&
-      row['device'] == 'Ollama GPU' &&
-      row['complete'] == false &&
-      row['tested_tokens'] <= 32768 &&
-      _validCodes(row);
+  // Both workers report the tokenized input, which can be shorter than the
+  // requested sample and never verifies the entire configured window.
+  static bool validSampleRow(Map row, Object? expected, String provider) {
+    final strata = provider == 'strata';
+    return expected is int &&
+        expected >= 2048 &&
+        measured(row) &&
+        row['context'] == expected &&
+        row['device'] == (strata ? 'Strata GPU' : 'Ollama GPU') &&
+        row['complete'] == false &&
+        row['tested_tokens'] <= (strata ? 2048 : 32768) &&
+        _validCodes(row);
+  }
 
   // The comparison endpoint is opt-in. A single-test reply (for instance
   // from an older worker) cannot be interpreted as matched measurements.
@@ -78,13 +88,13 @@ class _DraftTestCard extends StatelessWidget {
     Map report,
     Object? baseline,
     Object? expected, {
-    required bool ollama,
+    required String provider,
   }) {
     final current = report['current'], draft = report['draft'];
     if (current is! Map || draft is! Map) return false;
-    if (ollama) {
-      return validOllamaRow(current, baseline) &&
-          validOllamaRow(draft, expected) &&
+    if (provider == 'ollama' || provider == 'strata') {
+      return validSampleRow(current, baseline, provider) &&
+          validSampleRow(draft, expected, provider) &&
           current['tested_tokens'] == draft['tested_tokens'];
     }
     if (!measured(current) ||
@@ -118,8 +128,12 @@ class _DraftTestCard extends StatelessWidget {
   }
 
   String _failure(Object? code) => tr(switch (code) {
-    'unsupported' => 'This draft contains unsupported settings.',
-    'capacity' => 'There is not enough capacity to test this draft safely.',
+    'unsupported' when strata == null =>
+      'This draft contains unsupported settings.',
+    'capacity' =>
+      strata != null
+          ? 'There is not enough memory to compare these contexts safely.'
+          : 'There is not enough capacity to test this draft safely.',
     'changed' => 'The model or configuration changed. Read the settings again.',
     'sensors' => 'Temperature readings are unavailable. The test cannot start.',
     'thermal' ||
@@ -127,7 +141,10 @@ class _DraftTestCard extends StatelessWidget {
       'Temperature limit reached. Let the PC cool down before retrying.',
     'Another measurement is running' => 'Another measurement is running',
     'busy' => 'The provider is busy. Try again when it is idle.',
-    _ => 'The private server could not verify this draft.',
+    _ =>
+      strata != null
+          ? 'The private server could not compare these contexts.'
+          : 'The private server could not verify this draft.',
   });
 
   Widget _measurements(BuildContext context, Map? current, Map draft) {
@@ -179,7 +196,8 @@ class _DraftTestCard extends StatelessWidget {
           children: [
             line(
               '',
-              (row) => tr(identical(row, current) ? 'Current' : 'Draft'),
+              (row) =>
+                  tr(identical(row, current) ? _baselineLabel : _targetLabel),
               heading: true,
             ),
             line('Context size (total)', (r) => tokens(r['context'])),
@@ -280,7 +298,8 @@ class _DraftTestCard extends StatelessWidget {
               color: full ? null : StatusColors.warnFor(context),
             ),
           ),
-        if (row['device'] case final String device when !ollama)
+        if (row['device'] case final String device
+            when !ollama && strata == null)
           value('GPU', [if (gpu?.isNotEmpty == true) gpu!, device].join(' · ')),
         if (current != null || ollama)
           _measurements(context, current, row)
@@ -307,11 +326,53 @@ class _DraftTestCard extends StatelessWidget {
           ),
         if (temperatures.isNotEmpty)
           Text([tr('Peak readings'), ...temperatures].join(' · ')),
+        if (strata == null)
+          Text(
+            tr(
+              ollama
+                  ? 'Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.'
+                  : 'The test reserves 256 tokens for the reply.',
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _strataControls(BuildContext context, _StrataComparison sizes) {
+    final local = MaterialLocalizations.of(context);
+    String tokens(int n) => '${local.formatDecimal(n)} ${tr('tokens')}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpace.sm,
+      children: [
+        Text(
+          '${tr(_baselineLabel)} · ${tokens(sizes.saved)}',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        DropdownButtonFormField<int>(
+          key: ValueKey('strata-target-$model-${sizes.target}'),
+          initialValue: sizes.target,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: tr(_targetLabel)),
+          items: [
+            for (final n in sizes.targets)
+              DropdownMenuItem(value: n, child: Text(tokens(n))),
+          ],
+          onChanged: onTargetChanged,
+        ),
         Text(
           tr(
-            ollama
-                ? 'Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.'
-                : 'The test reserves 256 tokens for the reply.',
+            'Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.',
+          ),
+        ),
+        Text(
+          tr(
+            'Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.',
+          ),
+        ),
+        Text(
+          tr(
+            'The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.',
           ),
         ),
       ],
@@ -325,68 +386,84 @@ class _DraftTestCard extends StatelessWidget {
       spacing: AppSpace.sm,
       children: [
         Text(model, style: Theme.of(context).textTheme.titleSmall),
-        if (ollama)
-          Text(
-            tr(
-              'The test uses the selected model. Applying these settings affects all Ollama models.',
+        if (strata case final sizes?)
+          _strataControls(context, sizes)
+        else ...[
+          if (ollama)
+            Text(
+              tr(
+                'The test uses the selected model. Applying these settings affects all Ollama models.',
+              ),
             ),
-          ),
-        Text(
-          tr(
-            ollama
-                ? 'Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.'
-                : 'A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.',
-          ),
-        ),
-        Text(
-          tr(
-            ollama
-                ? baselineReady
-                      ? 'The comparison checks the same three hidden codes on both runs.'
-                      : 'Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.'
-                : baselineReady
-                ? 'The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.'
-                : 'Comparison requires a saved context of at least 1,024 tokens and one parallel request.',
-          ),
-        ),
-        Text(tr('The test does not apply or approve settings.')),
-        if (!ready)
           Text(
             tr(
               ollama
-                  ? 'Set a context of at least 2,048 tokens, one loaded model and one parallel request.'
-                  : 'Set a context size and one parallel request to test this draft.',
+                  ? 'Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.'
+                  : 'A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.',
             ),
           ),
+          Text(
+            tr(
+              ollama
+                  ? baselineReady
+                        ? 'The comparison checks the same three hidden codes on both runs.'
+                        : 'Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.'
+                  : baselineReady
+                  ? 'The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.'
+                  : 'Comparison requires a saved context of at least 1,024 tokens and one parallel request.',
+            ),
+          ),
+          Text(tr('The test does not apply or approve settings.')),
+          if (!ready)
+            Text(
+              tr(
+                ollama
+                    ? 'Set a context of at least 2,048 tokens, one loaded model and one parallel request.'
+                    : 'Set a context size and one parallel request to test this draft.',
+              ),
+            ),
+        ],
         if (onCancel != null) ...[
-          if (comparing) Text(tr((progress ?? 0) < .5 ? 'Current' : 'Draft')),
+          if (comparing)
+            Text(tr((progress ?? 0) < .5 ? _baselineLabel : _targetLabel)),
           LinearProgressIndicator(value: progress),
           if (progress != null) Text('${(progress! * 100).round()}%'),
           if (monitor case final Map current)
             HardwareReadings(monitor: current, tr: tr),
         ] else if (result case final Map row)
           _report(context, row),
-        Wrap(
-          spacing: AppSpace.sm,
-          runSpacing: AppSpace.sm,
-          children: [
-            OutlinedButton.icon(
-              key: const ValueKey('config-test-draft'),
-              onPressed: onCancel ?? onTest,
-              icon: Icon(
-                onCancel == null ? Icons.science_outlined : Icons.stop,
-              ),
-              label: Text(tr(onCancel == null ? 'Test draft' : 'Cancel')),
+        if (strata != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              key: const ValueKey('strata-compare-contexts'),
+              onPressed: onCancel ?? onCompare,
+              icon: Icon(onCancel != null ? Icons.stop : Icons.compare_arrows),
+              label: Text(tr(onCancel != null ? 'Cancel' : 'Compare contexts')),
             ),
-            if (onCancel == null)
+          )
+        else
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
               OutlinedButton.icon(
-                key: const ValueKey('config-compare-draft'),
-                onPressed: onCompare,
-                icon: const Icon(Icons.compare_arrows),
-                label: Text(tr('Compare with current')),
+                key: const ValueKey('config-test-draft'),
+                onPressed: onCancel ?? onTest,
+                icon: Icon(
+                  onCancel == null ? Icons.science_outlined : Icons.stop,
+                ),
+                label: Text(tr(onCancel == null ? 'Test draft' : 'Cancel')),
               ),
-          ],
-        ),
+              if (onCancel == null)
+                OutlinedButton.icon(
+                  key: const ValueKey('config-compare-draft'),
+                  onPressed: onCompare,
+                  icon: const Icon(Icons.compare_arrows),
+                  label: Text(tr('Compare with current')),
+                ),
+            ],
+          ),
       ],
     ),
   );

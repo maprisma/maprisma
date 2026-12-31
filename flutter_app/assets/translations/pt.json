@@ -1682,5 +1682,13 @@
   "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Defina um contexto de pelo menos 2.048 tokens, um único modelo carregado e uma solicitação por vez.",
   "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Para comparar, as configurações salvas devem respeitar esses limites e especificar um contexto de pelo menos 2.048 tokens.",
   "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "O Ollama informa o tamanho medido da entrada. O teste não permite confirmar qual GPU ou tipo de cache foi usado nem se o Flash Attention estava ativo.",
-  "The comparison checks the same three hidden codes on both runs.": "A comparação verifica os mesmos três códigos ocultos nos dois testes."
+  "The comparison checks the same three hidden codes on both runs.": "A comparação verifica os mesmos três códigos ocultos nos dois testes.",
+  "Compare contexts": "Comparar contextos",
+  "Test context": "Contexto de teste",
+  "Saved context": "Contexto salvo",
+  "Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.": "O Strata carrega a versão HIP local duas vezes seguidas, cada vez em um ambiente privado do Bubblewrap. Isso usa memória da GPU e pode elevar a temperatura.",
+  "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.": "Os dois testes processam uma solicitação por vez e reservam pelo menos 3.072 MiB de memória de vídeo. A configuração salva permanece inalterada.",
+  "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.": "Os dois testes verificam três códigos ocultos na mesma amostra de até 2.048 tokens. O contexto completo continua sem verificação.",
+  "The private server could not compare these contexts.": "O servidor privado não conseguiu comparar esses contextos.",
+  "There is not enough memory to compare these contexts safely.": "Não há memória suficiente para comparar esses contextos com segurança."
 }

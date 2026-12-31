@@ -1700,6 +1700,15 @@ KEYS = (
     "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.",
     "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.",
     "The comparison checks the same three hidden codes on both runs.",
+    # Compare Strata serving contexts.
+    "Compare contexts",
+    "Test context",
+    "Saved context",
+    "Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.",
+    "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.",
+    "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.",
+    "The private server could not compare these contexts.",
+    "There is not enough memory to compare these contexts safely.",
 )
 
 

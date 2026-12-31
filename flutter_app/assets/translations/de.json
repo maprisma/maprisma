@@ -1682,5 +1682,13 @@
   "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Lege eine Kontextgröße von mindestens 2.048 Token fest. Stelle die Anzahl geladener Modelle und paralleler Anfragen jeweils auf 1.",
   "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Für den Vergleich müssen diese Grenzen auch in den gespeicherten Einstellungen gelten. Die Kontextgröße muss dort ausdrücklich auf mindestens 2.048 Token festgelegt sein.",
   "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama meldet die gemessene Eingabelänge. Der Test kann weder die verwendete GPU noch den Cache-Typ oder den Einsatz von Flash Attention bestätigen.",
-  "The comparison checks the same three hidden codes on both runs.": "Der Vergleich prüft in beiden Durchläufen dieselben drei versteckten Codes."
+  "The comparison checks the same three hidden codes on both runs.": "Der Vergleich prüft in beiden Durchläufen dieselben drei versteckten Codes.",
+  "Compare contexts": "Kontextgrößen vergleichen",
+  "Test context": "Kontextgröße im Test",
+  "Saved context": "Gespeicherte Kontextgröße",
+  "Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.": "Strata lädt die lokale HIP-Version zweimal nacheinander, jeweils in einer eigenen Bubblewrap-Sandbox. Das belegt GPU-Speicher und kann die Temperaturen erhöhen.",
+  "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.": "Beide Durchläufe verarbeiten jeweils eine Anfrage und reservieren mindestens 3.072 MiB Grafikspeicher. Die gespeicherte Konfiguration bleibt unverändert.",
+  "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.": "Beide Durchläufe prüfen drei versteckte Codes in derselben Beispieleingabe mit bis zu 2.048 Token. Das vollständige Kontextfenster bleibt ungeprüft.",
+  "The private server could not compare these contexts.": "Der private Server konnte diese Kontextgrößen nicht vergleichen.",
+  "There is not enough memory to compare these contexts safely.": "Der verfügbare Speicher reicht nicht aus, um diese Kontextgrößen sicher zu vergleichen."
 }

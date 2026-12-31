@@ -201,6 +201,44 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   bool get _ollama => providerKey == 'ollama';
 
+  // Strata exposes a read-only launch preset. The selected size is transient
+  // and must never enter the global configuration or its editable values.
+  int? _strataTarget;
+
+  _StrataComparison? get _strataComparison {
+    if (!Platform.isLinux ||
+        providerKey != 'strata' ||
+        writable ||
+        profile == 'several_agents' ||
+        _missingModel ||
+        schema.firstOrNull?['scope'] != 'global') {
+      return null;
+    }
+    final selected = _selectedTestModel;
+    if (selected.isEmpty || selected == '*') return null;
+    final entry = (_facts['models'] as List? ?? const [])
+        .whereType<Map>()
+        .where((m) => m['name'] == selected)
+        .singleOrNull;
+    final saved = entry?['comparison_context'];
+    final advertised = entry?['comparison_targets'];
+    const sizes = [32768, 65536, 131072];
+    if (saved is! int || !sizes.contains(saved) || advertised is! List) {
+      return null;
+    }
+    final available = advertised.whereType<int>().toSet();
+    final targets = [
+      for (final n in sizes)
+        if (n != saved && available.contains(n)) n,
+    ];
+    if (targets.isEmpty) return null;
+    return (
+      saved: saved,
+      targets: targets,
+      target: targets.contains(_strataTarget) ? _strataTarget! : targets.first,
+    );
+  }
+
   bool get _draftEligible {
     if (!Platform.isLinux ||
         !writable ||
@@ -246,25 +284,32 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   bool get _canTestDraft =>
-      _draftEligible &&
-      _draftReady &&
-      changed &&
-      !_working &&
-      !_checking &&
-      errors.isEmpty &&
-      _message.isEmpty;
+      _draftEligible && _draftReady && changed && _canRunTest;
+
+  bool get _canRunTest =>
+      !_working && !_checking && errors.isEmpty && _message.isEmpty;
 
   bool get _baselineReady => _ollama
       ? _ollamaReady(const {})
       : configInt(current['ctx-size']) >= 1024 && current['parallel'] == 1;
 
   Future<void> _testDraft({bool compare = false}) async {
-    if (!_canTestDraft || compare && !_baselineReady) return;
-    final pending = Map.of(values),
-        selected = _selectedTestModel,
-        goal = profile;
-    final key = _ollama ? 'OLLAMA_CONTEXT_LENGTH' : 'ctx-size';
-    final baseline = current[key];
+    final strata = _strataComparison;
+    if (strata != null) {
+      if (!compare || !_canRunTest) return;
+    } else if (!_canTestDraft || compare && !_baselineReady) {
+      return;
+    }
+    final pending = strata == null
+        ? Map.of(values)
+        : <String, dynamic>{'context': strata.target};
+    final selected = _selectedTestModel, goal = profile;
+    final key = strata != null
+        ? 'context'
+        : _ollama
+        ? 'OLLAMA_CONTEXT_LENGTH'
+        : 'ctx-size';
+    final baseline = strata?.saved ?? current[key];
     final expected = pending.containsKey(key) ? pending[key] : baseline;
     final generation = ++_generation, validation = _validation;
     bool active() => mounted && generation == _generation && _testingDraft;
@@ -311,11 +356,15 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       result = const {'refused': 'probe'};
     }
     if (!active()) return;
+    final selectedSizes = _strataComparison;
     final same =
         validation == _validation &&
         selected == _selectedTestModel &&
         goal == profile &&
-        mapEquals(pending, values);
+        (strata == null
+            ? mapEquals(pending, values)
+            : strata.target == selectedSizes?.target &&
+                  strata.saved == selectedSizes?.saved);
     if (result['refused'] != null) {
       result = {'refused': result['refused']};
     } else if (compare
@@ -323,17 +372,23 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
             result,
             baseline,
             expected,
-            ollama: _ollama,
+            provider: providerKey,
           )
         : result.containsKey('current') ||
               result.containsKey('draft') ||
-              _ollama && !_DraftTestCard.validOllamaRow(result, expected)) {
+              _ollama &&
+                  !_DraftTestCard.validSampleRow(
+                    result,
+                    expected,
+                    providerKey,
+                  )) {
       result = const {'refused': 'probe'};
     }
-    if (same && result['refused'] == 'changed') _staleAsk();
+    final stale = same && result['refused'] == 'changed';
+    if (stale) _staleAsk();
     setState(() {
       _testingDraft = _working = false;
-      _draftResult = same ? result : null;
+      _draftResult = same && !(stale && strata != null) ? result : null;
     });
   }
 
@@ -411,6 +466,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   ? null
                   : (v) => setState(() {
                       _testModel = v;
+                      _strataTarget = null;
                       _draftResult = null;
                       _measurement = null;
                     }),
@@ -546,6 +602,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }) async {
     final generation = ++_generation;
     _measurement = null;
+    _strataTarget = null;
     _draftResult = null;
     if (!preserveDraft) _dropProposal();
     setState(() {
@@ -679,10 +736,10 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           if (result['error'] == 'stale') {
             _check = {
               'errors': [
-                {'text': 'Read the configuration again before applying.'},
+                {'text': _staleMessage},
               ],
             };
-            _message = tr('Read the configuration again before applying.');
+            _message = tr(_staleMessage);
           }
         });
       } catch (_) {
@@ -992,16 +1049,20 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
+  String get _staleMessage => providerKey == 'strata'
+      ? 'The model or configuration changed. Read the settings again.'
+      : 'Read the configuration again before applying.';
+
   void _staleAsk() {
     _draftResult = null;
     _debounce?.cancel();
     ++_validation;
     setState(() {
       _checking = false;
-      _message = tr('Read the configuration again before applying.');
+      _message = tr(_staleMessage);
       _check = {
         'errors': [
-          {'text': 'Read the configuration again before applying.'},
+          {'text': _staleMessage},
         ],
       };
     });
@@ -1518,6 +1579,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   @override
   Widget build(BuildContext context) {
     final hardware = _facts['hardware'] as Map? ?? const {};
+    final strata = _strataComparison;
     final configurable = schema.any((s) => s['verified'] == true);
     final generation = _generation;
     final hasBasic = schema.any(
@@ -1532,7 +1594,8 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.facts['comparison'] == true &&
+            if (providerKey != 'strata' &&
+                widget.facts['comparison'] == true &&
                 !_DraftTestCard.completedDraft(_draftResult))
               SectionCard(
                 child: Text(
@@ -1619,17 +1682,29 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   'vllm',
                 }.contains(providerKey))
               _providerTest(),
-            if (_draftEligible) ...[
+            if (strata != null || _draftEligible) ...[
               _DraftTestCard(
                 model: _selectedTestModel,
                 ollama: _ollama,
+                strata: strata,
+                onTargetChanged: _working || strata == null
+                    ? null
+                    : (target) {
+                        if (!strata.targets.contains(target)) return;
+                        setState(() {
+                          _strataTarget = target;
+                          _draftResult = null;
+                        });
+                      },
                 gpu: _ollama ? null : hardware['gpu'] as String?,
                 tr: tr,
                 ready: _draftReady,
                 baselineReady: _baselineReady,
                 comparing: _testingDraft && _comparingDraft,
                 onTest: _canTestDraft ? _testDraft : null,
-                onCompare: _canTestDraft && _baselineReady
+                onCompare:
+                    (_canTestDraft && _baselineReady ||
+                        strata != null && _canRunTest)
                     ? () => _testDraft(compare: true)
                     : null,
                 onCancel: _testingDraft ? _cancel : null,

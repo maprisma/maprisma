@@ -4564,5 +4564,13 @@
   "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Ustaw kontekst na co najmniej 2048 tokenów. Ustaw limit załadowanych modeli i limit równoległych żądań na 1.",
   "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Do porównania wymagane są te same limity w zapisanych ustawieniach oraz jawnie ustawiony kontekst o wielkości co najmniej 2048 tokenów.",
   "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama podaje zmierzoną długość danych wejściowych. Test nie pozwala potwierdzić, którego GPU i typu pamięci podręcznej użyto ani czy funkcja Flash Attention była aktywna.",
-  "The comparison checks the same three hidden codes on both runs.": "Porównanie sprawdza te same trzy ukryte kody w obu próbach."
+  "The comparison checks the same three hidden codes on both runs.": "Porównanie sprawdza te same trzy ukryte kody w obu próbach.",
+  "Compare contexts": "Porównaj konteksty",
+  "Test context": "Kontekst testowy",
+  "Saved context": "Zapisany kontekst",
+  "Strata loads the local HIP build twice in private Bubblewrap sandboxes, one run at a time. This uses GPU memory and can raise temperatures.": "Strata wczytuje lokalną wersję HIP dwa razy z rzędu, za każdym razem w osobnym środowisku Bubblewrap. Test zajmuje pamięć GPU i może podnieść temperaturę.",
+  "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.": "W obu próbach serwer obsługuje jedno żądanie naraz i rezerwuje co najmniej 3072 MiB pamięci wideo. Zapisana konfiguracja pozostaje bez zmian.",
+  "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.": "Obie próby sprawdzają trzy ukryte kody w tej samej próbce o długości do 2048 tokenów. Pełne okno kontekstu pozostaje niesprawdzone.",
+  "The private server could not compare these contexts.": "Prywatny serwer nie mógł porównać tych kontekstów.",
+  "There is not enough memory to compare these contexts safely.": "Za mało pamięci, aby bezpiecznie porównać te konteksty."
 }
