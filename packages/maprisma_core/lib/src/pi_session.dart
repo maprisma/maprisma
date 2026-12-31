@@ -161,7 +161,15 @@ Future<Map<String, dynamic>> runPiSession({
           prompt: '',
           piRpc: true,
         );
-        child.stderr.drain<void>();
+        // A process that exits between prompts can fail the sink outside
+        // the awaited flush. Observe the error before the first write.
+        child.stdin.done.then<void>(
+          (_) {},
+          onError: (Object _) {
+            failed = true;
+          },
+        );
+        child.stderr.drain<void>().ignore();
         var bytes = 0;
         events = StreamIterator(
           child.stdout
@@ -178,6 +186,7 @@ Future<Map<String, dynamic>> runPiSession({
       child.stdin.writeln(
         jsonEncode({'id': id, 'type': 'prompt', 'message': task.prompt}),
       );
+      await child.stdin.flush().timeout(const Duration(seconds: 5));
       final answer = await piReply(
         events!,
         id,
@@ -207,6 +216,11 @@ Future<Map<String, dynamic>> runPiSession({
   } finally {
     active?.close();
     child?.kill(ProcessSignal.sigkill);
+    try {
+      await child?.stdin.close();
+    } on Object {
+      // The child's read end can already have gone away.
+    }
     await server.close(force: true);
     await events?.cancel();
     await child?.exitCode;

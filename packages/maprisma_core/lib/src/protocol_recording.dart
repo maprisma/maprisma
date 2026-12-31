@@ -76,6 +76,7 @@ final class _Redactor {
           'models.scenario_note',
           'models.scenarios',
           'tasks.status',
+          'tasks.cancel',
         }.contains(method)) {
       return secret(value);
     }

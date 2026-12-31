@@ -118,7 +118,12 @@ void main() {
     expect(file.readAsStringSync(), 'invalid');
   });
   test('redaction covers note requests and task responses', () {
-    for (final method in ['models.scenario_note', 'tasks.status']) {
+    for (final method in [
+      'models.scenario_note',
+      'models.scenarios',
+      'tasks.status',
+      'tasks.cancel',
+    ]) {
       final recorded = redactForRecord(method, {
         'entries': [
           {'note': 'user preference'},

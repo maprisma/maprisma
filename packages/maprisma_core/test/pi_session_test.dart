@@ -161,6 +161,24 @@ void main() {
     },
   );
 
+  test('an early child exit refuses the trial and closes the stream', () async {
+    final temp = Directory.systemTemp.createTempSync('pi-exit-');
+    addTearDown(() => temp.delete(recursive: true));
+    final cli = Link('${temp.path}/pi')..createSync('/usr/bin/false');
+    final result = await runPiSession(
+      program: cli.path,
+      home: temp.path,
+      socket: '${temp.path}/relay',
+      model: 'local',
+      context: 65536,
+      port: 8080,
+      uid: Posix().uid,
+      ollama: false,
+      ready: () async => true,
+      progress: (_) {},
+    );
+    expect(result, {'refused': 'failed'});
+  }, skip: !Platform.isLinux);
   final path = Platform.environment['BENCH_PI'];
   if (!Platform.isLinux || path == null) return;
   test(
