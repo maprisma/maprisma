@@ -22,6 +22,33 @@ void main() {
     await root.delete(recursive: true);
   });
   test(
+    'a failed private OpenClaw gateway exits before the prompt timeout',
+    () async {
+      final path = Link('${root.path}/openclaw')..createSync('/usr/bin/false');
+      final child = await launchBenchmarkAgent(
+        agent: 'openclaw',
+        program: path.path,
+        home: root.path,
+        socket: socket,
+        model: 'local',
+        context: 65536,
+        prompt: '',
+        marker: '',
+        session: true,
+      );
+      addTearDown(() {
+        child.kill(ProcessSignal.sigkill);
+      });
+      child.stdout.drain<void>().ignore();
+      child.stderr.drain<void>().ignore();
+      expect(
+        await child.exitCode.timeout(const Duration(seconds: 8)),
+        isNot(0),
+      );
+      await child.stdin.close();
+    },
+  );
+  test(
     'unsupported agents and ordinary files as sockets are refused',
     () async {
       for (final (name, path) in [('other', socket), (agent, '/dev/null')]) {

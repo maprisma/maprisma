@@ -130,6 +130,19 @@ void main() {
     },
   );
   test(
+    'a completed silent turn reports no reply without assigning a score',
+    () async {
+      await expectLater(
+        exercise([hello, created, end]),
+        throwsA(isA<NoSessionReply>()),
+      );
+      await expectLater(
+        exercise([hello, created, chunk(' '), end]),
+        throwsA(isA<NoSessionReply>()),
+      );
+    },
+  );
+  test(
     'reject invalid handshakes, server requests, tools, foreign and incomplete replies',
     () async {
       for (final events in [
@@ -181,7 +194,6 @@ void main() {
           },
         ],
         [hello, created, chunk('1')],
-        [hello, created, end],
       ]) {
         await expectLater(exercise(events), throwsFormatException);
       }

@@ -1,5 +1,10 @@
 part of 'agent_benchmark.dart';
 
+/// A completed turn without visible text cannot be timed as a reply.
+final class NoSessionReply implements Exception {
+  const NoSessionReply();
+}
+
 /// One new ACP session over the sandbox's stdio. The client offers neither
 /// filesystem nor terminal capabilities and never accepts server requests.
 final class AcpSession {
@@ -90,9 +95,8 @@ final class AcpSession {
       ],
     }, reply);
     final answer = reply.toString().trim();
-    if (result['stopReason'] != 'end_turn' || answer.isEmpty) {
-      throw const FormatException();
-    }
+    if (result['stopReason'] != 'end_turn') throw const FormatException();
+    if (answer.isEmpty) throw const NoSessionReply();
     return answer;
   }
 }

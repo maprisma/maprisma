@@ -216,6 +216,8 @@ Future<Map<String, dynamic>> runBenchmarkSession({
       'turns': turns,
       'advice': turns.every((t) => t['correct'] == true) ? 'keep' : 'accuracy',
     };
+  } on NoSessionReply {
+    return {'refused': 'no_reply'};
   } on Object {
     return {'refused': 'failed'};
   } finally {

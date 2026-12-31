@@ -287,8 +287,12 @@ if [ "$1" = /cli/openclaw ] && [ "$2" = acp ]; then
   export OPENCLAW_GATEWAY_TOKEN="$(cat /proc/sys/kernel/random/uuid)"
   /cli/openclaw gateway run --port 18789 --bind loopback --allow-unconfigured --auth token </dev/null >&2 &
   gateway=$!
+  retries=300
   until grep -q '0100007F:4965 .* 0A ' /proc/net/tcp; do
-    kill -0 "$gateway"
+    # A terminated process can still have a PID until it is reaped.
+    grep -q '^State:[[:space:]]*[^[:space:]ZX]' "/proc/$gateway/status" || exit 1
+    retries=$((retries - 1))
+    [ "$retries" -gt 0 ] || exit 1
     sleep 0.1
   done
 fi
