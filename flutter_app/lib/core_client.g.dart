@@ -716,6 +716,16 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('models.tuning_preview', params);
 
+  Future<Map<String, dynamic>> modelsValidateDraft({
+    required String key,
+    required String model,
+    required Object? values,
+  }) => transport.call('models.validate_draft', {
+    'key': key,
+    'model': model,
+    'values': values,
+  });
+
   Future<Map<String, dynamic>> projectsForget([
     Map<String, dynamic> params = const {},
   ]) => transport.call('projects.forget', params);
