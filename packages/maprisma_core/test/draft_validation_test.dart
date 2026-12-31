@@ -220,6 +220,31 @@ void main() {
       expect(tasks.items[refused]!.process, isNull);
     },
   );
+  test('draft report includes only temperatures from its own run', () async {
+    var temp = 64;
+    final tasks = CoreTasks(
+      [
+        '/bin/sh',
+        '-c',
+        r'''cat >/dev/null
+echo '{"type":"result","result":{"rounds":3}}'
+''',
+      ],
+      sample: () => (
+        hot: false,
+        readings: {'cpu_c': temp, 'hotspot_c': 52, 'gpu_busy_percent': 85},
+      ),
+    );
+    for (final reading in [64, 46]) {
+      temp = reading;
+      final id = tasks.start(operation, Map.of(params))['task'] as String;
+      await tasks.items[id]!.completion;
+      expect(tasks.status(id)['result']['peaks'], {
+        'cpu_c': reading,
+        'hotspot_c': 52,
+      });
+    }
+  });
   test('thermal preflight never starts a draft worker', () {
     final tasks = CoreTasks([], tooHot: () => true);
     final id = tasks.start(operation, Map.of(params))['task'] as String;

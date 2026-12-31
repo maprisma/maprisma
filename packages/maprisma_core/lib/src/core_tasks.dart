@@ -509,6 +509,10 @@ final class CoreTasks {
         if (task.text.length > 300) task.text = task.text.substring(0, 300);
       } else if (message['type'] == 'result' && message['result'] is Map) {
         final result = Map<String, dynamic>.from(message['result'] as Map);
+        if (task.operation == 'models.validate_draft' &&
+            !result.containsKey('refused')) {
+          result['peaks'] = _monitor.peakTemperatures;
+        }
         task.result = task.finalize == null ? result : task.finalize!(result);
         task.state = 'done';
       } else {

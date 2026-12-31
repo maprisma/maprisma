@@ -51,6 +51,19 @@ final class TuningMonitor {
   bool _hasTemperatures = false;
   bool get hasTemperatures => _hasTemperatures;
 
+  // Read before releasing the measurement lock, so a later job for the
+  // same provider can never supply temperatures for an earlier draft.
+  Map<String, num> get peakTemperatures {
+    final peaks = <String, num>{};
+    for (final sample in _active?.history ?? const <Map<String, dynamic>>[]) {
+      for (final key in const ['cpu_c', 'gpu_c', 'hotspot_c', 'vram_c']) {
+        final n = sample[key];
+        if (n is num && n.isFinite && n > (peaks[key] ?? 0)) peaks[key] = n;
+      }
+    }
+    return peaks;
+  }
+
   bool sampleNow() {
     final run = _active!;
     final reading = sample();
