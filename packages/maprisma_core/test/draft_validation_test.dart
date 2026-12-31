@@ -157,6 +157,46 @@ void main() {
       );
     }
   });
+  test(
+    'quoted paths match discovery, missing preset files refuse before launch',
+    () {
+      final alias = gguf.renameSync('${home.path}/My Model.gguf');
+      const preset = '[model]\nctx-size = 8192\nparallel = 1\n';
+      final quoted = '${preset}model = "${alias.path}"\n';
+      ini.writeAsStringSync(quoted);
+      final file = store.context.llamaModelFile('', 'model')!;
+      expect(file, alias.path);
+      expect(
+        draftOptions(
+          store,
+          configFixture(),
+          'model',
+          file,
+          quoted,
+          values,
+        ).args,
+        contains(alias.path),
+      );
+      expect(
+        () => draftOptions(
+          store,
+          configFixture(),
+          'model',
+          file,
+          '${preset}model = ${home.path}/gone.gguf\n',
+          values,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'reason',
+            'unsupported',
+          ),
+        ),
+      );
+    },
+  );
+
   test('revision binds the file, preset and build but not free VRAM', () {
     final facts = configFixture();
     String key() => draftRevision(store, rt, facts, 'model');

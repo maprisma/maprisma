@@ -513,6 +513,22 @@ final class ContextReader {
     return lines.join();
   }
 
+  String? llamaPresetPath(String path) {
+    if (path.length >= 2 && path.startsWith('"') && path.endsWith('"')) {
+      path = path.substring(1, path.length - 1);
+    }
+    path = files.expand(path);
+    if (!p.isAbsolute(path) ||
+        !path.toLowerCase().endsWith('.gguf') ||
+        path.contains('\x00') ||
+        path != p.normalize(path) ||
+        Platform.isWindows && !RegExp(r'^[A-Za-z]:\\').hasMatch(path) ||
+        FileSystemEntity.typeSync(path) != FileSystemEntityType.file) {
+      return null;
+    }
+    return path;
+  }
+
   /// A router without a models directory may serve standalone named
   /// presets. An alias need not resemble its file. Read only one explicit
   /// declaration, never an inherited path or a prefix match in the cwd.
@@ -543,19 +559,8 @@ final class ContextReader {
       if (section.containsKey(key)) return null;
       section[key] = line.substring(split + 1).trim();
     }
-    var path = own['model'] ?? '';
-    if (path.length >= 2 && path.startsWith('"') && path.endsWith('"')) {
-      path = path.substring(1, path.length - 1);
-    }
-    path = files.expand(path);
-    if (!p.isAbsolute(path) ||
-        !path.toLowerCase().endsWith('.gguf') ||
-        path.contains('\x00') ||
-        path != p.normalize(path) ||
-        Platform.isWindows && !RegExp(r'^[A-Za-z]:\\').hasMatch(path) ||
-        FileSystemEntity.typeSync(path) != FileSystemEntityType.file) {
-      return null;
-    }
+    final path = llamaPresetPath(own['model'] ?? '');
+    if (path == null) return null;
     final total = int.tryParse(own['ctx-size'] ?? '', radix: 10) ?? 0;
     final slots =
         int.tryParse(own['parallel'] ?? shared['parallel'] ?? '1', radix: 10) ??

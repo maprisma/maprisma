@@ -94,12 +94,19 @@ String draftRevision(
     'threads',
   };
   if (raw.keys.any((key) => key != 'model' && !supported.contains(key)) ||
-      raw['model'] != null &&
-          File(store.files.expand(raw['model']!)).resolveSymbolicLinksSync() !=
-              file ||
       !raw.containsKey('ctx-size') ||
       !raw.containsKey('parallel')) {
     throw const FormatException('unsupported');
+  }
+  if (raw['model'] case final String declared) {
+    final path = store.context.llamaPresetPath(declared);
+    try {
+      if (path == null || File(path).resolveSymbolicLinksSync() != file) {
+        throw const FormatException('unsupported');
+      }
+    } on FileSystemException {
+      throw const FormatException('unsupported');
+    }
   }
   final settings = <String, dynamic>{
     for (final field in math.schema)
