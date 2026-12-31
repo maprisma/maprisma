@@ -6630,7 +6630,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               ),
             );
       if (apply) {
-        if (beforeApply != null && !await beforeApply()) return false;
+        if (beforeApply != null && !await beforeApply()) {
+          // Confirming left a progress card for the write that we just refused.
+          if (mounted) setState(() => _card = null);
+          return false;
+        }
         if (!mounted) return false;
         setState(() => _taskActive = true);
         var result = await _client.connectionsApply(

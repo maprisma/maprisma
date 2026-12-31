@@ -1928,6 +1928,10 @@ void main() {
       await tap(find.widgetWithText(FilledButton, 'Apply'));
       expect(apply, findsNothing);
       expect(find.textContaining('This setup changed'), findsOneWidget);
+      expect(find.text('Preview'), findsNothing);
+      // A refused Apply must also release the modal progress card.
+      await tap(find.byKey(const ValueKey('diagnostics-llamacpp')));
+      expect(find.byKey(const ValueKey('compare-setups')), findsOneWidget);
       expect(
         requests(dir).where((q) => q['method'] == 'connections.apply'),
         isEmpty,
