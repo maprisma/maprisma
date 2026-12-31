@@ -7,6 +7,7 @@ import 'model_guard.dart';
 import 'provider_config.dart';
 import 'provider_config_files.dart';
 import 'provider_scans.dart';
+import 'provider_ops.dart' show portOf, ownPort, httpJson;
 import 'read_service.dart';
 import 'scan_files.dart';
 
@@ -29,6 +30,7 @@ Future<Map<String, dynamic>> diagnoseSetup(
   if (rt == null) throw const FormatException('Unknown local provider');
   final paths = <Map<String, dynamic>>[];
   final shared = <String>{};
+  final chat = <Map>{};
   // Match InventoryReader.collect without collecting or remembering unrelated
   // MCP servers, skills and folders. Keep distinct aliases of a provider.
   for (final agent in reads.catalog.scan().where((a) => a.installed)) {
@@ -59,9 +61,16 @@ Future<Map<String, dynamic>> diagnoseSetup(
       shared.add(agent.command);
       if (selected != null && selected != agent.command) continue;
       if (paths.length >= 100) continue;
-      paths.add(
-        setupBinding(reads.files, adapter, provider, info, minimum: floor),
+      final path = setupBinding(
+        reads.files,
+        adapter,
+        provider,
+        info,
+        minimum: floor,
       );
+      paths.add(path);
+      final endpoint = parseEndpoint(provider['endpoint']);
+      if (endpoint?.path == '/v1' && endpoint?.scheme == 'http') chat.add(path);
     }
   }
   if (selected != null && paths.isEmpty) {
@@ -90,6 +99,10 @@ Future<Map<String, dynamic>> diagnoseSetup(
         const {'llamacpp', 'jan'}.contains(rt.key)) {
       try {
         states = await GpuUsage(files, scans).loadedModels(rt);
+        if (rt.key == 'llamacpp' && states.isEmpty) {
+          final single = await standaloneModel(rt, files.posix.uid);
+          if (single != null) states[single.toLowerCase()] = 'loaded';
+        }
       } on Object {
         // A stopped or unreachable endpoint leaves live status unknown.
       }
@@ -102,6 +115,14 @@ Future<Map<String, dynamic>> diagnoseSetup(
     }
     for (final path in paths) {
       addSetupLimits(path, rt, facts, states);
+      if (Platform.isLinux &&
+          chat.contains(path) &&
+          benchmarkPath(path, rt) &&
+          File('/usr/bin/bwrap').existsSync() &&
+          File('/usr/bin/socat').existsSync() &&
+          ownPort(portOf(rt), files.posix.uid)) {
+        path['benchmark'] = true;
+      }
     }
   }
   return {'paths': paths, 'shared': shared.toList()..sort()};
@@ -440,3 +461,54 @@ void addSetupLimits(
   final lowest = limits.keys.where((key) => limits[key] == minimum).toList();
   if (lowest.length == 1) path['limiting'] = lowest.single;
 }
+
+// A single-model llama-server may omit the router's per-model status.
+// Require a live inference slot and a single explicit model ID in that case.
+Future<String?> standaloneModel(RuntimeRecord rt, int uid) async {
+  final port = portOf(rt);
+  final rows = await httpJson(port, '/models', uid);
+  if (rows is! Map || rows['data'] is! List) return null;
+  final models = rows['data'] as List;
+  if (models.length != 1 || models.single is! Map) return null;
+  final entry = models.single as Map;
+  final id = entry['id'];
+  if (entry.containsKey('status') || id is! String || !rt.models.contains(id)) {
+    return null;
+  }
+  final props = await httpJson(port, '/props', uid);
+  return props is Map &&
+          props['is_sleeping'] != true &&
+          (props['model_alias'] == null || props['model_alias'] == id) &&
+          _positive(props['total_slots']) != null &&
+          props['default_generation_settings'] is Map
+      ? id
+      : null;
+}
+
+const benchmarkAgents = {'pi', 'hermes', 'openclaw'};
+const benchmarkProviders = {'llamacpp', 'ollama'};
+bool benchmarkPath(Map path, RuntimeRecord rt) =>
+    rt.running &&
+    benchmarkProviders.contains(rt.key) &&
+    benchmarkAgents.contains(path['agent']) &&
+    path['active'] == true &&
+    path['loaded'] == true &&
+    path['available'] == true &&
+    path['below_minimum'] != true &&
+    path['compatible'] != false &&
+    (path['api'] == null || path['api'] == 'openai-completions') &&
+    path['agent_ctx'] is int &&
+    path['agent_ctx'] >= 2048 &&
+    {
+      '127.0.0.1:${portOf(rt)}',
+      'localhost:${portOf(rt)}',
+    }.contains(path['endpoint']) &&
+    validBenchmarkModel(path['model']);
+
+bool validBenchmarkModel(Object? name) =>
+    name is String &&
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+:/-]{0,159}$').hasMatch(name) &&
+    !name.contains('..') &&
+    !name.contains('//') &&
+    !name.toLowerCase().endsWith(':cloud') &&
+    !name.toLowerCase().endsWith('-cloud');

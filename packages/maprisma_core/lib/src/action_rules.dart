@@ -292,6 +292,11 @@ List<ActionCheck> actionChecks(
         ActionCheck('stop', 'models', text('model')),
         ActionCheck('start', 'models', text('model')),
       ];
+    case 'models.benchmark':
+      return [
+        ActionCheck('start', 'agents', text('agent')),
+        ActionCheck('start', 'models', text('model')),
+      ];
     case 'models.measure':
       return [
         ActionCheck('start', 'models', text('model')),

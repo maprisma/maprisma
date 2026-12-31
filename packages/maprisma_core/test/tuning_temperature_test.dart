@@ -4,6 +4,27 @@ import 'package:maprisma_core/src/tuning_temperature.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('GPU utilization preserves zero and omits invalid sensor values', () {
+    final root = Directory.systemTemp.createTempSync('hwmon');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final gpu = Directory('${root.path}/hwmon0/device')
+      ..createSync(recursive: true);
+    File('${gpu.parent.path}/name').writeAsStringSync('amdgpu');
+    final busy = File('${gpu.path}/gpu_busy_percent');
+    TuningSample sample() => readTuningSensors(root: root.path);
+    expect(sample().readings, isEmpty);
+    for (final value in ['-1', '101', '1.5', 'unknown', '0x10']) {
+      busy.writeAsStringSync(value);
+      expect(sample().readings, isEmpty);
+    }
+    for (final value in [0, 100]) {
+      busy.writeAsStringSync('$value\n');
+      final result = sample();
+      expect(result.readings['gpu_busy_percent'], value);
+      expect(result.hot, isFalse);
+    }
+  }, skip: !Platform.isLinux);
+
   test('supported sensors use the lower of the cutoff and critical margin', () {
     final root = Directory.systemTemp.createTempSync('hwmon');
     addTearDown(() => root.deleteSync(recursive: true));

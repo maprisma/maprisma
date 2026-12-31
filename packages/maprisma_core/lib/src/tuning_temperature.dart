@@ -7,7 +7,7 @@ bool tuningTooHot({String root = '/sys/class/hwmon'}) =>
     readTuningSensors(root: root).hot;
 
 /// Sample once for both the guard and history. Temperatures reflect the
-/// hottest sensor of each kind, including integrated GPUs. VRAM and power
+/// hottest sensor of each kind, including integrated GPUs. VRAM, load and power
 /// belong to the same largest-VRAM device, as in GpuUsage.
 TuningSample readTuningSensors({String root = '/sys/class/hwmon'}) {
   final values = <String, dynamic>{};
@@ -79,6 +79,11 @@ TuningSample readTuningSensors({String root = '/sys/class/hwmon'}) {
     // Do not mix the previous device's counters into this one.
     values.remove('vram_used');
     values.remove('power_w');
+    values.remove('gpu_busy_percent');
+    final busy = int.tryParse(read('$base/device/gpu_busy_percent'), radix: 10);
+    if (busy != null && busy >= 0 && busy <= 100) {
+      values['gpu_busy_percent'] = busy;
+    }
     if (total > 0) {
       values['vram_total'] = total;
       final used = int.tryParse(read('$base/device/mem_info_vram_used'));

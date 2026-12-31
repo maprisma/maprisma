@@ -23,6 +23,7 @@ final class TuningMonitor {
   static const _metrics = {
     'cpu_c',
     'gpu_c',
+    'gpu_busy_percent',
     'hotspot_c',
     'vram_c',
     'vram_total',
@@ -145,7 +146,10 @@ final class TuningMonitor {
         run.add({
           'timestamp': stamp,
           for (final name in _metrics)
-            if (row[name] is num && (row[name] as num).isFinite)
+            if (row[name] is num &&
+                (row[name] as num).isFinite &&
+                (name != 'gpu_busy_percent' ||
+                    row[name] is int && row[name] >= 0 && row[name] <= 100))
               name: row[name],
         });
       }

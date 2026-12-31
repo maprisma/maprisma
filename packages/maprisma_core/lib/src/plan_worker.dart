@@ -1,3 +1,4 @@
+import 'agent_benchmark.dart';
 import 'provider_config.dart';
 import 'features/portable_posix.dart';
 import 'provider_config_files.dart';
@@ -656,6 +657,21 @@ Future<int> runWorker(List<String> args) async {
       }
       send({'type': 'result', 'result': result});
       return 0;
+    }
+    if (args.isEmpty && request['operation'] == 'models.benchmark') {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final result = await benchmarkAgent(
+          service.reads,
+          request['params'] as Map,
+          request['params'].remove('_relay') as String,
+          (fraction) => send({'type': 'progress', 'fraction': fraction}),
+        );
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
     }
     if (args.isEmpty && request['operation'] == 'models.setup') {
       final service = CoreService(migrate: false, projectSchedules: false);

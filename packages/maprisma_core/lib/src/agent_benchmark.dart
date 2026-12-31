@@ -1,0 +1,469 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'benchmark_sandbox.dart';
+import 'local_server.dart' show checkOwnPeer;
+import 'model_guard.dart';
+import 'provider_ops.dart';
+import 'provider_scans.dart';
+import 'read_service.dart';
+import 'setup_diagnostics.dart';
+
+const _question = 'What is 7 plus 5? Reply only with the number.';
+const _file =
+    'Read /project/proof.txt once using your file reading tool. Reply with the six digits inside the file only. Omit line numbers.';
+const _chat = '/v1/chat/completions';
+const _timeout = Duration(seconds: 45);
+
+bool validBenchmarkRequest(Map params) =>
+    params.length == 4 &&
+    benchmarkAgents.contains(params['agent']) &&
+    benchmarkProviders.contains(params['key']) &&
+    validBenchmarkModel(params['model']) &&
+    const {
+      'balanced',
+      'fast',
+      'coding',
+      'long_context',
+      'several_agents',
+      'quiet',
+    }.contains(params['goal']);
+
+Future<Map<String, dynamic>> benchmarkAgent(
+  ReadService reads,
+  Map params,
+  String relay,
+  void Function(double) progress,
+) async {
+  if (!Platform.isLinux ||
+      !validBenchmarkRequest(params) ||
+      !RegExp(r'^/tmp/maprisma-check-[A-Za-z0-9]+$').hasMatch(relay)) {
+    throw const FormatException('Invalid benchmark');
+  }
+  const unavailable = {'refused': 'unavailable'};
+  final agent = params['agent'] as String;
+  final model = params['model'] as String;
+  final goal = params['goal'] as String;
+  final key = params['key'] as String;
+  try {
+    final setup = await diagnoseSetup(reads, {'agent': agent, 'key': key});
+    final paths = (setup['paths'] as List).whereType<Map>().where(
+      (p) =>
+          p['benchmark'] == true && p['agent'] == agent && p['model'] == model,
+    );
+    if (paths.length != 1) return unavailable;
+    final path = paths.single;
+    final app = reads.catalog
+        .scan()
+        .where((a) => a.command == agent && a.installed)
+        .single;
+    final program = reads.catalog.resolveProgram(app.adapter);
+    if (program == null) return unavailable;
+    final scans = ProviderScans(reads.files);
+    final rt = scans.scan().where((r) => r.key == key).single;
+    if (!benchmarkPath(path, rt) || !rt.models.contains(model)) {
+      return unavailable;
+    }
+    final gpu = GpuUsage(reads.files, scans);
+    final port = portOf(rt);
+    final uid = gpu.uid;
+    Future<bool> ready() async {
+      if (!ownPort(port, uid)) return false;
+      if (key == 'ollama') {
+        final ps = await httpJson(port, '/api/ps', uid);
+        if (ps is! Map || ps['models'] is! List) return false;
+        return (ps['models'] as List).whereType<Map>().any(
+          (m) =>
+              m['name'] == model &&
+              m['remote_host'] == null &&
+              m['remote_model'] == null &&
+              m['size'] is int &&
+              m['size'] > 0,
+        );
+      }
+      final rows = await httpJson(port, '/models', uid);
+      if (rows is! Map || rows['data'] is! List) return false;
+      return (rows['data'] as List).whereType<Map>().any(
+            (m) =>
+                m['id'] == model &&
+                m['status'] is Map &&
+                m['status']['value'] == 'loaded',
+          ) ||
+          await standaloneModel(rt, uid) == model;
+    }
+
+    if ((await gpu.busy() ?? 0) >= GpuUsage.busyPercent) {
+      return {'refused': 'busy'};
+    }
+    if (!await ready()) return unavailable;
+    progress(.08);
+    final direct = BenchmarkRun(port, uid, model, ollama: key == 'ollama');
+    try {
+      await direct.complete({
+        'model': model,
+        'stream': true,
+        'messages': [
+          {'role': 'user', 'content': _question},
+        ],
+      });
+    } finally {
+      direct.close();
+    }
+    final baseline = direct.score(direct.answer);
+    Future<Map<String, dynamic>> test(String marker) async {
+      final run = BenchmarkRun(
+        port,
+        uid,
+        model,
+        marker: marker,
+        ready: ready,
+        ollama: key == 'ollama',
+      );
+      final socket = '$relay/${marker.isEmpty ? "math" : "file"}';
+      final server = await HttpServer.bind(
+        InternetAddress(socket, type: InternetAddressType.unix),
+        0,
+      );
+      server.listen(
+        run.handle,
+        onError: (Object _) {
+          run.failed = true;
+        },
+      );
+      Process? child;
+      try {
+        child = await launchBenchmarkAgent(
+          agent: agent,
+          program: program,
+          home: reads.files.identity.home,
+          socket: socket,
+          model: model,
+          context: path['usable_ctx'] ?? path['agent_ctx'],
+          prompt: marker.isEmpty ? _question : _file,
+          marker: marker,
+        );
+        final output = <int>[];
+        final exited = child.exitCode;
+        await Future.wait<void>([
+          child.stdout.forEach((bytes) {
+            if (output.length + bytes.length <= 512 * 1024) {
+              output.addAll(bytes);
+            } else {
+              run.failed = true;
+            }
+          }),
+          child.stderr.drain<void>(),
+          exited.then((code) {
+            if (code != 0) run.failed = true;
+          }),
+        ]).timeout(const Duration(seconds: 90));
+        return run.score(
+          agentAnswer(agent, utf8.decode(output, allowMalformed: true)),
+        );
+      } on Object {
+        run.failed = true;
+        return run.score('');
+      } finally {
+        run.close();
+        child?.kill(ProcessSignal.sigkill);
+        await server.close(force: true);
+      }
+    }
+
+    progress(.25);
+    if (!await ready()) return unavailable;
+    final math = await test('');
+    progress(.60);
+    if (!await ready()) return unavailable;
+    final file = await test(
+      (100000 + Random.secure().nextInt(900000)).toString(),
+    );
+    progress(1);
+    return {
+      'agent': agent,
+      'model': model,
+      'goal': goal,
+      'direct': baseline,
+      'agent_run': math,
+      'file_run': file,
+      'advice': benchmarkAdvice(goal, path, baseline, math, file),
+    };
+  } on FormatException {
+    return unavailable;
+  } on Object {
+    return {'refused': 'failed'};
+  }
+}
+
+String agentAnswer(String agent, String text) {
+  if (agent == 'hermes') return text.split('\n\nsession_id:').first.trim();
+  if (agent == 'openclaw') {
+    final start = text.indexOf(RegExp(r'\{\s*"ok"\s*:'));
+    if (start < 0) return '';
+    final data = jsonDecode(text.substring(start));
+    return data is Map && data['ok'] == true && data['final'] is String
+        ? data['final']
+        : '';
+  }
+  return text.trim();
+}
+
+/// One short cold CLI invocation includes startup and prompt processing.
+/// Avoid extrapolating a capacity or speed improvement from a two-digit reply.
+String benchmarkAdvice(String goal, Map path, Map direct, Map math, Map file) {
+  if ([direct, math, file].any((r) => r['error'] == true)) return 'incomplete';
+  if (direct['correct'] != true || math['correct'] != true) return 'accuracy';
+  if (file['tool'] != true) return 'tools';
+  if (file['correct'] != true) return 'accuracy';
+  if (goal == 'quiet') return 'cool';
+  if (goal == 'long_context' && path['limiting'] != null) return 'context';
+  if (goal == 'several_agents' && path['parallel'] == 1) return 'parallel';
+  if (goal == 'coding') return 'keep';
+  if (math['ms'] > direct['ms'] * 2 && math['ms'] - direct['ms'] > 1000) {
+    return 'agent';
+  }
+  if (goal == 'fast' && direct['ms'] > 1000) return 'provider';
+  return 'keep';
+}
+
+/// A one-trial relay. Only the local model receives text, never headers,
+/// arbitrary model options, URL content parts or uploaded attachments.
+final class BenchmarkRun {
+  BenchmarkRun(
+    this.port,
+    this.uid,
+    this.model, {
+    this.marker = '',
+    this.ready,
+    this.ollama = false,
+  });
+  final bool ollama;
+  final Future<bool> Function()? ready;
+  final int port, uid;
+  final String model, marker;
+  final _watch = Stopwatch()..start();
+  bool failed = false, _active = false, _closed = false;
+  bool _requestedRead = false, _proof = false;
+  int _calls = 0;
+  int? _first;
+  double? _rate;
+  String answer = '';
+  HttpClient? _client;
+
+  void close() {
+    _closed = true;
+    _client?.close(force: true);
+  }
+
+  Map<String, dynamic> score(String text) {
+    final error = failed || _active || _calls == 0 || text.trim().isEmpty;
+    return {
+      'ms': _watch.elapsedMilliseconds,
+      'correct': !error && text.trim() == (marker.isEmpty ? '12' : marker),
+      if (error) 'error': true,
+      'first_ms': ?_first,
+      'tg': ?_rate,
+      if (marker.isNotEmpty) 'tool': _proof,
+    };
+  }
+
+  Future<void> handle(HttpRequest request) async {
+    final res = request.response..persistentConnection = false;
+    try {
+      if (request.method == 'GET' && request.uri.toString() == '/v1/models') {
+        res.headers.contentType = ContentType.json;
+        res.write(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              {'id': model, 'object': 'model'},
+            ],
+          }),
+        );
+      } else if (request.method == 'POST' && request.uri.toString() == _chat) {
+        final bytes = <int>[];
+        await for (final chunk in request) {
+          if (bytes.length + chunk.length > 512 * 1024) {
+            throw const FormatException();
+          }
+          bytes.addAll(chunk);
+        }
+        await complete(jsonDecode(utf8.decode(bytes)) as Map, response: res);
+      } else {
+        res.statusCode = 404;
+      }
+    } on Object {
+      failed = true;
+      try {
+        res.statusCode = 400;
+      } on Object {
+        /* Already streaming. */
+      }
+    } finally {
+      try {
+        await res.close();
+      } on Object {
+        failed = true;
+      }
+    }
+  }
+
+  Future<void> complete(Map input, {HttpResponse? response}) async {
+    if (_closed ||
+        _active ||
+        failed ||
+        _calls >= (marker.isEmpty ? 1 : 3) ||
+        input['model'] != model ||
+        input['messages'] is! List ||
+        !ownPort(port, uid)) {
+      throw const FormatException();
+    }
+    final messages = input['messages'] as List;
+    final question = marker.isEmpty ? _question : _file;
+    if (!messages.any(
+      (m) =>
+          m is Map &&
+          m['role'] == 'user' &&
+          jsonEncode(m['content']).contains(question),
+    )) {
+      throw const FormatException();
+    }
+    for (final m in messages) {
+      final content = m['content'];
+      if (content != null &&
+          content is! String &&
+          !(content is List &&
+              content.every(
+                (part) =>
+                    part is Map &&
+                    part['type'] == 'text' &&
+                    part['text'] is String,
+              ))) {
+        throw const FormatException();
+      }
+      if (_requestedRead &&
+          m['role'] == 'tool' &&
+          jsonEncode(content).contains(marker)) {
+        _proof = true;
+      }
+    }
+    final tools = [
+      if (marker.isNotEmpty && !_proof && input['tools'] is List)
+        for (final tool in (input['tools'] as List).whereType<Map>())
+          if (tool['type'] == 'function' &&
+              tool['function'] is Map &&
+              const {'read', 'read_file'}.contains(tool['function']['name']))
+            tool,
+    ];
+    final stream = input['stream'] == true;
+    final body = utf8.encode(
+      jsonEncode({
+        'model': model,
+        'messages': messages,
+        if (tools.isNotEmpty) 'tools': tools,
+        'temperature': 0,
+        'max_tokens': marker.isEmpty ? 32 : 128,
+        'stream': stream,
+        // Ollama can otherwise spend the entire short response budget
+        // on reasoning, leaving no visible answer to check.
+        if (ollama) 'reasoning_effort': 'none',
+        if (stream) 'stream_options': {'include_usage': true},
+      }),
+    );
+    _calls++;
+    _active = true;
+    final client = _client = localProviderClient(port, _timeout);
+    client.connectionFactory = (_, _, _) async {
+      final pending = await Socket.startConnect(
+        InternetAddress.loopbackIPv4,
+        port,
+      );
+      return ConnectionTask.fromSocket(
+        pending.socket.then((socket) async {
+          try {
+            await checkOwnPeer(socket, port, uid: uid);
+            return socket;
+          } catch (_) {
+            socket.destroy();
+            rethrow;
+          }
+        }),
+        pending.cancel,
+      );
+    };
+    try {
+      if (ready != null && !await ready!()) throw const FormatException();
+      if (_closed) throw const FormatException();
+      final ok = await withHttpDeadline(client, _timeout, () async {
+        final req = await client.post('127.0.0.1', port, _chat);
+        req.followRedirects = false;
+        req.headers.contentType = ContentType.json;
+        req.contentLength = body.length;
+        req.add(body);
+        final result = await req.close();
+        if (result.statusCode != 200) return false;
+        response?.headers.contentType = stream
+            ? ContentType('text', 'event-stream')
+            : ContentType.json;
+        var count = 0;
+        Stream<List<int>> limited() async* {
+          await for (final chunk in result) {
+            count += chunk.length;
+            if (count > 1024 * 1024) throw const FormatException();
+            yield chunk;
+          }
+        }
+
+        final data = limited().transform(utf8.decoder);
+        if (stream) {
+          await for (final line in data.transform(const LineSplitter())) {
+            if (line.startsWith('data:')) {
+              final json = line.substring(5).trim();
+              if (json != '[DONE]') _observe(jsonDecode(json) as Map, true);
+            }
+            response?.writeln(line);
+            if (line.isEmpty) await response?.flush();
+          }
+        } else {
+          final json = await data.join();
+          _observe(jsonDecode(json) as Map, false);
+          response?.write(json);
+        }
+        return count > 0;
+      });
+      if (ok != true) throw const HttpException('Local benchmark failed');
+    } finally {
+      client.close(force: true);
+      _active = false;
+    }
+  }
+
+  void _observe(Map event, bool stream) {
+    if (event['error'] != null) throw const FormatException();
+    final timing = event['timings'];
+    if (timing is Map) {
+      final speed = timing['predicted_per_second'];
+      if (speed is num && speed > 0 && speed.isFinite) _rate = speed.toDouble();
+    }
+    final choices = event['choices'];
+    if (choices is! List || choices.isEmpty) return;
+    if (choices.first['finish_reason'] == 'length') failed = true;
+    final msg = choices.first[stream ? 'delta' : 'message'];
+    if (msg is! Map) return;
+    if (msg['tool_calls'] is List) {
+      for (final call in (msg['tool_calls'] as List).whereType<Map>()) {
+        final fn = call['function'];
+        if (fn is Map && const {'read', 'read_file'}.contains(fn['name'])) {
+          _requestedRead = true;
+        }
+      }
+    }
+    final text = msg['content'];
+    if (text is String && text.isNotEmpty) {
+      if (stream) _first ??= _watch.elapsedMilliseconds;
+      if (marker.isEmpty) answer += text;
+    }
+  }
+}

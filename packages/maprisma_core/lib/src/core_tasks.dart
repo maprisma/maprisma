@@ -297,7 +297,9 @@ final class CoreTasks {
     final task = items[ident]!;
     final measure =
         Platform.isLinux &&
-        (operation == 'models.measure' || operation == 'models.tune');
+        (operation == 'models.measure' ||
+            operation == 'models.tune' ||
+            operation == 'models.benchmark');
     // The provider key identifies a monitor record but is not part of
     // models.tune's private worker request.
     final names = params['models'];
@@ -388,7 +390,16 @@ final class CoreTasks {
   }) async {
     Timer? watch;
     var thermal = false;
+    Directory? relay;
     try {
+      // The parent also removes the socket after a forced worker stop.
+      if (request?['operation'] == 'models.benchmark') {
+        relay = Directory('/tmp').createTempSync('maprisma-check-');
+        request!['params'] = {
+          ...request['params'] as Map,
+          '_relay': relay.path,
+        };
+      }
       final process = await Process.start(workerCommand.first, [
         ...workerCommand.skip(1),
         if (body != null) '--plan-stdin',
@@ -445,6 +456,13 @@ final class CoreTasks {
       if (task.state == 'running') task.state = 'failed';
     } finally {
       watch?.cancel();
+      if (relay != null) {
+        try {
+          relay.deleteSync(recursive: true);
+        } on FileSystemException {
+          // A missing temporary socket does not change the result.
+        }
+      }
       if (task.state == 'running') task.state = 'failed';
       if (measure) {
         _measuring = false;

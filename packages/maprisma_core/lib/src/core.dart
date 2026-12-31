@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'agent_benchmark.dart' show validBenchmarkRequest;
 import 'provider_measure.dart' show validMeasureRequest;
 import 'tuning_goals.dart';
 import 'provider_config_files.dart';
@@ -202,6 +203,7 @@ const portedRoutes = {
   'skills.web_fetch',
   'skills.web_preview',
   'models.config',
+  'models.benchmark',
   'models.measure',
   'models.setup',
   'models.monitor',
@@ -4749,6 +4751,12 @@ final class CoreService {
       }
       if (method == 'models.monitor') return tasks.monitor(key);
       return tasks.start(method, params, (facts) => facts);
+    }
+    if (method == 'models.benchmark') {
+      if (!Platform.isLinux || !validBenchmarkRequest(params)) {
+        throw const FormatException('Invalid benchmark request');
+      }
+      return tasks.start(method, params);
     }
     if (method == 'models.measure' ||
         method == 'models.config' ||

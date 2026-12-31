@@ -24,7 +24,11 @@ void main() {
     var temp = 54.0;
     TuningSample sample() => (
       hot: hot,
-      readings: {'timestamp': '2026-12-31T12:05:00Z', 'cpu_c': temp},
+      readings: {
+        'timestamp': '2026-12-31T12:05:00Z',
+        'cpu_c': temp,
+        'gpu_busy_percent': 53,
+      },
     );
     CoreTasks tasks([String body = 'exec sleep 15']) => CoreTasks(
       ['/bin/sh', '-c', 'cat >/dev/null; $body'],
@@ -68,11 +72,13 @@ void main() {
         sensor(2, 'power1_input', 200000000);
         sensor(2, 'device/mem_info_vram_total', 9999999999);
         sensor(2, 'device/mem_info_vram_used', 76776);
+        sensor(2, 'device/gpu_busy_percent', 81);
         sensor(3, 'name', 'amdgpu');
         sensor(3, 'temp1_input', 60000);
         sensor(3, 'power1_input', 30000000);
         sensor(3, 'device/mem_info_vram_total', 9999);
         sensor(3, 'device/mem_info_vram_used', 1234);
+        sensor(3, 'device/gpu_busy_percent', 99);
         final reading = readTuningSensors(root: root.path);
         expect(reading.hot, isFalse);
         expect(
@@ -82,6 +88,7 @@ void main() {
         expect(reading.readings, {
           'cpu_c': 60.125,
           'gpu_c': 60,
+          'gpu_busy_percent': 81,
           'vram_c': 78,
           'hotspot_c': 74,
           'power_w': 101.5,
@@ -93,11 +100,13 @@ void main() {
         sensor(2, 'temp3_input', 78000);
         // Power is not borrowed from the integrated GPU.
         sensor(2, 'power1_average', 'unavailable');
+        sensor(2, 'device/gpu_busy_percent', 'unavailable');
         sensor(2, 'power1_input', 36000000);
         sensor(3, 'temp1_input', 96000);
         final changed = readTuningSensors(root: root.path);
         expect(changed.hot, isTrue);
         expect(changed.readings['power_w'], 36);
+        expect(changed.readings, isNot(contains('gpu_busy_percent')));
         sensor(2, 'power1_input', 'unavailable');
         expect(
           readTuningSensors(root: root.path).readings,
@@ -117,6 +126,7 @@ void main() {
         expect(recovered['state'], 'interrupted');
         expect(recovered['model'], 'qwen:0.5b');
         expect(recovered['history'], hasLength(1));
+        expect(recovered['history'].single['gpu_busy_percent'], 53);
         expect(record.statSync().mode & 0x1ff, 0x180);
         expect(record.readAsStringSync(), isNot(contains('/private/')));
         expect(record.readAsStringSync(), isNot(contains('not stored')));
@@ -214,12 +224,17 @@ void main() {
             {
               'timestamp': '2026-12-31T12:00:00Z',
               'cpu_c': 'bad',
+              'gpu_busy_percent': 101,
               'private': 'bad',
             },
           ],
         }),
       );
       expect(jsonEncode(tasks().monitor('ollama')), isNot(contains('bad')));
+      expect(
+        tasks().monitor('ollama')['history'].single,
+        isNot(contains('gpu_busy_percent')),
+      );
     });
   }, skip: !Platform.isLinux);
 }
