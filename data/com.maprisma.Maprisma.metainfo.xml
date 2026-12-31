@@ -25,6 +25,11 @@
   <url type="bugtracker">https://github.com/maprisma/maprisma/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.1.0" date="2027-01-01">
+      <description>
+        <p>Find MCP servers and skills in Discover. Search locally first, review folder access and inspect skill instructions before installing. Return to your search with Escape.</p>
+      </description>
+    </release>
     <release version="3.0.0" date="2026-12-31">
       <description>
         <p>Compare local agents and models, test follow-up replies and review settings for your hardware. Start a one-off local session with a compatible command-line agent. Includes Linux shutdown fixes and stricter checks for local tuning.</p>

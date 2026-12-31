@@ -4,11 +4,15 @@
 
 See which tools each agent can use, connect it to a model and test how well it handles your work. Maprisma draws a map of your setup and previews changes before you save them.
 
-[**Linux 3.0.0**](https://github.com/maprisma/maprisma/releases/tag/3.0.0) · [**Windows 2.5.0**](https://github.com/maprisma/maprisma/releases/tag/v2.5.0)
+[**Download Maprisma 3.1.0 for Windows and Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.1.0)
 
 ![Maprisma AI Map with sample agents, tools and models](docs/releases/images/map.png)
 
-## New in 3.0 for Linux
+## New in 3.1 for Windows and Linux
+
+Open **Discover** from AI Map or Connections and type **invoices**. The first results come from saved items and built-in recommendations. Choose **Filesystem** to review folder access, or inspect a skill’s instructions and files before installing it. Online search starts only when you request it.
+
+## Compare local setups on Linux
 
 Compare two to six local setups on the same task. See which ones handle files correctly, how long they take and how much GPU power they use when available. Choose a goal such as coding or long documents, review the recommended settings and test a draft before applying it.
 
