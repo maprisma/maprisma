@@ -936,17 +936,33 @@ class CoreClient {
     Map<String, dynamic> params = const {},
   ]) => transport.call('setup.later', params);
 
-  Future<Map<String, dynamic>> skillsWebFetch([
-    Map<String, dynamic> params = const {},
-  ]) => transport.call('skills.web_fetch', params);
+  Future<Map<String, dynamic>> skillsWebAudit({
+    required String repo,
+    required String skillId,
+  }) => transport.call('skills.web_audit', {'repo': repo, 'skill_id': skillId});
 
-  Future<Map<String, dynamic>> skillsWebPreview([
-    Map<String, dynamic> params = const {},
-  ]) => transport.call('skills.web_preview', params);
+  Future<Map<String, dynamic>> skillsWebFetch({
+    String? name,
+    required String repo,
+    required String skillId,
+  }) => transport.call('skills.web_fetch', {
+    'name': ?name,
+    'repo': repo,
+    'skill_id': skillId,
+  });
 
-  Future<Map<String, dynamic>> skillsWebSearch([
-    Map<String, dynamic> params = const {},
-  ]) => transport.call('skills.web_search', params);
+  Future<Map<String, dynamic>> skillsWebPreview({
+    required Object? agents,
+    required String fetched,
+    required String folder,
+  }) => transport.call('skills.web_preview', {
+    'agents': agents,
+    'fetched': fetched,
+    'folder': folder,
+  });
+
+  Future<Map<String, dynamic>> skillsWebSearch({required String query}) =>
+      transport.call('skills.web_search', {'query': query});
 
   Future<Map<String, dynamic>> systemCached([
     Map<String, dynamic> params = const {},
