@@ -321,30 +321,30 @@ void main() {
     ],
     'advice': 'keep',
   };
-  testWidgets('only Pi offers follow-up replies and never fills a draft', (
-    tester,
-  ) async {
-    final client = CoreClient.fromCall((method, params) async {
-      if (method == 'models.benchmark') {
-        expect(params['goal'], 'session');
-        return {'task': 'run'};
-      }
-      return {'state': 'done', 'result': sessionResult};
-    });
-    for (final agent in ['hermes', 'pi']) {
-      await tester.pumpWidget(benchmark(client, agent: agent));
-      await tester.tap(find.text('Benchmark'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Test scores stay'), findsOneWidget);
-      await tester.tap(find.text('Everyday use'));
-      await tester.pumpAndSettle();
-      if (agent == 'hermes') {
-        expect(find.text('Follow-up replies'), findsNothing);
-        await tester.tap(find.text('Everyday use').last);
-      } else {
+  testWidgets(
+    'all three supported agents offer follow-ups without filling a draft',
+    (tester) async {
+      for (final agent in ['hermes', 'openclaw', 'pi']) {
+        final client = CoreClient.fromCall((method, params) async {
+          if (method == 'models.benchmark') {
+            expect(params['goal'], 'session');
+            expect(params['agent'], agent);
+            return {'task': 'run'};
+          }
+          return {
+            'state': 'done',
+            'result': {...sessionResult, 'agent': agent},
+          };
+        });
+        await tester.pumpWidget(benchmark(client, agent: agent));
+        await tester.tap(find.text('Benchmark'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Test scores stay'), findsOneWidget);
+        await tester.tap(find.text('Everyday use'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Follow-up replies').last);
         await tester.pumpAndSettle();
-        expect(find.textContaining('temporary Pi session'), findsOneWidget);
+        expect(find.textContaining('temporary session'), findsOneWidget);
         await tester.tap(find.text('Run benchmark'));
         await tester.pumpAndSettle();
         expect(find.text('First reply'), findsOneWidget);
@@ -356,12 +356,11 @@ void main() {
         );
         expect(find.textContaining('83 ms'), findsOneWidget);
         expect(find.text('Use goal in draft'), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
       }
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
-    }
-  });
+    },
+  );
 
   testWidgets(
     'test history labels past setups and suggests only from current evidence',

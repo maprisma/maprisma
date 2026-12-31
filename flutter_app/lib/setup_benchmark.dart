@@ -11,7 +11,8 @@ const _goals = {
 
 Map<String, String> _singleSetupGoals(String agent) => {
   ..._goals,
-  if (agent == 'pi') 'session': 'Follow-up replies',
+  if (const {'pi', 'hermes', 'openclaw'}.contains(agent))
+    'session': 'Follow-up replies',
 };
 
 const _advice = {
@@ -42,7 +43,7 @@ String? _suggestion(Map? result) {
               r['ms'] > 0,
         ) &&
         turns.skip(1).every((r) => r['ms'] < turns.first['ms'])) {
-      return 'Both follow-ups were faster in this test. Keep Pi open for related questions.';
+      return 'Both follow-ups were faster in this test. Keep the session open for related questions.';
     }
   }
   return _advice[advice];
@@ -270,7 +271,7 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
             Text(
               tr(
                 _goal == 'session'
-                    ? 'Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.'
+                    ? 'Compare the first reply with two follow-ups in one temporary session. Tools are off.'
                     : 'Compare the loaded model directly and through the Linux agent CLI. The test uses isolated settings, sample prompts and a temporary file.',
               ),
             ),
