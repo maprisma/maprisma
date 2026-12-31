@@ -1915,6 +1915,29 @@
    },
    "source": "manual"
   },
+  "models.candidates": {
+   "area": "models",
+   "kind": "read",
+   "note": "Passive Linux discovery of active benchmark connections across installed local providers. Task result contains candidates with key, agent, model and opaque revision. No model loads or settings changes.",
+   "params": {},
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.compare": {
+   "area": "models",
+   "kind": "read",
+   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms (medians), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner.",
+   "params": {
+    "candidates": "list",
+    "goal": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
   "models.config": {
    "area": "models",
    "kind": "read",
@@ -2137,7 +2160,7 @@
   "models.monitor": {
    "area": "models",
    "kind": "read",
-   "note": "Passive hardware readings and last local measurement for this provider. Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. No model is started.",
+   "note": "Passive hardware readings and last local measurement for this provider or the comparison run (key comparison). Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. No model is started.",
    "params": {
     "key": "string"
    },

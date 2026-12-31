@@ -573,6 +573,10 @@ class CoreClient {
     'model': model,
   });
 
+  Future<Map<String, dynamic>> modelsCandidates([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('models.candidates', params);
+
   Future<Map<String, dynamic>> modelsChooseApply({required String preview}) =>
       transport.call('models.choose_apply', {'preview': preview});
 
@@ -586,6 +590,14 @@ class CoreClient {
 
   Future<Map<String, dynamic>> modelsChooseUndo({required String undo}) =>
       transport.call('models.choose_undo', {'undo': undo});
+
+  Future<Map<String, dynamic>> modelsCompare({
+    required Object? candidates,
+    required String goal,
+  }) => transport.call('models.compare', {
+    'candidates': candidates,
+    'goal': goal,
+  });
 
   Future<Map<String, dynamic>> modelsConfig({
     required String key,
