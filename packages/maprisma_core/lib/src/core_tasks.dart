@@ -299,14 +299,18 @@ final class CoreTasks {
         Platform.isLinux &&
         (operation == 'models.measure' ||
             operation == 'models.tune' ||
-            operation == 'models.benchmark');
+            operation == 'models.benchmark' ||
+            operation == 'models.compare');
     // The provider key identifies a monitor record but is not part of
     // models.tune's private worker request.
     final names = params['models'];
     final model = names is List && names.length == 1
         ? names.single
         : params['model'];
-    if (measure && (_measuring || _monitor.begin('${params['key']}', model))) {
+    final monitorKey = operation == 'models.compare'
+        ? 'comparison'
+        : '${params['key']}';
+    if (measure && (_measuring || _monitor.begin(monitorKey, model))) {
       _refuseTest(
         task,
         _measuring
@@ -393,7 +397,8 @@ final class CoreTasks {
     Directory? relay;
     try {
       // The parent also removes the socket after a forced worker stop.
-      if (request?['operation'] == 'models.benchmark') {
+      if (request?['operation'] == 'models.benchmark' ||
+          request?['operation'] == 'models.compare') {
         relay = Directory('/tmp').createTempSync('maprisma-check-');
         request!['params'] = {
           ...request['params'] as Map,

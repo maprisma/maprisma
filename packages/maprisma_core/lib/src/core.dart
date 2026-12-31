@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'setup_comparison.dart' show validComparison;
 import 'agent_benchmark.dart' show validBenchmarkRequest;
 import 'provider_measure.dart' show validMeasureRequest;
 import 'tuning_goals.dart';
@@ -203,6 +204,8 @@ const portedRoutes = {
   'skills.web_fetch',
   'skills.web_preview',
   'models.config',
+  'models.candidates',
+  'models.compare',
   'models.benchmark',
   'models.measure',
   'models.setup',
@@ -4738,7 +4741,22 @@ final class CoreService {
       if (manual == null) throw const FormatException('No user manual here');
       return {'opened': openDocument(manual, identity.environment['PATH'])};
     }
+    if (method == 'models.candidates' || method == 'models.compare') {
+      if (!Platform.isLinux ||
+          (method == 'models.candidates'
+              ? params.isNotEmpty
+              : !validComparison(params))) {
+        throw const FormatException('Invalid comparison request');
+      }
+      return tasks.start(method, params);
+    }
     if (method == 'models.monitor' || method == 'models.setup') {
+      if (method == 'models.monitor' &&
+          params.length == 1 &&
+          params['key'] == 'comparison' &&
+          Platform.isLinux) {
+        return tasks.monitor('comparison');
+      }
       final key = params['key'], agent = params['agent'];
       if (key is! String ||
           !configurable(key) ||

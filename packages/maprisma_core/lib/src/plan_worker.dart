@@ -1,4 +1,5 @@
 import 'agent_benchmark.dart';
+import 'setup_comparison.dart';
 import 'provider_config.dart';
 import 'features/portable_posix.dart';
 import 'provider_config_files.dart';
@@ -658,10 +659,32 @@ Future<int> runWorker(List<String> args) async {
       send({'type': 'result', 'result': result});
       return 0;
     }
-    if (args.isEmpty && request['operation'] == 'models.benchmark') {
+    if (args.isEmpty && request['operation'] == 'models.candidates') {
+      if ((request['params'] as Map).isNotEmpty) {
+        throw const FormatException('Invalid candidates request');
+      }
       final service = CoreService(migrate: false, projectSchedules: false);
       try {
-        final result = await benchmarkAgent(
+        send({
+          'type': 'result',
+          'result': await setupCandidates(service.reads),
+        });
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
+    if (args.isEmpty &&
+        const {
+          'models.benchmark',
+          'models.compare',
+        }.contains(request['operation'])) {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final run = request['operation'] == 'models.compare'
+            ? compareSetups
+            : benchmarkAgent;
+        final result = await run(
           service.reads,
           request['params'] as Map,
           request['params'].remove('_relay') as String,

@@ -292,6 +292,13 @@ List<ActionCheck> actionChecks(
         ActionCheck('stop', 'models', text('model')),
         ActionCheck('start', 'models', text('model')),
       ];
+    case 'models.compare':
+      final rows = p['candidates'];
+      if (rows is! List || rows.length > 6) return const [];
+      return [
+        for (final row in rows.whereType<Map>())
+          ...actionChecks('models.benchmark', Map<String, dynamic>.from(row)),
+      ];
     case 'models.benchmark':
       return [
         ActionCheck('start', 'agents', text('agent')),
