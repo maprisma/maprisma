@@ -48,9 +48,18 @@ final class TuningMonitor {
     return hot;
   }
 
+  bool _hasTemperatures = false;
+  bool get hasTemperatures => _hasTemperatures;
+
   bool sampleNow() {
     final run = _active!;
     final reading = sample();
+    bool valid(String key) {
+      final value = reading.readings[key];
+      return value is num && value.isFinite && value > 0;
+    }
+
+    _hasTemperatures = valid('cpu_c') && (valid('gpu_c') || valid('hotspot_c'));
     run.add(reading.readings);
     final hot = tooHot?.call() ?? reading.hot;
     // Keep filesystem flushes out of the one-second thermal check. A

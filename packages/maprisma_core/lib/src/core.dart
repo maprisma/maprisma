@@ -1,4 +1,5 @@
 import 'provider_config.dart';
+import 'draft_validation.dart' show draftRevision, validDraftRequest;
 import 'setup_comparison.dart' show validComparison;
 import 'agent_benchmark.dart' show validBenchmarkRequest;
 import 'provider_measure.dart' show validMeasureRequest;
@@ -208,6 +209,7 @@ const portedRoutes = {
   'models.compare',
   'models.benchmark',
   'models.measure',
+  'models.validate_draft',
   'models.setup',
   'models.monitor',
   'models.config_check',
@@ -4776,7 +4778,8 @@ final class CoreService {
       }
       return tasks.start(method, params);
     }
-    if (method == 'models.measure' ||
+    if (method == 'models.validate_draft' ||
+        method == 'models.measure' ||
         method == 'models.config' ||
         method == 'models.config_check' ||
         method == 'models.config_preview' ||

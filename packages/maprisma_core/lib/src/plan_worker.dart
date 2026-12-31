@@ -1,6 +1,7 @@
 import 'agent_benchmark.dart';
 import 'setup_comparison.dart';
 import 'provider_config.dart';
+import 'draft_validation.dart';
 import 'features/portable_posix.dart';
 import 'provider_config_files.dart';
 import 'reports_generate.dart';
@@ -708,6 +709,15 @@ Future<int> runWorker(List<String> args) async {
       } finally {
         service.dispose();
       }
+    }
+    if (args.isEmpty && request['operation'] == 'models.validate_draft') {
+      final result = await validateDraft(
+        ScanFiles(AppIdentity()),
+        request['params'] as Map,
+        (fraction) => send({'type': 'progress', 'fraction': fraction}),
+      );
+      send({'type': 'result', 'result': result});
+      return 0;
     }
     if (args.isEmpty && request['operation'] == 'models.measure') {
       final params = request['params'] as Map;

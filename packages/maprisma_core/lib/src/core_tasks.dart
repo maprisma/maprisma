@@ -297,7 +297,8 @@ final class CoreTasks {
     final task = items[ident]!;
     final measure =
         Platform.isLinux &&
-        (operation == 'models.measure' ||
+        (operation == 'models.validate_draft' ||
+            operation == 'models.measure' ||
             operation == 'models.tune' ||
             operation == 'models.benchmark' ||
             operation == 'models.compare');
@@ -317,6 +318,14 @@ final class CoreTasks {
             ? 'Another measurement is running'
             : 'Temperature limit reached. Let the PC cool down before retrying.',
       );
+      task.completion = Future.value();
+      return {'task': ident};
+    }
+    if (operation == 'models.validate_draft' &&
+        measure &&
+        !_monitor.hasTemperatures) {
+      _refuseTest(task, 'sensors');
+      _monitor.finish('refused');
       task.completion = Future.value();
       return {'task': ident};
     }
@@ -423,6 +432,11 @@ final class CoreTasks {
               task,
               'Temperature limit reached. Let the PC cool down before retrying.',
             );
+            _stop(process);
+          } else if (task.state == 'running' &&
+              task.operation == 'models.validate_draft' &&
+              !_monitor.hasTemperatures) {
+            _refuseTest(task, 'sensors');
             _stop(process);
           }
         });

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
+import 'draft_workload.dart';
 
 bool needsServerProbe(String path, Map<String, String> have) =>
     RegExp(r'-\d{5}-of-\d{5}\.gguf$').hasMatch(path) ||
@@ -139,13 +140,104 @@ typedef ServerProbe =
       int context,
     );
 
-/// Private UNIX socket in a new 0700 directory. No port to race or service to
-/// reconfigure. The health endpoint can return 503 throughout model loading.
 Future<ProbeRate?> probeLlamaServer(
   String binary,
   Map<String, String> env,
   List<String> args,
   int context,
+) => _privateServer<ProbeRate>(binary, env, args, context, (
+  request,
+  _,
+  _,
+) async {
+  // Exercise prompt batches and the late cache allocations before accepting
+  // a large window. Bound both the token buffer and the inference time.
+  final seed = (await request('/tokenize', {
+    'content': 'A little robot explored a city by the sea. ',
+  }).timeout(const Duration(seconds: 5)))?['tokens'];
+  if (seed is! List || seed.isEmpty || !seed.every((e) => e is int)) {
+    return null;
+  }
+  final length = math.min(context - 256, 131072);
+  final stress = await request('/completion', {
+    'prompt': List.generate(length, (i) => seed[i % seed.length]),
+    'n_predict': 8,
+    'ignore_eos': true,
+    'temperature': 0,
+    'cache_prompt': false,
+    'stream': false,
+  }).timeout(const Duration(minutes: 5));
+  if (stress?['truncated'] != false ||
+      stress?['tokens_evaluated'] is! int ||
+      (stress!['tokens_evaluated'] as int) < length ||
+      stress['tokens_predicted'] != 8) {
+    return null;
+  }
+  final result = await request('/completion', {
+    'prompt':
+        'Write a detailed story about a small robot exploring a city by the sea. Once upon a time',
+    'n_predict': 128,
+    'temperature': 0,
+    'ignore_eos': true,
+    'cache_prompt': false,
+    'stream': false,
+  }).timeout(const Duration(minutes: 2));
+  final timings = result?['timings'];
+  if (timings is! Map ||
+      result?['truncated'] == true ||
+      result?['content'] is! String ||
+      (result!['content'] as String).trim().isEmpty ||
+      timings['predicted_n'] != 128) {
+    return null;
+  }
+  final pp = timings['prompt_per_second'], tg = timings['predicted_per_second'];
+  if (pp is! num ||
+      tg is! num ||
+      !pp.isFinite ||
+      !tg.isFinite ||
+      pp <= 0 ||
+      tg <= 0) {
+    return null;
+  }
+  return (pp: pp.round(), tg: tg.round());
+});
+
+/// The caller resolves the executable, model and permitted draft options.
+/// No server is retained between drafts or shared with a running provider.
+Future<Map<String, dynamic>> probeDraft(
+  String binary,
+  Map<String, String> env,
+  List<String> args,
+  int context,
+  void Function(double) progress,
+) async {
+  const refused = {'refused': 'probe'};
+  if (!Platform.isLinux || context <= 256) return refused;
+  try {
+    final result = await _privateServer<Map<String, dynamic>>(
+      binary,
+      env,
+      args,
+      context,
+      (request, startupMs, props) async {
+        if (props['total_slots'] != 1) return refused;
+        return runDraftWorkload(request, context, startupMs, progress);
+      },
+    );
+    return result ?? refused;
+  } on Object {
+    return refused;
+  }
+}
+
+/// Private UNIX socket in a new 0700 directory. No port to race or service to
+/// reconfigure. The health endpoint can return 503 throughout model loading.
+Future<T?> _privateServer<T>(
+  String binary,
+  Map<String, String> env,
+  List<String> args,
+  int context,
+  Future<T?> Function(ProbeRequest, int, Map) run,
 ) async {
   final dir = await Directory.systemTemp.createTemp('maprisma-tune-');
   final socket = p.join(dir.path, 'probe.sock');
@@ -170,8 +262,10 @@ Future<ProbeRate?> probeLlamaServer(
     );
     req.followRedirects = false;
     if (body != null) {
+      final payload = utf8.encode(jsonEncode(body));
       req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode(body)));
+      req.contentLength = payload.length;
+      req.add(payload);
     }
     final res = await req.close();
     final bytes = <int>[];
@@ -187,6 +281,7 @@ Future<ProbeRate?> probeLlamaServer(
   }
 
   try {
+    final wait = Stopwatch()..start();
     child = await Process.start(
       binary,
       [
@@ -207,6 +302,7 @@ Future<ProbeRate?> probeLlamaServer(
       },
       includeParentEnvironment: false,
     );
+    unawaited(child.stdin.close().catchError((_) {}));
     if (stopping) return null;
     unawaited(child.stdout.drain<void>());
     unawaited(child.stderr.drain<void>());
@@ -215,9 +311,10 @@ Future<ProbeRate?> probeLlamaServer(
         exited = true;
       }),
     );
-    final wait = Stopwatch()..start();
     while (true) {
-      if (exited || wait.elapsed > const Duration(minutes: 3)) return null;
+      if (stopping || exited || wait.elapsed > const Duration(minutes: 3)) {
+        return null;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 200));
       if (FileSystemEntity.typeSync(socket) == FileSystemEntityType.notFound) {
         continue;
@@ -237,59 +334,14 @@ Future<ProbeRate?> probeLlamaServer(
         continue;
       }
     }
+    final startupMs = wait.elapsedMilliseconds;
     final props = await request('/props').timeout(const Duration(seconds: 5));
-    if (props?['default_generation_settings']?['n_ctx'] != context) return null;
-    // Exercise prompt batches and the late cache allocations before accepting
-    // a large window. Bound both the token buffer and the inference time.
-    final seed = (await request('/tokenize', {
-      'content': 'A little robot explored a city by the sea. ',
-    }).timeout(const Duration(seconds: 5)))?['tokens'];
-    if (seed is! List || seed.isEmpty || !seed.every((e) => e is int)) {
+    if (props == null ||
+        props['default_generation_settings'] is! Map ||
+        props['default_generation_settings']['n_ctx'] != context) {
       return null;
     }
-    final length = math.min(context - 256, 131072);
-    final stress = await request('/completion', {
-      'prompt': List.generate(length, (i) => seed[i % seed.length]),
-      'n_predict': 8,
-      'ignore_eos': true,
-      'temperature': 0,
-      'cache_prompt': false,
-      'stream': false,
-    }).timeout(const Duration(minutes: 5));
-    if (stress?['truncated'] != false ||
-        stress?['tokens_evaluated'] is! int ||
-        (stress!['tokens_evaluated'] as int) < length ||
-        stress['tokens_predicted'] != 8) {
-      return null;
-    }
-    final result = await request('/completion', {
-      'prompt':
-          'Write a detailed story about a small robot exploring a city by the sea. Once upon a time',
-      'n_predict': 128,
-      'temperature': 0,
-      'ignore_eos': true,
-      'cache_prompt': false,
-      'stream': false,
-    }).timeout(const Duration(minutes: 2));
-    final timings = result?['timings'];
-    if (timings is! Map ||
-        result?['truncated'] == true ||
-        result?['content'] is! String ||
-        (result!['content'] as String).trim().isEmpty ||
-        timings['predicted_n'] != 128) {
-      return null;
-    }
-    final pp = timings['prompt_per_second'],
-        tg = timings['predicted_per_second'];
-    if (pp is! num ||
-        tg is! num ||
-        !pp.isFinite ||
-        !tg.isFinite ||
-        pp <= 0 ||
-        tg <= 0) {
-      return null;
-    }
-    return (pp: pp.round(), tg: tg.round());
+    return await run(request, startupMs, props);
   } on IOException {
     return null;
   } on TimeoutException {

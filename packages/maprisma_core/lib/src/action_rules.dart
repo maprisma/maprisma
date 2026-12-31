@@ -304,6 +304,7 @@ List<ActionCheck> actionChecks(
         ActionCheck('start', 'agents', text('agent')),
         ActionCheck('start', 'models', text('model')),
       ];
+    case 'models.validate_draft':
     case 'models.measure':
       return [
         ActionCheck('start', 'models', text('model')),

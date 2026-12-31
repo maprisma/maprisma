@@ -1,0 +1,246 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'connect_apply.dart';
+import 'context.dart';
+import 'llama_probe.dart';
+import 'llama_tune.dart';
+import 'posix_ffi.dart';
+import 'provider_config.dart';
+import 'provider_config_files.dart';
+import 'provider_scans.dart';
+import 'scan_files.dart';
+import 'tuning_temperature.dart';
+
+bool validDraftRequest(Map params) {
+  final model = params['model'], values = params['values'];
+  return Platform.isLinux &&
+      params.length == 3 &&
+      params['key'] == 'llamacpp' &&
+      model is String &&
+      model.trim().isNotEmpty &&
+      model != '*' &&
+      model.length <= 255 &&
+      !RegExp(r'[\x00-\x1f/\\\[\]]|^\.{1,2}$').hasMatch(model) &&
+      values is Map &&
+      values.isNotEmpty &&
+      values.length <= 32 &&
+      values.keys.every((k) => k is String) &&
+      values.values.every((v) => v == null || v is int || v is String);
+}
+
+String? _file(ProviderConfigFiles store, RuntimeRecord rt, String model) {
+  final folder = store.files.expand(rt.modelsDir);
+  final path = store.context.llamaModelFile(folder, model);
+  if (path == null ||
+      store.files.credential(path) ||
+      !path.toLowerCase().endsWith('.gguf') ||
+      RegExp(r'-\d{5}-of-\d{5}\.gguf$').hasMatch(path)) {
+    return null;
+  }
+  final file = File(path).resolveSymbolicLinksSync();
+  // Context discovery permits prefix matches. A test must have an exact file.
+  if (folder.isNotEmpty) {
+    final exact = File(p.join(folder, '$model.gguf'));
+    if (!exact.existsSync() || exact.resolveSymbolicLinksSync() != file) {
+      return null;
+    }
+  }
+  return store.files.credential(file) ? null : file;
+}
+
+/// Compare the cached configuration with a fresh scan in the worker. Exclude
+/// live counters, but include the files and build on both sides of inference.
+String draftRevision(
+  ProviderConfigFiles store,
+  RuntimeRecord rt,
+  Map facts,
+  String model,
+) {
+  final file = _file(store, rt, model);
+  final inputs = [
+    facts['build_mark'],
+    configModel(facts, model),
+    (facts['settings'] as Map)[model],
+    facts['defaults'],
+    for (final path in [...store.paths(rt, model).values, ?file])
+      [path, store.files.posix.lstatFull(path)?.signature.toString()],
+  ];
+  return sha256.convert(utf8.encode(jsonEncode(inputs))).toString();
+}
+
+/// Derive arguments from the exact in-memory INI that Preview would write.
+/// Never forward arbitrary INI options, endpoints, or model locations.
+({List<String> args, int context}) draftOptions(
+  ProviderConfigFiles store,
+  Map facts,
+  String model,
+  String file,
+  String next,
+  Map values,
+) {
+  final raw = ContextReader.llamaEffective(next, model);
+  final math = ConfigMath(facts, model);
+  const supported = {
+    'ctx-size',
+    'parallel',
+    'gpu-layers',
+    'cache-type-k',
+    'cache-type-v',
+    'flash-attn',
+    'batch-size',
+    'ubatch-size',
+    'threads',
+  };
+  if (raw.keys.any((key) => key != 'model' && !supported.contains(key)) ||
+      raw['model'] != null &&
+          File(store.files.expand(raw['model']!)).resolveSymbolicLinksSync() !=
+              file ||
+      !raw.containsKey('ctx-size') ||
+      !raw.containsKey('parallel')) {
+    throw const FormatException('unsupported');
+  }
+  final settings = <String, dynamic>{
+    for (final field in math.schema)
+      field['id'] as String: store.typed(field, raw[field['wire']]),
+  };
+  final expected = math.effective(values);
+  if (settings.entries.any((e) => e.value != expected[e.key])) {
+    throw const FormatException('changed');
+  }
+  final check = math.validate(settings);
+  if ((check['errors'] as List).isNotEmpty ||
+      settings['parallel'] != 1 ||
+      configInt(settings['ctx-size']) < 1024 ||
+      configInt(settings['ctx-size']) > math.trained ||
+      configInt(settings['ubatch-size']) > configInt(settings['batch-size'])) {
+    throw const FormatException('unsupported');
+  }
+  return (
+    context: settings['ctx-size'] as int,
+    args: [
+      '--model',
+      file,
+      for (final key in supported)
+        if (key != 'ctx-size' && key != 'parallel' && raw.containsKey(key)) ...[
+          '--$key',
+          '${settings[key]}',
+        ],
+    ],
+  );
+}
+
+/// Match the monitored card to a single advertised device. A Vulkan iGPU can
+/// advertise shared system RAM, which must not count as spare dedicated VRAM.
+String? draftDevice(String devices, int bytes) {
+  if (bytes <= 0) return null;
+  final matches =
+      RegExp(
+            r'^((?:Vulkan|ROCm|CUDA|SYCL)\d+):[^\n]*\((\d+) MiB, \d+ MiB free\)$',
+            multiLine: true,
+          )
+          .allMatches(devices)
+          .where((m) => int.tryParse(m.group(2)!) == bytes ~/ (1 << 20))
+          .toList();
+  return matches.length == 1 ? matches.single.group(1) : null;
+}
+
+bool draftFits(ConfigMath math, Map values, Map sensors) {
+  final fit = math.fit(values);
+  final total = configInt(fit['total']);
+  final free =
+      configInt(sensors['vram_total']) - configInt(sensors['vram_used']);
+  final weights = configInt(math.target['size']);
+  final cpuWeights = weights - configInt(fit['weights']);
+  return fit['basis'] == 'vram' &&
+      weights > 0 &&
+      configInt(fit['kv']) > 0 &&
+      configInt(math.hardware['vram_total']) == sensors['vram_total'] &&
+      configInt(sensors['gpu_busy_percent'], 100) < 30 &&
+      sensors['vram_used'] is int &&
+      total > 0 &&
+      total <= configInt(fit['available']) &&
+      total <= free &&
+      cpuWeights + configInt(fit['kv']) + tuneMargin <=
+          configInt(math.hardware['ram_available']);
+}
+
+Future<Map<String, dynamic>> validateDraft(
+  ScanFiles files,
+  Map request,
+  void Function(double) progress,
+) async {
+  final params = Map.of(request);
+  final revision = params.remove('_revision');
+  if (revision is! String || !validDraftRequest(params)) {
+    throw const FormatException('Invalid draft test');
+  }
+  final model = params['model'] as String;
+  final values = params['values'] as Map;
+  final scans = ProviderScans(files);
+  final store = ProviderConfigFiles(
+    files,
+    ConfigFiles(Posix(), files.identity.home),
+  );
+  final rt = scans
+      .scan()
+      .where((r) => r.key == params['key'] && r.installed)
+      .firstOrNull;
+  if (rt == null || !rt.models.contains(model)) return {'refused': 'changed'};
+  try {
+    final tuner = LlamaTuner(
+      home: files.identity.home,
+      environment: files.identity.environment,
+    );
+    final built = await tuner.build();
+    if (built == null || built.script) return {'refused': 'unsupported'};
+    final facts = await store.collect(rt, built: built);
+    if (!store.canWrite(facts, model) ||
+        draftRevision(store, rt, facts, model) != revision) {
+      return {'refused': 'changed'};
+    }
+    final file = _file(store, rt, model);
+    final math = ConfigMath(facts, model);
+    final check = math.validate(values);
+    if (file == null || (check['errors'] as List).isNotEmpty) {
+      return {'refused': 'unsupported'};
+    }
+    final path = store.paths(rt, model)['main']!;
+    final change = store
+        .changes(rt, model, values)
+        .where((e) => e.path == path)
+        .firstOrNull;
+    final options = draftOptions(
+      store,
+      facts,
+      model,
+      file,
+      change?.next ?? store.read(path),
+      values,
+    );
+    final sensors = readTuningSensors().readings;
+    final device = draftDevice(built.devices, configInt(sensors['vram_total']));
+    if (device == null) return {'refused': 'unsupported'};
+    if (!draftFits(math, values, sensors)) {
+      return {'refused': 'capacity'};
+    }
+    final result = await probeDraft(
+      built.binary,
+      built.environment,
+      [...options.args, '--device', device],
+      options.context,
+      progress,
+    );
+    if (draftRevision(store, rt, facts, model) != revision) {
+      return {'refused': 'changed'};
+    }
+    return result.containsKey('refused')
+        ? result
+        : {...result, 'device': device};
+  } on FormatException catch (error) {
+    return {'refused': error.message == 'changed' ? 'changed' : 'unsupported'};
+  } on IOException {
+    return {'refused': 'probe'};
+  }
+}

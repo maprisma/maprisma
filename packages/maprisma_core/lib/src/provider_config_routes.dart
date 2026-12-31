@@ -15,7 +15,8 @@ extension ProviderConfigurationRoutes on CoreService {
   Map<String, dynamic> configRoute(String method, Map<String, dynamic> params) {
     final allowed = switch (method) {
       'models.config' || 'models.measure' => const {'key', 'model', 'profile'},
-      'models.config_check' => const {'key', 'model', 'values'},
+      'models.config_check' ||
+      'models.validate_draft' => const {'key', 'model', 'values'},
       'models.config_preview' => const {
         'key',
         'model',
@@ -63,6 +64,9 @@ extension ProviderConfigurationRoutes on CoreService {
           'focus': taskFocus(reads.map, {'runtime': key}),
         };
       });
+    }
+    if (method == 'models.validate_draft' && !validDraftRequest(params)) {
+      throw const FormatException('Invalid draft test');
     }
     final facts = configCache.get(key);
     if (facts == null) return {'error': 'stale'};
@@ -118,6 +122,17 @@ extension ProviderConfigurationRoutes on CoreService {
       throw const FormatException('Invalid configuration values');
     }
     final check = ConfigMath(facts, model).validate(values);
+    if (method == 'models.validate_draft') {
+      if ((check['errors'] as List).isNotEmpty ||
+          !store.canWrite(facts, model)) {
+        throw const FormatException('Invalid draft test');
+      }
+      final rt = runtime();
+      return tasks.start(method, {
+        ...params,
+        '_revision': draftRevision(store, rt, facts, model),
+      });
+    }
     if (method == 'models.config_check') {
       final snippet =
           facts['writable'] != true && (check['errors'] as List).isEmpty
