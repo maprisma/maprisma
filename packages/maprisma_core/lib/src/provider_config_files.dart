@@ -15,6 +15,7 @@ import 'provider_config.dart';
 import 'provider_ops.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
+import 'strata_probe.dart';
 import 'system_actions.dart' show envWith;
 
 /// The schema selects the format; user files never select a writer or path.
@@ -350,6 +351,7 @@ final class ProviderConfigFiles {
         );
       }
     }
+    final strataRevisions = <String, String>{};
     for (final name in chatModels(rt.models).take(40)) {
       String? file;
       var currentContext = 0;
@@ -420,7 +422,20 @@ final class ProviderConfigFiles {
       } on Object {
         notes.add('Model memory is not fully known; this is an estimate');
       }
+      final probe =
+          rt.key == 'strata' &&
+              Platform.isLinux &&
+              File('/usr/bin/bwrap').existsSync()
+          ? StrataProbe.find(files, name)
+          : null;
+      if (probe != null && probe.targets.isNotEmpty) {
+        strataRevisions[name] = probe.revision;
+      }
       models.add({
+        if (probe != null && probe.targets.isNotEmpty) ...{
+          'comparison_context': probe.context,
+          'comparison_targets': probe.targets,
+        },
         'name': name,
         'size': size,
         'meta': meta,
@@ -488,6 +503,7 @@ final class ProviderConfigFiles {
       'defaults':
           settings['*'] ?? {for (final s in schema) '${s['id']}': s['default']},
       'models': models,
+      if (strataRevisions.isNotEmpty) '_strataRevisions': strataRevisions,
       'overrides': overrides,
       'scope_models': schema.first['scope'] == 'global'
           ? <String>[]
@@ -550,6 +566,7 @@ final class ProviderConfigFiles {
     return {
       for (final e in facts.entries)
         if (!const [
+          '_strataRevisions',
           'settings',
           'defaults',
           'measurements',

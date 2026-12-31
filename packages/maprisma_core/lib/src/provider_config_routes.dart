@@ -70,8 +70,10 @@ extension ProviderConfigurationRoutes on CoreService {
     }
     final facts = configCache.get(key);
     if (facts == null) return {'error': 'stale'};
-    // Ollama edits are global, but a private test must name one local model.
-    final testingGlobal = method == 'models.validate_draft' && key == 'ollama';
+    // Global providers still need an explicit model for a private test.
+    final testingGlobal =
+        method == 'models.validate_draft' &&
+        const {'ollama', 'strata'}.contains(key);
     final model = testingGlobal
         ? params['model'] as String
         : store.select(facts, params['model'] as String?);
@@ -127,6 +129,16 @@ extension ProviderConfigurationRoutes on CoreService {
           (v) => v != null && v is! String && v is! num && v is! bool,
         )) {
       throw const FormatException('Invalid configuration values');
+    }
+    if (testingGlobal && key == 'strata') {
+      final revision = (facts['_strataRevisions'] as Map?)?[model];
+      final targets = configModel(facts, model)['comparison_targets'];
+      if (revision is! String ||
+          targets is! List ||
+          !targets.contains(values['context'])) {
+        throw const FormatException('Unsupported context comparison');
+      }
+      return tasks.start(method, {...params, '_revision': revision});
     }
     final check = ConfigMath(facts, model).validate(values);
     if (method == 'models.validate_draft') {

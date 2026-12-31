@@ -15,6 +15,8 @@ import 'provider_config.dart';
 import 'provider_config_files.dart';
 import 'provider_scans.dart';
 import 'scan_files.dart';
+import 'strata.dart';
+import 'strata_probe.dart';
 import 'tuning_temperature.dart';
 
 part 'ollama_draft.dart';
@@ -29,6 +31,13 @@ bool validDraftRequest(Map params) {
       model.length <= 255 &&
       (params['key'] == 'llamacpp' &&
               !RegExp(r'[\x00-\x1f/\\\[\]]|^\.{1,2}$').hasMatch(model) ||
+          params['key'] == 'strata' &&
+              params['compare'] == true &&
+              StrataFacts.modelId.hasMatch(model) &&
+              values is Map &&
+              values.length == 1 &&
+              values['context'] is int &&
+              strataWindows.contains(values['context']) ||
           params['key'] == 'ollama' &&
               ollamaProbeName(model) &&
               values is Map &&
@@ -259,6 +268,15 @@ Future<Map<String, dynamic>> validateDraft(
       .firstOrNull;
   if (rt == null || !rt.models.contains(model)) return {'refused': 'changed'};
   try {
+    if (rt.key == 'strata') {
+      return await compareStrata(
+        files,
+        model,
+        values['context'] as int,
+        revision,
+        progress,
+      );
+    }
     if (rt.key == 'ollama') {
       return await _validateOllama(
         store,

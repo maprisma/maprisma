@@ -1,10 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'desktop.dart';
-import 'ollama_workload.dart';
+import 'private_probe.dart';
 import 'scan_files.dart';
 
 final _part = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
@@ -130,11 +129,6 @@ final class OllamaProbe {
   }
 }
 
-const _inner = '/opt/maprisma-probe';
-const _refused = {'refused': 'probe'};
-
-/// A fresh PID namespace contains the runner children even on forced worker
-/// exit. Only the inner core talks to loopback. No host port is ever tried.
 Future<Map<String, dynamic>> probeOllama(
   OllamaProbe probe,
   String model,
@@ -142,49 +136,8 @@ Future<Map<String, dynamic>> probeOllama(
   int smaller,
   List<String> codes,
   void Function(double) progress,
-) async {
-  if (!File('/usr/bin/bwrap').existsSync() ||
-      !Platform.resolvedExecutable.endsWith('/maprisma-core')) {
-    return {'refused': 'unsupported'};
-  }
-  final args = [
-    '--new-session',
-    '--die-with-parent',
-    '--unshare-user',
-    '--unshare-net',
-    '--unshare-pid',
-    '--unshare-ipc',
-    '--clearenv',
-    '--proc',
-    '/proc',
-    '--dev',
-    '/dev',
-    '--ro-bind',
-    '/sys',
-    '/sys',
-    '--ro-bind',
-    '/usr',
-    '/usr',
-    for (final path in [
-      '/lib',
-      '/lib64',
-      '/bin',
-      '/etc/ld.so.cache',
-      '/etc/passwd',
-      '/etc/group',
-      '/etc/hosts',
-    ]) ...['--ro-bind-try', path, path],
-    for (final path in [
-      '/dev/dri',
-      '/dev/kfd',
-      '/dev/nvidiactl',
-      '/dev/nvidia-uvm',
-      for (var i = 0; i < 8; i++) '/dev/nvidia$i',
-    ]) ...['--dev-bind-try', path, path],
-    '--tmpfs',
-    '/tmp',
-    '--dir',
-    '/home/test',
+) async => privateProbe(
+  mounts: [
     '--dir',
     '/models/blobs',
     '--dir',
@@ -192,156 +145,13 @@ Future<Map<String, dynamic>> probeOllama(
     '--dir',
     '/models/manifests-v2',
     ...probe.mounts,
-    '--ro-bind',
-    Platform.resolvedExecutable,
-    _inner,
-    '--chdir',
-    '/home/test',
-    '--setenv',
-    'HOME',
-    '/home/test',
-    '--setenv',
-    'PATH',
-    '/usr/bin',
-    '--setenv',
-    'LANG',
-    'C.UTF-8',
-    '--',
-    _inner,
-    '--ollama-probe',
-  ];
-  final sandbox = await Process.start(
-    '/usr/bin/bwrap',
-    args,
-    workingDirectory: '/',
-    includeParentEnvironment: false,
-  );
-  sandbox.stderr.drain<void>();
-  try {
-    sandbox.stdin.writeln(
-      jsonEncode({
-        'model': model,
-        'options': options,
-        'smaller': smaller,
-        'codes': codes,
-        'digest': probe.digest,
-      }),
-    );
-    await sandbox.stdin.close();
-    Map<String, dynamic>? result;
-    await sandbox.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .forEach((line) {
-          final data = jsonDecode(line);
-          if (data is num && data >= 0 && data <= 1) {
-            progress(data.toDouble());
-          } else if (data is Map<String, dynamic> && result == null) {
-            result = data;
-          } else {
-            throw const FormatException('Invalid test reply');
-          }
-        })
-        .timeout(const Duration(minutes: 10));
-    final status = await sandbox.exitCode.timeout(const Duration(seconds: 5));
-    return status == 0 ? result ?? _refused : _refused;
-  } on TimeoutException {
-    return _refused;
-  } finally {
-    sandbox.kill(ProcessSignal.sigkill);
-    await sandbox.exitCode;
-  }
-}
-
-/// Private entry point of the bundled AOT core inside Bubblewrap.
-Future<int> ollamaProbeMain() async {
-  if (!Platform.isLinux || Platform.resolvedExecutable != _inner || pid != 2) {
-    return 2;
-  }
-  final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 2)
-    ..findProxy = (_) => 'DIRECT';
-  Future<Map?> request(String route, Map? body) async {
-    final req = await client.openUrl(
-      body == null ? 'GET' : 'POST',
-      Uri.http('127.0.0.1:11434', route),
-    );
-    req.followRedirects = false;
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode(body)));
-    }
-    final response = await req.close();
-    final bytes = <int>[];
-    await for (final chunk in response) {
-      // A non-streaming generation can include the entire prompt as an
-      // array of token IDs. Keep this reply bounded and discard that array.
-      final limit = route == '/api/generate' ? 1024 * 1024 : 65536;
-      if (bytes.length + chunk.length > limit) throw const FormatException();
-      bytes.addAll(chunk);
-    }
-    if (response.statusCode != 200) return null;
-    final result = jsonDecode(utf8.decode(bytes));
-    if (result is! Map) return null;
-    result.remove('context');
-    return result;
-  }
-
-  Process? server;
-  try {
-    final data = jsonDecode(await stdin.transform(utf8.decoder).join()) as Map;
-    final settings = Map<String, String>.from(data['options'] as Map);
-    final timer = Stopwatch()..start();
-    server = await Process.start(
-      '/opt/ollama/bin/ollama',
-      ['serve'],
-      environment: {
-        ...settings,
-        'OLLAMA_HOST': '127.0.0.1:11434',
-        'OLLAMA_MODELS': '/models',
-        'OLLAMA_NO_CLOUD': '1',
-        'OLLAMA_NOPRUNE': '1',
-        'OLLAMA_VULKAN': '1',
-      },
-    );
-    server.stdout.drain<void>();
-    server.stderr.drain<void>();
-    var stopped = false;
-    unawaited(
-      server.exitCode.then((_) {
-        stopped = true;
-      }),
-    );
-    while (true) {
-      if (stopped || timer.elapsed.inSeconds >= 20) return 1;
-      try {
-        if ((await request('/api/version', null))?['version'] is String) break;
-      } on SocketException {
-        // Wait for this isolated server to bind.
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    final startup = timer.elapsedMilliseconds;
-    final result = await runOllamaWorkload(
-      request: request,
-      model: data['model'] as String,
-      context: int.parse(settings['OLLAMA_CONTEXT_LENGTH']!),
-      smallerContext: data['smaller'] as int,
-      codes: List<String>.from(data['codes'] as List),
-      digest: data['digest'] as String,
-      progress: stdout.writeln,
-    );
-    if (result['startup_ms'] is int) {
-      result['startup_ms'] = (result['startup_ms'] as int) + startup;
-      result.remove('gpu_bytes');
-    }
-    stdout.writeln(jsonEncode(result));
-    await stdout.flush();
-    return 0;
-  } on Object {
-    return 1;
-  } finally {
-    client.close(force: true);
-    server?.kill(ProcessSignal.sigkill);
-  }
-}
+  ],
+  input: {
+    'model': model,
+    'options': options,
+    'smaller': smaller,
+    'codes': codes,
+    'digest': probe.digest,
+  },
+  progress: progress,
+);

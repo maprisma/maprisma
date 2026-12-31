@@ -1,7 +1,7 @@
 // Plan-specified executable entry point.
 // ignore_for_file: file_names
 import 'dart:async';
-import 'package:maprisma_core/src/ollama_probe.dart';
+import 'package:maprisma_core/src/private_probe.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/windows_project_scheduler.dart';
@@ -19,8 +19,8 @@ import 'package:maprisma_core/src/provider_watch.dart';
 // `worker`: one private plan or provider operation; `provider-watch`: the
 // service that starts local LLMs with their agents.
 Future<void> main(List<String> args) async {
-  if (args.firstOrNull == '--ollama-probe') {
-    exit(await ollamaProbeMain());
+  if (args.firstOrNull == '--private-probe') {
+    exit(await privateProbeMain());
   }
   if (Platform.isWindows && args.firstOrNull == 'schedule-run') {
     if (args.length == 3) {
