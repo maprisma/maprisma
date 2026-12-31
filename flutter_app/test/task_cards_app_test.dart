@@ -141,6 +141,7 @@ for line in sys.stdin:
   if not Path('cancel_ignored').exists():cancelled.add(p['task'])
   r={'ok':True}
  elif m=='tasks.status' and p['task'] in cancelled:r={'state':'cancelled'}
+ elif m=='tasks.status' and p['task']=='measure' and Path('hold_measurement').exists():r={'state':'running'}
  elif m=='tasks.status' and p['task']=='guide' and Path('guide_status_fail').exists():print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='guide.snapshot':
   cancelled.discard('guide')
@@ -861,13 +862,75 @@ void main() {
     },
   );
 
+  void enableAutomaticTuning(Directory dir) {
+    File(
+      '${dir.path}/start-settings.json',
+    ).writeAsStringSync(jsonEncode({'llama_auto_tune': true}));
+  }
+
   testWidgets(
-    'llama.cpp models not measured for the build are tuned once at start, with Undo',
+    'automatic tuning stays off on startup and resumed download by default',
     (tester) async {
       final dir = await mountApp(
         tester,
         supportsModelTuning: true,
         beforeStart: (dir) => File('${dir.path}/llama').writeAsStringSync(''),
+        interrupted: true,
+      );
+      await settleService(tester);
+      await tester.tap(find.text('Continue').first);
+      await settleService(tester);
+      final methods = requests(dir).map((q) => q['method']);
+      expect(methods, contains('jobs.continue'));
+      expect(methods, isNot(contains('models.tuning')));
+      expect(methods, isNot(contains('models.tune')));
+      expect(methods, isNot(contains('connections.apply')));
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'turning off automatic tuning cancels an active measurement without applying',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        supportsModelTuning: true,
+        beforeStart: (dir) {
+          enableAutomaticTuning(dir);
+          File('${dir.path}/llama').writeAsStringSync('');
+          File('${dir.path}/hold_measurement').writeAsStringSync('');
+        },
+      );
+      await settleService(tester, waitForReplies: false);
+      expect(requests(dir).any((q) => q['method'] == 'models.tune'), isTrue);
+      await tester.tap(find.byTooltip('Settings').first);
+      await settleService(tester, waitForReplies: false);
+      final view = tester.widget<SettingsView>(find.byType(SettingsView));
+      unawaited(view.onUpdate({'llama_auto_tune': false}));
+      await settleService(tester);
+      final log = requests(dir);
+      expect(
+        log.where(
+          (q) =>
+              q['method'] == 'tasks.cancel' && q['params']['task'] == 'measure',
+        ),
+        hasLength(1),
+      );
+      expect(log.where((q) => q['method'] == 'connections.apply'), isEmpty);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'opted-in llama.cpp models are tuned once per build at startup, with Undo',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        supportsModelTuning: true,
+        beforeStart: (dir) {
+          enableAutomaticTuning(dir);
+          File('${dir.path}/llama').writeAsStringSync('');
+        },
       );
       List<Map> calls(String method) =>
           requests(dir).where((q) => q['method'] == method).toList();
@@ -913,6 +976,7 @@ void main() {
         tester,
         supportsModelTuning: true,
         beforeStart: (dir) {
+          enableAutomaticTuning(dir);
           File('${dir.path}/llama').writeAsStringSync('');
           File('${dir.path}/slots_full').writeAsStringSync('');
         },
@@ -952,6 +1016,7 @@ void main() {
       tester,
       supportsModelTuning: true,
       beforeStart: (dir) {
+        enableAutomaticTuning(dir);
         File('${dir.path}/llama').writeAsStringSync('');
         File('${dir.path}/tuned').writeAsStringSync(''); // nothing at start
       },

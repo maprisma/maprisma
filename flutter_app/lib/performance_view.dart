@@ -535,6 +535,12 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
           client: widget.client,
           providerKey: key is String ? key : null,
         ),
+      if (facts['agentBound'] == true && model == null)
+        Text(
+          tr(
+            'To tune this agent, connect it to one available local model and try again.',
+          ),
+        ),
       if (facts['monitor'] case final Map monitor)
         HardwareReadings(monitor: monitor, tr: tr),
       SectionCard(

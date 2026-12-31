@@ -4517,5 +4517,10 @@
   "All goals for this setup": "Todos los objetivos de esta configuración",
   "Your notes and settings will be kept. This cannot be undone.": "Se conservarán tus notas y ajustes. Esta acción no se puede deshacer.",
   "Could not reset test history.": "No se pudo restablecer el historial de pruebas.",
-  "Delete result": "Eliminar resultado"
+  "Delete result": "Eliminar resultado",
+  "Automatically tune llama.cpp models": "Ajustar automáticamente los modelos de llama.cpp",
+  "When the GPU is idle, test new models and apply settings in the background. Repeat after changing the llama.cpp build.": "Cuando la GPU esté libre, probar los modelos nuevos y aplicar los ajustes en segundo plano. Repetir al cambiar la compilación de llama.cpp.",
+  "To tune this agent, connect it to one available local model and try again.": "Para ajustar este agente, conéctalo a un modelo local disponible e inténtalo de nuevo.",
+  "Skipped": "Omitido",
+  "Partially completed": "Completado en parte"
 }

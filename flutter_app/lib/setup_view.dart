@@ -318,6 +318,8 @@ class HardwareReadings extends StatelessWidget {
       'refused' => 'Refused',
       'running' => 'Running',
       'done' => 'Completed',
+      'skipped' => 'Skipped',
+      'partial' => 'Partially completed',
       _ => 'not known',
     };
     return SectionCard(

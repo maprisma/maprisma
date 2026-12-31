@@ -4517,5 +4517,10 @@
   "All goals for this setup": "Alle doelen voor deze configuratie",
   "Your notes and settings will be kept. This cannot be undone.": "Je notities en instellingen blijven behouden. Je kunt dit niet ongedaan maken.",
   "Could not reset test history.": "De testgeschiedenis kon niet worden gewist.",
-  "Delete result": "Resultaat verwijderen"
+  "Delete result": "Resultaat verwijderen",
+  "Automatically tune llama.cpp models": "llama.cpp-modellen automatisch afstemmen",
+  "When the GPU is idle, test new models and apply settings in the background. Repeat after changing the llama.cpp build.": "Test nieuwe modellen en pas de instellingen op de achtergrond toe als de GPU vrij is. Herhaal dit na een wijziging van de llama.cpp-build.",
+  "To tune this agent, connect it to one available local model and try again.": "Verbind deze agent met een beschikbaar lokaal model en probeer de afstemming opnieuw.",
+  "Skipped": "Overgeslagen",
+  "Partially completed": "Gedeeltelijk voltooid"
 }

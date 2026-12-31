@@ -1271,6 +1271,20 @@ class SettingsView extends StatelessWidget {
               ? null
               : (value) => onUpdate({'providers_with_agents': value}),
         ),
+        if (Platform.isLinux)
+          SwitchListTile(
+            key: const ValueKey('llama-auto-tune'),
+            title: Text(_t('Automatically tune llama.cpp models')),
+            subtitle: Text(
+              _t(
+                'When the GPU is idle, test new models and apply settings in the background. Repeat after changing the llama.cpp build.',
+              ),
+            ),
+            value: settings['llama_auto_tune'] == true,
+            onChanged: busy
+                ? null
+                : (value) => onUpdate({'llama_auto_tune': value}),
+          ),
         _Heading('general', _t('Terminals and screenshots')),
         SwitchListTile(
           key: const ValueKey('terminal-tabs'),

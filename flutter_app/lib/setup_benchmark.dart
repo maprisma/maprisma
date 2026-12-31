@@ -11,7 +11,7 @@ const _goals = {
 
 Map<String, String> _singleSetupGoals(String agent) => {
   ..._goals,
-  if (const {'pi', 'hermes', 'openclaw'}.contains(agent))
+  if (const {'pi', 'omp', 'hermes', 'openclaw'}.contains(agent))
     'session': 'Follow-up replies',
 };
 

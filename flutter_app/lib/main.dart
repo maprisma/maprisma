@@ -1854,6 +1854,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (!mounted || revision != _settingsRevision) return;
       setState(() => (_snapshot?['settings'] as Map?)?.addAll(values));
       await _refresh();
+      if (values.containsKey('llama_auto_tune')) _scheduleAutoTune();
       if (values.containsKey('ai_checks')) unawaited(_checkMcp());
       if (values.containsKey('ai_local_helper') ||
           values.containsKey('ai_checks_agent')) {
@@ -5836,6 +5837,18 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   bool _tuneAfterBusy = false, _tuning = false;
   Timer? _tuneTimer;
 
+  bool get _autoTuneEnabled =>
+      mounted &&
+      _supportsModelTuning &&
+      (_snapshot?['settings'] as Map?)?['llama_auto_tune'] == true;
+
+  void _scheduleAutoTune() {
+    _tuneTimer?.cancel();
+    if (_autoTuneEnabled) {
+      _tuneTimer = Timer(tuneDelay, () => unawaited(_tuneUntuned()));
+    }
+  }
+
   /// The measurement's lines for the review and the message.
   List<String> _tuneLines(Map<String, dynamic> plan) => [
     for (final m in (plan['models'] as List? ?? const []).cast<Map>())
@@ -5926,18 +5939,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  /// Task 029: llama.cpp models not measured for the build the service runs
-  /// (new ones, or all of them after the build changed) are measured and
-  /// tuned in the background when the card is idle; a message offers Undo.
-  /// A busy card, a failure or no llama.cpp (models.tuning is refused)
-  /// waits for the next time.
+  /// When enabled, test new models and retest after a llama.cpp build
+  /// change. A busy GPU or missing installation defers the work. The
+  /// message after applying settings offers Undo.
   Future<void> _tuneUntuned() async {
-    if (!_supportsModelTuning || _tuning) return;
+    if (!_autoTuneEnabled || _tuning) return;
     _tuning = true;
     try {
       // Refused while the core runs four tasks: tried again a few times.
       Map<String, dynamic>? facts;
       for (var tries = 0; facts == null; tries++) {
+        if (!_autoTuneEnabled) return;
         try {
           facts = await _readTuning('llamacpp');
         } on BackendError {
@@ -5947,14 +5959,23 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         }
       }
       final untuned = (facts['untuned'] as List? ?? const []).cast<String>();
-      if (untuned.isEmpty || !mounted) return;
-      final plan = await _quietTask('models.tune', {
-        'key': 'llamacpp',
-        'models': untuned,
-      });
+      if (untuned.isEmpty || !_autoTuneEnabled || _busy) return;
+      final started = await _client.modelsTune(
+        key: 'llamacpp',
+        models: untuned,
+      );
+      final plan = await _awaitTask(
+        'models.tune',
+        started,
+        stopped: () {
+          if (_autoTuneEnabled) return false;
+          if (mounted) unawaited(_cancelTask(started['task'] as String));
+          return true;
+        },
+      );
       // An open card (a review's result with its Undo) is never applied
       // behind: its Undo would change, and Ask AI waits for it (Codex).
-      if (!mounted ||
+      if (!_autoTuneEnabled ||
           _busy ||
           _card != null ||
           plan['refused'] is String ||
@@ -7379,9 +7400,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         unawaited(_checkMcp());
         // After the other start-up checks: the core runs at most four
         // tasks at once (task 029 review).
-        if (_supportsModelTuning) {
-          _tuneTimer ??= Timer(tuneDelay, () => unawaited(_tuneUntuned()));
-        }
+        _scheduleAutoTune();
         _mcpTimer ??= Timer.periodic(
           const Duration(hours: 1),
           (_) => unawaited(_checkMcp()),

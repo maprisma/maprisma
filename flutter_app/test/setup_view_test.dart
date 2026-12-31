@@ -77,6 +77,31 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('monitor labels skipped and partial measurements', (
+    tester,
+  ) async {
+    for (final (code, label) in [
+      ('skipped', 'Skipped'),
+      ('partial', 'Partially completed'),
+      ('done', 'Completed'),
+    ]) {
+      await tester.pumpWidget(
+        page(
+          HardwareReadings(
+            tr: tr,
+            monitor: {
+              'state': code,
+              'history': [
+                {'cpu_c': 53},
+              ],
+            },
+          ),
+        ),
+      );
+      expect(find.text('Last measurement · $label'), findsOneWidget);
+    }
+  });
+
   testWidgets(
     'monitor distinguishes current readings, historical peaks and thermal stop',
     (tester) async {
@@ -317,6 +342,28 @@ void main() {
     },
   );
 
+  testWidgets(
+    'single-turn agents offer benchmarks without follow-up sessions',
+    (tester) async {
+      for (final agent in ['opencode', 'dsh']) {
+        final client = CoreClient.fromCall((method, params) async {
+          fail('Opening the goal menu must not start a test');
+        });
+        await tester.pumpWidget(benchmark(client, agent: agent));
+        await tester.tap(find.text('Benchmark'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Everyday use'));
+        await tester.pumpAndSettle();
+        expect(find.text('Large documents'), findsWidgets);
+        expect(find.text('Follow-up replies'), findsNothing);
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
   const sessionResult = {
     'agent': 'pi',
     'model': 'Qwen',
@@ -328,46 +375,45 @@ void main() {
     ],
     'advice': 'keep',
   };
-  testWidgets(
-    'all three supported agents offer follow-ups without filling a draft',
-    (tester) async {
-      for (final agent in ['hermes', 'openclaw', 'pi']) {
-        final client = CoreClient.fromCall((method, params) async {
-          if (method == 'models.benchmark') {
-            expect(params['goal'], 'session');
-            expect(params['agent'], agent);
-            return {'task': 'run'};
-          }
-          return {
-            'state': 'done',
-            'result': {...sessionResult, 'agent': agent},
-          };
-        });
-        await tester.pumpWidget(benchmark(client, agent: agent));
-        await tester.tap(find.text('Benchmark'));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Test scores stay'), findsOneWidget);
-        await tester.tap(find.text('Everyday use'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Follow-up replies').last);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('temporary session'), findsOneWidget);
-        await tester.tap(find.text('Run benchmark'));
-        await tester.pumpAndSettle();
-        expect(find.text('First reply'), findsOneWidget);
-        expect(find.textContaining('Agent startup 210 ms'), findsOneWidget);
-        expect(find.text('Follow-up reply 2'), findsOneWidget);
-        expect(
-          find.textContaining('Both follow-ups were faster'),
-          findsOneWidget,
-        );
-        expect(find.textContaining('83 ms'), findsOneWidget);
-        expect(find.text('Use goal in draft'), findsNothing);
-        await tester.tap(find.text('Close'));
-        await tester.pumpAndSettle();
-      }
-    },
-  );
+  testWidgets('supported agents offer follow-ups without filling a draft', (
+    tester,
+  ) async {
+    for (final agent in ['hermes', 'openclaw', 'pi', 'omp']) {
+      final client = CoreClient.fromCall((method, params) async {
+        if (method == 'models.benchmark') {
+          expect(params['goal'], 'session');
+          expect(params['agent'], agent);
+          return {'task': 'run'};
+        }
+        return {
+          'state': 'done',
+          'result': {...sessionResult, 'agent': agent},
+        };
+      });
+      await tester.pumpWidget(benchmark(client, agent: agent));
+      await tester.tap(find.text('Benchmark'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Test scores stay'), findsOneWidget);
+      await tester.tap(find.text('Everyday use'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Follow-up replies').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('temporary session'), findsOneWidget);
+      await tester.tap(find.text('Run benchmark'));
+      await tester.pumpAndSettle();
+      expect(find.text('First reply'), findsOneWidget);
+      expect(find.textContaining('Agent startup 210 ms'), findsOneWidget);
+      expect(find.text('Follow-up reply 2'), findsOneWidget);
+      expect(
+        find.textContaining('Both follow-ups were faster'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('83 ms'), findsOneWidget);
+      expect(find.text('Use goal in draft'), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+  });
 
   testWidgets(
     'test history labels past setups and suggests only from current evidence',

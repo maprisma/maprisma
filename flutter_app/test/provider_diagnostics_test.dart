@@ -69,6 +69,10 @@ void main() {
       await tester.pumpWidget(
         page({...snapshot, 'agentBound': true, 'selectedModel': name}),
       );
+      expect(
+        find.textContaining('To tune this agent'),
+        name == 'small' ? findsNothing : findsOneWidget,
+      );
       expect(find.byType(DropdownButton<String>), findsNothing);
       expect(find.text('420'), findsNothing);
       expect(
