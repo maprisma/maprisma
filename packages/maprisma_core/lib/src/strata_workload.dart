@@ -73,7 +73,10 @@ Future<Map<String, dynamic>> runStrataWorkload({
         engine['context'] != context ||
         engine['max_context'] != context ||
         engine['kv'] != kv ||
-        engine['kv_resident'] != resident ||
+        // Strata reports zero when the entire window fits in VRAM.
+        // For a larger window that would mean streaming was disabled.
+        (engine['kv_resident'] != resident &&
+            !(resident == context && engine['kv_resident'] == 0)) ||
         !_positive(engine['expert_cache_mib']) ||
         !_positive(engine['vram_free_mib'])) {
       return null;

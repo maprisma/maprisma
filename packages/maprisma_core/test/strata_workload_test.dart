@@ -171,6 +171,29 @@ void main() {
   );
 
   test(
+    'zero resident means all in VRAM only for a matching full window',
+    () async {
+      final full = _Fixture()
+        ..edit = (i, r) {
+          if (i == 1 || i == 8) r['engine']['kv_resident'] = 0;
+        };
+      expect((await full.run(context: 32768))['retrieved'], [true, true, true]);
+      for (final index in [1, 8]) {
+        final streamed = _Fixture()
+          ..edit = (i, r) {
+            if (i == index) r['engine']['kv_resident'] = 0;
+          };
+        expect(await streamed.run(), _refused);
+        final missing = _Fixture()
+          ..edit = (i, r) {
+            if (i == index) r['engine'].remove('kv_resident');
+          };
+        expect(await missing.run(context: 32768), _refused);
+      }
+    },
+  );
+
+  test(
     'requires matching health and engine readings before and after generation',
     () async {
       for (final i in [0, 7]) {
