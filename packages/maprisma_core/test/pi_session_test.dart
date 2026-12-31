@@ -15,7 +15,7 @@ void main() {
       'model': 'local',
     };
     expect(validBenchmarkRequest(req), true);
-    for (final name in ['hermes', 'openclaw']) {
+    for (final name in ['hermes', 'openclaw', 'omp']) {
       expect(validBenchmarkRequest({...req, 'agent': name}), true);
     }
     expect(
@@ -180,10 +180,16 @@ void main() {
     );
     expect(result, {'refused': 'failed'});
   }, skip: !Platform.isLinux);
-  final path = Platform.environment['BENCH_PI'];
-  if (!Platform.isLinux || path == null) return;
+  if (!Platform.isLinux) return;
+  for (final agent in ['pi', 'omp']) {
+    final path = Platform.environment['BENCH_${agent.toUpperCase()}'];
+    if (path != null) _installedSession(agent, path);
+  }
+}
+
+void _installedSession(String agent, String path) {
   test(
-    'one installed Pi completes three measured turns on a synthetic server',
+    'one installed $agent completes three measured turns on a synthetic server',
     () async {
       final temp = Directory.systemTemp.createTempSync('pi-rpc-');
       addTearDown(() => temp.delete(recursive: true));
@@ -196,7 +202,8 @@ void main() {
         expect(payload['stream'], true);
         expect(payload.containsKey('tools'), false);
         final messages = payload['messages'] as List;
-        final prompt = messages.last['content'][0]['text'] as String;
+        final prompt =
+            (messages.last['content'] as List).last['text'] as String;
         final code = RegExp('[0-9]{5}').firstMatch(prompt)![0]!;
         expect(answers, isNot(contains(code)));
         answers.add(code);
@@ -228,7 +235,7 @@ void main() {
         await request.response.close();
       });
       final result = await runBenchmarkSession(
-        agent: 'pi',
+        agent: agent,
         program: path,
         home: temp.path,
         socket: '${temp.path}/relay',

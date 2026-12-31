@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'adapters.dart';
 import 'agent_details.dart';
+import 'benchmark_cli.dart' show dshBenchmarkModules;
 import 'connect_apply.dart';
+import 'dsh_profile.dart';
 import 'map_graph.dart' show splitModel;
 import 'model_guard.dart';
 import 'provider_config.dart';
@@ -53,6 +55,11 @@ Future<Map<String, dynamic>> diagnoseSetup(
       continue;
     }
     final info = reads.details.read(adapter);
+    late final dshProgram = reads.catalog.resolveProgram(adapter);
+    late final supportsRelay =
+        agent.command != 'dsh' ||
+        dshProgram != null &&
+            dshBenchmarkModules(reads.files.identity.home, dshProgram) != null;
     late final floor = adapter.command == 'hermes'
         ? _hermesMinimum(reads, adapter)
         : null;
@@ -70,7 +77,11 @@ Future<Map<String, dynamic>> diagnoseSetup(
       );
       paths.add(path);
       final endpoint = parseEndpoint(provider['endpoint']);
-      if (endpoint?.path == '/v1' && endpoint?.scheme == 'http') chat.add(path);
+      if (endpoint?.path == '/v1' &&
+          endpoint?.scheme == 'http' &&
+          supportsRelay) {
+        chat.add(path);
+      }
     }
   }
   if (selected != null && paths.isEmpty) {
@@ -91,6 +102,7 @@ Future<Map<String, dynamic>> diagnoseSetup(
     );
     final facts = await store.collect(rt);
     var states = <String, String>{};
+    final liveContexts = <String, int>{};
     // The configuration inventory groups sleeping and loading servers
     // together. Only mark a model loaded on an explicit positive reading.
     if (rt.running &&
@@ -100,8 +112,13 @@ Future<Map<String, dynamic>> diagnoseSetup(
       try {
         states = await GpuUsage(files, scans).loadedModels(rt);
         if (rt.key == 'llamacpp' && states.isEmpty) {
-          final single = await standaloneModel(rt, files.posix.uid);
-          if (single != null) states[single.toLowerCase()] = 'loaded';
+          final single = await _standalone(rt, files.posix.uid);
+          if (single != null) {
+            states[single.name.toLowerCase()] = 'loaded';
+            if (single.context case final limit?) {
+              liveContexts[single.name] = limit;
+            }
+          }
         }
       } on Object {
         // A stopped or unreachable endpoint leaves live status unknown.
@@ -113,8 +130,35 @@ Future<Map<String, dynamic>> diagnoseSetup(
         }
       }
     }
+    if (rt.key == 'ollama' &&
+        rt.running &&
+        Platform.isLinux &&
+        paths.any((p) => p['agent'] == 'opencode' && p['active'] == true)) {
+      try {
+        final data = await httpJson(portOf(rt), '/api/ps', files.posix.uid);
+        if (data is Map && data['models'] is List) {
+          for (final row in (data['models'] as List).whereType<Map>()) {
+            final limit = _positive(row['context_length']);
+            if (row['name'] is String &&
+                limit != null &&
+                row['remote_host'] == null &&
+                row['remote_model'] == null) {
+              liveContexts[row['name']] = limit;
+            }
+          }
+        }
+      } on Object {
+        // Keep unknown limits unset if the provider stops during inspection.
+      }
+    }
     for (final path in paths) {
       addSetupLimits(path, rt, facts, states);
+      if (path['agent'] == 'opencode' &&
+          path['agent_ctx'] == null &&
+          path['loaded'] == true &&
+          liveContexts.containsKey(path['model'])) {
+        path['provider_ctx'] = liveContexts[path['model']];
+      }
       if (Platform.isLinux &&
           chat.contains(path) &&
           benchmarkPath(path, rt) &&
@@ -291,6 +335,38 @@ Map<String, dynamic> setupBinding(
           context = limit;
         }
       }
+    case 'opencode':
+      final primary = config(0);
+      final settings = primary.isEmpty
+          ? files.json('~/.config/opencode/opencode.jsonc')
+          : primary;
+      final spec = mapOf(mapOf(settings['provider'])[id]);
+      if (mapOf(spec['options'])['baseURL'] != provider['endpoint']) {
+        return result;
+      }
+      final selected = settings['model'];
+      active = selected is String && selected.startsWith('$id/');
+      if (active) model = _modelName(selected.substring(id.length + 1));
+      final entry = mapOf(mapOf(spec['models'])[model]);
+      final limits = mapOf(entry['limit']);
+      context = limits['context'];
+      // Only a declared compatible adapter can use our chat relay. Unknown
+      // limits stay unknown in Diagnostics even when the server has a limit.
+      if (spec['npm'] == '@ai-sdk/openai-compatible' &&
+          mapOf(spec['models'])[model] is Map &&
+          (!limits.containsKey('context') || _positive(context) != null)) {
+        api = 'openai-completions';
+      }
+    case 'dsh':
+      final text = files.text(dshProfile) ?? '';
+      final (chosen, selected) = dshDefaultModel(text);
+      final spec = mapOf(dshProviders(text)[id]);
+      if (spec['baseURL'] != provider['endpoint']) return result;
+      active = chosen == id;
+      if (active) model = _modelName(selected);
+      final entry = _modelSettings(spec, model);
+      api = entry['api'] ?? spec['api'];
+      context = entry['contextWindow'];
     case 'hermes':
       final settings = config(0);
       final selected = mapOf(settings['model']);
@@ -464,7 +540,13 @@ void addSetupLimits(
 
 // A single-model llama-server may omit the router's per-model status.
 // Require a live inference slot and a single explicit model ID in that case.
-Future<String?> standaloneModel(RuntimeRecord rt, int uid) async {
+Future<String?> standaloneModel(RuntimeRecord rt, int uid) async =>
+    (await _standalone(rt, uid))?.name;
+
+Future<({String name, int? context})?> _standalone(
+  RuntimeRecord rt,
+  int uid,
+) async {
   final port = portOf(rt);
   final rows = await httpJson(port, '/models', uid);
   if (rows is! Map || rows['data'] is! List) return null;
@@ -481,11 +563,33 @@ Future<String?> standaloneModel(RuntimeRecord rt, int uid) async {
           (props['model_alias'] == null || props['model_alias'] == id) &&
           _positive(props['total_slots']) != null &&
           props['default_generation_settings'] is Map
-      ? id
+      ? (
+          name: id,
+          context: _positive(props['default_generation_settings']['n_ctx']),
+        )
       : null;
 }
 
-const benchmarkAgents = {'pi', 'hermes', 'openclaw'};
+const benchmarkSessionAgents = {'pi', 'hermes', 'openclaw', 'omp'};
+const benchmarkAgents = {...benchmarkSessionAgents, 'opencode', 'dsh'};
+
+/// An OpenCode profile may leave the limit to the provider. Bound just the
+/// disposable profile in that case, without inventing an agent measurement.
+int? benchmarkContext(Map path) {
+  final declared = _positive(path['agent_ctx']);
+  final fallback = path['agent'] == 'opencode' && !path.containsKey('agent_ctx')
+      ? _positive(path['provider_ctx'])
+      : null;
+  final limit = declared ?? fallback;
+  if (limit == null) return null;
+  return [
+    limit,
+    _positive(path['provider_ctx']),
+    _positive(path['trained_ctx']),
+    _positive(path['usable_ctx']),
+  ].whereType<int>().reduce((a, b) => a < b ? a : b);
+}
+
 const benchmarkProviders = {'llamacpp', 'ollama'};
 bool benchmarkPath(Map path, RuntimeRecord rt) =>
     rt.running &&
@@ -497,8 +601,9 @@ bool benchmarkPath(Map path, RuntimeRecord rt) =>
     path['below_minimum'] != true &&
     path['compatible'] != false &&
     (path['api'] == null || path['api'] == 'openai-completions') &&
-    path['agent_ctx'] is int &&
-    path['agent_ctx'] >= 2048 &&
+    (!const {'omp', 'opencode', 'dsh'}.contains(path['agent']) ||
+        path['compatible'] == true && path['api'] == 'openai-completions') &&
+    (benchmarkContext(path) ?? 0) >= 2048 &&
     {
       '127.0.0.1:${portOf(rt)}',
       'localhost:${portOf(rt)}',

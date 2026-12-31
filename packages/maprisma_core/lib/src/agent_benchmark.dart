@@ -25,6 +25,8 @@ const _timeout = Duration(seconds: 45);
 bool validBenchmarkRequest(Map params) =>
     params.length == 4 &&
     benchmarkAgents.contains(params['agent']) &&
+    (params['goal'] != 'session' ||
+        benchmarkSessionAgents.contains(params['agent'])) &&
     benchmarkProviders.contains(params['key']) &&
     validBenchmarkModel(params['model']) &&
     const {
@@ -132,7 +134,7 @@ Future<Map<String, dynamic>> benchmarkAgent(
         home: reads.files.identity.home,
         socket: '$relay/session',
         model: model,
-        context: path['usable_ctx'] ?? path['agent_ctx'],
+        context: benchmarkContext(path)!,
         port: port,
         uid: uid,
         ollama: key == 'ollama',
@@ -189,7 +191,7 @@ Future<Map<String, dynamic>> benchmarkAgent(
           home: reads.files.identity.home,
           socket: socket,
           model: model,
-          context: path['usable_ctx'] ?? path['agent_ctx'],
+          context: benchmarkContext(path)!,
           prompt: sample?.prompt ?? (marker.isEmpty ? _question : _file),
           marker: marker,
         );
@@ -318,12 +320,14 @@ final class BenchmarkRun {
     this.document,
     this.sessionMessages,
     this.openClawSession = false,
+    this.ompSession = false,
     this.ready,
     this.ollama = false,
   });
   final DocumentTask? document;
   final List<String>? sessionMessages;
   final bool openClawSession;
+  final bool ompSession;
   int? _input, _startup;
   final bool ollama;
   final Future<bool> Function()? ready;
@@ -438,10 +442,11 @@ final class BenchmarkRun {
     }
     final messages = input['messages'] as List;
     if (sessionMessages != null &&
-        !(openClawSession ? openClawSessionMatches : sessionMatches)(
-          messages,
-          sessionMessages!,
-        )) {
+        !(openClawSession
+            ? openClawSessionMatches
+            : ompSession
+            ? ompSessionMatches
+            : sessionMatches)(messages, sessionMessages!)) {
       throw const FormatException();
     }
     final question = document?.prompt ?? (marker.isEmpty ? _question : _file);

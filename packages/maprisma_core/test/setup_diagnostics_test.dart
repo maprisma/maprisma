@@ -11,6 +11,103 @@ import 'model_choice_test.dart' show llamaSetup, finish;
 
 void main() {
   test(
+    'OpenCode recognizes an explicit local adapter and bounds only the disposable profile when unset',
+    () {
+      final (:home, :core) = llamaSetup('qwen');
+      addTearDown(core.dispose);
+      const endpoint = 'http://localhost:8080/v1';
+      Map row({
+        String adapter = '@ai-sdk/openai-compatible',
+        Object? context,
+        String model = 'local/qwen',
+      }) {
+        writePrivateFixture(
+          '${home.path}/.config/opencode/opencode.json',
+          jsonEncode({
+            'model': model,
+            'provider': {
+              'local': {
+                'npm': adapter,
+                'options': {'baseURL': endpoint, 'apiKey': 'hidden'},
+                'models': {
+                  'qwen': {
+                    'limit': {'context': ?context},
+                  },
+                },
+              },
+            },
+          }),
+        );
+        return setupBinding(
+          core.reads.files,
+          core.reads.catalog.adapter('opencode')!,
+          providerFact('local', endpoint),
+          AgentInfo(),
+        );
+      }
+
+      final binding = row();
+      expect(binding['model'], 'qwen');
+      expect(binding['compatible'], true);
+      expect(binding, isNot(contains('agent_ctx')));
+      expect(jsonEncode(binding), isNot(contains('hidden')));
+      expect(benchmarkContext(binding), isNull);
+      expect(
+        benchmarkContext({
+          ...binding,
+          'provider_ctx': 8192,
+          'trained_ctx': 4096,
+        }),
+        4096,
+      );
+      expect(row(context: 8192)['agent_ctx'], 8192);
+      expect(row(model: 'other/qwen')['active'], false);
+      expect(row(model: 'local/unknown'), isNot(contains('api')));
+      expect(row(context: 'unknown'), isNot(contains('api')));
+      expect(row(adapter: '@ai-sdk/anthropic'), isNot(contains('api')));
+    },
+  );
+
+  test(
+    'DeepSeek Harness reads the exact selected model from a local patch',
+    () {
+      final (:home, :core) = llamaSetup('qwen');
+      addTearDown(core.dispose);
+      const endpoint = 'http://localhost:8080/v1';
+      writePrivateFixture('${home.path}/.dsh/profiles/web/cordis.patch.yml', '''
+- id: llm-pi-ai
+  config:
+    providers:
+      local:
+        baseURL: $endpoint
+        api: openai-completions
+        headers:
+          Authorization: hidden
+        models:
+        - id: other
+          contextWindow: 8192
+        - id: qwen
+          contextWindow: 4096
+- id: agent-default-model
+  config:
+    provider: local
+    model: qwen
+''');
+      final binding = setupBinding(
+        core.reads.files,
+        core.reads.catalog.adapter('dsh')!,
+        providerFact('local', endpoint),
+        AgentInfo(),
+      );
+      expect(binding['model'], 'qwen');
+      expect(binding['active'], true);
+      expect(binding['compatible'], true);
+      expect(binding['agent_ctx'], 4096);
+      expect(jsonEncode(binding), isNot(contains('hidden')));
+    },
+  );
+
+  test(
     'private worker binds the agent to its own model and per-request slot',
     () async {
       final (:home, :core) = llamaSetup('qwen', chosen: 'gemma');

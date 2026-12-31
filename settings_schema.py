@@ -207,6 +207,7 @@ SCHEMA: dict[str, Setting] = {
     "web_sources": Setting({}, _mapping, "the user's own search sites per kind (web_sources.py)"),
     "web_source": Setting({}, _mapping, "the search site picked last per kind (web_sources.py)"),
     # Local LLMs and models
+    "llama_auto_tune": Setting(False, _bool, "Settings › Automatically tune llama.cpp models"),
     "providers_with_agents": Setting(True, _bool, "Settings › Start local LLMs with their agents"),
     "models_root": Setting(None, _text, "Settings › Models folder"),
     "removed_models_folders": Setting({}, _mapping, "{local LLM: its models folder} of local LLMs uninstalled here"),

@@ -247,6 +247,7 @@ final class CoreTask {
   final String operation;
   final Map<String, dynamic> Function(Map<String, dynamic>)? finalize;
   String state = 'running', text = '';
+  String? _measurementOutcome;
   double fraction = 0;
   Map<String, dynamic> result = {};
   Process? process;
@@ -494,6 +495,8 @@ final class CoreTasks {
               ? 'thermal'
               : task.result['refused'] != null
               ? 'refused'
+              : task.state == 'done'
+              ? task._measurementOutcome ?? 'done'
               : task.state,
         );
       }
@@ -516,6 +519,16 @@ final class CoreTasks {
         if (task.operation == 'models.validate_draft' &&
             !result.containsKey('refused')) {
           result['peaks'] = _monitor.peakTemperatures;
+        }
+        // The tuning preview can keep an existing context and move a
+        // measured model to its skipped list. Count actual measurements
+        // here, before the preview filters the proposed changes.
+        if (task.operation == 'models.tune' && result['refused'] == null) {
+          if ((result['models'] as List? ?? const []).isEmpty) {
+            task._measurementOutcome = 'skipped';
+          } else if ((result['skipped'] as List? ?? const []).isNotEmpty) {
+            task._measurementOutcome = 'partial';
+          }
         }
         task.result = task.finalize == null ? result : task.finalize!(result);
         task.state = 'done';

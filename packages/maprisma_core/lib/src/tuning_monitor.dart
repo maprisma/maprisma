@@ -15,6 +15,8 @@ final class TuningMonitor {
   static const _states = {
     'running',
     'done',
+    'skipped',
+    'partial',
     'failed',
     'stopped',
     'thermal',

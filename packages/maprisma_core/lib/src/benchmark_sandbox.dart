@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'benchmark_cli.dart';
+
 /// Run a catalog-resolved CLI in a disposable filesystem and network namespace.
 /// The caller owns the child, its time limit and the HTTP policy on [socket].
 /// In session mode stdin carries only the controlled session commands.
@@ -18,7 +20,8 @@ Future<Process> launchBenchmarkAgent({
   bool session = false,
 }) async {
   if (!Platform.isLinux ||
-      !const {'pi', 'hermes', 'openclaw'}.contains(agent) ||
+      !(const {'pi', 'omp', 'hermes', 'openclaw'}.contains(agent) ||
+          !session && const {'opencode', 'dsh'}.contains(agent)) ||
       !p.isAbsolute(program) ||
       p.basename(program) != agent ||
       !p.isAbsolute(home) ||
@@ -59,6 +62,45 @@ Future<Process> launchBenchmarkAgent({
   final files = <String, Object>{};
   final args = <String>[];
   switch (agent) {
+    case 'opencode':
+    case 'dsh':
+      configureBenchmarkCli(
+        agent: agent,
+        binary: binary,
+        home: home,
+        model: model,
+        context: context,
+        prompt: prompt,
+        read: read,
+        url: url,
+        provider: provider,
+        args: args,
+        files: files,
+        mounts: mounts,
+      );
+    case 'omp':
+      // Oh My Pi reads YAML (including JSON) and uses a model role.
+      files['.omp/agent/models.yml'] = {
+        'providers': {provider: spec},
+      };
+      files['.omp/agent/config.yml'] = {
+        'modelRoles': {'default': '$provider/$model'},
+      };
+      args.addAll([
+        if (session) ...['--mode', 'rpc'] else '--print',
+        '--no-session',
+        '--no-title',
+        '--offline',
+        '--untrusted-project',
+        '--no-context-files',
+        '--no-rules',
+        '--thinking',
+        'off',
+        // --no-tools disables discovery and permits only explicit built-ins.
+        '--no-tools',
+        if (read) ...['--tools', 'read'],
+        if (!session) prompt,
+      ]);
     case 'pi':
       files['.pi/agent/models.json'] = {
         'providers': {provider: spec},
@@ -243,7 +285,9 @@ Future<Process> launchBenchmarkAgent({
         jsonEncode(entry.value),
       ],
       '--',
-      '/cli/$agent',
+      agent == 'dsh'
+          ? '/cli/node_modules/@deepseek-ai/dsh/lib/bin.js'
+          : '/cli/$agent',
       ...args,
     ],
     includeParentEnvironment: false,

@@ -27,25 +27,59 @@ bool sessionMatches(List messages, List<String> history) {
   return true;
 }
 
+/// Oh My Pi prepends its date and isolated working directory to the first
+/// prompt. Accept just that known text block and check the entire transcript.
+bool ompSessionMatches(List messages, List<String> history) {
+  final first =
+      messages.firstOrNull is Map && messages.first['role'] == 'system' ? 1 : 0;
+  if (messages.length <= first) return false;
+  final user = messages[first];
+  if (user case {
+    'role': 'user',
+    'content': [
+      {'type': 'text', 'text': final String reminder},
+      {'type': 'text', 'text': final String prompt},
+    ],
+  }) {
+    if (!RegExp(
+      r"^<system-reminder>\nToday: \d{4}-\d\d-\d\d; current working directory: "
+      r"'/project'\. Do not repeat this information in your reply\.\n</system-reminder>$",
+    ).hasMatch(reminder)) {
+      return false;
+    }
+    return sessionMatches([
+      if (first == 1) messages.first,
+      {'role': 'user', 'content': prompt},
+      ...messages.skip(first + 1),
+    ], history);
+  }
+  return sessionMatches(messages, history);
+}
+
 /// Pi's prompt response acknowledges scheduling only. Wait for the settled
 /// event to rule out automatic continuation and read the completed message.
 Future<String> piReply(
   StreamIterator<String> lines,
   String id,
   String prompt,
-  String model,
-) async {
+  String model, {
+  bool omp = false,
+}) async {
   var accepted = false, submitted = false, ended = false;
+  var completed = false;
   String? answer;
   while (await lines.moveNext()) {
     final event = jsonDecode(lines.current) as Map;
+    if (omp && event['aborted'] == true) throw const FormatException();
     switch (event['type']) {
       case 'response':
         if (accepted ||
             event['id'] != id ||
             event['command'] != 'prompt' ||
             event['success'] != true ||
-            event['data']?['disposition'] != 'started') {
+            (omp
+                ? event['data'] != null
+                : event['data']?['disposition'] != 'started')) {
           throw const FormatException();
         }
         accepted = true;
@@ -73,12 +107,31 @@ Future<String> piReply(
             throw const FormatException();
         }
       case 'agent_end':
-        if (ended || answer == null || event['willRetry'] != false) {
+        if (ended ||
+            answer == null ||
+            (omp
+                ? event['isTerminal'] != true || event['willRetry'] == true
+                : event['willRetry'] != false)) {
           throw const FormatException();
         }
         ended = true;
+      case 'prompt_result':
+        // Oh My Pi ties the result to the original RPC request ID.
+        if (!omp ||
+            !ended ||
+            completed ||
+            event['id'] != id ||
+            event['agentInvoked'] != true ||
+            event['status'] != 'completed' ||
+            event['sessionSettled'] != true) {
+          throw const FormatException();
+        }
+        completed = true;
+      case 'session_settled':
+        if (!omp || !completed || answer == null) throw const FormatException();
+        return answer;
       case 'agent_settled':
-        if (!ended || event['aborted'] != false || answer == null) {
+        if (omp || !ended || event['aborted'] != false || answer == null) {
           throw const FormatException();
         }
         return answer;
@@ -151,6 +204,7 @@ Future<Map<String, dynamic>> runBenchmarkSession({
         document: task,
         sessionMessages: List.unmodifiable(history),
         openClawSession: agent == 'openclaw',
+        ompSession: agent == 'omp',
       );
       if (child == null) {
         child = await launchBenchmarkAgent(
@@ -187,13 +241,19 @@ Future<Map<String, dynamic>> runBenchmarkSession({
       }
       final String answer;
       const limit = Duration(seconds: 60);
-      if (agent == 'pi') {
+      if (agent == 'pi' || agent == 'omp') {
         final id = turns.length.toString();
         child.stdin.writeln(
           jsonEncode({'id': id, 'type': 'prompt', 'message': task.prompt}),
         );
         await child.stdin.flush().timeout(const Duration(seconds: 5));
-        answer = await piReply(events!, id, task.prompt, model).timeout(limit);
+        answer = await piReply(
+          events!,
+          id,
+          task.prompt,
+          model,
+          omp: agent == 'omp',
+        ).timeout(limit);
       } else {
         acp ??= AcpSession(child.stdin, events!);
         answer = await acp.prompt(task.prompt).timeout(limit);

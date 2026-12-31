@@ -27,6 +27,7 @@ const uiSettings = {
   'map_scan_pause_unfocused',
   'map_scan_targets',
   'providers_with_agents',
+  'llama_auto_tune',
   'ai_checks_agent',
   'warn_notify',
   'cost_currency',

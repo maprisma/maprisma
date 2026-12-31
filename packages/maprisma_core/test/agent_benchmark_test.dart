@@ -52,6 +52,26 @@ void main() {
       'agent_ctx': 65536,
     };
     expect(benchmarkPath(path, rt), isTrue);
+    for (final agent in ['omp', 'opencode', 'dsh']) {
+      final row = {
+        ...path,
+        'agent': agent,
+        'api': 'openai-completions',
+        'compatible': true,
+      };
+      expect(benchmarkPath(row, rt), isTrue);
+      expect(benchmarkPath({...row, 'compatible': null}, rt), isFalse);
+      expect(benchmarkPath({...row, 'api': 'responses'}, rt), isFalse);
+      expect(benchmarkPath({...row, 'provider_ctx': 1024}, rt), isFalse);
+      expect(benchmarkPath({...row, 'active': false}, rt), isFalse);
+      expect(validBenchmarkRequest({...request, 'agent': agent}), isTrue);
+      expect(
+        validBenchmarkRequest({...request, 'agent': agent, 'goal': 'session'}),
+        agent == 'omp',
+      );
+      final fallback = {...row, 'provider_ctx': 8192}..remove('agent_ctx');
+      expect(benchmarkPath(fallback, rt), agent == 'opencode');
+    }
     for (final extra in <Map<String, dynamic>>[
       {'loaded': false},
       {'active': false},

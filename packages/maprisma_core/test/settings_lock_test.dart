@@ -10,6 +10,26 @@ import 'package:test/test.dart';
 /// another process, such as a Devel build next to an installed one): each
 /// saves its own key over and over; no save may undo the other's.
 void main() {
+  test('automatic llama.cpp tuning needs an explicit opt-in', () {
+    final root = Directory.systemTemp.createTempSync('auto-tune');
+    addTearDown(() => root.deleteSync(recursive: true));
+    SettingsStore open() =>
+        SettingsStore(AppIdentity(environment: {'HOME': root.path}));
+    const key = 'llama_auto_tune';
+    void save(dynamic value) {
+      open().update({
+        'values': {key: value},
+      });
+    }
+
+    expect(open().snapshot()[key], isFalse);
+    expect(() => save('true'), throwsFormatException);
+    save(true);
+    expect(open().snapshot()[key], isTrue);
+    save(false);
+    expect(open().snapshot()[key], isFalse);
+  });
+
   test('concurrent saves of different keys are all kept', () async {
     final root = Directory.systemTemp.createTempSync('settings-lock');
     addTearDown(() => root.deleteSync(recursive: true));

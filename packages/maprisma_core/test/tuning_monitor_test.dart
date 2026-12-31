@@ -184,6 +184,46 @@ void main() {
       }
     });
 
+    test('tuning reports worker measurements before preview filtering', () async {
+      for (final (measured, skipped, state) in [
+        (false, true, 'skipped'),
+        (true, true, 'partial'),
+        (true, false, 'done'),
+      ]) {
+        final msg = jsonEncode({
+          'type': 'result',
+          'result': {
+            'models': [
+              if (measured) {'name': 'big'},
+            ],
+            'skipped': [
+              if (skipped) {'name': 'missing'},
+            ],
+          },
+        });
+        final owner = tasks("echo '$msg'");
+        final id =
+            owner.start(
+                  'models.tune',
+                  {
+                    'key': 'llamacpp',
+                    'models': [if (measured) 'big', if (skipped) 'missing'],
+                  },
+                  (result) => {
+                    // A preview can preserve the current settings even after a
+                    // successful measurement and omit the model from its edits.
+                    'models': [],
+                    'skipped': [...result['models'], ...result['skipped']],
+                  },
+                )['task']
+                as String;
+        await owner.items[id]!.completion!.timeout(const Duration(seconds: 5));
+        expect(owner.status(id)['state'], 'done');
+        expect(owner.monitor('llamacpp')['state'], state);
+        expect(tasks().monitor('llamacpp')['state'], state);
+      }
+    });
+
     test('checkpoints and memory are bounded for long-running trials', () {
       final monitor = TuningMonitor(stateDir: root.path, sample: sample);
       monitor.begin('ollama', 'qwen');

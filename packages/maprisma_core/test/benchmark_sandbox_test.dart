@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:maprisma_core/src/agent_benchmark.dart';
 import 'package:maprisma_core/src/benchmark_sandbox.dart';
+import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -68,6 +70,25 @@ void main() {
       }
     },
   );
+  test('single-turn agents refuse session launches', () async {
+    for (final name in ['opencode', 'dsh']) {
+      final bin = Link('${root.path}/$name')..createSync('/usr/bin/false');
+      await expectLater(
+        launchBenchmarkAgent(
+          agent: name,
+          program: bin.path,
+          home: root.path,
+          socket: socket,
+          model: 'test',
+          context: 65536,
+          prompt: '',
+          marker: '',
+          session: true,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
   test(
     'only the synthetic file, model and relay reach the agent',
     () async {
@@ -125,9 +146,9 @@ cat <&3
         !File('/usr/bin/bwrap').existsSync() ||
         !File('/usr/bin/socat').existsSync(),
   );
-  // Opt in with an absolute BENCH_PI, BENCH_HERMES or BENCH_OPENCLAW
+  // Opt in with an absolute BENCH_<AGENT> (and BENCH_DSH_HOME for a staged DSH)
   // executable. Only the local responder below handles requests.
-  for (final name in ['pi', 'hermes', 'openclaw']) {
+  for (final name in ['pi', 'omp', 'hermes', 'openclaw', 'opencode', 'dsh']) {
     final path = Platform.environment['BENCH_${name.toUpperCase()}'];
     if (path == null) continue;
     for (final read in [false, true]) {
@@ -135,24 +156,26 @@ cat <&3
         'installed $name with a synthetic provider (${read ? "tool" : "arithmetic"})',
         () async {
           const expected = 'Qwen3.5-0.8B-Q8_0';
-          final proof = read ? '37f01bc' : '12';
+          final proof = read ? '372651' : '12';
+          final upstream = await HttpServer.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          final run = BenchmarkRun(
+            upstream.port,
+            Posix().uid,
+            expected,
+            marker: read ? proof : '',
+          );
+          addTearDown(() async {
+            run.close();
+            await upstream.close(force: true);
+          });
+          server.listen(run.handle);
           var requests = 0;
           var answered = false;
-          server.listen((req) async {
+          upstream.listen((req) async {
             final response = req.response;
-            if (req.method == 'GET') {
-              response.headers.contentType = ContentType.json;
-              response.write(
-                jsonEncode({
-                  'object': 'list',
-                  'data': [
-                    {'id': expected, 'object': 'model'},
-                  ],
-                }),
-              );
-              await response.close();
-              return;
-            }
             final raw = await utf8.decoder.bind(req).join();
             final data = jsonDecode(raw) as Map;
             expect(data['model'], expected);
@@ -168,7 +191,17 @@ cat <&3
                 );
             if (second) answered = true;
             final tool = name == 'hermes' ? 'read_file' : 'read';
-            final params = {'path': '/project/proof.txt'};
+            final params = {
+              (name == 'dsh' ? 'file_path' : 'path'): '/project/proof.txt',
+            };
+            if (second) {
+              expect(data.containsKey('tools'), isFalse);
+            } else {
+              expect(
+                (data['tools'] as List).map((t) => t['function']['name']),
+                [tool],
+              );
+            }
             final call = {
               'id': 'call_1',
               'type': 'function',
@@ -216,13 +249,17 @@ cat <&3
             await launchBenchmarkAgent(
               agent: name,
               program: path,
-              home: Platform.environment['HOME']!,
+              home:
+                  (name == 'dsh'
+                      ? Platform.environment['BENCH_DSH_HOME']
+                      : null) ??
+                  Platform.environment['HOME']!,
               socket: socket,
               model: expected,
               context: 65536,
               prompt: read
-                  ? 'Read /project/proof.txt and return the contents.'
-                  : 'What is seven plus five?',
+                  ? 'Read /project/proof.txt once using your file reading tool. Reply with the six digits inside the file only. Omit line numbers.'
+                  : 'What is 7 plus 5? Reply only with the number.',
               marker: read ? proof : '',
             ),
           );
@@ -231,7 +268,9 @@ cat <&3
             isTrue,
             reason: text.substring(0, text.length.clamp(0, 200)),
           );
-          expect(text, contains(proof));
+          final result = run.score(agentAnswer(name, text));
+          expect(result['correct'], isTrue);
+          if (read) expect(result['tool'], isTrue);
           expect(requests, greaterThanOrEqualTo(read ? 2 : 1));
         },
       );
