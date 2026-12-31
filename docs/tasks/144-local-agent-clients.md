@@ -22,7 +22,10 @@ or model. Show the difference between launching an app and configuring a CLI.
 - Validate the agent, provider, selected model and loopback destination in
   the core. Reject stale, remote, implicit and unsupported selections.
 - No permanent provider edits. Verify with temporary homes, recording
-  executables and widget tests. No personal install changes, live inference,
-  browser launches or benchmark records during development.
+  executables and widget tests. Keep routine checks isolated. For the requested
+  host test, detect an external Claude Desktop install, import the author-signed
+  add-ons and install ChatGPT through Maprisma. Verify the shared desktop launcher.
+  Keep accounts, live inference, browser launches and benchmark history outside
+  the test.
 - Treat launcher detection and web access as separate capabilities. Do not
   present a browser shortcut as an installed local inference client.
