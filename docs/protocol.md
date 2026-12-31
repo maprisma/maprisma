@@ -269,7 +269,7 @@ A parameter written `name?` may be left out.
 | `models.tuning` | read | `key`: string | `focus`, `task` The task result: the local LLM's facts, with build_path (the binary its service runs) and untuned (llama.cpp models with no measurement in llm-tuning.json for that build). Optional measurements for the current build include name, pp, tg, ctx, ubatch and date when available. |
 | `models.tuning_ask` | read | — | ? |
 | `models.tuning_preview` | preview | — | ? |
-| `models.validate_draft` | read | `key`: string, `model`: string, `values`: {} | `error`, `task` Linux llama.cpp only. Test a per-model draft on a temporary private server. No writes or restarts. A stale configuration may return error=stale instead of a task. Task returns refused or context, tested_tokens, device (private test GPU), startup_ms, warm_ms (median request time), tokens_per_second (median generation), rounds, complete (false for a capped prompt). No generated text. Uses models.monitor with the provider key. |
+| `models.validate_draft` | read | `key`: string, `model`: string, `values`: {} | `error`, `task` Linux llama.cpp only. Test a per-model draft on a temporary private server. No writes or restarts. A stale configuration may return error=stale instead of a task. Task returns refused or context, tested_tokens, device (private test GPU), startup_ms, warm_ms (median request time), tokens_per_second (median generation), rounds, complete (false for a capped prompt), and peaks (recorded CPU, GPU, hotspot and memory temperatures in Celsius when available). No generated text. Uses models.monitor with the provider key. |
 
 ## projects
 
