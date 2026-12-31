@@ -8,11 +8,13 @@ void main() {
   late String home, apps;
   late DesktopClients service;
   final calls = <List<String>>[];
+  final denied = <String>{};
   setUp(() {
     home = Directory.systemTemp.createTempSync('clients-').path;
     apps = '$home/data/applications';
     Directory(apps).createSync(recursive: true);
     calls.clear();
+    denied.clear();
     service = DesktopClients(
       AppIdentity(environment: {'HOME': home, 'XDG_DATA_HOME': '$home/data'}),
       systemData: const [],
@@ -42,7 +44,13 @@ void main() {
           )['installed']
           as bool;
   bool open(String id, [String target = 'desktop']) =>
-      service.launch({'id': id, 'target': target})['opened'] as bool;
+      service.launch(
+            {'id': id, 'target': target},
+            authorizeApp: (command) {
+              if (denied.contains(command)) throw StateError('Denied');
+            },
+          )['opened']
+          as bool;
 
   test('web launch only uses fixed URLs and requires an explicit request', () {
     const links = {
@@ -90,12 +98,34 @@ void main() {
       expect(calls.last.last, separate.path);
     },
   );
+  test('desktop rules also cover the app behind an alias', () {
+    entry('claude-desktop', 'Claude', program('claude-desktop'));
+    entry(
+      'chatgpt',
+      'ChatGPT',
+      "${program('chatgpt')} %U\nMimeType=x-scheme-handler/codex;",
+    );
+    denied.addAll(['claude-desktop', 'chatgpt']);
+    expect(() => open('claude'), throwsStateError);
+    expect(() => open('codex'), throwsStateError);
+    expect(calls, isEmpty);
+    // A standalone Codex install and website links do not launch those apps.
+    entry('codex-desktop', 'Codex', program('codex-desktop'));
+    expect(open('codex'), isTrue);
+    expect(open('codex', 'web'), isTrue);
+    expect(open('claude', 'web'), isTrue);
+    expect(calls, hasLength(3));
+  });
   test('reject arbitrary parameters', () {
     expect(() => service.list({'path': '/tmp'}), throwsFormatException);
     expect(() => open('unknown', 'web'), throwsFormatException);
     expect(() => open('claude', 'https://example.org'), throwsFormatException);
     expect(
-      () => service.launch({'id': 'codex', 'target': 'web', 'url': 'other'}),
+      () => service.launch({
+        'id': 'codex',
+        'target': 'web',
+        'url': 'other',
+      }, authorizeApp: (_) {}),
       throwsFormatException,
     );
     expect(calls, isEmpty);

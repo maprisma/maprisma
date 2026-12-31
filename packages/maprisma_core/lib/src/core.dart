@@ -4527,7 +4527,11 @@ final class CoreService {
       return result;
     }
     if (method == 'desktop.launch_client') {
-      return DesktopClients(identity).launch(params);
+      return DesktopClients(identity).launch(
+        params,
+        authorizeApp: (command) =>
+            _enforce([ActionCheck('start', 'agents', command)]),
+      );
     }
     if (method == 'agents.ollama_models') return starter.ollamaModels(params);
     if (method == 'sessions.start') return starter.start(params);

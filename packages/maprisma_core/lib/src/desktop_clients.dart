@@ -73,7 +73,10 @@ final class DesktopClients {
     return {'clients': rows};
   }
 
-  Map<String, dynamic> launch(Map<String, dynamic> params) {
+  Map<String, dynamic> launch(
+    Map<String, dynamic> params, {
+    required void Function(String) authorizeApp,
+  }) {
     final id = params['id'];
     final target = params['target'];
     final client = _clients[id];
@@ -88,6 +91,14 @@ final class DesktopClients {
     // Resolve again on click. Never substitute a web link for a missing app.
     final value = web ? client.url : _entry(id, client);
     if (value == null) return {'opened': false};
+    // The dispatcher already checked the requested client. Also check the
+    // desktop add-on when its command differs, on the same resolved entry.
+    if (!web) {
+      if (id == 'claude') authorizeApp('claude-desktop');
+      if (id == 'codex' && p.basename(value) == 'chatgpt.desktop') {
+        authorizeApp('chatgpt');
+      }
+    }
     final args = [_gio, web ? 'open' : 'launch', value];
     if (opener != null) return {'opened': opener!(args)};
     if (!_trusted(_gio, executable: true)) return {'opened': false};
