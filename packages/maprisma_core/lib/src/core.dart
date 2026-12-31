@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'acp_detection.dart';
 import 'desktop.dart';
+import 'desktop_clients.dart';
 import 'identity.dart';
 import 'keyring.dart';
 import 'posix_ffi.dart';
@@ -133,6 +134,9 @@ const portedRoutes = {
   'app.theme',
   'app.identity',
   'desktop.snapshot',
+  'desktop.clients',
+  'desktop.launch_client',
+  'agents.ollama_models',
   'i18n.lookup',
   'map.smart_helpers',
   'map.smart_ask',
@@ -4504,6 +4508,28 @@ final class CoreService {
     if (method.startsWith('setup.') || method.startsWith('guide.')) {
       return setupRoute(method, params);
     }
+    if (method == 'desktop.clients') {
+      final result = DesktopClients(identity).list(params);
+      // The registry contains only verified, enabled add-ons. A generic web
+      // shortcut must not imply that an install recipe is available.
+      final agents = reads.catalog.scan();
+      for (final row in result['clients'] as List) {
+        if (row['installed'] == true) continue;
+        final agent = agents
+            .where((a) => a.desktopClient == row['id'])
+            .singleOrNull;
+        if (agent != null &&
+            !agent.installed &&
+            reads.details.actions(agent)['install'] == true) {
+          row['install_command'] = agent.command;
+        }
+      }
+      return result;
+    }
+    if (method == 'desktop.launch_client') {
+      return DesktopClients(identity).launch(params);
+    }
+    if (method == 'agents.ollama_models') return starter.ollamaModels(params);
     if (method == 'sessions.start') return starter.start(params);
     if (method == 'agents.action_preview') {
       return {

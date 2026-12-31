@@ -350,7 +350,18 @@ List<ActionCheck> actionChecks(
     case 'agents.halt_preview':
     case 'sessions.stop':
       return [ActionCheck('stop', 'agents', text('command'))];
+    case 'desktop.launch_client':
+      return [ActionCheck('start', 'agents', text('id'))];
     case 'sessions.start':
+      final agent = text('command');
+      return [
+        ActionCheck('start', 'agents', agent),
+        if (p.containsKey('ollama_model')) ...[
+          ActionCheck('connect', 'providers', 'ollama', agent),
+          ActionCheck('connect', 'models', text('ollama_model'), agent),
+          ActionCheck('start', 'models', text('ollama_model'), agent),
+        ],
+      ];
     case 'system.help_preview':
     case 'system.fix_preview':
       return [ActionCheck('start', 'agents', text('command'))];

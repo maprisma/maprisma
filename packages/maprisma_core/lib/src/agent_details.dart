@@ -14,6 +14,7 @@ import 'adapters.dart';
 import 'session_readers.dart';
 import 'provider_scans.dart';
 import 'agent_catalog.dart';
+import 'local_agent_session.dart';
 import 'desktop.dart';
 import 'scan_files.dart';
 import 'service_i18n.dart';
@@ -1334,8 +1335,12 @@ final class DetailReaders {
 
     return {
       'install': !agent.installed && choice('install'),
-      if (Platform.isLinux) 'repair': agent.installed,
-      'update': agent.installed && (Platform.isLinux || choice('update')),
+      if (Platform.isLinux)
+        'repair': agent.desktopClient == null && agent.installed,
+      'update':
+          agent.desktopClient == null &&
+          agent.installed &&
+          (Platform.isLinux || choice('update')),
       'uninstall': agent.installed && choice('uninstall'),
       'managed_install':
           !Platform.isWindows &&
@@ -1349,6 +1354,9 @@ final class DetailReaders {
       if (verifyEffortArgv(agent, 'quick') != null &&
           AgentCatalog(files, desktop, adapters: [a]).resolveProgram(a) != null)
         'verify_effort': true,
+      if (ollamaSessionAgent(agent) &&
+          AgentCatalog(files, desktop, adapters: [a]).resolveProgram(a) != null)
+        'ollama_session': true,
       // An API key the agent reads: handed to its own command, or written to
       // its .env file.
       'key': agent.installed && keyStepOf(a) != null,

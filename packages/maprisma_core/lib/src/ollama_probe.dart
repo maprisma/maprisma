@@ -26,7 +26,28 @@ final class OllamaProbe {
   final List<String> mounts;
   final List<Object> identity;
 
-  factory OllamaProbe(ScanFiles files, String folder, String model) {
+  factory OllamaProbe(ScanFiles files, String folder, String model) =>
+      _inspect(files, folder, model, session: false);
+
+  /// A session uses the existing server. Check its local model and config,
+  /// without requiring a second executable in the sandbox's binary layout.
+  static bool localSessionModel(ScanFiles files, String folder, String model) {
+    try {
+      _inspect(files, folder, model, session: true);
+      return true;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static OllamaProbe _inspect(
+    ScanFiles files,
+    String folder,
+    String model, {
+    required bool session,
+  }) {
     if (!ollamaProbeName(model) || !p.isAbsolute(folder)) _unsupported();
     final root = Directory(folder).resolveSymbolicLinksSync();
     final name = model.split(':');
@@ -103,6 +124,28 @@ final class OllamaProbe {
       mounts.addAll(['--ro-bind', file, '/models/blobs/sha256-$hash']);
     }
     if (weights != 1) _unsupported();
+    if (session) {
+      final config = doc['config'] as Map;
+      final hash = (config['digest'] as String).substring(7);
+      final bytes = files.bytes('$blobRoot/sha256-$hash', limit: 256 * 1024);
+      if (bytes == null || sha256.convert(bytes).toString() != hash) {
+        _unsupported();
+      }
+      final metadata = jsonDecode(utf8.decode(bytes));
+      if (metadata is! Map ||
+          [doc, metadata].any(
+            (data) => data.keys.any(
+              (key) => key.toString().toLowerCase().startsWith('remote'),
+            ),
+          )) {
+        _unsupported();
+      }
+      final capabilities = metadata['capabilities'];
+      if (capabilities is List && !capabilities.contains('completion')) {
+        _unsupported();
+      }
+      return OllamaProbe._(digest, mounts, identity);
+    }
     final binary = whichIn(
       'ollama',
       files.identity.environment['PATH'],

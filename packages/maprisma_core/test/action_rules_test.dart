@@ -194,6 +194,12 @@ void main() {
     'agents.key_preview': ({'command': 'pi'}, 'connect', 'agents', 'pi'),
     'agents.halt_preview': ({'command': 'pi'}, 'stop', 'agents', 'pi'),
     'sessions.stop': ({'command': 'pi'}, 'stop', 'agents', 'pi'),
+    'desktop.launch_client': (
+      {'id': 'claude', 'target': 'web'},
+      'start',
+      'agents',
+      'claude',
+    ),
     'sessions.start': ({'command': 'pi'}, 'start', 'agents', 'pi'),
     'system.help_preview': ({'command': 'pi'}, 'start', 'agents', 'pi'),
     'system.fix_preview': ({'command': 'pi'}, 'start', 'agents', 'pi'),
@@ -288,6 +294,26 @@ void main() {
       );
     });
   });
+
+  test(
+    'running a local session checks agent, provider and model permissions',
+    () {
+      final checks = actionChecks('sessions.start', {
+        'command': 'codex',
+        'ollama_model': 'tiny:1',
+      });
+      expect(checks.map((c) => (c.action, c.category, c.item, c.agent)), [
+        ('start', 'agents', 'codex', ''),
+        ('connect', 'providers', 'ollama', 'codex'),
+        ('connect', 'models', 'tiny:1', 'codex'),
+        ('start', 'models', 'tiny:1', 'codex'),
+      ]);
+      expect(
+        actionChecks('sessions.start', {'command': 'codex'}),
+        hasLength(1),
+      );
+    },
+  );
 
   test('a model answers to any spelling of its name', () {
     String normal(String category, String item) =>

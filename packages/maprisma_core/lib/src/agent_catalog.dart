@@ -4,6 +4,7 @@ import 'windows_install.dart';
 import 'package:maprisma_core_kit/ai.dart' show effectiveHelperEnvironment;
 import 'package:path/path.dart' as p;
 import 'adapters.dart';
+import 'desktop_clients.dart';
 import 'desktop.dart';
 import 'desktop_schedules.dart' show ProjectScheduler;
 import 'identity.dart';
@@ -122,6 +123,7 @@ final class AgentRecord {
   final bool installed, isDefault;
   final String version, source;
   String get command => adapter.command;
+  String? get desktopClient => DesktopClients.clientId(adapter.facts);
   Map<String, dynamic> toJson() => {
     'command': command,
     'name': name,
@@ -131,6 +133,7 @@ final class AgentRecord {
     'version': version,
     'source': source,
     'default': isDefault,
+    'desktop_client': ?desktopClient,
   };
 }
 
