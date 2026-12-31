@@ -516,7 +516,7 @@
   "agents.details": {
    "area": "agents",
    "kind": "read",
-   "note": "Capabilities include actions.repair and, for compatible installations, actions.verify_effort on Linux. An available action can return manual instructions when ownership is uncertain.",
+   "note": "Capabilities include actions.repair and, for compatible installations, actions.verify_effort and actions.ollama_session on Linux. An available action can return manual instructions when ownership is uncertain.",
    "params": {
     "command": "string"
    },
@@ -590,6 +590,21 @@
    },
    "result": null,
    "source": null
+  },
+  "agents.ollama_models": {
+   "area": "agents",
+   "kind": "read",
+   "note": "Local models eligible for one Linux agent session. Only a recognized local Ollama installation can supply choices.",
+   "params": {
+    "command": "string"
+   },
+   "result": {
+    "running": "bool",
+    "models": [
+     "string"
+    ]
+   },
+   "source": "manual"
   },
   "agents.progress": {
    "area": "agents",
@@ -1071,6 +1086,31 @@
    "params": {},
    "result": null,
    "source": null
+  },
+  "desktop.clients": {
+   "area": "desktop",
+   "kind": "read",
+   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application.",
+   "params": {},
+   "result": {
+    "clients": [
+     "object"
+    ]
+   },
+   "source": "manual"
+  },
+  "desktop.launch_client": {
+   "area": "desktop",
+   "kind": "change",
+   "note": "Open a fixed desktop or web target for a known id only. No path, URL or arguments accepted.",
+   "params": {
+    "id": "string",
+    "target": "string"
+   },
+   "result": {
+    "opened": "bool"
+   },
+   "source": "manual"
   },
   "desktop.snapshot": {
    "area": "desktop",
@@ -2744,14 +2784,22 @@
   "sessions.start": {
    "area": "sessions",
    "kind": "change",
-   "note": "",
+   "note": "The optional ollama_model selects a local model for one compatible Linux agent and internal terminal. Rechecked at launch.",
+   "optional": [
+    "ollama_model"
+   ],
    "params": {
     "command": "string",
+    "ollama_model": "string",
     "outside": "bool",
     "path": "string|null"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "command": "string",
+    "path": "string",
+    "session": "null|string"
+   },
+   "source": "manual"
   },
   "sessions.stop": {
    "area": "sessions",

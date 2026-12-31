@@ -141,6 +141,9 @@ class CoreClient {
   Future<Map<String, dynamic>> agentsKeyPreview({required Object? command}) =>
       transport.call('agents.key_preview', {'command': command});
 
+  Future<Map<String, dynamic>> agentsOllamaModels({required String command}) =>
+      transport.call('agents.ollama_models', {'command': command});
+
   Future<Map<String, dynamic>> agentsProgress({
     required String command,
     required String instance,
@@ -276,6 +279,15 @@ class CoreClient {
   Future<Map<String, dynamic>> costsRate([
     Map<String, dynamic> params = const {},
   ]) => transport.call('costs.rate', params);
+
+  Future<Map<String, dynamic>> desktopClients([
+    Map<String, dynamic> params = const {},
+  ]) => transport.call('desktop.clients', params);
+
+  Future<Map<String, dynamic>> desktopLaunchClient({
+    required String id,
+    required String target,
+  }) => transport.call('desktop.launch_client', {'id': id, 'target': target});
 
   Future<Map<String, dynamic>> desktopSnapshot([
     Map<String, dynamic> params = const {},
@@ -883,10 +895,12 @@ class CoreClient {
 
   Future<Map<String, dynamic>> sessionsStart({
     required String command,
+    String? ollamaModel,
     required bool outside,
     required Object? path,
   }) => transport.call('sessions.start', {
     'command': command,
+    'ollama_model': ?ollamaModel,
     'outside': outside,
     'path': path,
   });

@@ -43,12 +43,13 @@ A parameter written `name?` may be left out.
 | `agents.activity` | read | `command`: ? | ? |
 | `agents.activity_report` | read | `command`: string, `instance?`: string | `instances`, `observed_at`, `report`, `status` Local observations for a running agent. Omit instance to pick the only live process or list choices. The report, its progress and stuck evidence, and the details request may be null. |
 | `agents.costs` | read | `command`: string | `card`, `rate_due` |
-| `agents.details` | read | `command`: string | `acp`, `actions`, `active_days`, `command`, `extra_usage`, `last_used`, `limits`, `model`, `plan`, `providers`, `today_prompts`, `today_sessions`, `today_tokens`, `total_sessions` Capabilities include actions.repair and, for compatible installations, actions.verify_effort on Linux. An available action can return manual instructions when ownership is uncertain. |
+| `agents.details` | read | `command`: string | `acp`, `actions`, `active_days`, `command`, `extra_usage`, `last_used`, `limits`, `model`, `plan`, `providers`, `today_prompts`, `today_sessions`, `today_tokens`, `total_sessions` Capabilities include actions.repair and, for compatible installations, actions.verify_effort and actions.ollama_session on Linux. An available action can return manual instructions when ownership is uncertain. |
 | `agents.halt_apply` | change | `preview`: ? | ? |
 | `agents.halt_preview` | preview | `command`: ? | ? |
 | `agents.health` | read | — | ? |
 | `agents.key_apply` | change | `key`: ?, `preview`: ? | ? |
 | `agents.key_preview` | preview | `command`: ? | ? |
+| `agents.ollama_models` | read | `command`: string | `models`, `running` Local models eligible for one Linux agent session. Only a recognized local Ollama installation can supply choices. |
 | `agents.progress` | read | `command`: string, `instance`: string | `progress` Latest local self-report for a verified live instance, or null. |
 | `agents.projects` | read | `command`: string | `card` |
 | `agents.security` | read | `command`: ? | ? |
@@ -105,6 +106,8 @@ A parameter written `name?` may be left out.
 
 | Route | Kind | Params | Result |
 |---|---|---|---|
+| `desktop.clients` | read | — | `clients` Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. |
+| `desktop.launch_client` | change | `id`: string, `target`: string | `opened` Open a fixed desktop or web target for a known id only. No path, URL or arguments accepted. |
 | `desktop.snapshot` | read | — | `name`, `theme_dir` |
 
 ## details
@@ -317,7 +320,7 @@ A parameter written `name?` may be left out.
 |---|---|---|---|
 | `sessions.read` | handle (session) | `session`: string | `activity_instance`, `ended`, `exit_code`, `text`, `verification_failed` activity_instance is an optional opaque ID for the live agent in this terminal. |
 | `sessions.resize` | handle (session) | `cols`: ?, `rows`: ?, `session`: ? | ? |
-| `sessions.start` | change | `command`: string, `outside`: bool, `path`: string|null | ? |
+| `sessions.start` | change | `command`: string, `ollama_model?`: string, `outside`: bool, `path`: string|null | `command`, `path`, `session` The optional ollama_model selects a local model for one compatible Linux agent and internal terminal. Rechecked at launch. |
 | `sessions.stop` | handle (session) | `session`: ? | ? |
 | `sessions.write` | handle (session) | `data`: ?, `session`: ? | ? |
 
