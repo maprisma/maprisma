@@ -349,8 +349,9 @@
   "agents.action_preview": {
    "area": "agents",
    "kind": "preview",
-   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. For existing Linux installations, repair and update must respect the detected installation method. A manual step has runnable false and no executable preview.",
+   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. For existing Linux installations, repair and update must respect the detected installation method. A manual step has runnable false and no executable preview. On supported Linux agents only, verify accepts quick, normal or deep effort for this request only. An explicit selection must be echoed before approval.",
    "optional": [
+    "effort",
     "install_root",
     "kind",
     "login"
@@ -358,6 +359,7 @@
    "params": {
     "action": "string",
     "command": "string",
+    "effort": "string",
     "install_root": "string",
     "kind": "string",
     "login": "int"
@@ -371,6 +373,7 @@
     "data": [
      "string"
     ],
+    "effort": "string?",
     "external": "bool",
     "install_folder": "string?",
     "installed": "bool",
@@ -513,7 +516,7 @@
   "agents.details": {
    "area": "agents",
    "kind": "read",
-   "note": "Capabilities include actions.repair on Linux. An available action can return manual instructions when ownership is uncertain.",
+   "note": "Capabilities include actions.repair and, for compatible installations, actions.verify_effort on Linux. An available action can return manual instructions when ownership is uncertain.",
    "params": {
     "command": "string"
    },

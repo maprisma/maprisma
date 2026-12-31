@@ -93,12 +93,14 @@ class CoreClient {
   Future<Map<String, dynamic>> agentsActionPreview({
     required String action,
     required String command,
+    String? effort,
     String? installRoot,
     String? kind,
     int? login,
   }) => transport.call('agents.action_preview', {
     'action': action,
     'command': command,
+    'effort': ?effort,
     'install_root': ?installRoot,
     'kind': ?kind,
     'login': ?login,
