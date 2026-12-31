@@ -1,4 +1,3 @@
-import 'setup_view.dart';
 import 'dart:async' show FutureOr, unawaited;
 
 import 'package:flutter/foundation.dart' show listEquals, mapEquals;
@@ -49,7 +48,6 @@ class MapEditor extends StatefulWidget {
     this.onMissing,
     this.onOpen,
     this.onMenu,
-    this.setupMenu,
     this.onAsk,
     this.onUpdate,
     this.animate = 'all',
@@ -105,7 +103,6 @@ class MapEditor extends StatefulWidget {
   onMissing;
   final ValueChanged<Map<String, dynamic>>? onOpen;
   final void Function(BuildContext, Map<String, dynamic>)? onMenu;
-  final SetupMenu? setupMenu;
   final ValueChanged<Map<String, dynamic>>? onAsk;
 
   /// A box's update item (task 068: update_ai, update_now, update_use,
@@ -1177,10 +1174,6 @@ class _MapEditorState extends State<MapEditor>
                                                 widget.onUsedIn?.call(command);
                                               case 'open':
                                                 widget.onOpen?.call(node);
-                                              case 'diagnose' || 'tune':
-                                                widget.setupMenu
-                                                    ?.forNode(node)
-                                                    ?.call(action);
                                               case 'actions':
                                                 widget.onMenu?.call(
                                                   context,
@@ -1254,11 +1247,6 @@ class _MapEditorState extends State<MapEditor>
                                                   ),
                                                 ),
                                               ),
-                                            if (widget.setupMenu?.forNode(
-                                                  node,
-                                                ) !=
-                                                null)
-                                              ...SetupMenu.entries(widget.tr),
                                             if (!missing)
                                               PopupMenuItem(
                                                 value: 'connect',
@@ -1751,15 +1739,6 @@ class _MapEditorState extends State<MapEditor>
                                     Positioned.fill(
                                       child: GestureDetector(
                                         behavior: HitTestBehavior.opaque,
-                                        onSecondaryTapUp: (d) {
-                                          final edge = layout
-                                              .lineAt(d.localPosition)
-                                              ?.edge;
-                                          if (edge != null &&
-                                              setupConnection(edge) != null) {
-                                            widget.onEdit({'setup': edge});
-                                          }
-                                        },
                                         onTapUp: (d) {
                                           if (_source != null) {
                                             _drop(null);

@@ -30,7 +30,7 @@ void main() {
     expect(setupProviders(graph, 'pi'), ['a', 'b']);
     expect(setupProviders(graph, 'other'), isEmpty);
   });
-  testWidgets('secondary-click sheet offers both shortcuts directly', (
+  testWidgets('agent details actions dispatch diagnostics and tuning', (
     tester,
   ) async {
     final calls = <String>[];
@@ -129,6 +129,51 @@ void main() {
         ],
       },
     ),
+  );
+
+  testWidgets(
+    'document sample shows provider input and keeps coverage partial',
+    (tester) async {
+      final client = CoreClient.fromCall((method, params) async {
+        if (method == 'models.benchmark') {
+          expect(params['goal'], 'long_context');
+          return {'task': 'sample'};
+        }
+        return {
+          'state': 'done',
+          'result': {
+            'documents': [
+              {
+                'direct': {'input': 1079, 'correct': true},
+                'agent_run': {'input': 1442, 'correct': false},
+              },
+            ],
+            'documents_passed': false,
+            'advice': 'incomplete',
+          },
+        };
+      });
+      await tester.pumpWidget(benchmark(client));
+      await tester.ensureVisible(find.text('Benchmark'));
+      await tester.tap(find.text('Benchmark'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Everyday use'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Large documents').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Check three codes'), findsOneWidget);
+      await tester.tap(find.text('Run benchmark'));
+      await tester.pumpAndSettle();
+      expect(find.text('Document sample 1'), findsOneWidget);
+      expect(find.textContaining('Tested input 1079'), findsOneWidget);
+      expect(find.textContaining('Tested input 1442'), findsOneWidget);
+      expect(find.textContaining('Incorrect answer'), findsOneWidget);
+      expect(
+        find.textContaining('full window remains unverified'),
+        findsOneWidget,
+      );
+      expect(find.text('Use goal in draft'), findsNothing);
+    },
   );
 
   testWidgets(

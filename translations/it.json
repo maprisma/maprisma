@@ -4491,5 +4491,8 @@
   "Both runs use one request at a time and reserve at least 3,072 MiB of video memory. These test settings leave the saved configuration unchanged.": "Entrambe le prove elaborano una sola richiesta alla volta e riservano almeno 3.072 MiB di memoria video. La configurazione salvata resta invariata.",
   "The test checks three hidden codes in the same sample of up to 2,048 tokens. The full context remains unverified.": "Entrambe le prove verificano tre codici nascosti nello stesso campione di massimo 2.048 token. Il contesto completo resta da verificare.",
   "The private server could not compare these contexts.": "Il server privato non ha potuto confrontare questi contesti.",
-  "There is not enough memory to compare these contexts safely.": "La memoria disponibile non è sufficiente per confrontare questi contesti in sicurezza."
+  "There is not enough memory to compare these contexts safely.": "La memoria disponibile non è sufficiente per confrontare questi contesti in sicurezza.",
+  "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Verifica tre codici in documenti di esempio sempre più lunghi, direttamente e tramite l’agente. Il test si ferma al primo codice mancante o errato o al raggiungimento del limite di contesto.",
+  "Agent startup": "Avvio dell’agente",
+  "Document sample": "Documento di esempio"
 }

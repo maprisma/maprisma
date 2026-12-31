@@ -26,6 +26,7 @@ const _thermal =
 
 String _benchmarkRefusal(Object? reason) => switch (reason) {
   'unavailable' => 'Check the active connection and load the selected model.',
+  'sensors' => 'Temperature readings are unavailable. The test cannot start.',
   'busy' => 'The provider is busy. Try again when it is idle.',
   'Another measurement is running' => 'Another measurement is running',
   'thermal' || _thermal => _thermal,
@@ -177,7 +178,11 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
         Text(
           [
             tr(verdict),
+            if (row['input'] case final int tokens)
+              "${tr('Tested input')} $tokens ${tr('tokens')}",
             if (row['ms'] case final num n) '${n.round()} ms',
+            if (row['startup_ms'] case final int startup)
+              "${tr('Agent startup')} $startup ms",
             if (row['first_ms'] case final num n)
               '${tr('First token')} ${n.round()} ms',
             if (row['tg'] case final num n)
@@ -195,6 +200,7 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
         result['model'] != widget.model ||
         result['agent'] != widget.agent ||
         result['goal'] != _goal ||
+        _goal == 'long_context' && result['documents_passed'] != true ||
         !_advice.containsKey(result['advice']) ||
         result['advice'] == 'incomplete') {
       return null;
@@ -230,6 +236,26 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
             ('file_run', 'File test'),
           ])
             if (result[key] case final Map row) _sample(title, row),
+          if (result['documents'] case final List samples) ...[
+            for (final (index, sample) in samples.indexed)
+              if (sample is Map) ...[
+                const Divider(),
+                Text(
+                  "${tr('Document sample')} ${index + 1}",
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (sample['direct'] case final Map row)
+                  _sample('Direct request', row),
+                if (sample['agent_run'] case final Map row)
+                  _sample('Agent request', row),
+              ],
+            if (samples.isNotEmpty)
+              Text(
+                tr(
+                  'Only part of the context was tested. The full window remains unverified.',
+                ),
+              ),
+          ],
           const Divider(),
           Text(tr(_advice[result['advice']] ?? _advice['incomplete']!)),
           if (_draftAction(result) case final VoidCallback fill)
@@ -297,6 +323,12 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
                       }
                     },
             ),
+            if (_goal == 'long_context')
+              Text(
+                tr(
+                  'Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.',
+                ),
+              ),
             if (_running) ...[
               const LinearProgressIndicator(),
               if (_readings case final Map current)

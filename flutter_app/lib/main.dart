@@ -2157,7 +2157,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onInstall: _installAddon,
       onMenu: _addonMenu,
       onNodeMenu: _nodeMenu,
-      setupMenu: SetupMenu(_mapGraph, _openSetup),
       onLogin: (command) => _agentAction(command, 'login'),
       onNode: _aiNode,
       onModels: () => _guideAction('', 'providers'),
@@ -2175,53 +2174,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  Future<void> _setupMenu({
-    String? agent,
-    String? key,
-    Map<String, dynamic>? node,
-  }) async {
+  Future<void> _openAgentSetup(String agent, String choice) async {
     if (_busy || !mounted) return;
-    final choice = await _review(
-      () => showModalBottomSheet<String>(
-        context: _navigator.currentContext!,
-        builder: (sheet) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  [agent, key].whereType<String>().join(' → '),
-                  style: Theme.of(sheet).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                SetupActions(
-                  tr: tr,
-                  onChoose: (id) => Navigator.pop(sheet, id),
-                ),
-                if (node != null)
-                  TextButton(
-                    onPressed: () => Navigator.pop(sheet, 'details'),
-                    child: Text(tr('Details')),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice == 'details' && node != null) {
-      _aiNode(node);
-      return;
-    }
-    await _openSetup(choice, agent: agent, key: key);
-  }
-
-  Future<void> _openSetup(String choice, {String? agent, String? key}) async {
-    if (_busy || !mounted) return;
-    final keys = key != null ? [key] : setupProviders(_mapGraph, agent!);
+    final keys = setupProviders(_mapGraph, agent);
     if (keys.isEmpty) return;
     final selected = keys.length == 1
         ? keys.single
@@ -2299,17 +2254,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _addonMenu(
         context,
         item,
-        setupNode: node,
+        providerNode: node['kind'] == 'runtime' ? node : null,
         activityCommand: node['kind'] == 'agent' ? id : null,
         activityInstance: instances?.length == 1
             ? instances!.single['id'] as String?
             : null,
       );
-    } else if (node['kind'] == 'agent' &&
-        setupProviders(_mapGraph, id).isNotEmpty) {
-      unawaited(_setupMenu(agent: id, node: node));
-    } else if (node['kind'] == 'runtime' && node['status'] != 'missing') {
-      unawaited(_setupMenu(key: id, node: node));
     } else {
       _aiNode(node);
     }
@@ -2319,7 +2269,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     BuildContext context,
     Map<String, dynamic> item, {
     String? activityCommand,
-    Map<String, dynamic>? setupNode,
+    Map<String, dynamic>? providerNode,
     String? activityInstance,
   }) async {
     final update = (_addonEntries ?? [])
@@ -2334,14 +2284,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     // while it is open.
     final terminals = Listenable.merge(_terminals);
     final provides = (item['provides'] as List? ?? const []);
-    final setupKey =
-        setupNode?['kind'] == 'runtime' && setupNode?['status'] != 'missing'
-        ? '${setupNode!['id']}'.substring(8)
-        : null;
-    final hasSetup =
-        setupKey != null ||
-        activityCommand != null &&
-            setupProviders(_mapGraph, activityCommand).isNotEmpty;
     final configurableRuntime = (_providers['local'] as List? ?? const [])
         .cast<Map>()
         .where((r) => provides.contains(r['key']) && r['configurable'] == true)
@@ -2367,14 +2309,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     '${item['name']} · ${item['version']}',
                     style: Theme.of(sheet).textTheme.titleLarge,
                   ),
-                  if (hasSetup)
-                    SetupActions(
-                      tr: tr,
-                      enabled: !_busy,
-                      onChoose: (id) => Navigator.pop(sheet, id),
-                    ),
                   AddonDetails(item: item, tr: tr),
-                  if (configurableRuntime != null && !hasSetup)
+                  if (providerNode != null)
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheet, 'details'),
+                      child: Text(tr('Details')),
+                    )
+                  else if (configurableRuntime != null)
                     TextButton.icon(
                       icon: const Icon(Icons.speed),
                       onPressed: blocked
@@ -2482,8 +2423,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
       ),
     );
-    if ((choice == 'diagnose' || choice == 'tune') && hasSetup) {
-      await _openSetup(choice!, agent: activityCommand, key: setupKey);
+    if (choice == 'details' && providerNode != null) {
+      _aiNode(providerNode);
       return;
     }
     if (choice == 'configuration' && configurableRuntime != null) {
@@ -6259,11 +6200,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _mapEdit(Map<String, dynamic> edit) async {
-    if (edit['setup'] case final Map edge) {
-      final path = setupConnection(edge);
-      if (path != null) await _setupMenu(agent: path.agent, key: path.key);
-      return;
-    }
     final nodes = {
       for (final n in (_mapGraph['nodes'] as List).cast<Map<String, dynamic>>())
         n['id'] as String: n,
@@ -8370,10 +8306,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                               onAgent: _selectAgent,
                                               onSubagents: _openSubagents,
                                               onNodeMenu: _nodeMenu,
-                                              setupMenu: SetupMenu(
-                                                _mapGraph,
-                                                _openSetup,
-                                              ),
                                               onNodeAsk: (node) => _openAskAi(
                                                 null,
                                                 tr(
@@ -8572,6 +8504,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     onSubagents: _openSubagents,
     onAction: _agentAction,
     onConnections: () => _guideAction(_selected ?? '', 'connections'),
+    onSetup:
+        _selected != null && setupProviders(_mapGraph, _selected!).isNotEmpty
+        ? _openAgentSetup
+        : null,
     onCall: (method, params) => _backend!.call(method, params),
   );
 }

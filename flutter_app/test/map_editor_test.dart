@@ -1,4 +1,3 @@
-import 'package:maprisma/setup_view.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,7 +51,7 @@ Future<void> mount(
   Map<String, dynamic>? graph,
   Map<String, dynamic>? saved,
   ValueChanged<Map<String, dynamic>>? onLayout,
-  SetupMenu? setupMenu,
+  ValueChanged<Map<String, dynamic>>? onOpen,
   bool active = false,
   bool reduced = false,
   String mode = 'all',
@@ -82,7 +81,7 @@ Future<void> mount(
         child: Scaffold(
           body: MapEditor(
             graph: g,
-            setupMenu: setupMenu,
+            onOpen: onOpen,
             saved: saved ?? {},
             onLayout: onLayout,
             onEdit: (e) async {
@@ -965,50 +964,39 @@ void main() {
     await mount(tester, edits: [], graph: graph);
     expect(card, findsNothing);
   });
-  testWidgets(
-    'first-level map menu opens diagnostics and tuning for the clicked local path',
-    (tester) async {
-      final edits = <Map<String, dynamic>>[];
-      final graph = fixtureGraph();
-      final selected = <(String, String?, String?)>[];
-      final menu = SetupMenu(
-        graph,
-        (action, {agent, key}) => selected.add((action, agent, key)),
+  testWidgets('map menus keep Details and Connect without setup shortcuts', (
+    tester,
+  ) async {
+    final edits = <Map<String, dynamic>>[];
+    final opened = <String>[];
+    await mount(
+      tester,
+      edits: edits,
+      onOpen: (n) => opened.add(n['id'] as String),
+    );
+    Future<void> open(String id) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('map-node-$id')),
+          matching: find.byType(PopupMenuButton<String>),
+        ),
       );
-      await mount(tester, edits: edits, graph: graph, setupMenu: menu);
-      Future<void> open(String id) async {
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(ValueKey('map-node-$id')),
-            matching: find.byType(PopupMenuButton<String>),
-          ),
-        );
-        await tester.pumpAndSettle();
-      }
+      await tester.pumpAndSettle();
+    }
 
-      for (final id in ['agent:a', 'runtime:r']) {
-        for (final label in ['Diagnostics', 'Tuning']) {
-          await open(id);
-          expect(find.text('Details'), findsOneWidget);
-          expect(find.text('Connect'), findsOneWidget);
-          await tester.tap(find.text(label));
-          await tester.pumpAndSettle();
-        }
-      }
-      expect(selected, [
-        ('diagnose', 'a', null),
-        ('tune', 'a', null),
-        ('diagnose', null, 'r'),
-        ('tune', null, 'r'),
-      ]);
-      await open('agent:b');
+    for (final id in ['agent:a', 'runtime:r', 'agent:b']) {
+      await open(id);
       expect(find.text('Diagnostics'), findsNothing);
       expect(find.text('Tuning'), findsNothing);
-      expect(edits, isEmpty);
-    },
-  );
+      expect(find.text('Connect'), findsOneWidget);
+      await tester.tap(find.text('Details'));
+      await tester.pumpAndSettle();
+    }
+    expect(opened, ['agent:a', 'runtime:r', 'agent:b']);
+    expect(edits, isEmpty);
+  });
 
-  testWidgets('a secondary click on a local connection requests setup only', (
+  testWidgets('a secondary click on a local connection leaves it alone', (
     tester,
   ) async {
     final edits = <Map<String, dynamic>>[];
@@ -1025,8 +1013,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tapAt(onLine, buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
-    expect(edits.single.keys, ['setup']);
-    expect(edits.single['setup']['target'], 'runtime:r');
+    expect(edits, isEmpty);
     expect(hooks, findsNothing);
   });
   testWidgets('a click on a line shows its hook; empty space hides it', (

@@ -22,6 +22,7 @@ import 'package:maprisma/mcp_catalog_view.dart';
 import 'package:maprisma/providers_view.dart' show ModelBrowser;
 import 'package:maprisma/map_smart_card.dart';
 import 'package:maprisma/performance_view.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,12 +175,17 @@ for line in sys.stdin:
     'publisher':{'kind':'','who':''},'options':[{'option':'opt-time','kind':'pypi','label':'pypi · mcp-server-time 1.0','runnable':True,'command':'uvx',
      'args':['mcp-server-time==1.0'],'env':[],'url':'','headers':[],'needs':[],'on_command_line':[]}]}}]}
   r={'task':'mcpcat'}
+ elif m=='models.setup' and Path('switch').exists():
+  tasks['setup']={'paths':[{'agent':'test','model':'example-model','active':True,'available':True}],'shared':['test']};r={'task':'setup'}
  elif m=='models.setup' and Path('comparison').exists():
   tasks['setup']={'paths':[{'agent':'pi','model':'Big','active':True,'available':True,'loaded':True,'benchmark':True}],'shared':['pi']};r={'task':'setup'}
  elif m=='models.candidates':
   tasks['discover']={'candidates':[{'agent':'pi','key':'llamacpp','model':'Big','revision':'changed' if Path('stale_comparison').exists() else 'initial'},{'agent':'hermes','key':'ollama','model':'Small','revision':'second'}]};r={'task':'discover'}
  elif m=='models.compare':
   tasks['compare']={'goal':p['goal'],'rows':[{**v,'passed':3 if v['agent']=='pi' else 1,'agent_ms':123,'file_ms':123,'combined_ms':246} for v in p['candidates']],'winner':0};r={'task':'compare'}
+ elif m=='models.config' and Path('switch').exists():
+  v=configuration(p['key']);v['models']=[{'name':'example-model','size':1<<30,'meta':{}}]
+  tasks['config']=v;r={'task':'config'}
  elif m=='models.config' and Path('comparison').exists():
   v=configuration(p['key'],'Big',p.get('profile','balanced'));v.update(models=[{'name':'Big','size':1<<30,'meta':{}}],scope_models=['Big'])
   v['schema'][0]['scope']='per_model'
@@ -3810,6 +3816,80 @@ void main() {
     await unmountApp(tester);
   });
 
+  testWidgets(
+    'right-click keeps management and connected agent Details offers setup',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final marker in ['switch', 'missing_runtime']) {
+            File('${dir.path}/$marker').createSync();
+          }
+        },
+      );
+      await settleService(tester);
+      for (final id in ['runtime:fixture', 'agent:test']) {
+        await tester.tap(
+          find.byKey(ValueKey('map-node-$id')),
+          buttons: kSecondaryMouseButton,
+        );
+        await settleService(tester);
+        final sheet = find.byType(BottomSheet);
+        expect(sheet, findsOneWidget);
+        for (final label in ['Diagnostics', 'Tuning', 'Setup']) {
+          expect(
+            find.descendant(of: sheet, matching: find.text(label)),
+            findsNothing,
+          );
+        }
+        await tester.tap(
+          find.descendant(
+            of: sheet,
+            matching: find.widgetWithText(TextButton, 'Details'),
+          ),
+        );
+        await settleService(tester);
+        if (id == 'runtime:fixture') {
+          expect(
+            find.byKey(const ValueKey('diagnostics-fixture')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('performance-fixture')),
+            findsOneWidget,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleService(tester);
+        }
+      }
+      expect(
+        requests(dir).where((q) => q['method'] == 'models.setup'),
+        isEmpty,
+      );
+      expect(find.byKey(const ValueKey('setup-tune')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+      await settleService(tester);
+      expect(find.byType(ProviderDiagnosticsView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await settleService(tester);
+      expect(
+        requests(
+          dir,
+        ).lastWhere((q) => q['method'] == 'models.config')['params']['key'],
+        'fixture',
+      );
+      final paths = requests(dir).where((q) => q['method'] == 'models.setup');
+      expect(paths.length, greaterThanOrEqualTo(2));
+      for (final path in paths) {
+        expect(path['params'], {'key': 'fixture', 'agent': 'test'});
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      await unmountApp(tester);
+    },
+  );
   testWidgets('Back, Esc and Backspace lead from details to the map', (
     tester,
   ) async {
@@ -3825,6 +3905,8 @@ void main() {
       await tester.tap(details);
       await settleService(tester);
       expect(find.text('Back'), findsOneWidget);
+      expect(find.byKey(const ValueKey('setup-diagnose')), findsNothing);
+      expect(find.byKey(const ValueKey('setup-tune')), findsNothing);
       await back();
       await settleService(tester);
       expect(find.text('Select an agent'), findsNothing);

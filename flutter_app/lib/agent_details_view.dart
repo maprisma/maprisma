@@ -4,6 +4,7 @@ import 'agent_usage.dart';
 import 'cost_card.dart';
 import 'projects_card.dart';
 import 'project_start_menu.dart';
+import 'setup_view.dart';
 
 class AgentDetailsView extends StatelessWidget {
   const AgentDetailsView({
@@ -21,6 +22,7 @@ class AgentDetailsView extends StatelessWidget {
     this.onSubagents,
     this.onAction,
     this.onConnections,
+    this.onSetup,
     this.onCall,
   });
   final List<Map<String, dynamic>> catalog;
@@ -36,6 +38,7 @@ class AgentDetailsView extends StatelessWidget {
   final ValueChanged<String>? onSubagents;
   final void Function(String, String)? onAction;
   final VoidCallback? onConnections;
+  final void Function(String command, String choice)? onSetup;
 
   /// A plain service call (the Health card's agents.health).
   final Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)?
@@ -65,6 +68,14 @@ class AgentDetailsView extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         SelectableText('${tr('Version')}: ${agent['version']}'),
+        if (agent['installed'] == true && onSetup != null) ...[
+          const SizedBox(height: 8),
+          SetupActions(
+            tr: tr,
+            enabled: !busy,
+            onChoose: (choice) => onSetup!(command, choice),
+          ),
+        ],
         if (info?['acp'] case final Map acp when acp['supported'] == true) ...[
           const SizedBox(height: 8),
           Wrap(

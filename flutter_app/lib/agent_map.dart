@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'core_client.g.dart';
 import 'map_3d.dart';
 import 'map_groups.dart';
-import 'setup_view.dart';
 import 'app_theme.dart' show corners;
 import 'map_editor.dart';
 import 'map_smart_card.dart';
@@ -44,7 +43,6 @@ class AgentMap extends StatelessWidget {
     this.onAdd,
     this.onMissing,
     this.onNodeMenu,
-    this.setupMenu,
     this.onNodeAsk,
     this.onNodeUpdate,
     this.smartCards = false,
@@ -104,7 +102,6 @@ class AgentMap extends StatelessWidget {
   final void Function(BuildContext, String action, Map<String, dynamic>)?
   onMissing;
   final void Function(BuildContext, Map<String, dynamic>)? onNodeMenu;
-  final SetupMenu? setupMenu;
   final ValueChanged<Map<String, dynamic>>? onNodeAsk;
 
   /// A box's update item (task 068), see MapEditor.onUpdate.
@@ -206,7 +203,6 @@ class AgentMap extends StatelessWidget {
         onMissing: onMissing,
         onOpen: onNode,
         onMenu: onNodeMenu,
-        setupMenu: setupMenu,
         onAsk: onNodeAsk,
         onUpdate: onNodeUpdate,
         animate: animate,
