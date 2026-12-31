@@ -343,9 +343,10 @@ A parameter written `name?` may be left out.
 
 | Route | Kind | Params | Result |
 |---|---|---|---|
-| `skills.web_fetch` | read | — | ? |
-| `skills.web_preview` | preview | — | ? |
-| `skills.web_search` | read | — | ? |
+| `skills.web_audit` | read | `repo`: string, `skill_id`: string | `task` Explicit skills.sh partner lookup for one repository and skill. The task result contains audits (provider, status, date, summary). Directory findings are not bound to a Git revision. No skill is staged or installed. |
+| `skills.web_fetch` | read | `name?`: string, `repo`: string, `skill_id`: string | `task` Stages one pinned GitHub revision without running it. Task result contains an opaque fetched handle, repo, commit, skill_id, name, description, instructions (first 64 KiB of SKILL.md), instructions_truncated, files, scripts, targets, readers by target and agents (command, name, settings_list). |
+| `skills.web_preview` | preview | `agents`: ["string"], `fetched`: string, `folder`: string | `agents`, `contexts`, `empty`, `files`, `focus`, `item`, `kind`, `links_add`, `links_remove`, `new_files`, `notes`, `plan` Review installation of a staged skill into a known folder, including its detected readers and any additional requested agents. |
+| `skills.web_search` | read | `query`: string | `task` Sends query to skills.sh. Task result contains skills (name, repo, skill_id, installs). No files downloaded. |
 
 ## system
 

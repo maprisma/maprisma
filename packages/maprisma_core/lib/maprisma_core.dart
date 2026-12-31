@@ -1,3 +1,4 @@
+import 'src/mcp_catalog.dart' show catalogPicks;
 import 'src/installers.dart' show Installers;
 
 export 'src/core.dart';
@@ -29,3 +30,16 @@ export 'src/smart_card.dart' show smartSource;
 /// The map can list a missing provider before the provider page is open.
 /// An add-on's installer capability alone does not guarantee a usable recipe.
 bool runtimeInstallAvailable(String key) => Installers.canInstallRuntime(key);
+
+/// Offline copy for discovery. Launch specifications stay behind mcp.catalog.
+final recommendedTools = [
+  for (final pick in catalogPicks)
+    (
+      key: pick['key'] as String,
+      title: pick['title'] as String,
+      maker: pick['maker'] as String,
+      about: pick['about'] as String,
+      examples: List<String>.unmodifiable(pick['tries'] as List),
+      needs: pick['needs'] as String,
+    ),
+];

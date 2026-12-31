@@ -31,7 +31,26 @@ final repoRe = RegExp(
 );
 final skillIdRe = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$');
 final _part = RegExp(r'^[A-Za-z0-9_.@+ -]{1,120}$');
-const _scripts = ['.py', '.sh', '.js', '.ts', '.rb', '.pl'];
+const _scripts = [
+  '.py',
+  '.sh',
+  '.js',
+  '.ts',
+  '.rb',
+  '.pl',
+  '.ps1',
+  '.bat',
+  '.cmd',
+  '.exe',
+  '.com',
+  '.vbs',
+  '.mjs',
+  '.cjs',
+  '.bash',
+  '.zsh',
+  '.fish',
+];
+const _maxInstructions = 64 * 1024;
 
 String _cut(String text, int limit) {
   final runes = text.runes;
@@ -112,6 +131,60 @@ Future<List<Map<String, dynamic>>> searchSkills(
     'application/json',
   );
   return parseSkillSearch(jsonDecode(utf8.decode(body)));
+}
+
+/// The directory identifies an audit by repository and slug, not by commit.
+/// An unrecognised verdict must never be treated as a successful check.
+Future<List<Map<String, String>>> skillAudits(
+  String repo,
+  String skillId, {
+  Future<List<int>> Function(String url, int limit, String accept)? get,
+}) async {
+  if (!repoRe.hasMatch(repo) || !skillIdRe.hasMatch(skillId)) {
+    throw const FormatException('Invalid skill');
+  }
+  final id = '$repo/$skillId';
+  final bytes = await (get ?? _get)(
+    'https://skills.sh/api/v1/skills/audit/$id',
+    128 * 1024,
+    'application/json',
+  );
+  final data = jsonDecode(utf8.decode(bytes));
+  if (data is! Map ||
+      data['id'] != id ||
+      data['source'] != repo ||
+      data['slug'] != skillId ||
+      data['audits'] is! List ||
+      (data['audits'] as List).length > 16) {
+    throw const FormatException('Invalid audit response');
+  }
+  final controls = RegExp(
+    r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]',
+  );
+  String clean(dynamic value, int limit) {
+    if (value is! String) return '';
+    final text = value.replaceAll(controls, ' ').trim();
+    return text.runes.length > limit ? '${_cut(text, limit)}…' : text;
+  }
+
+  return (data['audits'] as List).map((item) {
+    if (item is! Map || clean(item['provider'], 80).isEmpty) {
+      throw const FormatException('Invalid audit provider');
+    }
+    final timestamp = clean(item['auditedAt'], 40);
+    final when = DateTime.tryParse(timestamp);
+    final status = item['status'];
+    return {
+      'provider': clean(item['provider'], 80),
+      'status': const {'pass', 'warn', 'fail'}.contains(status)
+          ? status as String
+          : 'unknown',
+      'date': when != null && when.isUtc
+          ? when.toIso8601String().substring(0, 10)
+          : '',
+      'summary': clean(item['summary'], 600),
+    };
+  }).toList();
 }
 
 String _secondLast(String path) {
@@ -261,7 +334,8 @@ Future<Map<String, dynamic>> fetchSkill(
     ].join(),
   );
   final staged = <List<dynamic>>[];
-  var description = '';
+  var instructions = '';
+  var truncated = false;
   for (final (index, (inner, path, size, executable, blob)) in files.indexed) {
     final data = await fetch(
       rawUrl(repo, path, commit),
@@ -282,8 +356,10 @@ Future<Map<String, dynamic>> fetchSkill(
     }
     staged.add([inner, file, sha256.convert(data).toString(), executable]);
     if (inner == 'SKILL.md') {
-      description = skillDescription(
-        utf8.decode(data.take(16384).toList(), allowMalformed: true),
+      truncated = data.length > _maxInstructions;
+      instructions = utf8.decode(
+        data.take(_maxInstructions).toList(),
+        allowMalformed: true,
       );
     }
   }
@@ -292,10 +368,12 @@ Future<Map<String, dynamic>> fetchSkill(
     'commit': commit,
     'skill_id': skillId,
     'files': staged,
-    'description': description,
+    'description': skillDescription(instructions),
+    'instructions': instructions,
+    'instructions_truncated': truncated,
     'scripts': [
       for (final f in files)
-        if (_scripts.any(f.$1.endsWith)) f.$1,
+        if (f.$4 || _scripts.any(f.$1.toLowerCase().endsWith)) f.$1,
     ],
   };
 }
@@ -367,6 +445,8 @@ final class WebSkills {
       'commit': fetched['commit'] ?? '',
       'skill_id': fetched['skill_id'],
       'description': fetched['description'],
+      'instructions': fetched['instructions'],
+      'instructions_truncated': fetched['instructions_truncated'],
       'files': [for (final f in fetched['files'] as List) f[0]],
       'scripts': fetched['scripts'],
     };

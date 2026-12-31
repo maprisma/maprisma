@@ -145,57 +145,76 @@ void main() {
     },
   );
 
-  testWidgets(
-    'AgentDetailsView displays ACP readiness chip and detected ACP clients',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AgentDetailsView(
-              catalog: const [
-                {
-                  'command': 'gemini',
-                  'name': 'Gemini CLI',
-                  'version': '0.70.0',
-                  'installed': true,
+  for (final ready in [true, false]) {
+    testWidgets(
+      'ACP detection with helper present = $ready keeps editor and project status distinct',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AgentDetailsView(
+                catalog: const [
+                  {
+                    'command': 'gemini',
+                    'name': 'Gemini CLI',
+                    'version': '0.70.0',
+                    'installed': true,
+                  },
+                ],
+                selected: 'gemini',
+                projectsByAgent: const {
+                  'gemini': {'default': '/tmp', 'history': <Object>[]},
                 },
-              ],
-              selected: 'gemini',
-              projectsByAgent: const {
-                'gemini': {'default': '/tmp', 'history': <Object>[]},
-              },
-              busy: false,
-              info: const {
-                'model': '',
-                'plan': '',
-                'providers': <Object>[],
-                'limits': <Object>[],
-                'acp': {
-                  'supported': true,
-                  'ready': true,
-                  'clients': [
-                    {'id': 'zed', 'name': 'Zed', 'configured': true},
-                  ],
+                busy: false,
+                info: {
+                  'model': '',
+                  'plan': '',
+                  'providers': <Object>[],
+                  'limits': <Object>[],
+                  'acp': {
+                    'supported': true,
+                    'ready': ready,
+                    'companion': 'bridge',
+                    'argv': ['bridge'],
+                    'clients': [
+                      {'id': 'zed', 'name': 'Zed', 'configured': true},
+                    ],
+                  },
                 },
-              },
-              tr: _tr,
-              onBack: () {},
-              onStart: (_) async {},
-              startMenu: ProjectStartMenuController(),
-              onProjectAction: (_, _, _) async {},
+                tr: _tr,
+                onBack: () {},
+                onStart: (_) async {},
+                startMenu: ProjectStartMenuController(),
+                onProjectAction: (_, _, _) async {},
+              ),
             ),
           ),
-        ),
-      );
-      expect(find.byKey(const ValueKey('agent-acp-chip')), findsOneWidget);
-      expect(find.text('ACP ready'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('agent-acp-client-zed')),
-        findsOneWidget,
-      );
-      expect(find.text('Zed (configured)'), findsOneWidget);
-    },
-  );
+        );
+        expect(find.byKey(const ValueKey('agent-acp-chip')), findsOneWidget);
+        expect(
+          find.text(
+            ready ? 'Agent software found · bridge' : 'Helper needed · bridge',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Editor links (ACP)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Check the link in your editor.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('ACP is unavailable for managed projects'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('agent-acp-client-zed')),
+          findsOneWidget,
+        );
+        expect(find.text('Zed (settings found)'), findsOneWidget);
+      },
+    );
+  }
 
   testWidgets(
     'Team keeps saved transport editable when acp_project_ready becomes false',

@@ -494,6 +494,7 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
             const SizedBox(height: AppSpace.md),
             for (final (kind, target, label, hint) in [
               if (widget.category == 0) ...[
+                ('discover', '', tr('Discover'), tr('MCP servers and skills')),
                 (
                   'mcp',
                   '',

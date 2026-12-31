@@ -162,7 +162,7 @@ class DartMcpCatalogParityTest(unittest.TestCase):
                       [('', 0), ('', 20), ('', 40), ('git', 0), ('FILE  sys', 0), ('zzz', 0), ('srv', 100)]]
             search += [{'query': 'git', 'offset': 0, 'list': str(unfetched)},
                        {'query': 'git', 'offset': 0, 'list': str(temp / 'missing.json')}]
-            versions = {'npm:@modelcontextprotocol/server-filesystem': '2026.1.14', 'pypi:mcp-server-git': '0.6.2',
+            versions = {'npm:@modelcontextprotocol/server-filesystem': '2.6.0', 'pypi:mcp-server-git': '0.6.2',
                         'npm:@playwright/mcp': 'bad version!', 'npm:@upstash/context7-mcp': '1.0.0'}
             api = mcp_registry.API
             first = f'{api}?limit=100&version=latest'

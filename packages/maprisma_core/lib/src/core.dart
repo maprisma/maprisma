@@ -207,6 +207,7 @@ const portedRoutes = {
   'mcp.tools',
   'mcp.tools_cached',
   'skills.web_search',
+  'skills.web_audit',
   'skills.web_fetch',
   'skills.web_preview',
   'models.config',
@@ -2385,13 +2386,6 @@ final class CoreService {
     String method,
     Map<String, dynamic> params,
   ) {
-    final agents = reads.catalog.scan();
-    // The shared folder first, then the user's own skill folders.
-    final targets = {
-      sharedSkills,
-      for (final s in reads.inventory.collect(agents).skillSets)
-        if ((s['path'] as String).startsWith('~/')) s['path'] as String,
-    }.toList();
     if (method == 'skills.web_search') {
       final query = params['query'];
       if (params.length != 1 ||
@@ -2402,6 +2396,48 @@ final class CoreService {
       }
       return tasks.start('skills.web_search', {'query': query});
     }
+    if (method == 'skills.web_audit') {
+      final repo = params['repo'], id = params['skill_id'];
+      if (params.length != 2 ||
+          repo is! String ||
+          !repoRe.hasMatch(repo) ||
+          id is! String ||
+          !skillIdRe.hasMatch(id)) {
+        throw const FormatException('Invalid skill');
+      }
+      return tasks.start('skills.web_audit', {'repo': repo, 'skill_id': id});
+    }
+    final agents = reads.catalog.scan();
+    // The shared folder first, then the user's own skill folders.
+    final targets = {
+      sharedSkills,
+      for (final s
+          in reads.inventory.collect(agents, remember: false).skillSets)
+        if ((s['path'] as String).startsWith('~/')) s['path'] as String,
+    }.toList();
+    // A single linked skill does not grant access to new siblings. Compare
+    // the actual directories, including shared folders that are still empty.
+    final directories = {
+      for (final agent in agents)
+        if (agent.installed)
+          agent.command: {
+            for (final path in reads.inventory.skillDirs(agent.adapter))
+              skills.real(path),
+            for (final path in skills.nativeDirs(agent.command))
+              skills.real(skills.expand(path)),
+          },
+    };
+    List<String> readers(String folder) {
+      final target = skills.real(skills.expand(folder));
+      return [
+        for (final entry in directories.entries)
+          if (entry.value.any(
+            (dir) => p.equals(dir, target) || p.equals(dir, p.dirname(target)),
+          ))
+            entry.key,
+      ];
+    }
+
     if (method == 'skills.web_fetch') {
       final repo = params['repo'], id = params['skill_id'];
       final name = params['name'] ?? id;
@@ -2422,10 +2458,17 @@ final class CoreService {
         (result) => {
           ...webSkills.register(result, name),
           'targets': targets,
+          'readers': {for (final t in targets) t: readers(t)},
           'agents': [
             for (final a in agents)
-              if (a.installed && skills.ownDir(a.command) != null)
-                {'command': a.command, 'name': a.name},
+              if (a.installed)
+                {
+                  'command': a.command,
+                  'name': a.name,
+                  'settings_list':
+                      skills.ownDir(a.command) != null &&
+                      skills.settingsList(a.command),
+                },
           ],
         },
       );
@@ -2441,7 +2484,10 @@ final class CoreService {
     }
     final installed = {
       for (final a in agents)
-        if (a.installed && skills.ownDir(a.command) != null) a.command: a,
+        if (a.installed &&
+            skills.ownDir(a.command) != null &&
+            skills.settingsList(a.command))
+          a.command: a,
     };
     if (chosen is! List ||
         chosen.length > 32 ||
@@ -2474,11 +2520,15 @@ final class CoreService {
         if (!skills.plan(c, folder, remove: false).empty)
           skills.plan(c, folder, remove: false),
     ];
+    final affected = {...readers(folder), ...chosen.cast<String>()};
     return {
       ...connections.keep(mergePlans(plans)),
       'kind': 'skills',
       'item': config.tilde(target),
-      'agents': [for (final c in chosen) installed[c]!.name],
+      'agents': [
+        for (final a in agents)
+          if (a.installed && affected.contains(a.command)) a.name,
+      ],
       'notes': ['Skills may include scripts that agents can run.'],
       'focus': taskFocus(reads.map, {'kind': 'skills', 'item': folder}),
     };

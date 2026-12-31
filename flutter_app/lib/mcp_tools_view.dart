@@ -2,6 +2,53 @@ import 'package:flutter/material.dart';
 
 import 'core_client.g.dart';
 
+/// Only show caller-provided public templates or a saved server label. The
+/// actual login data stays out of the confirmation, even for a saved server.
+Future<bool> confirmMcpTest(
+  BuildContext context, {
+  required String Function(String) tr,
+  required String title,
+  required String target,
+  bool? remote,
+}) async {
+  final approved = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(title),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            tr(switch (remote) {
+              true =>
+                'This asks the service for its tools and sends any credentials you provided.',
+              false =>
+                'This may download and run the program with your permissions and any credentials you provided.',
+              null =>
+                'This may start a program or contact a service using the saved credentials.',
+            }),
+          ),
+          const SizedBox(height: 12),
+          SelectableText(target),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('Cancel')),
+        ),
+        FilledButton(
+          key: const ValueKey('mcp-confirm-test'),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(title),
+        ),
+      ],
+    ),
+  );
+  return approved == true;
+}
+
 String _when(dynamic checked) => '${checked ?? ''}'
     .replaceFirst('T', ' ')
     .padRight(16)
@@ -108,6 +155,14 @@ class _McpServerToolsState extends State<McpServerTools> {
   }
 
   Future<void> _ask() async {
+    final name = widget.name;
+    final approved = await confirmMcpTest(
+      context,
+      tr: widget.tr,
+      title: widget.tr('Ask the server'),
+      target: name,
+    );
+    if (!approved || !mounted || widget.busy || name != widget.name) return;
     setState(() => _asking = true);
     try {
       final answer = await widget.run('mcp.tools', {'name': widget.name});

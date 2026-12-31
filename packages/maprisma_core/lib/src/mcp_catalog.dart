@@ -899,7 +899,7 @@ final catalogPicks = [
     'files',
     'MCP project',
     'reference',
-    'Lets the agents read, write, move and search files, but only in the folder you choose.',
+    'Find and read files in a folder. You can also allow changes.',
     [
       'Sort the PDFs in my folder into subfolders by year',
       'Which files mention the invoice 2041?',
@@ -1192,10 +1192,30 @@ Future<Map<String, dynamic>> resolvePick(
       package['registryType'] as String,
       package['identifier'] as String,
     );
-    packages.add({
+    final pinned = {
       ...package.cast<String, dynamic>(),
       'version': version.isNotEmpty ? version : 'latest',
-    });
+    };
+    // Only this built-in package and exact release have been checked for
+    // both flags. Keep the two choices under separate opaque option handles.
+    // The folder follows -- so it cannot change the selected access mode.
+    if (pick['key'] == 'filesystem' &&
+        package['identifier'] == '@modelcontextprotocol/server-filesystem' &&
+        version == '2.6.0') {
+      for (final readOnly in [true, false]) {
+        packages.add({
+          ...pinned,
+          'packageArguments': [
+            if (readOnly) {'value': '--read-only'},
+            {'value': '--confine-roots'},
+            {'value': '--'},
+            ...package['packageArguments'] as List,
+          ],
+        });
+      }
+    } else {
+      packages.add(pinned);
+    }
   }
   final server = parseServers({
     'servers': [

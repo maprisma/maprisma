@@ -84,6 +84,7 @@ import 'agent_action_dialog.dart';
 import 'providers_view.dart';
 import 'provider_task_dialog.dart';
 import 'connections_view.dart';
+import 'discover_view.dart';
 import 'model_removal_dialog.dart';
 import 'subagents_dialog.dart';
 import 'package:maprisma_ui/window_style.dart';
@@ -453,7 +454,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   final _viewBodyKeys = <String, GlobalKey>{};
   VoidCallback? _cancelReview;
   bool _reconnecting = false;
-  String? _view;
+  String? _activeView;
+  String? get _view => _activeView;
+  set _view(String? value) {
+    if (value != 'connections') _connectionsOpen = null;
+    _activeView = value;
+  }
+
   final _reportsKey = GlobalKey<ReportsPageState>();
   final _projectCenterKey = GlobalKey<AiProjectCenterPageState>();
   Map<String, dynamic> _projectSummary = {'connected': false};
@@ -3543,6 +3550,62 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// What Connections opens at once ('mcp', 'skills'): a map add card.
   String? _connectionsOpen;
+  final _discoverKey = GlobalKey<DiscoverViewState>();
+  bool _discoverFromConnections = false;
+
+  void _openDiscover() {
+    if (_keysBlocked ||
+        (!_mapOnScreen && !_showConnections) ||
+        _connectionsOpen == 'discover') {
+      return;
+    }
+    _discoverFromConnections = _showConnections;
+    _showFound = false;
+    _connectionCommand = null;
+    unawaited(_openAdd('discover'));
+  }
+
+  void _leaveDiscover() {
+    if (_discoverKey.currentState?.backToResults() == true) return;
+    setState(() {
+      _connectionsOpen = null;
+      if (!_discoverFromConnections) _showConnections = false;
+    });
+  }
+
+  Widget _discover() => _viewHost(
+    'Discover',
+    DiscoverView(
+      key: _discoverKey,
+      editorAgents: {
+        for (final n in _graph?['nodes'] as List? ?? const [])
+          if (n['acp_supported'] == true) n['id'] as String,
+      },
+      data: _connections,
+      busy: _busy,
+      tr: tr,
+      run: _quietTask,
+      call: (method, params) => _backend!.call(method, params),
+      onAgent: (command) {
+        _connectionsOpen = null;
+        _selectAgent(command);
+      },
+      onFound: () => setState(() {
+        _connectionsOpen = null;
+        _showFound = true;
+      }),
+      onPreview: (params) => _connectionPreview(params),
+      onAuthorPreview: (params) => _connectionPreview(params, author: true),
+      onSkillPreview: (params) =>
+          _connectionPreview(params, method: 'skills.web_preview'),
+      onCatalogPreview: (params) =>
+          _connectionPreview(params, method: 'mcp.option_preview'),
+      onUndo: _connectionUndo == null
+          ? null
+          : () => _undoConnection(token: _connectionUndo!),
+    ),
+    _leaveDiscover,
+  );
 
   Future<void> _lookForNewApps() async {
     try {
@@ -4465,6 +4528,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// A page back to what lay under it; an agent's details or the list back
   /// to the map, the main page.
   void _goBack() {
+    if (_showConnections && _connectionsOpen == 'discover') {
+      return _leaveDiscover();
+    }
     final page = _projectCenterKey.currentState;
     if (_showProjectCenter && (page?.projectOpen ?? false)) {
       unawaited(_backToBoard());
@@ -5560,7 +5626,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// that serves a folder.
   Future<void> _openAdd(String kind, [String runtime = '']) async {
     if (_busy) return;
-    if (kind == 'mcp' || kind == 'skills') {
+    if (kind == 'discover' || kind == 'mcp' || kind == 'skills') {
+      if (kind == 'discover' && !_showConnections) {
+        _discoverFromConnections = false;
+      }
       setState(() {
         _focusCategory = null;
         _showGuide = false;
@@ -7887,6 +7956,29 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                 );
         },
       ),
+      if (_mapOnScreen && !narrow)
+        Builder(
+          builder: (context) {
+            final open =
+                pagesOff || _showConnections && _connectionsOpen == 'discover'
+                ? null
+                : _openDiscover;
+            const icon = Icon(Icons.explore_outlined, size: 19);
+            return MediaQuery.sizeOf(context).width >= 1100
+                ? TextButton.icon(
+                    key: const ValueKey('discover-open'),
+                    onPressed: open,
+                    icon: icon,
+                    label: Text(tr('Discover')),
+                  )
+                : IconButton(
+                    key: const ValueKey('discover-open'),
+                    onPressed: open,
+                    icon: icon,
+                    tooltip: tr('Discover'),
+                  );
+          },
+        ),
       if (onMap)
         MapLegendButton(
           tr: tr,
@@ -7908,6 +8000,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           enabled: !_keysBlocked,
           onSelected: (choice) {
             switch (choice) {
+              case 'discover':
+                _openDiscover();
               case 'desktop-clients':
                 _openDesktopClients();
               case 'reports':
@@ -7921,6 +8015,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             }
           },
           itemBuilder: (context) => [
+            if (_mapOnScreen)
+              PopupMenuItem(
+                value: 'discover',
+                enabled: !pagesOff && _connectionsOpen != 'discover',
+                child: Text(tr('Discover')),
+              ),
             if (Platform.isLinux)
               PopupMenuItem(
                 value: 'desktop-clients',
@@ -8352,10 +8452,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                       ),
                                       _leaveGuide,
                                     )
+                                  : _showConnections &&
+                                        _connectionsOpen == 'discover'
+                                  ? _discover()
                                   : _showConnections
                                   ? _viewHost(
                                       'Connections',
                                       ConnectionsView(
+                                        onDiscover: _openDiscover,
                                         hosted: true,
                                         data: _connections,
                                         busy: _busy,
@@ -8809,7 +8913,22 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     onBack: _selected == null ? _goBack : null,
   );
 
+  List<Map<String, dynamic>> _connectedItems() {
+    final ids = {
+      for (final edge in _graph?['edges'] as List? ?? const [])
+        if (edge['source'] == 'agent:$_selected' &&
+            (edge['kind'] == 'mcp' || edge['kind'] == 'skills'))
+          edge['target'],
+    };
+    return [
+      for (final node in _graph?['nodes'] as List? ?? const [])
+        if (ids.contains(node['id'])) node as Map<String, dynamic>,
+    ];
+  }
+
   Widget _details() => AgentDetailsView(
+    connectedItems: _connectedItems(),
+    onItem: _itemDetails,
     catalog: _catalog,
     selected: _selected,
     projectsByAgent: _snapshot?['projects'] as Map? ?? {},

@@ -41,7 +41,16 @@ void main() {
     expect(calls.single.$2, {'name': 'time'});
     expect(find.text('Asked on 2026-10-29 10:11: no answer'), findsOneWidget);
     await tester.tap(find.text('Ask again'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(1));
+    expect(find.textContaining('using the saved credentials'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(1));
+    await tester.tap(find.text('Ask again'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mcp-confirm-test')));
+    await tester.pumpAndSettle();
     expect(find.text('Asking the server…'), findsOneWidget);
     expect(calls.last.$1, 'mcp.tools');
     expect(calls.last.$2, {'name': 'time'});

@@ -828,6 +828,12 @@
   <p class="lead">MCP servers give agents extra tools. <b>+ MCP server</b> on the map or under the
   cards opens the page for adding one: a list on the left, the chosen server's page on the right.</p>
 
+  <h2 id="mcp-discover">Discover tools and skills</h2>
+  <p><span class="badge">Maprisma</span> Open <b>Discover</b> on the map (under <b>More</b> in a narrow window) or in <b>Connections</b>. Start with a task, such as invoices. A tool can find files in a folder. A skill can explain how to turn them into a monthly report. For one invoice, try attaching just the file.</p>
+  <p>Typing filters local results. Check what is already connected. An online search sends your words to the MCP Registry and skills.sh, so leave out private names. Loading recommendations can contact package registries.</p>
+  <p>Before testing a tool, check which program will run or which service will receive your data. A verified publisher can still request more access than you need. Preview the affected agents. Undo can restore settings but cannot recall shared data.</p>
+  <p>For a code editor, open <b>Editor links (ACP)</b> in a supported agent’s details. Check for a missing helper and whether managed projects are available. Confirm the connection in your editor.</p>
+
   <h2 id="mcp-sources">Where servers come from</h2>
   <table>
     <thead><tr><th>Tab</th><th>Contents</th></tr></thead>
@@ -852,7 +858,7 @@
   <ol>
     <li>Fill in the fields the server needs.</li>
     <li>Tick the agents that should get it.</li>
-    <li>Click <b>Test</b> to ask the server for its tools.</li>
+    <li>Click <b>Start and list tools</b> or <b>Contact service</b> to ask the server for its tools.</li>
     <li>Click <b>Add</b>: all ticked agents are written at once, with one preview and one Undo.</li>
   </ol>
   <div class="note"><p><b>Note</b> Secret values such as API keys are passed in the environment or
@@ -862,7 +868,7 @@
   <h2 id="mcp-flutter">MCP servers in the Flutter preview</h2>
   <p>In the Flutter preview, <b>Find MCP servers…</b> in <b>Connections</b> opens the tabs <b>Recommended</b> (pinned to their newest version when the card opens) and <b>MCP registry</b> (20 results at a time with <b>‹ Previous 20</b> and <b>Next 20 ›</b>; the registry’s list is downloaded in the background for a faster search). A server’s page says who made it, what it does, what it needs and <b>How it runs</b>; the way that can run on this PC is marked <b>recommended</b>, and a missing <code>npx</code>, <code>uvx</code> or Docker is named. Fill in the fields it needs (secret ones are hidden), check the <b>Name</b>, tick the agents and click <b>Preview</b>: the preview, <b>Apply</b> and <b>Undo</b> are the ones of a connection change. Only the values you typed go to the service; the command itself comes from the server’s entry and is checked there again. A secret that would end up on a command line is refused; such a server has to be set up by hand.</p>
 
-  <p><b>Test</b> starts the chosen way once (or asks its address) and lists the tools it offers, before anything is written. A server already set up shows <b>Tools</b> in its card under <b>Connections</b>: the answer it gave last time, with the date, and <b>Ask the server</b> (or <b>Ask again</b>), which starts it once the way its first agent does and stops it again. Its <b>Prompts</b> are listed too. The answer is kept for the next time; keys in its settings go to the asking process privately and are never shown.</p>
+  <p><b>Start and list tools</b> or <b>Contact service</b> starts the chosen way once (or asks its address) and lists the tools it offers, before anything is written. A server already set up shows <b>Tools</b> in its card under <b>Connections</b>: the answer it gave last time, with the date, and <b>Ask the server</b> (or <b>Ask again</b>), which starts it once the way its first agent does and stops it again. Its <b>Prompts</b> are listed too. The answer is kept for the next time; keys in its settings go to the asking process privately and are never shown.</p>
 
   <h2 id="mcp-manage">Managing servers</h2>
   <p><b>ⓘ Details</b> on an MCP server card shows each agent's settings file, the command or
@@ -890,14 +896,16 @@
       a GitHub repository with skills. A skill is fetched from its GitHub repository into a folder of
       your choice, by default <code>~/.agents/skills</code>.</li>
   </ul>
-  <div class="warn"><p><b>Caution</b> Skills can contain scripts that an agent may run later. The page
-  shows the repository and lists the scripts before anything is fetched — check them.</p></div>
+  <div class="warn"><p><b>Caution</b> Check the commands in <code>SKILL.md</code> as well as any scripts. Other agents that read a shared folder may also use its skills.</p></div>
 
   <p><b>On this PC</b> also looks in the folders added with <b>Add folder…</b> on Setup ›
   <b>Skills</b>.</p>
 
-  <h2 id="skills-flutter">Skills from the web in the Flutter preview</h2>
-  <p>In the Flutter preview, <b>Find skills on the web…</b> in <b>Connections</b> searches skills.sh. A result names its GitHub repository and how often it was installed; choosing it fetches the skill’s files — at most 150 files and 30 MB, no links, nothing outside its folder — and runs none of them. The card shows its description, how many files it has and which scripts an agent could run later. Choose the folder it goes <b>Into</b> (the shared <code>~/.agents/skills</code> or one of your own skill folders), tick the agents under <b>Also for</b> and click <b>Preview</b>: the new files are listed, and <b>Apply</b> writes them with a backup, so <b>Undo</b> removes them again. A skill whose folder is there already is not overwritten. The fetched files wait in a private folder until then; each is checked against what the preview showed before it is written.</p>
+  <h2 id="skills-flutter">Review a skill from the web</h2>
+  <p><span class="badge">Maprisma</span> Open a result to inspect the source and installation count. Download it for review to see the instructions and files. Maprisma stages the files without running them (up to 150 files and 30 MB). The card shows its description, how many files it has and which scripts an agent could run later. Choose the folder it goes <b>Into</b> (the shared <code>~/.agents/skills</code> or one of your own skill folders), tick the agents under <b>Also for</b> and click <b>Review installation</b>: the new files are listed, and <b>Apply</b> writes them with a backup, so <b>Undo</b> removes them again. A skill whose folder is there already is not overwritten. The fetched files wait in a private folder until then; each is checked against what the preview showed before it is written.</p>
+
+  <p><b>Download for review</b> · Review the first 64 KiB of <code>SKILL.md</code>. To check audits, send the repository and skill ID to skills.sh. Check each finding and date. The audited version may differ from your download.</p>
+  <p>Selected agents will have access to all current and future skills in this folder. For other agents, use Connections after installing.</p>
 
   <h2 id="skills-details">Skill folders</h2>
   <p>Each skill folder card shows its skills and the agents that read it. A folder that is shared

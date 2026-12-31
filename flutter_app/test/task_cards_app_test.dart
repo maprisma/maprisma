@@ -469,6 +469,48 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
+  testWidgets(
+    'Discover opens from the map and returns to the search before leaving',
+    (tester) async {
+      final dir = await mountApp(tester);
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('discover-open')));
+      await settleService(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('discover-search')),
+        'invoices',
+      );
+      await settleService(tester);
+      await tester.tap(find.text('Filesystem'));
+      await settleService(tester);
+      expect(find.text('Check setup online'), findsOneWidget);
+      expect(
+        requests(dir).where(
+          (q) => [
+            'mcp.search',
+            'mcp.catalog',
+            'skills.web_search',
+          ].contains(q['method']),
+        ),
+        isEmpty,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('discover-search')))
+            .controller!
+            .text,
+        'invoices',
+      );
+      expect(find.text('Check setup online'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('discover-search')), findsNothing);
+      await unmountApp(tester);
+    },
+  );
+
   setUp(() {
     tuneDelay = const Duration(milliseconds: 10);
     tuneTries = 3;
@@ -2000,7 +2042,10 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await settleService(tester);
-    expect(find.textContaining('unavailable'), findsOneWidget);
+    expect(
+      find.textContaining('Automatic speed tests are unavailable'),
+      findsOneWidget,
+    );
     expect(find.text('Measure and tune'), findsNothing);
     expect(
       requests(dir).where(
@@ -2699,7 +2744,12 @@ void main() {
     await settleService(tester);
     await tester.tap(find.byKey(const ValueKey('skill-a/skills/pdf')));
     await settleService(tester);
-    final preview = find.widgetWithText(FilledButton, 'Preview');
+    final download = find.byKey(const ValueKey('skills-web-download'));
+    await tester.ensureVisible(download);
+    await tester.pumpAndSettle();
+    await tester.tap(download);
+    await settleService(tester);
+    final preview = find.widgetWithText(FilledButton, 'Review installation');
     await tester.ensureVisible(preview);
     await tester.pumpAndSettle();
     await tester.tap(preview);
@@ -2733,6 +2783,8 @@ void main() {
     await settleService(tester);
     expect(find.textContaining('Not asked yet.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('mcp-ask-known-server')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mcp-confirm-test')));
     await settleService(tester);
     expect(
       requests(dir).lastWhere((q) => q['method'] == 'mcp.tools')['params'],
@@ -4173,7 +4225,14 @@ void main() {
           .where((q) => q['method'] == 'desktop.launch_client')
           .map((q) => q['params'])
           .toList();
-      await tester.tap(find.byKey(const ValueKey('desktop-clients')));
+      final clients = find.byKey(const ValueKey('desktop-clients'));
+      if (!Platform.isLinux) {
+        expect(clients, findsNothing);
+        expect(launches(), isEmpty);
+        await unmountApp(tester);
+        return;
+      }
+      await tester.tap(clients);
       await settleService(tester);
       expect(find.text('Open app'), findsOneWidget);
       expect(find.text('Open app · ChatGPT'), findsOneWidget);
@@ -4209,6 +4268,12 @@ void main() {
         dir,
       ).where((q) => q['method'] == method).map((q) => q['params']).toList();
       final clients = find.byKey(const ValueKey('desktop-clients'));
+      if (!Platform.isLinux) {
+        expect(clients, findsNothing);
+        expect(params('agents.action_preview'), isEmpty);
+        await unmountApp(tester);
+        return;
+      }
       await tester.tap(clients);
       await settleService(tester);
       expect(find.byKey(const ValueKey('install-claude')), findsNothing);
@@ -4305,11 +4370,13 @@ void main() {
       calls
           .where((q) => q['method'] == 'desktop.launch_client')
           .map((q) => q['params']),
-      [
-        {'id': 'claude', 'target': 'desktop'},
-        {'id': 'claude', 'target': 'desktop'},
-        {'id': 'chatgpt', 'target': 'desktop'},
-      ],
+      Platform.isLinux
+          ? [
+              {'id': 'claude', 'target': 'desktop'},
+              {'id': 'claude', 'target': 'desktop'},
+              {'id': 'chatgpt', 'target': 'desktop'},
+            ]
+          : isEmpty,
     );
     expect(
       calls.where(
@@ -4333,6 +4400,12 @@ void main() {
         .map((q) => q['params'])
         .toList();
     final open = find.text('Start with Ollama');
+    if (!Platform.isLinux) {
+      expect(open, findsNothing);
+      expect(starts(), isEmpty);
+      await unmountApp(tester);
+      return;
+    }
     await tester.ensureVisible(open);
     await tester.tap(open);
     await settleService(tester);
@@ -4366,7 +4439,7 @@ void main() {
     tester,
   ) async {
     final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
-    await tester.ensureVisible(find.text('Start with Ollama'));
+    await tester.ensureVisible(find.text('Start'));
     await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start · Default folder'));
@@ -4386,7 +4459,7 @@ void main() {
       final open = find.text('Start with Ollama');
       await tester.drag(find.byType(AgentDetailsView), const Offset(0, -550));
       await settleService(tester);
-      if (flag == 'wrong_agent') {
+      if (!Platform.isLinux || flag == 'wrong_agent') {
         expect(open, findsNothing);
       } else {
         await tester.ensureVisible(open);

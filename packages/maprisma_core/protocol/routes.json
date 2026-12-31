@@ -3033,29 +3033,94 @@
    "result": null,
    "source": null
   },
+  "skills.web_audit": {
+   "area": "skills",
+   "kind": "read",
+   "note": "Explicit skills.sh partner lookup for one repository and skill. The task result contains audits (provider, status, date, summary). Directory findings are not bound to a Git revision. No skill is staged or installed.",
+   "params": {
+    "repo": "string",
+    "skill_id": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
   "skills.web_fetch": {
    "area": "skills",
    "kind": "read",
-   "note": "",
-   "params": {},
-   "result": null,
-   "source": null
+   "note": "Stages one pinned GitHub revision without running it. Task result contains an opaque fetched handle, repo, commit, skill_id, name, description, instructions (first 64 KiB of SKILL.md), instructions_truncated, files, scripts, targets, readers by target and agents (command, name, settings_list).",
+   "optional": [
+    "name"
+   ],
+   "params": {
+    "name": "string",
+    "repo": "string",
+    "skill_id": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
   },
   "skills.web_preview": {
    "area": "skills",
    "kind": "preview",
-   "note": "",
-   "params": {},
-   "result": null,
-   "source": null
+   "note": "Review installation of a staged skill into a known folder, including its detected readers and any additional requested agents.",
+   "params": {
+    "agents": [
+     "string"
+    ],
+    "fetched": "string",
+    "folder": "string"
+   },
+   "result": {
+    "agents": [
+     "string"
+    ],
+    "contexts": [
+     "object"
+    ],
+    "empty": "bool",
+    "files": [
+     "object"
+    ],
+    "focus": [
+     "string"
+    ],
+    "item": "string",
+    "kind": "string",
+    "links_add": [
+     [
+      "string"
+     ]
+    ],
+    "links_remove": [
+     [
+      "string"
+     ]
+    ],
+    "new_files": [
+     "string"
+    ],
+    "notes": [
+     "string"
+    ],
+    "plan": "string"
+   },
+   "source": "manual"
   },
   "skills.web_search": {
    "area": "skills",
    "kind": "read",
-   "note": "",
-   "params": {},
-   "result": null,
-   "source": null
+   "note": "Sends query to skills.sh. Task result contains skills (name, repo, skill_id, installs). No files downloaded.",
+   "params": {
+    "query": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
   },
   "system.cached": {
    "area": "system",
