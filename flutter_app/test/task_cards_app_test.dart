@@ -2042,7 +2042,10 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await settleService(tester);
-    expect(find.textContaining('unavailable'), findsOneWidget);
+    expect(
+      find.textContaining('Automatic speed tests are unavailable'),
+      findsOneWidget,
+    );
     expect(find.text('Measure and tune'), findsNothing);
     expect(
       requests(dir).where(
@@ -4222,7 +4225,14 @@ void main() {
           .where((q) => q['method'] == 'desktop.launch_client')
           .map((q) => q['params'])
           .toList();
-      await tester.tap(find.byKey(const ValueKey('desktop-clients')));
+      final clients = find.byKey(const ValueKey('desktop-clients'));
+      if (!Platform.isLinux) {
+        expect(clients, findsNothing);
+        expect(launches(), isEmpty);
+        await unmountApp(tester);
+        return;
+      }
+      await tester.tap(clients);
       await settleService(tester);
       expect(find.text('Open app'), findsOneWidget);
       expect(find.text('Open app · ChatGPT'), findsOneWidget);
@@ -4258,6 +4268,12 @@ void main() {
         dir,
       ).where((q) => q['method'] == method).map((q) => q['params']).toList();
       final clients = find.byKey(const ValueKey('desktop-clients'));
+      if (!Platform.isLinux) {
+        expect(clients, findsNothing);
+        expect(params('agents.action_preview'), isEmpty);
+        await unmountApp(tester);
+        return;
+      }
       await tester.tap(clients);
       await settleService(tester);
       expect(find.byKey(const ValueKey('install-claude')), findsNothing);
@@ -4354,11 +4370,13 @@ void main() {
       calls
           .where((q) => q['method'] == 'desktop.launch_client')
           .map((q) => q['params']),
-      [
-        {'id': 'claude', 'target': 'desktop'},
-        {'id': 'claude', 'target': 'desktop'},
-        {'id': 'chatgpt', 'target': 'desktop'},
-      ],
+      Platform.isLinux
+          ? [
+              {'id': 'claude', 'target': 'desktop'},
+              {'id': 'claude', 'target': 'desktop'},
+              {'id': 'chatgpt', 'target': 'desktop'},
+            ]
+          : isEmpty,
     );
     expect(
       calls.where(
@@ -4382,6 +4400,12 @@ void main() {
         .map((q) => q['params'])
         .toList();
     final open = find.text('Start with Ollama');
+    if (!Platform.isLinux) {
+      expect(open, findsNothing);
+      expect(starts(), isEmpty);
+      await unmountApp(tester);
+      return;
+    }
     await tester.ensureVisible(open);
     await tester.tap(open);
     await settleService(tester);
@@ -4415,7 +4439,7 @@ void main() {
     tester,
   ) async {
     final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
-    await tester.ensureVisible(find.text('Start with Ollama'));
+    await tester.ensureVisible(find.text('Start'));
     await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start · Default folder'));
@@ -4435,7 +4459,7 @@ void main() {
       final open = find.text('Start with Ollama');
       await tester.drag(find.byType(AgentDetailsView), const Offset(0, -550));
       await settleService(tester);
-      if (flag == 'wrong_agent') {
+      if (!Platform.isLinux || flag == 'wrong_agent') {
         expect(open, findsNothing);
       } else {
         await tester.ensureVisible(open);

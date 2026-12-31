@@ -1214,6 +1214,11 @@ void main() {
       final selector = find.byKey(
         const ValueKey('benchmark-model-Second model'),
       );
+      if (!Platform.isLinux) {
+        expect(selector, findsNothing);
+        expect(find.byKey(const ValueKey('provider-measure')), findsNothing);
+        return;
+      }
       expect(selector, findsOneWidget);
       expect(
         tester.widget<DropdownButtonFormField<String>>(selector).onChanged,
