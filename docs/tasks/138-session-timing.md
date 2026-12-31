@@ -20,3 +20,6 @@ Offer both from the shared setup panel. Preserve the simplified menus.
   Keep older measurements visible as historical. Never auto-apply a setting.
 - Verify fresh and repeated calls, mismatched configurations, notes, restart,
   cancellation and cleanup in disposable test profiles.
+
+- Offer confirmed deletion of one run, one goal or all goals on the chosen
+  connection via models.scenario_delete. Preserve notes and newer unseen runs.
