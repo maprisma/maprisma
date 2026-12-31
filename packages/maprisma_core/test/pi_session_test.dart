@@ -7,7 +7,7 @@ import 'package:maprisma_core/src/setup_comparison.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('session requires one eligible Pi setup', () {
+  test('session requires one eligible single setup', () {
     const req = {
       'goal': 'session',
       'key': 'llamacpp',
@@ -16,7 +16,7 @@ void main() {
     };
     expect(validBenchmarkRequest(req), true);
     for (final name in ['hermes', 'openclaw']) {
-      expect(validBenchmarkRequest({...req, 'agent': name}), false);
+      expect(validBenchmarkRequest({...req, 'agent': name}), true);
     }
     expect(
       validComparison({
@@ -44,9 +44,9 @@ void main() {
         {'type': 'text', 'text': 'second'},
       ],
     };
-    expect(piSessionMatches([user, reply, next], history), true);
+    expect(sessionMatches([user, reply, next], history), true);
     expect(
-      piSessionMatches([
+      sessionMatches([
         {'role': 'system', 'content': 'test'},
         user,
         reply,
@@ -75,7 +75,7 @@ void main() {
         {...next, 'content': 'second extra'},
       ],
     ]) {
-      expect(piSessionMatches(messages, history), false);
+      expect(sessionMatches(messages, history), false);
     }
   });
   test(
@@ -165,7 +165,8 @@ void main() {
     final temp = Directory.systemTemp.createTempSync('pi-exit-');
     addTearDown(() => temp.delete(recursive: true));
     final cli = Link('${temp.path}/pi')..createSync('/usr/bin/false');
-    final result = await runPiSession(
+    final result = await runBenchmarkSession(
+      agent: 'pi',
       program: cli.path,
       home: temp.path,
       socket: '${temp.path}/relay',
@@ -226,7 +227,8 @@ void main() {
         );
         await request.response.close();
       });
-      final result = await runPiSession(
+      final result = await runBenchmarkSession(
+        agent: 'pi',
         program: path,
         home: temp.path,
         socket: '${temp.path}/relay',

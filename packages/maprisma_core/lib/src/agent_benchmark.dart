@@ -13,7 +13,8 @@ import 'provider_scans.dart';
 import 'read_service.dart';
 import 'setup_diagnostics.dart';
 
-part 'pi_session.dart';
+part 'acp_session.dart';
+part 'benchmark_session.dart';
 
 const _question = 'What is 7 plus 5? Reply only with the number.';
 const _file =
@@ -26,16 +27,15 @@ bool validBenchmarkRequest(Map params) =>
     benchmarkAgents.contains(params['agent']) &&
     benchmarkProviders.contains(params['key']) &&
     validBenchmarkModel(params['model']) &&
-    (params['goal'] == 'session'
-        ? params['agent'] == 'pi'
-        : const {
-            'balanced',
-            'fast',
-            'coding',
-            'long_context',
-            'several_agents',
-            'quiet',
-          }.contains(params['goal']));
+    const {
+      'session',
+      'balanced',
+      'fast',
+      'coding',
+      'long_context',
+      'several_agents',
+      'quiet',
+    }.contains(params['goal']);
 
 Future<Map<String, dynamic>> benchmarkAgent(
   ReadService reads,
@@ -126,10 +126,11 @@ Future<Map<String, dynamic>> benchmarkAgent(
 
     progress(.08);
     if (session) {
-      final result = await runPiSession(
+      final result = await runBenchmarkSession(
+        agent: agent,
         program: program,
         home: reads.files.identity.home,
-        socket: '$relay/pi-rpc',
+        socket: '$relay/session',
         model: model,
         context: path['usable_ctx'] ?? path['agent_ctx'],
         port: port,
@@ -316,11 +317,13 @@ final class BenchmarkRun {
     this.marker = '',
     this.document,
     this.sessionMessages,
+    this.openClawSession = false,
     this.ready,
     this.ollama = false,
   });
   final DocumentTask? document;
   final List<String>? sessionMessages;
+  final bool openClawSession;
   int? _input, _startup;
   final bool ollama;
   final Future<bool> Function()? ready;
@@ -435,7 +438,10 @@ final class BenchmarkRun {
     }
     final messages = input['messages'] as List;
     if (sessionMessages != null &&
-        !piSessionMatches(messages, sessionMessages!)) {
+        !(openClawSession ? openClawSessionMatches : sessionMatches)(
+          messages,
+          sessionMessages!,
+        )) {
       throw const FormatException();
     }
     final question = document?.prompt ?? (marker.isEmpty ? _question : _file);

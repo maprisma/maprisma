@@ -8,7 +8,7 @@ String? _text(Object? content) => switch (content) {
 
 /// An ephemeral process must retain the previous prompts and replies. A new
 /// process, a reset conversation or a re-ordered history is not a warm turn.
-bool piSessionMatches(List messages, List<String> history) {
+bool sessionMatches(List messages, List<String> history) {
   final start = switch (messages.firstOrNull) {
     {'role': 'system'} => 1,
     _ => 0,
@@ -89,9 +89,10 @@ Future<String> piReply(
   throw const FormatException();
 }
 
-/// One tool-free Pi RPC process, a single private socket and three individually
+/// One isolated agent session, a single private socket and three individually
 /// timed, independently verified requests. No conversation is saved.
-Future<Map<String, dynamic>> runPiSession({
+Future<Map<String, dynamic>> runBenchmarkSession({
+  required String agent,
   required String program,
   required String home,
   required String socket,
@@ -117,6 +118,7 @@ Future<Map<String, dynamic>> runPiSession({
   Process? child;
   StreamIterator<String>? events;
   BenchmarkRun? active;
+  AcpSession? acp;
   var failed = false;
   server.listen(
     (request) async {
@@ -148,10 +150,11 @@ Future<Map<String, dynamic>> runPiSession({
         ready: ready,
         document: task,
         sessionMessages: List.unmodifiable(history),
+        openClawSession: agent == 'openclaw',
       );
       if (child == null) {
         child = await launchBenchmarkAgent(
-          agent: 'pi',
+          agent: agent,
           program: program,
           home: home,
           socket: socket,
@@ -159,7 +162,7 @@ Future<Map<String, dynamic>> runPiSession({
           context: context,
           marker: '',
           prompt: '',
-          piRpc: true,
+          session: true,
         );
         // A process that exits between prompts can fail the sink outside
         // the awaited flush. Observe the error before the first write.
@@ -182,17 +185,19 @@ Future<Map<String, dynamic>> runPiSession({
               .transform(const LineSplitter()),
         );
       }
-      final id = turns.length.toString();
-      child.stdin.writeln(
-        jsonEncode({'id': id, 'type': 'prompt', 'message': task.prompt}),
-      );
-      await child.stdin.flush().timeout(const Duration(seconds: 5));
-      final answer = await piReply(
-        events!,
-        id,
-        task.prompt,
-        model,
-      ).timeout(const Duration(seconds: 60));
+      final String answer;
+      const limit = Duration(seconds: 60);
+      if (agent == 'pi') {
+        final id = turns.length.toString();
+        child.stdin.writeln(
+          jsonEncode({'id': id, 'type': 'prompt', 'message': task.prompt}),
+        );
+        await child.stdin.flush().timeout(const Duration(seconds: 5));
+        answer = await piReply(events!, id, task.prompt, model).timeout(limit);
+      } else {
+        acp ??= AcpSession(child.stdin, events!);
+        answer = await acp.prompt(task.prompt).timeout(limit);
+      }
       final row = run.score(answer);
       run.close();
       active = null;
@@ -205,7 +210,7 @@ Future<Map<String, dynamic>> runPiSession({
       progress(.08 + .92 * turns.length / 3);
     }
     return {
-      'agent': 'pi',
+      'agent': agent,
       'model': model,
       'goal': 'session',
       'turns': turns,

@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 
 /// Run a catalog-resolved CLI in a disposable filesystem and network namespace.
 /// The caller owns the child, its time limit and the HTTP policy on [socket].
-/// In Pi RPC mode stdin carries only the controlled session commands.
+/// In session mode stdin carries only the controlled session commands.
 Future<Process> launchBenchmarkAgent({
   required String agent,
   required String program,
@@ -15,7 +15,7 @@ Future<Process> launchBenchmarkAgent({
   required int context,
   required String prompt,
   required String marker,
-  bool piRpc = false,
+  bool session = false,
 }) async {
   if (!Platform.isLinux ||
       !const {'pi', 'hermes', 'openclaw'}.contains(agent) ||
@@ -30,9 +30,7 @@ Future<Process> launchBenchmarkAgent({
       model.isEmpty ||
       model.length > 512 ||
       context <= 0 ||
-      (piRpc
-          ? agent != 'pi' || marker.isNotEmpty || prompt.isNotEmpty
-          : prompt.isEmpty)) {
+      (session ? marker.isNotEmpty || prompt.isNotEmpty : prompt.isEmpty)) {
     throw const FormatException('Invalid agent benchmark');
   }
   final binary = File(program).resolveSymbolicLinksSync();
@@ -43,7 +41,7 @@ Future<Process> launchBenchmarkAgent({
   final profile = agent == 'hermes' ? home : '/home/bench';
   final mounts = <String>[];
   if (agent == 'hermes') {
-    _hermesRuntime(home, mounts);
+    _hermesRuntime(home, mounts, session);
   } else if (agent == 'openclaw') {
     _runtime(home, '.openclaw/tools', mounts);
   }
@@ -70,18 +68,28 @@ Future<Process> launchBenchmarkAgent({
         'defaultModel': model,
       };
       args.addAll([
-        if (piRpc) ...['--mode', 'rpc', '--no-mcp'] else '--print',
+        if (session) ...['--mode', 'rpc', '--no-mcp'] else '--print',
         '--no-session',
         '--no-extensions',
         '--no-skills',
         '--thinking',
         'off',
         if (read) ...['--tools', 'read'] else '--no-tools',
-        if (!piRpc) prompt,
+        if (!session) prompt,
       ]);
     case 'hermes':
       // JSON is a YAML subset. Never interpolate a model into a YAML key.
       files['.hermes/config.yaml'] = {
+        if (session) ...{
+          'platform_toolsets': {'acp': <String>[]},
+          // An automatic title would add a second, unrelated model call.
+          'auxiliary': {
+            'title_generation': {
+              'enabled': false,
+              'model_upgrade_enabled': false,
+            },
+          },
+        },
         'model': {
           'default': model,
           'provider': provider,
@@ -100,6 +108,10 @@ Future<Process> launchBenchmarkAgent({
           },
         },
       };
+      if (session) {
+        args.add('acp');
+        break;
+      }
       args.addAll([
         'chat',
         '--query',
@@ -131,6 +143,10 @@ Future<Process> launchBenchmarkAgent({
           'providers': {provider: spec},
         },
       };
+      if (session) {
+        args.addAll(['acp', '--no-prefix-cwd', '--provenance', 'off']);
+        break;
+      }
       args.addAll([
         'agent',
         'exec',
@@ -185,7 +201,7 @@ Future<Process> launchBenchmarkAgent({
       '/project',
       '--tmpfs',
       profile,
-      if (!piRpc) ...['--ro-bind-data', '0', '/project/proof.txt'],
+      if (!session) ...['--ro-bind-data', '0', '/project/proof.txt'],
       '--ro-bind',
       binary,
       '/cli/$agent',
@@ -233,7 +249,7 @@ Future<Process> launchBenchmarkAgent({
     includeParentEnvironment: false,
     environment: const {'PATH': '/usr/bin:/bin'},
   );
-  if (piRpc) return child;
+  if (session) return child;
   // Send proof only to the read-only file. Keeping it off argv and out of
   // the environment also hides it from process listings and tool metadata.
   try {
@@ -266,6 +282,16 @@ until grep -q '0100007F:1F90 .* 0A ' /proc/net/tcp; do
   kill -0 "$relay"
   sleep 0.01
 done
+# ACP needs a gateway. Keep it inside this temporary network and PID namespace.
+if [ "$1" = /cli/openclaw ] && [ "$2" = acp ]; then
+  export OPENCLAW_GATEWAY_TOKEN="$(cat /proc/sys/kernel/random/uuid)"
+  /cli/openclaw gateway run --port 18789 --bind loopback --allow-unconfigured --auth token </dev/null >&2 &
+  gateway=$!
+  until grep -q '0100007F:4965 .* 0A ' /proc/net/tcp; do
+    kill -0 "$gateway"
+    sleep 0.1
+  done
+fi
 exec "$@"
 ''';
 
@@ -282,7 +308,7 @@ void _runtime(String home, String relative, List<String> mounts) {
   mounts.addAll(['--ro-bind', real, path]);
 }
 
-void _hermesRuntime(String home, List<String> mounts) {
+void _hermesRuntime(String home, List<String> mounts, bool session) {
   _runtime(home, '.hermes/tools', mounts);
   final installs = Directory(p.join(home, '.hermes/installs'));
   if (installs.existsSync()) {
@@ -318,7 +344,8 @@ void _hermesRuntime(String home, List<String> mounts) {
     final name = p.basename(entry.path);
     if ((entry is File && name.endsWith('.py')) ||
         (entry is Directory &&
-            const {
+            {
+              if (session) 'acp_adapter',
               'agent',
               'approval',
               'assets',
