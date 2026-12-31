@@ -70,7 +70,14 @@ extension ProviderConfigurationRoutes on CoreService {
     }
     final facts = configCache.get(key);
     if (facts == null) return {'error': 'stale'};
-    final model = store.select(facts, params['model'] as String?);
+    // Ollama edits are global, but a private test must name one local model.
+    final testingGlobal = method == 'models.validate_draft' && key == 'ollama';
+    final model = testingGlobal
+        ? params['model'] as String
+        : store.select(facts, params['model'] as String?);
+    if (testingGlobal && configModel(facts, model).isEmpty) {
+      return {'error': 'stale'};
+    }
     if (method == 'models.config_ask') {
       final command = params['command'], focus = params['focus'] ?? '';
       if (command is! String ||

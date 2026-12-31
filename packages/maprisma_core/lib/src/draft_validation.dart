@@ -9,6 +9,7 @@ import 'connect_apply.dart';
 import 'context.dart';
 import 'llama_probe.dart';
 import 'llama_tune.dart';
+import 'ollama_probe.dart';
 import 'posix_ffi.dart';
 import 'provider_config.dart';
 import 'provider_config_files.dart';
@@ -16,16 +17,22 @@ import 'provider_scans.dart';
 import 'scan_files.dart';
 import 'tuning_temperature.dart';
 
+part 'ollama_draft.dart';
+
 bool validDraftRequest(Map params) {
   final model = params['model'], values = params['values'];
   return Platform.isLinux &&
       (params.length == 3 || params.length == 4 && params['compare'] is bool) &&
-      params['key'] == 'llamacpp' &&
       model is String &&
       model.trim().isNotEmpty &&
       model != '*' &&
       model.length <= 255 &&
-      !RegExp(r'[\x00-\x1f/\\\[\]]|^\.{1,2}$').hasMatch(model) &&
+      (params['key'] == 'llamacpp' &&
+              !RegExp(r'[\x00-\x1f/\\\[\]]|^\.{1,2}$').hasMatch(model) ||
+          params['key'] == 'ollama' &&
+              ollamaProbeName(model) &&
+              values is Map &&
+              values.keys.every((k) => _ollamaKeys.contains(k))) &&
       values is Map &&
       values.isNotEmpty &&
       values.length <= 32 &&
@@ -61,9 +68,10 @@ String draftRevision(
   Map facts,
   String model,
 ) {
-  final file = _file(store, rt, model);
+  final file = rt.key == 'ollama' ? null : _file(store, rt, model);
   final inputs = [
     facts['build_mark'],
+    if (rt.key == 'ollama') _ollamaSignature(store, rt, model),
     configModel(facts, model),
     (facts['settings'] as Map)[model],
     facts['defaults'],
@@ -251,6 +259,17 @@ Future<Map<String, dynamic>> validateDraft(
       .firstOrNull;
   if (rt == null || !rt.models.contains(model)) return {'refused': 'changed'};
   try {
+    if (rt.key == 'ollama') {
+      return await _validateOllama(
+        store,
+        rt,
+        model,
+        values,
+        params['compare'] == true,
+        revision,
+        progress,
+      );
+    }
     final tuner = LlamaTuner(
       home: files.identity.home,
       environment: files.identity.environment,
