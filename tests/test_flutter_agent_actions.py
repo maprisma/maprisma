@@ -78,6 +78,8 @@ class AgentActionsTest(unittest.TestCase):
         self.sessions.start.assert_not_called()
 
     def test_external_install_uses_existing_recipe_and_retains_handle_on_launch_failure(self):
+        self.agent.installed = False
+        self.agent.source = ''
         step=install_recipes.Step('mise',['mise use -g fixture'],[['mise','use','-g','fixture']])
         with mock.patch.object(install_recipes,'choose',return_value=step), \
              mock.patch.object(install_recipes,'run',side_effect=[False,True]) as run:
@@ -90,6 +92,8 @@ class AgentActionsTest(unittest.TestCase):
         self.sessions.start.assert_not_called()
 
     def test_manual_and_internal_installer_recipes_cannot_be_executed(self):
+        self.agent.installed = False
+        self.agent.source = ''
         for step in (install_recipes.Step('manual',url='https://example.com'),
                      install_recipes.Step('installer',installer=True)):
             with mock.patch.object(install_recipes,'choose',return_value=step):

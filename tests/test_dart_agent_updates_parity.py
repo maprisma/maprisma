@@ -55,7 +55,7 @@ class DartAgentUpdatesParityTest(unittest.TestCase):
             (folder / 'b9000-vulkan').mkdir(parents=True)
             (folder / 'b9000-vulkan/llama-server').write_text('')
             (folder / 'current').symlink_to('b9000-vulkan')
-            (folder / '.maprisma').write_text('{}')
+            (folder / '.maprisma').write_text(json.dumps({'runtime': 'llamacpp', 'versions': ['b9000-vulkan']}))
             (home / '.local/bin').mkdir(parents=True)
             (home / '.local/bin/llama-server').symlink_to(folder / 'current/llama-server')
             (home / '.claude').mkdir()
@@ -66,7 +66,9 @@ class DartAgentUpdatesParityTest(unittest.TestCase):
                       {'command': 'gemini', 'name': 'Gemini', 'installed': False, 'version': '', 'source': 'mise'}]
             runtimes = [{'key': 'llamacpp', 'name': 'llama.cpp', 'installed': True},
                         {'key': 'ollama', 'name': 'Ollama', 'installed': True}]
-            mise = {'npm:@openai/codex': ['0.40.0', '0.41.2'], 'pi': ['1.0', '1.0'], 'bad name!': ['1', '2'],
+            # A similarly named package must never supply another tool's update.
+            mise = {'npm:@openai/codex': ['0.40.0', '9.9.9'], 'codex': ['0.40.0', '0.41.2'],
+                    'pi': ['0.9', '1.1'], 'bad name!': ['1', '2'],
                     'gemini': ['0.1', '0.2'], 'aqua:x/claude': ['2.0', '2.2'], 'http:weird': ['1 0', '2']}
             base = {'agents': agents, 'runtimes': runtimes, 'mise': mise,
                     'latest': {'claude:stable': '2.1.5', 'claude:latest': '2.2.0'}}
@@ -108,7 +110,9 @@ class DartAgentUpdatesParityTest(unittest.TestCase):
         self.assertEqual(len(dart), len(python), out.stderr.decode()[-2000:])
         self.assertEqual(python, dart)
         first = {u['key']: u for u in python[0]['updates']}
-        self.assertEqual(first['codex']['command'], ['mise', 'upgrade', 'npm:@openai/codex'])
+        self.assertEqual(first['codex']['command'], ['mise', 'upgrade', 'codex'])
+        self.assertEqual(first['codex']['available'], '0.41.2')
+        self.assertNotIn('pi', first)  # outdated record disagrees with the active version
         self.assertEqual(first['claude']['available'], '2.1.5')          # its stable channel
         self.assertEqual(first['claude']['command'], ['claude', 'update'])
         self.assertTrue(first['llamacpp']['page'])

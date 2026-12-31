@@ -45,7 +45,8 @@ class DartAgentActionsParityTest(unittest.TestCase):
                 home = Path(temp) / side
                 home.mkdir()
                 seed(home)
-                env = {'HOME': str(home), 'PATH': f'{home}/.local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+                env = {'HOME': str(home), 'PATH': f'{home}/.local/bin', 'LANG': 'C.UTF-8',
+                       'MAPRISMA_SCAN_SYSTEM_ROOT': str(home / 'system'),
                        'XDG_CONFIG_HOME': str(home / '.config'), 'XDG_CACHE_HOME': str(home / '.cache'),
                        'XDG_DATA_HOME': str(home / '.local/share'), 'MAPRISMA_DESKTOP': 'generic',
                        'MAPRISMA_FLUTTER_DEVEL': '1', 'CLAUDECODE': '1'}
@@ -70,7 +71,7 @@ class DartAgentActionsParityTest(unittest.TestCase):
                     return text
 
                 try:
-                    install = preview(command='claude', action='install')
+                    install = preview(command='gemini', action='install')
                     preview(command='claude', action='update')
                     preview(command='claude', action='uninstall')
                     preview(command='claude', action='login')
@@ -88,6 +89,33 @@ class DartAgentActionsParityTest(unittest.TestCase):
                     started = runner.call('agents.action_apply', {'preview': login})
                     answers.append([started.get('command'), started.get('path'), read_all(started['session'])])
                     runner.call('sessions.stop', {'session': started['session']})
+                    preview(command='claude', action='install')
+                    preview(command='claude', action='repair')
+
+                    # The native updater belongs only to a versioned native installation.
+                    binary = home / '.local/bin/claude'
+                    version = home / '.local/share/claude/versions/2.1.0'
+                    version.parent.mkdir(parents=True)
+                    binary.rename(version)
+                    binary.symlink_to(version)
+                    update = preview(command='claude', action='update')
+                    binary.unlink()
+                    version.rename(binary)
+                    answers.append(runner.call('agents.action_apply', {'preview': update}))
+
+                    # Default mise maintenance requires a globally registered install.
+                    tool = home / '.local/share/mise/installs/gemini/1.0.0/bin/gemini'
+                    tool.parent.mkdir(parents=True)
+                    tool.write_text('#!/bin/sh\nexit 0\n')
+                    tool.chmod(0o700)
+                    config = home / '.config/mise/config.toml'
+                    config.parent.mkdir(exist_ok=True)
+                    config.write_text('[tools]\ngemini = "latest"\n')
+                    preview(command='gemini', action='update')
+                    preview(command='gemini', action='repair')
+                    config.write_text('[tools]\ngemini = "1.0.0"\n')
+                    preview(command='gemini', action='update')
+                    preview(command='gemini', action='repair')
                 finally:
                     runner.close()
                 settings = json.loads((home / '.config/maprisma/settings.json').read_text())
@@ -96,10 +124,24 @@ class DartAgentActionsParityTest(unittest.TestCase):
         self.assertEqual(sides['python'], sides['dart'])
         answers, first_agent, log = sides['dart']
         self.assertEqual(first_agent, {'verified': ['claude']})
-        self.assertIn('mise --yes use -g claude', log)
+        self.assertIn('mise --yes use -g gemini', log)
+        self.assertFalse(answers[0]['installed'])
+        self.assertTrue(answers[0]['runnable'])
         self.assertEqual(answers[10], {'external': True})
         self.assertIn('error', answers[11])                      # a preview is used once
         self.assertIn('providers=1', answers[12][1])             # the test runs without its providers
+        self.assertEqual(answers[14], {'error': 'refused'})
+        for action in (answers[1], answers[15]):
+            self.assertFalse(action['runnable'])
+            self.assertEqual(action['commands'], [])
+            self.assertIn('original installer', action['note'])
+        self.assertTrue(answers[16]['runnable'])
+        self.assertEqual(answers[16]['commands'], ['$HOME/.local/bin/claude update'])
+        self.assertEqual(answers[17], {'error': 'refused'})
+        self.assertEqual(answers[18]['commands'], ['env MISE_USE_VERSIONS_HOST=0 mise --yes upgrade --global gemini'])
+        self.assertEqual(answers[19]['commands'], ['mise --yes install --force gemini@1.0.0'])
+        self.assertFalse(answers[20]['runnable'])
+        self.assertEqual(answers[21]['commands'], answers[19]['commands'])
 
 
 if __name__ == '__main__':
