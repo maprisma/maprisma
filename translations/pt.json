@@ -4494,5 +4494,22 @@
   "There is not enough memory to compare these contexts safely.": "Não há memória suficiente para comparar esses contextos com segurança.",
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Verifique três códigos em documentos de exemplo cada vez mais longos, diretamente e através do agente. O teste termina ao primeiro código em falta ou incorreto ou quando se atinge o limite de contexto.",
   "Agent startup": "Inicialização do agente",
-  "Document sample": "Documento de exemplo"
+  "Document sample": "Documento de exemplo",
+  "Both follow-ups were faster in this test. Keep Pi open for related questions.": "Neste teste, as duas respostas seguintes foram mais rápidas. Mantenha o Pi aberto para perguntas relacionadas.",
+  "The test finished, but its scores could not be saved.": "O teste foi concluído, mas não foi possível salvar os resultados.",
+  "Test history and notes": "Histórico de testes e notas",
+  "Follow-up replies": "Respostas seguintes",
+  "First reply": "Primeira resposta",
+  "Follow-up reply": "Resposta seguinte",
+  "Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.": "Compare a primeira resposta com as duas seguintes na mesma sessão temporária do Pi. As ferramentas ficam desativadas.",
+  "Test scores stay on this PC. Prompts and replies are never saved.": "Os resultados dos testes ficam neste computador. As solicitações e as respostas nunca são salvas.",
+  "Current setup": "Configuração atual",
+  "Earlier setup": "Configuração anterior",
+  "No tests for this goal yet.": "Ainda não há testes para este objetivo.",
+  "Your note for this goal": "Sua nota para este objetivo",
+  "Notes stay on this PC and are never sent to the model.": "As notas ficam neste computador e nunca são enviadas ao modelo.",
+  "Could not load test history.": "Não foi possível carregar o histórico de testes.",
+  "Could not save your note.": "Não foi possível salvar sua nota.",
+  "Save note": "Salvar nota",
+  "Delete note": "Excluir nota"
 }

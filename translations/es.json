@@ -4494,5 +4494,22 @@
   "There is not enough memory to compare these contexts safely.": "No hay suficiente memoria para comparar estos contextos de forma segura.",
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Comprueba tres códigos en documentos de ejemplo cada vez más largos, directamente y a través del agente. La prueba se detiene al fallar el primer código o alcanzar el límite de contexto.",
   "Agent startup": "Inicio del agente",
-  "Document sample": "Documento de ejemplo"
+  "Document sample": "Documento de ejemplo",
+  "Both follow-ups were faster in this test. Keep Pi open for related questions.": "Las dos respuestas siguientes fueron más rápidas en esta prueba. Mantén Pi abierto para preguntas relacionadas.",
+  "The test finished, but its scores could not be saved.": "La prueba terminó, pero no se pudieron guardar los resultados.",
+  "Test history and notes": "Historial de pruebas y notas",
+  "Follow-up replies": "Respuestas posteriores",
+  "First reply": "Primera respuesta",
+  "Follow-up reply": "Respuesta posterior",
+  "Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.": "Compara la primera respuesta con las dos siguientes en una misma sesión temporal de Pi. Las herramientas están desactivadas.",
+  "Test scores stay on this PC. Prompts and replies are never saved.": "Los resultados de las pruebas se quedan en este equipo. Las solicitudes y las respuestas nunca se guardan.",
+  "Current setup": "Configuración actual",
+  "Earlier setup": "Configuración anterior",
+  "No tests for this goal yet.": "Aún no hay pruebas para este objetivo.",
+  "Your note for this goal": "Tu nota para este objetivo",
+  "Notes stay on this PC and are never sent to the model.": "Las notas se quedan en este equipo y nunca se envían al modelo.",
+  "Could not load test history.": "No se pudo cargar el historial de pruebas.",
+  "Could not save your note.": "No se pudo guardar tu nota.",
+  "Save note": "Guardar nota",
+  "Delete note": "Eliminar nota"
 }

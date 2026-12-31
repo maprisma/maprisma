@@ -9,6 +9,11 @@ const _goals = {
   'quiet': 'Cool and quiet',
 };
 
+Map<String, String> _singleSetupGoals(String agent) => {
+  ..._goals,
+  if (agent == 'pi') 'session': 'Follow-up replies',
+};
+
 const _advice = {
   'accuracy': 'Check answer accuracy before tuning speed.',
   'tools': 'Check the agent’s file tools and permissions.',
@@ -20,6 +25,28 @@ const _advice = {
   'keep': 'Keep the current settings.',
   'incomplete': 'Some checks did not finish. Retry with an idle provider.',
 };
+
+String? _suggestion(Map? result) {
+  final advice = result?['advice'];
+  if (result?['goal'] == 'session' &&
+      advice == 'keep' &&
+      result?['turns'] is List) {
+    final turns = result!['turns'] as List;
+    if (turns.length == 3 &&
+        turns.every(
+          (r) =>
+              r is Map &&
+              r['correct'] == true &&
+              r['error'] != true &&
+              r['ms'] is int &&
+              r['ms'] > 0,
+        ) &&
+        turns.skip(1).every((r) => r['ms'] < turns.first['ms'])) {
+      return 'Both follow-ups were faster in this test. Keep Pi open for related questions.';
+    }
+  }
+  return _advice[advice];
+}
 
 const _thermal =
     'Temperature limit reached. Let the PC cool down before retrying.';
@@ -163,40 +190,9 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
     }
   }
 
-  Widget _sample(String title, Map row) {
-    final text = Theme.of(context).textTheme;
-    final verdict = switch (row['correct']) {
-      _ when row['error'] == true => 'Failed',
-      true => 'Correct answer',
-      false => 'Incorrect answer',
-      _ => 'not known',
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(tr(title), style: text.titleSmall),
-        Text(
-          [
-            tr(verdict),
-            if (row['input'] case final int tokens)
-              "${tr('Tested input')} $tokens ${tr('tokens')}",
-            if (row['ms'] case final num n) '${n.round()} ms',
-            if (row['startup_ms'] case final int startup)
-              "${tr('Agent startup')} $startup ms",
-            if (row['first_ms'] case final num n)
-              '${tr('First token')} ${n.round()} ms',
-            if (row['tg'] case final num n)
-              '${n.toStringAsFixed(1)} ${tr('tokens/s')}',
-            if (row['tool'] case final bool used)
-              tr(used ? 'File tool used' : 'File tool missing'),
-          ].join(' · '),
-        ),
-      ],
-    );
-  }
-
   VoidCallback? _draftAction(Map result) {
-    if (widget.draftFor == null ||
+    if (_goal == 'session' ||
+        widget.draftFor == null ||
         result['model'] != widget.model ||
         result['agent'] != widget.agent ||
         result['goal'] != _goal ||
@@ -230,34 +226,11 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: AppSpace.sm,
         children: [
-          for (final (key, title) in const [
-            ('direct', 'Direct request'),
-            ('agent_run', 'Agent request'),
-            ('file_run', 'File test'),
-          ])
-            if (result[key] case final Map row) _sample(title, row),
-          if (result['documents'] case final List samples) ...[
-            for (final (index, sample) in samples.indexed)
-              if (sample is Map) ...[
-                const Divider(),
-                Text(
-                  "${tr('Document sample')} ${index + 1}",
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                if (sample['direct'] case final Map row)
-                  _sample('Direct request', row),
-                if (sample['agent_run'] case final Map row)
-                  _sample('Agent request', row),
-              ],
-            if (samples.isNotEmpty)
-              Text(
-                tr(
-                  'Only part of the context was tested. The full window remains unverified.',
-                ),
-              ),
-          ],
+          _BenchmarkScores(result: result, tr: tr),
           const Divider(),
-          Text(tr(_advice[result['advice']] ?? _advice['incomplete']!)),
+          Text(tr(_suggestion(result) ?? _advice['incomplete']!)),
+          if (result['saved'] == false)
+            Text(tr('The test finished, but its scores could not be saved.')),
           if (_draftAction(result) case final VoidCallback fill)
             FilledButton.tonal(
               key: const ValueKey('benchmark-draft'),
@@ -296,7 +269,9 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
             ),
             Text(
               tr(
-                'Compare the loaded model directly and through the Linux agent CLI. The test uses isolated settings, sample prompts and a temporary file.',
+                _goal == 'session'
+                    ? 'Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.'
+                    : 'Compare the loaded model directly and through the Linux agent CLI. The test uses isolated settings, sample prompts and a temporary file.',
               ),
             ),
             Text(
@@ -304,12 +279,17 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
                 'GPU load and temperature may rise. The test stops at the temperature limit.',
               ),
             ),
+            Text(
+              tr(
+                'Test scores stay on this PC. Prompts and replies are never saved.',
+              ),
+            ),
             DropdownButtonFormField<String>(
               initialValue: _goal,
               isExpanded: true,
               decoration: InputDecoration(labelText: tr('Goal')),
               items: [
-                for (final e in _goals.entries)
+                for (final e in _singleSetupGoals(widget.agent).entries)
                   DropdownMenuItem(value: e.key, child: Text(tr(e.value))),
               ],
               onChanged: _running
@@ -351,4 +331,88 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
       ],
     ),
   );
+}
+
+/// Render live and stored scores identically. Suggestions and draft actions
+/// belong to the caller because historical measurements can be out of date.
+class _BenchmarkScores extends StatelessWidget {
+  const _BenchmarkScores({required this.result, required this.tr});
+
+  final Map result;
+  final String Function(String) tr;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget scoreLine(String title, Map row) {
+      final text = Theme.of(context).textTheme;
+      final verdict = switch (row['correct']) {
+        _ when row['error'] == true => 'Failed',
+        true => 'Correct answer',
+        false => 'Incorrect answer',
+        _ => 'not known',
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: text.titleSmall),
+          Text(
+            [
+              tr(verdict),
+              if (row['input'] case final int tokens)
+                "${tr('Tested input')} $tokens ${tr('tokens')}",
+              if (row['ms'] case final num n) '${n.round()} ms',
+              if (row['startup_ms'] case final int startup)
+                "${tr('Agent startup')} $startup ms",
+              if (row['first_ms'] case final num n)
+                '${tr('First token')} ${n.round()} ms',
+              if (row['tg'] case final num n)
+                '${n.toStringAsFixed(1)} ${tr('tokens/s')}',
+              if (row['tool'] case final bool used)
+                tr(used ? 'File tool used' : 'File tool missing'),
+            ].join(' · '),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpace.sm,
+      children: [
+        if (result['turns'] case final List turns)
+          for (final (i, turn) in turns.indexed)
+            if (turn is Map)
+              scoreLine(
+                i == 0 ? tr('First reply') : "${tr('Follow-up reply')} $i",
+                turn,
+              ),
+        for (final (key, title) in const [
+          ('direct', 'Direct request'),
+          ('agent_run', 'Agent request'),
+          ('file_run', 'File test'),
+        ])
+          if (result[key] case final Map row) scoreLine(tr(title), row),
+        if (result['documents'] case final List samples) ...[
+          for (final (index, sample) in samples.indexed)
+            if (sample is Map) ...[
+              const Divider(),
+              Text(
+                "${tr('Document sample')} ${index + 1}",
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (sample['direct'] case final Map row)
+                scoreLine(tr('Direct request'), row),
+              if (sample['agent_run'] case final Map row)
+                scoreLine(tr('Agent request'), row),
+            ],
+          if (samples.isNotEmpty)
+            Text(
+              tr(
+                'Only part of the context was tested. The full window remains unverified.',
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }

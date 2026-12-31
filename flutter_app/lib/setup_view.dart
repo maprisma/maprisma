@@ -6,6 +6,7 @@ import 'app_look.dart';
 
 part 'setup_benchmark.dart';
 part 'setup_compare.dart';
+part 'setup_scenarios.dart';
 
 /// The map can contain cloud, suggested, stale and project edges too.
 ({String agent, String key})? setupConnection(Map edge) {
@@ -93,6 +94,13 @@ class SetupPanel extends StatelessWidget {
     String number(dynamic n) => n is int && n > 0
         ? MaterialLocalizations.of(context).formatDecimal(n)
         : tr('not known');
+    String label(String action, Map path) => [
+      tr(action),
+      if (compact && setup['selectedAgent'] == null) ...[
+        path['agent'] as String,
+        path['model'] as String,
+      ],
+    ].join(' · ');
     String yes(dynamic value) => value == true
         ? tr('Yes')
         : value == false
@@ -202,7 +210,6 @@ class SetupPanel extends StatelessWidget {
                 ),
             ],
             if (Platform.isLinux &&
-                path['benchmark'] == true &&
                 client != null &&
                 providerKey != null &&
                 providerKey!.isNotEmpty &&
@@ -210,32 +217,51 @@ class SetupPanel extends StatelessWidget {
                 path['agent'] != '' &&
                 path['model'] is String &&
                 path['model'] != '')
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.timer_outlined),
-                  label: Text(
-                    [
-                      tr('Benchmark'),
-                      if (compact && setup['selectedAgent'] == null) ...[
-                        path['agent'] as String,
-                        path['model'] as String,
-                      ],
-                    ].join(' · '),
-                  ),
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => _SetupBenchmark(
-                      client: client!,
-                      draftFor: draftFor,
-                      providerKey: providerKey!,
-                      provider: setup['provider'] as String? ?? providerKey!,
-                      agent: path['agent'] as String,
-                      model: path['model'] as String,
-                      tr: tr,
+              Wrap(
+                spacing: AppSpace.sm,
+                runSpacing: AppSpace.xs,
+                children: [
+                  if (path['benchmark'] == true)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.timer_outlined),
+                      label: Text(label('Benchmark', path)),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => _SetupBenchmark(
+                          client: client!,
+                          draftFor: draftFor,
+                          providerKey: providerKey!,
+                          provider:
+                              setup['provider'] as String? ?? providerKey!,
+                          agent: path['agent'] as String,
+                          model: path['model'] as String,
+                          tr: tr,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  if (const {'llamacpp', 'ollama'}.contains(providerKey) &&
+                      const {
+                        'pi',
+                        'hermes',
+                        'openclaw',
+                      }.contains(path['agent']))
+                    TextButton.icon(
+                      icon: const Icon(Icons.history),
+                      label: Text(label('Test history and notes', path)),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => _SetupScenarios(
+                          client: client!,
+                          providerKey: providerKey!,
+                          provider:
+                              setup['provider'] as String? ?? providerKey!,
+                          agent: path['agent'] as String,
+                          model: path['model'] as String,
+                          tr: tr,
+                        ),
+                      ),
+                    ),
+                ],
               ),
           ],
         ],

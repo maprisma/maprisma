@@ -115,6 +115,7 @@ void main() {
     CoreClient client, {
     bool compact = false,
     bool eligible = true,
+    String agent = 'pi',
   }) => page(
     SetupPanel(
       client: client,
@@ -124,7 +125,7 @@ void main() {
       setup: {
         'provider': 'llama.cpp',
         'paths': [
-          {'agent': 'pi', 'model': 'Qwen', 'benchmark': eligible},
+          {'agent': agent, 'model': 'Qwen', 'benchmark': eligible},
           {'agent': 'unused', 'model': 'Other'},
         ],
       },
@@ -308,4 +309,194 @@ void main() {
       }
     },
   );
+
+  const sessionResult = {
+    'agent': 'pi',
+    'model': 'Qwen',
+    'goal': 'session',
+    'turns': [
+      {'ms': 310, 'startup_ms': 210, 'correct': true},
+      {'ms': 95, 'correct': true},
+      {'ms': 83, 'correct': true},
+    ],
+    'advice': 'keep',
+  };
+  testWidgets('only Pi offers follow-up replies and never fills a draft', (
+    tester,
+  ) async {
+    final client = CoreClient.fromCall((method, params) async {
+      if (method == 'models.benchmark') {
+        expect(params['goal'], 'session');
+        return {'task': 'run'};
+      }
+      return {'state': 'done', 'result': sessionResult};
+    });
+    for (final agent in ['hermes', 'pi']) {
+      await tester.pumpWidget(benchmark(client, agent: agent));
+      await tester.tap(find.text('Benchmark'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Test scores stay'), findsOneWidget);
+      await tester.tap(find.text('Everyday use'));
+      await tester.pumpAndSettle();
+      if (agent == 'hermes') {
+        expect(find.text('Follow-up replies'), findsNothing);
+        await tester.tap(find.text('Everyday use').last);
+      } else {
+        await tester.tap(find.text('Follow-up replies').last);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('temporary Pi session'), findsOneWidget);
+        await tester.tap(find.text('Run benchmark'));
+        await tester.pumpAndSettle();
+        expect(find.text('First reply'), findsOneWidget);
+        expect(find.textContaining('Agent startup 210 ms'), findsOneWidget);
+        expect(find.text('Follow-up reply 2'), findsOneWidget);
+        expect(
+          find.textContaining('Both follow-ups were faster'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('83 ms'), findsOneWidget);
+        expect(find.text('Use goal in draft'), findsNothing);
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets(
+    'test history labels past setups and suggests only from current evidence',
+    (tester) async {
+      final calls = <String>[];
+      final client = CoreClient.fromCall((method, params) async {
+        calls.add(method);
+        if (method == 'models.scenarios') {
+          expect(params, {'agent': 'pi', 'key': 'llamacpp', 'model': 'Qwen'});
+          return {'task': 'read'};
+        }
+        return {
+          'state': 'done',
+          'result': {
+            'entries': [
+              {
+                'goal': 'session',
+                'note': 'Avoid cold starts',
+                'runs': [
+                  {'at': 2000, 'current': true, 'result': sessionResult},
+                  {
+                    'at': 1000,
+                    'current': false,
+                    'result': {'advice': 'tools'},
+                  },
+                ],
+              },
+              {
+                'goal': 'fast',
+                'note': '',
+                'runs': [
+                  {
+                    'at': 500,
+                    'current': false,
+                    'result': {'advice': 'accuracy'},
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      });
+      await tester.pumpWidget(benchmark(client, compact: true));
+      expect(calls, isEmpty);
+      await tester.tap(find.text('Test history and notes · pi · Qwen'));
+      await tester.pumpAndSettle();
+      expect(calls, ['models.scenarios', 'tasks.status']);
+      expect(find.text('Avoid cold starts'), findsOneWidget);
+      expect(
+        find.textContaining('Both follow-ups were faster'),
+        findsOneWidget,
+      );
+      expect(find.text('Earlier setup'), findsOneWidget);
+      expect(find.textContaining('file tools'), findsNothing);
+      await tester.ensureVisible(find.text('Current setup'));
+      await tester.tap(find.text('Current setup'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('310 ms'), findsOneWidget);
+      await tester.ensureVisible(find.text('Follow-up replies'));
+      await tester.tap(find.text('Follow-up replies'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Quick replies').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Avoid cold starts'), findsNothing);
+      expect(find.text('Suggestions'), findsNothing);
+      expect(find.text('Earlier setup'), findsOneWidget);
+      expect(find.text('Use goal in draft'), findsNothing);
+      expect(calls, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'history allows local notes without a live test, retains failed edits and deletes on save',
+    (tester) async {
+      final notes = <Map>[];
+      final client = CoreClient.fromCall((method, params) async {
+        if (method == 'models.scenarios') return {'task': 'read'};
+        if (method == 'models.scenario_note') {
+          notes.add(params);
+          return {'saved': notes.length > 1};
+        }
+        return {
+          'state': 'done',
+          'result': {'entries': []},
+        };
+      });
+      await tester.pumpWidget(benchmark(client, eligible: false));
+      expect(find.text('Benchmark'), findsNothing);
+      await tester.tap(find.text('Test history and notes'));
+      await tester.pumpAndSettle();
+      expect(find.text('No tests for this goal yet.'), findsOneWidget);
+      final editor = find.byWidgetPredicate(
+        (w) => w is TextField && w.maxLength == 500,
+      );
+      await tester.enterText(editor, 'Prioritize document size');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save note'));
+      await tester.pumpAndSettle();
+      expect(find.text('Could not save your note.'), findsOneWidget);
+      expect(find.text('Prioritize document size'), findsOneWidget);
+      await tester.tap(find.text('Save note'));
+      await tester.pumpAndSettle();
+      expect(notes.last, {
+        'key': 'llamacpp',
+        'agent': 'pi',
+        'model': 'Qwen',
+        'goal': 'balanced',
+        'note': 'Prioritize document size',
+      });
+      await tester.enterText(editor, '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete note'));
+      await tester.pumpAndSettle();
+      expect(notes.last['note'], '');
+      expect(notes, hasLength(3));
+      expect(find.text('Close'), findsOneWidget);
+    },
+  );
+
+  testWidgets('closing test history cancels late task handles', (tester) async {
+    final handle = Completer<Map<String, dynamic>>();
+    final calls = <String>[];
+    final client = CoreClient.fromCall((method, params) async {
+      calls.add(method);
+      if (method == 'models.scenarios') return handle.future;
+      return {};
+    });
+    await tester.pumpWidget(benchmark(client));
+    await tester.tap(find.text('Test history and notes'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    handle.complete({'task': 'read'});
+    await tester.pump();
+    expect(calls, ['models.scenarios', 'tasks.cancel']);
+  });
 }

@@ -4494,5 +4494,22 @@
   "There is not enough memory to compare these contexts safely.": "Der verfügbare Speicher reicht nicht aus, um diese Kontextgrößen sicher zu vergleichen.",
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Prüfe drei Codes in immer längeren Beispieldokumenten, direkt und über den Agenten. Der Test endet beim ersten verfehlten Code oder beim Erreichen der Kontextgrenze.",
   "Agent startup": "Agentenstart",
-  "Document sample": "Beispieldokument"
+  "Document sample": "Beispieldokument",
+  "Both follow-ups were faster in this test. Keep Pi open for related questions.": "Beide Folgeantworten waren in diesem Test schneller. Lass Pi für zusammenhängende Fragen geöffnet.",
+  "The test finished, but its scores could not be saved.": "Der Test ist abgeschlossen, aber die Ergebnisse konnten nicht gespeichert werden.",
+  "Test history and notes": "Testverlauf und Notizen",
+  "Follow-up replies": "Folgeantworten",
+  "First reply": "Erste Antwort",
+  "Follow-up reply": "Folgeantwort",
+  "Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.": "Vergleiche die erste Antwort mit zwei Folgeantworten in derselben temporären Pi-Sitzung. Werkzeuge sind deaktiviert.",
+  "Test scores stay on this PC. Prompts and replies are never saved.": "Die Testergebnisse bleiben auf diesem PC. Eingaben und Antworten werden nie gespeichert.",
+  "Current setup": "Aktuelle Einrichtung",
+  "Earlier setup": "Frühere Einrichtung",
+  "No tests for this goal yet.": "Für dieses Ziel gibt es noch keine Tests.",
+  "Your note for this goal": "Deine Notiz zu diesem Ziel",
+  "Notes stay on this PC and are never sent to the model.": "Notizen bleiben auf diesem PC und werden nie an das Modell gesendet.",
+  "Could not load test history.": "Der Testverlauf konnte nicht geladen werden.",
+  "Could not save your note.": "Deine Notiz konnte nicht gespeichert werden.",
+  "Save note": "Notiz speichern",
+  "Delete note": "Notiz löschen"
 }

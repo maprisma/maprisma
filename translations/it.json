@@ -4494,5 +4494,22 @@
   "There is not enough memory to compare these contexts safely.": "La memoria disponibile non è sufficiente per confrontare questi contesti in sicurezza.",
   "Check three codes in progressively longer sample documents, directly and through the agent. The test stops at the first missed code or context limit.": "Verifica tre codici in documenti di esempio sempre più lunghi, direttamente e tramite l’agente. Il test si ferma al primo codice mancante o errato o al raggiungimento del limite di contesto.",
   "Agent startup": "Avvio dell’agente",
-  "Document sample": "Documento di esempio"
+  "Document sample": "Documento di esempio",
+  "Both follow-ups were faster in this test. Keep Pi open for related questions.": "In questo test entrambe le risposte successive sono state più rapide. Tieni aperto Pi per le domande correlate.",
+  "The test finished, but its scores could not be saved.": "Il test è terminato, ma non è stato possibile salvare i risultati.",
+  "Test history and notes": "Cronologia dei test e note",
+  "Follow-up replies": "Risposte successive",
+  "First reply": "Prima risposta",
+  "Follow-up reply": "Risposta successiva",
+  "Compare the first reply with two follow-ups in one temporary Pi session. Tools are off.": "Confronta la prima risposta con le due successive nella stessa sessione temporanea di Pi. Gli strumenti sono disattivati.",
+  "Test scores stay on this PC. Prompts and replies are never saved.": "I risultati dei test restano su questo PC. Le richieste e le risposte non vengono mai salvate.",
+  "Current setup": "Configurazione attuale",
+  "Earlier setup": "Configurazione precedente",
+  "No tests for this goal yet.": "Ancora nessun test per questo obiettivo.",
+  "Your note for this goal": "La tua nota per questo obiettivo",
+  "Notes stay on this PC and are never sent to the model.": "Le note restano su questo PC e non vengono mai inviate al modello.",
+  "Could not load test history.": "Impossibile caricare la cronologia dei test.",
+  "Could not save your note.": "Impossibile salvare la nota.",
+  "Save note": "Salva nota",
+  "Delete note": "Elimina nota"
 }
