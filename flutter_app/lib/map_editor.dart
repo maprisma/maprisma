@@ -1,3 +1,4 @@
+import 'setup_view.dart';
 import 'dart:async' show FutureOr, unawaited;
 
 import 'package:flutter/foundation.dart' show listEquals, mapEquals;
@@ -1739,6 +1740,15 @@ class _MapEditorState extends State<MapEditor>
                                     Positioned.fill(
                                       child: GestureDetector(
                                         behavior: HitTestBehavior.opaque,
+                                        onSecondaryTapUp: (d) {
+                                          final edge = layout
+                                              .lineAt(d.localPosition)
+                                              ?.edge;
+                                          if (edge != null &&
+                                              setupConnection(edge) != null) {
+                                            widget.onEdit({'setup': edge});
+                                          }
+                                        },
                                         onTapUp: (d) {
                                           if (_source != null) {
                                             _drop(null);

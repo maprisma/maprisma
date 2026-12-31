@@ -1,3 +1,4 @@
+import 'setup_view.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
@@ -2172,6 +2173,121 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
+  Future<void> _setupMenu({
+    String? agent,
+    String? key,
+    Map<String, dynamic>? node,
+  }) async {
+    if (_busy || !mounted) return;
+    final choice = await _review(
+      () => showModalBottomSheet<String>(
+        context: _navigator.currentContext!,
+        builder: (sheet) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  [agent, key].whereType<String>().join(' → '),
+                  style: Theme.of(sheet).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                SetupActions(
+                  tr: tr,
+                  agent: agent != null,
+                  onChoose: (id) => Navigator.pop(sheet, id),
+                ),
+                if (node != null)
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheet, 'details'),
+                    child: Text(tr('Details')),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'details' && node != null) {
+      _aiNode(node);
+      return;
+    }
+    await _openSetup(choice, agent: agent, key: key);
+  }
+
+  Future<void> _openSetup(String choice, {String? agent, String? key}) async {
+    if (_busy || !mounted) return;
+    final keys = key != null ? [key] : setupProviders(_mapGraph, agent!);
+    if (keys.isEmpty) return;
+    final selected = keys.length == 1
+        ? keys.single
+        : await _review(
+            () => showDialog<String>(
+              context: _navigator.currentContext!,
+              builder: (dialog) => SimpleDialog(
+                title: Text(tr('Choose a local provider')),
+                children: [
+                  for (final id in keys)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialog, id),
+                      child: Text(
+                        '${(_mapGraph['nodes'] as List).whereType<Map>().where((n) => n['id'] == 'runtime:$id').firstOrNull?['label'] ?? id}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+    if (selected == null || !mounted || _busy) return;
+    final runtime = await _localRuntime(selected);
+    if (!mounted || _busy) return;
+    if (runtime == null || runtime['installed'] != true) {
+      _actionFailed();
+      return;
+    }
+    final provider = Map<String, dynamic>.from(runtime);
+    if (choice == 'diagnose' || runtime['configurable'] != true) {
+      await _providerDiagnostics(provider, agent: agent);
+    } else {
+      await _performance(provider, agent: agent);
+    }
+  }
+
+  Future<Map<String, dynamic>> _setupFacts(
+    String key,
+    String provider,
+    String? agent,
+  ) async {
+    try {
+      final result = await _awaitTask(
+        'models.setup',
+        await _client.modelsSetup(key: key, agent: agent),
+      );
+      return {...result, 'provider': provider, 'selectedAgent': ?agent};
+    } catch (_) {
+      return {'unavailable': true, 'selectedAgent': ?agent};
+    }
+  }
+
+  /// Resolve a unique exact model for an agent. Never silently pick a
+  /// different installed model when a connection disappeared or is ambiguous.
+  String? _boundModel(Map setup) {
+    final paths = (setup['paths'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    final active = paths.where((p) => p['active'] == true);
+    final choices = active.isEmpty ? paths : active;
+    if (choices.any((p) => p['available'] == false)) return null;
+    final names = choices.map((p) => p['model']).toSet();
+    if (names.length != 1 || names.single is! String || names.single == '') {
+      return null;
+    }
+    return names.single as String;
+  }
+
   void _nodeMenu(BuildContext context, Map<String, dynamic> node) {
     final id = (node['id'] as String).split(':').skip(1).join(':');
     final item = _addons
@@ -2182,11 +2298,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _addonMenu(
         context,
         item,
+        setupNode: node,
         activityCommand: node['kind'] == 'agent' ? id : null,
         activityInstance: instances?.length == 1
             ? instances!.single['id'] as String?
             : null,
       );
+    } else if (node['kind'] == 'agent' &&
+        setupProviders(_mapGraph, id).isNotEmpty) {
+      unawaited(_setupMenu(agent: id, node: node));
+    } else if (node['kind'] == 'runtime' && node['status'] != 'missing') {
+      unawaited(_setupMenu(key: id, node: node));
     } else {
       _aiNode(node);
     }
@@ -2196,6 +2318,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     BuildContext context,
     Map<String, dynamic> item, {
     String? activityCommand,
+    Map<String, dynamic>? setupNode,
     String? activityInstance,
   }) async {
     final update = (_addonEntries ?? [])
@@ -2210,6 +2333,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     // while it is open.
     final terminals = Listenable.merge(_terminals);
     final provides = (item['provides'] as List? ?? const []);
+    final setupKey =
+        setupNode?['kind'] == 'runtime' && setupNode?['status'] != 'missing'
+        ? '${setupNode!['id']}'.substring(8)
+        : null;
+    final hasSetup =
+        setupKey != null ||
+        activityCommand != null &&
+            setupProviders(_mapGraph, activityCommand).isNotEmpty;
     final configurableRuntime = (_providers['local'] as List? ?? const [])
         .cast<Map>()
         .where((r) => provides.contains(r['key']) && r['configurable'] == true)
@@ -2235,8 +2366,15 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                     '${item['name']} · ${item['version']}',
                     style: Theme.of(sheet).textTheme.titleLarge,
                   ),
+                  if (hasSetup)
+                    SetupActions(
+                      tr: tr,
+                      agent: activityCommand != null,
+                      enabled: !_busy,
+                      onChoose: (id) => Navigator.pop(sheet, id),
+                    ),
                   AddonDetails(item: item, tr: tr),
-                  if (configurableRuntime != null)
+                  if (configurableRuntime != null && !hasSetup)
                     TextButton.icon(
                       icon: const Icon(Icons.speed),
                       onPressed: blocked
@@ -2344,6 +2482,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         ),
       ),
     );
+    if ((choice == 'diagnose' || choice == 'tune') && hasSetup) {
+      await _openSetup(choice!, agent: activityCommand, key: setupKey);
+      return;
+    }
     if (choice == 'configuration' && configurableRuntime != null) {
       await _performance(Map<String, dynamic>.from(configurableRuntime));
       return;
@@ -2622,11 +2764,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   void _configurationApplied(Map<String, dynamic> draft, {String? undo}) {
     final model = draft['model'],
         profile = draft['profile'],
-        source = draft['_source_proposal'];
+        source = draft['_source_proposal'],
+        bound = draft['_bound'];
     draft.clear();
     if (model != null) draft['model'] = model;
     if (profile != null) draft['profile'] = profile;
     if (source != null) draft['_source_proposal'] = source;
+    if (bound != null) draft['_bound'] = bound;
     draft['_reload'] = true;
     if (undo != null) draft['_undo'] = undo;
   }
@@ -2699,7 +2843,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   /// Diagnostics only reads status and previously recorded measurements.
-  Future<void> _providerDiagnostics(Map<String, dynamic> runtime) async {
+  Future<void> _providerDiagnostics(
+    Map<String, dynamic> runtime, {
+    String? agent,
+  }) async {
     if (_busy) return;
     final key = runtime['key'] as String;
     final title = '${tr('Diagnostics')} · ${runtime['name']}';
@@ -2750,6 +2897,23 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             // Diagnostics remain available when the driver cannot be queried.
           }
         }
+        if (runtime['installed'] == true) {
+          if (runtime['configurable'] == true) {
+            final setup = await _setupFacts(key, '${runtime['name']}', agent);
+            facts['setup'] = setup;
+            if (agent != null) {
+              facts['agentBound'] = true;
+              selected = _boundModel(setup);
+            }
+          }
+          if (Platform.isLinux) {
+            try {
+              facts['monitor'] = await _client.modelsMonitor(key: key);
+            } catch (_) {
+              // An older core may not expose sensors.
+            }
+          }
+        }
         facts['provider'] = runtime;
         facts['selectedModel'] = selected;
       } catch (error) {
@@ -2785,31 +2949,107 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   Future<void> _performance(
     Map<String, dynamic> runtime, {
+    String? agent,
     Map<String, dynamic>? prefill,
   }) async {
     if (_busy) return;
     final key = '${runtime['key']}',
-        draft = _configurationDraft('${runtime['key']}', prefill);
-    Map<String, dynamic> facts;
-    setState(() {
-      _busy = true;
-      _card = TaskCardSpec(
-        title: '${tr('Tune for this PC')} · ${runtime['name']}',
-        closable: false,
-        child: const Center(child: CircularProgressIndicator()),
-      );
-    });
-    try {
-      facts = await _readConfiguration(key, draft);
-    } catch (error) {
-      if (mounted) {
-        setState(() => _card = null);
-        _actionFailed(error);
+        draft = agent == null
+            ? _configurationDraft(key, prefill)
+            : _configurationDrafts.putIfAbsent(
+                'agent:$agent:$key',
+                () => <String, dynamic>{},
+              );
+    late Map<String, dynamic> facts;
+    Future<T> loading<T>(Future<T> Function() read) async {
+      setState(() {
+        _busy = true;
+        _card = TaskCardSpec(
+          title: '${tr('Tune for this PC')} · ${runtime['name']}',
+          closable: false,
+          child: const Center(child: CircularProgressIndicator()),
+        );
+      });
+      try {
+        return await read();
+      } finally {
+        if (mounted)
+          setState(() {
+            _card = null;
+            _busy = false;
+          });
       }
-      return;
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
+
+    Future<Map<String, dynamic>> readBound() async {
+      final setup = await _setupFacts(key, '${runtime['name']}', agent);
+      final model = agent == null ? null : _boundModel(setup);
+      if (agent != null && model == null) {
+        throw StateError('unresolved binding');
+      }
+      if (agent != null && draft['_bound'] != model) {
+        draft.clear();
+        draft['_bound'] = model;
+      }
+      var data = await _readConfiguration(key, draft);
+      if (model != null) {
+        final names = (data['models'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => e['name']);
+        if (!names.contains(model)) throw StateError('missing model');
+        final global = (data['schema'] as List).first['scope'] == 'global';
+        if (!global && data['model'] != model) {
+          draft
+            ..clear()
+            ..['model'] = model
+            ..['_bound'] = model;
+          data = await _readConfiguration(key, draft);
+          if (data['model'] != model) throw StateError('changed model');
+        }
+        data['testModel'] = model;
+      }
+      data['setup'] = setup;
+      return data;
+    }
+
+    Future<bool> reload() async {
+      try {
+        facts = await loading(readBound);
+        return mounted;
+      } catch (error) {
+        if (mounted && (_backend?.isConnected ?? false)) {
+          if (agent != null && error is StateError) {
+            await _providerDiagnostics(runtime, agent: agent);
+          } else {
+            _actionFailed(error);
+          }
+        }
+        return false;
+      }
+    }
+
+    var lostBinding = false;
+    Future<List<String>?> reviewSetup() async {
+      final observed = await loading(
+        () => _setupFacts(key, '${runtime['name']}', agent),
+      );
+      if (!mounted) return null;
+      if (agent != null && _boundModel(observed) != draft['_bound']) {
+        lostBinding = true;
+        await _providerDiagnostics(runtime, agent: agent);
+        return null;
+      }
+      final peers = (observed['shared'] as List? ?? const [])
+          .whereType<String>();
+      return [
+        if (observed['unavailable'] == true)
+          tr('Connection details unavailable. Refresh the map.'),
+        if (peers.isNotEmpty)
+          "${tr('Agents using this provider')} · ${peers.join(', ')}",
+      ];
+    }
+
+    if (!await reload()) return;
     while (mounted) {
       Map<String, dynamic>? preview, options;
       String? undo;
@@ -2849,6 +3089,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       var refresh = false, preserveDraft = false;
       String? applyUndo;
       if (preview != null) {
+        final notes = await reviewSetup();
+        if (notes == null || !mounted) return;
+        preview = {
+          ...preview!,
+          'notes': [...notes, ...?preview!['notes'] as List?],
+        };
         refresh = await _connectionPreview(
           const {},
           method: 'models.config_preview',
@@ -2864,9 +3110,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             key,
             tune,
             draft['profile'] as String? ?? 'balanced',
+            reviewSetup: reviewSetup,
           );
           return null;
         });
+        if (lostBinding) return;
         refresh = true;
       } else {
         return;
@@ -2874,12 +3122,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (!mounted || !(_backend?.isConnected ?? false)) return;
       if (refresh) {
         if (!preserveDraft) _configurationApplied(draft, undo: applyUndo);
-        try {
-          facts = await _readConfiguration(key, draft);
-        } catch (error) {
-          if (mounted && (_backend?.isConnected ?? false)) _actionFailed(error);
-          return;
-        }
+        if (!await reload()) return;
       }
     }
   }
@@ -5573,8 +5816,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   Future<bool> _measureAndTune(
     String key,
     List<String>? models,
-    String goal,
-  ) async {
+    String goal, {
+    Future<List<String>?> Function()? reviewSetup,
+  }) async {
     if (_busy) return false;
     final title = tr('Measure and tune');
     Map<String, dynamic>? plan;
@@ -5628,11 +5872,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       return false;
     }
     if (plan['plan'] is! String) return false;
+    final notes = reviewSetup == null ? const <String>[] : await reviewSetup();
+    if (!mounted || notes == null) return false;
     return _connectionPreview(
       const {},
       ready: {
         ...plan,
-        'notes': [..._tuneLines(plan), ...(plan['notes'] as List? ?? const [])],
+        'notes': [
+          ...notes,
+          ..._tuneLines(plan),
+          ...(plan['notes'] as List? ?? const []),
+        ],
       },
     );
   }
@@ -5911,6 +6161,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _mapEdit(Map<String, dynamic> edit) async {
+    if (edit['setup'] case final Map edge) {
+      final path = setupConnection(edge);
+      if (path != null) await _setupMenu(agent: path.agent, key: path.key);
+      return;
+    }
     final nodes = {
       for (final n in (_mapGraph['nodes'] as List).cast<Map<String, dynamic>>())
         n['id'] as String: n,

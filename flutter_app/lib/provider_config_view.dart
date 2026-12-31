@@ -1,3 +1,4 @@
+import 'setup_view.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -91,6 +92,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   void initState() {
     super.initState();
     _facts = draft['_facts'] as Map<String, dynamic>? ?? widget.facts;
+    _testModel = widget.facts['testModel'] as String?;
     draft.putIfAbsent('values', () => <String, dynamic>{});
     draft['values'] = Map<String, dynamic>.from(draft['values'] as Map);
     _helper = helpers.firstOrNull?['command'] as String?;
@@ -160,6 +162,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
+  bool get _agentBound => widget.facts['testModel'] is String;
   String? _testModel;
   Map<String, dynamic>? _measurement;
   bool _measuring = false;
@@ -204,7 +207,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           in (_facts['models'] as List? ?? const []).whereType<Map>())
         if (entry['name'] is String) entry['name'] as String,
     ];
-    if (names.isEmpty || profile == 'several_agents') {
+    if (names.isEmpty || _missingModel || profile == 'several_agents') {
       return const SizedBox.shrink();
     }
     final global = schema.first['scope'] == 'global';
@@ -234,7 +237,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                     child: Text(name, overflow: TextOverflow.ellipsis),
                   ),
               ],
-              onChanged: _working
+              onChanged: _working || _agentBound
                   ? null
                   : (v) => setState(() {
                       _testModel = v;
@@ -415,7 +418,13 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   bool get _missingModel =>
-      schema.firstOrNull?['scope'] == 'per_model' && model.isEmpty;
+      (schema.firstOrNull?['scope'] == 'per_model' && model.isEmpty) ||
+      (_agentBound &&
+          (schema.firstOrNull?['scope'] == 'global'
+              ? !(_facts['models'] as List? ?? const []).whereType<Map>().any(
+                  (item) => item['name'] == _testModel,
+                )
+              : model != _testModel));
   void _validate({bool rebuild = true}) {
     _debounce?.cancel();
     final generation = ++_validation;
@@ -505,6 +514,11 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       'long_context': (
         'Large documents',
         'Compress stored text where supported. More fits, but answers may be less precise.',
+      ),
+      'coding': ('Coding', 'Favor prompt processing for code and tool output.'),
+      'quiet': (
+        'Cool and quiet',
+        'Reduce CPU threads and batch sizes where supported.',
       ),
       'several_agents': (
         'Several agents',
@@ -672,7 +686,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 child: Text(tr('Advanced')),
               ),
           ],
-          if (widget.onTune != null && !batch)
+          if (widget.onTune != null && !batch && profile != 'quiet')
             Text(
               tr(
                 'Measure and tune tests one request at a time with the GPU idle. Review the result before applying it.',
@@ -1283,6 +1297,8 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.facts['setup'] case final Map setup)
+              SetupPanel(setup: setup, tr: tr, compact: true),
             SectionCard(
               child: Wrap(
                 spacing: AppSpace.xl,
@@ -1324,7 +1340,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                         ),
                       ),
                   ],
-                  onChanged: _working
+                  onChanged: _working || _agentBound
                       ? null
                       : (v) {
                           if (v != null) _load(v, profile, fill: true);
@@ -1451,7 +1467,9 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           ],
         ),
         actions: [
-          if (widget.onTune != null && profile != 'several_agents')
+          if (widget.onTune != null &&
+              profile != 'several_agents' &&
+              profile != 'quiet')
             TextButton(
               key: const ValueKey('tune-all'),
               onPressed: _working || _missingModel
@@ -1497,6 +1515,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               onPressed:
                   _working ||
                       _checking ||
+                      _missingModel ||
                       errors.isNotEmpty ||
                       !changed ||
                       needsConsent

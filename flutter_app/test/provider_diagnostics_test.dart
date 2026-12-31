@@ -64,6 +64,20 @@ void main() {
     }
   });
 
+  testWidgets('agent diagnostics use only the bound model', (tester) async {
+    for (final name in ['small', 'absent', null]) {
+      await tester.pumpWidget(
+        page({...snapshot, 'agentBound': true, 'selectedModel': name}),
+      );
+      expect(find.byType(DropdownButton<String>), findsNothing);
+      expect(find.text('420'), findsNothing);
+      expect(
+        find.text('small'),
+        name == 'small' ? findsOneWidget : findsNothing,
+      );
+    }
+  });
+
   testWidgets('never reports stale results or makes up memory readings', (
     tester,
   ) async {

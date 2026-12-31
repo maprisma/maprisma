@@ -1,3 +1,4 @@
+import 'setup_view.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'provider_config_view.dart';
@@ -481,9 +482,13 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
       ),
     };
     final measured = _byName(facts['measurements']);
-    final selected = _selected ?? facts['selectedModel'] as String?;
+    final selected =
+        (facts['agentBound'] == true ? null : _selected) ??
+        facts['selectedModel'] as String?;
     final model = names.contains(selected)
         ? selected
+        : facts['agentBound'] == true
+        ? null
         : names.where(measured.containsKey).firstOrNull ?? names.firstOrNull;
     final info = details[model];
     final size = info?['size'] as num? ?? 0;
@@ -521,6 +526,9 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
       ],
     );
     return group([
+      if (facts['setup'] case final Map setup) SetupPanel(setup: setup, tr: tr),
+      if (facts['monitor'] case final Map monitor)
+        HardwareReadings(monitor: monitor, tr: tr),
       SectionCard(
         child: group([
           actions([
@@ -570,13 +578,13 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
             'Run strata launch to choose a model, tune it and save a launch preset.',
           ),
         )
-      else if (installed && model == null)
+      else if (installed && model == null && names.isEmpty)
         Text(tr('Add a local model to check its performance.')),
       if (installed && model != null) ...[
         SectionCard(
           title: tr('Model'),
           child: group([
-            if (names.length > 1)
+            if (names.length > 1 && facts['agentBound'] != true)
               DropdownButton<String>(
                 isExpanded: true,
                 value: model,

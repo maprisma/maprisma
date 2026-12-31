@@ -962,6 +962,27 @@ void main() {
     await mount(tester, edits: [], graph: graph);
     expect(card, findsNothing);
   });
+  testWidgets('a secondary click on a local connection requests setup only', (
+    tester,
+  ) async {
+    final edits = <Map<String, dynamic>>[];
+    final graph = fixtureGraph();
+    (graph['edges'] as List).removeWhere((e) => e['kind'] == 'default');
+    await mount(tester, edits: edits, graph: graph);
+    final hooks = find.byTooltip(
+      'Move this connection to another compatible box, or to empty space to disconnect.',
+    );
+    await tester.tap(find.text('agent:a'));
+    await tester.pumpAndSettle();
+    final onLine = tester.getCenter(hooks.first);
+    await tester.tap(find.text('agent:a'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(onLine, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    expect(edits.single.keys, ['setup']);
+    expect(edits.single['setup']['target'], 'runtime:r');
+    expect(hooks, findsNothing);
+  });
   testWidgets('a click on a line shows its hook; empty space hides it', (
     tester,
   ) async {

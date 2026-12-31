@@ -153,6 +153,44 @@ void main() {
   }
 
   testWidgets(
+    'Agent uses the connected Ollama model and never falls back to the first model',
+    (tester) async {
+      facts = configurationFixture('ollama');
+      (facts['models'] as List).add({'name': 'Second model'});
+      facts['testModel'] = 'Second model';
+      facts['setup'] = {
+        'shared': ['pi', 'hermes'],
+        'selectedAgent': 'pi',
+        'paths': [
+          {'agent': 'pi', 'model': 'Second model'},
+        ],
+      };
+      await mount(tester);
+      expect(find.textContaining('pi, hermes'), findsOneWidget);
+      final selector = find.byKey(
+        const ValueKey('benchmark-model-Second model'),
+      );
+      expect(selector, findsOneWidget);
+      expect(
+        tester.widget<DropdownButtonFormField<String>>(selector).onChanged,
+        isNull,
+      );
+      await tap(tester, const ValueKey('provider-measure'));
+      expect(
+        calls.where((c) => c.$1 == 'models.measure').single.$2['model'],
+        'Second model',
+      );
+      // Simulate a rescan where only the first model remains.
+      await tap(tester, const ValueKey('profile-coding'));
+      expect(draft['profile'], 'coding');
+      expect(find.byKey(const ValueKey('provider-measure')), findsNothing);
+      await tap(tester, const ValueKey('profile-quiet'));
+      expect(draft['profile'], 'quiet');
+      expect(find.byKey(const ValueKey('provider-measure')), findsNothing);
+    },
+  );
+
+  testWidgets(
     'Ollama measures the chosen model and changes only the draft on request',
     (tester) async {
       facts = configurationFixture('ollama');
