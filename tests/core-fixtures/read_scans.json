@@ -316,7 +316,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -336,7 +336,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -875,7 +875,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -895,7 +895,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1072,7 +1072,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1092,7 +1092,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1441,7 +1441,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1461,7 +1461,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1711,7 +1711,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -1731,7 +1731,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2060,7 +2060,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2080,7 +2080,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2634,7 +2634,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2654,7 +2654,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2905,7 +2905,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -2925,7 +2925,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -3566,7 +3566,7 @@
     },
     {
      "path": ".local/bin/hermes",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.hermes/\nexit 99\n",
      "mode": "0700"
     },
     {
@@ -3586,7 +3586,7 @@
     },
     {
      "path": ".local/bin/openclaw",
-     "content": "#!/bin/sh\nexit 99\n",
+     "content": "#!/bin/sh\n# ~/.openclaw/\nexit 99\n",
      "mode": "0700"
     },
     {

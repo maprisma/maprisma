@@ -506,6 +506,7 @@ final class ConfigMath {
     if (verified.isNotEmpty &&
         profile != 'several_agents' &&
         profile != 'long_context' &&
+        profile != 'quiet' &&
         (profile != 'sustained' || configInt(verified['ubatch']) <= 256) &&
         configInt(verified['used']) + configInt(verified['reserve']) <=
             gpuAvailable(values)) {
@@ -642,25 +643,32 @@ final class ConfigMath {
         'Fraction of model layers that fits on the graphics card',
       );
     }
+    final quiet = profile == 'quiet';
     put(
       'threads',
-      layers < totalLayers
+      quiet
+          ? math.max(1, configInt(hardware['physical_cores'], 2) ~/ 2)
+          : layers < totalLayers
           ? configInt(hardware['physical_cores'], 1)
           : math.min(
               configInt(field('threads')?['default'], 4),
               configInt(hardware['logical_cores'], 4),
             ),
-      layers < totalLayers
+      quiet
+          ? 'Cool and quiet'
+          : layers < totalLayers
           ? 'Use physical cores for CPU work'
           : 'Engine default',
-      source: layers < totalLayers ? 'calculated' : 'default',
+      source: quiet || layers < totalLayers ? 'calculated' : 'default',
     );
-    put('batch', 2048, 'Read prompt tokens in batches');
+    put('batch', quiet ? 512 : 2048, 'Read prompt tokens in batches');
     put(
       'ubatch',
-      profile == 'sustained'
+      quiet
+          ? 128
+          : profile == 'sustained'
           ? 256
-          : profile == 'fast'
+          : profile == 'fast' || profile == 'coding'
           ? 1024
           : 512,
       'Keep the physical batch within the logical batch',
@@ -738,6 +746,7 @@ final class ConfigMath {
       values[key] = current[key] ?? effective(const {})[key];
     }
     if (measuredContext &&
+        profile != 'quiet' &&
         (profile != 'sustained' || configInt(measured['ubatch']) <= 256)) {
       put(
         'ubatch',

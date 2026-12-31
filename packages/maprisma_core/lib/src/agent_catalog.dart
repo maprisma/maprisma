@@ -224,21 +224,91 @@ final class AgentCatalog {
     }
   }
 
-  String? miseInstall(String spec) {
-    for (final name in installCandidates(spec)) {
-      final path = files.expand('~/.local/share/mise/installs/$name');
-      if (FileSystemEntity.typeSync(path, followLinks: false) !=
-          FileSystemEntityType.directory) {
-        continue;
+  // Read only global mise configuration. Project settings and inactive tools
+  // must never cause a new executable to be selected by a map scan.
+  Iterable<String> _miseRoots(String spec) sync* {
+    yield files.expand('~/.local/share/mise/installs');
+    if (!Platform.isLinux) return;
+    final env = files.identity.environment;
+    final override = env['MISE_CONFIG_DIR'] ?? '';
+    final xdg = env['XDG_CONFIG_HOME'] ?? '';
+    final dir = p.isAbsolute(override)
+        ? override
+        : p.join(p.isAbsolute(xdg) ? xdg : files.expand('~/.config'), 'mise');
+    final config = files.toml(p.join(dir, 'config.toml'));
+    final settings = config['settings'], tools = config['tools'];
+    if (settings is! Map || tools is! Map || !tools.containsKey(spec)) return;
+    final roots = settings['shared_install_dirs'];
+    if (roots is! List) return;
+    for (final root in roots.take(32)) {
+      if (root is String &&
+          p.isAbsolute(root) &&
+          root.length < 4096 &&
+          !root.contains(':') &&
+          !root.contains('\x00') &&
+          !p.split(root).contains('..')) {
+        yield p.normalize(root);
       }
-      if (files
-          .list(path)
-          .any(
-            (p) =>
-                FileSystemEntity.typeSync(p, followLinks: false) ==
-                FileSystemEntityType.directory,
-          )) {
-        return path;
+    }
+  }
+
+  Iterable<String> _miseBins(
+    String folder,
+    String version,
+    String command,
+  ) sync* {
+    final dir = p.join(folder, version);
+    if (!Platform.isWindows && dir.contains(':')) return;
+    yield p.join(dir, '.mise-bins');
+    yield p.join(dir, 'bin');
+    yield dir;
+    yield p.join(dir, command);
+    yield p.join(dir, 'node_modules', '.bin');
+    // Some release archives retain a command_version_platform directory.
+    // Require one unambiguous directory, without following a directory link.
+    final nested = files
+        .list(dir, limit: 65)
+        .where(
+          (entry) =>
+              p.basename(entry).startsWith('${command}_${version}_') &&
+              !p.basename(entry).contains(':') &&
+              FileSystemEntity.typeSync(entry, followLinks: false) ==
+                  FileSystemEntityType.directory,
+        );
+    if (nested.length == 1) yield nested.single;
+  }
+
+  String? miseInstall(String spec, {String? command}) {
+    final names = installCandidates(spec);
+    final local = files.expand('~/.local/share/mise/installs');
+    for (final root in _miseRoots(spec)) {
+      for (final name in names) {
+        final path = p.join(root, name);
+        if (FileSystemEntity.typeSync(path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          continue;
+        }
+        final versions = files
+            .list(path)
+            .where(
+              (entry) =>
+                  FileSystemEntity.typeSync(entry, followLinks: false) ==
+                  FileSystemEntityType.directory,
+            );
+        if (versions.isEmpty) continue;
+        if (root == local) return path;
+        // A shared root may still have other systems' versions or a
+        // partially downloaded tool. Require a real executable here.
+        final version = miseVersion(path);
+        if (command == null ||
+            version.isEmpty ||
+            !versions.contains(p.join(path, version))) {
+          continue;
+        }
+        for (final bin in _miseBins(path, version, command)) {
+          final program = whichIn(command, bin);
+          if (program != null && !lazyLauncher(program)) return path;
+        }
       }
     }
     return null;
@@ -270,7 +340,7 @@ final class AgentCatalog {
     return candidates.isEmpty ? '' : p.basename(candidates.first);
   }
 
-  String? packageVersion(String name) {
+  String? packageVersion(String name, {String? requireCommand}) {
     final root = files.identity.environment['MAPRISMA_SCAN_SYSTEM_ROOT'] ?? '';
     for (final path in files.list(
       '$root/var/lib/pacman/local',
@@ -289,6 +359,29 @@ final class AgentCatalog {
         if (FileSystemEntity.typeSync(path, followLinks: false) ==
                 FileSystemEntityType.directory &&
             RegExp(r'^[0-9][0-9A-Za-z.+_\-]{0,63}$').hasMatch(version)) {
+          if (requireCommand != null) {
+            // A package can ship only a bootstrap script or desktop app.
+            // A namesake on PATH is not proof the package owns that CLI.
+            final binary = systemProgram(requireCommand);
+            if (binary == null ||
+                !p.isAbsolute(binary) ||
+                lazyLauncher(binary)) {
+              continue;
+            }
+            final relative = p.relative(
+              binary,
+              from: root.isEmpty ? '/' : root,
+            );
+            final manifest = files.text(
+              '$path/files',
+              limit: 1024 * 1024,
+              allowRootOwned: true,
+            );
+            if (manifest == null ||
+                !const LineSplitter().convert(manifest).contains(relative)) {
+              continue;
+            }
+          }
           return version;
         }
       }
@@ -443,14 +536,10 @@ final class AgentCatalog {
       if (path != null && !lazyLauncher(path)) return path;
     }
     for (final spec in {...specs, command}) {
-      final folder = miseInstall(spec);
+      final folder = miseInstall(spec, command: command);
       final version = folder == null ? '' : miseVersion(folder);
       if (version.isEmpty) continue;
-      for (final bin in [
-        p.join(folder!, version, 'bin'),
-        p.join(folder, version),
-        p.join(folder, version, command),
-      ]) {
+      for (final bin in _miseBins(folder!, version, command)) {
         if (!FileSystemEntity.isDirectorySync(bin)) continue;
         final path = whichIn(command, bin);
         if (path != null && !lazyLauncher(path)) return path;
@@ -490,14 +579,10 @@ final class AgentCatalog {
     }
     if (adapter.facts['package_only'] != true) {
       for (final spec in {...miseSpecs(adapter), command}) {
-        final folder = miseInstall(spec);
+        final folder = miseInstall(spec, command: command);
         final version = folder == null ? '' : miseVersion(folder);
         if (version.isEmpty) continue;
-        for (final bin in [
-          p.join(folder!, version, 'bin'),
-          p.join(folder, version),
-          p.join(folder, version, command),
-        ]) {
+        for (final bin in _miseBins(folder!, version, command)) {
           if (!FileSystemEntity.isDirectorySync(bin)) continue;
           final path = whichIn(command, bin);
           if (path != null && _trustedProgram(path, adapter)) return path;
@@ -587,7 +672,10 @@ final class AgentCatalog {
         if (found != null) return (true, found, 'package');
       }
       // Its recipe may install through mise first (Antigravity CLI).
-      final folder = miseInstall(a.facts['spec'] as String? ?? command);
+      final folder = miseInstall(
+        a.facts['spec'] as String? ?? command,
+        command: command,
+      );
       if (folder != null) return (true, miseVersion(folder), 'mise');
       return onSystemPath(command) ? (true, '', 'system') : (false, '', '');
     }
@@ -598,7 +686,7 @@ final class AgentCatalog {
         a == null || (a.facts['own_install_counts'] ?? true) == true && !only;
     final marks = a?.facts['install_marks'] as List? ?? const [];
     final spec = wrapperSpec(command) ?? a?.facts['spec'] as String? ?? command;
-    final folder = only ? null : miseInstall(spec);
+    final folder = only ? null : miseInstall(spec, command: command);
     if (ownInstall(command) &&
         (anything || proven(files.expand('~/.local/bin/$command'), marks))) {
       return (
@@ -611,7 +699,10 @@ final class AgentCatalog {
     // package (Omarchy 4.6 installs the agents this way).
     final package = a?.facts['package'] as String?;
     if (package != null) {
-      final found = packageVersion(package);
+      final found = packageVersion(
+        package,
+        requireCommand: !anything && marks.isNotEmpty ? command : null,
+      );
       if (found != null) return (true, found, 'package');
     }
     if (folder != null) return (true, miseVersion(folder), 'mise');

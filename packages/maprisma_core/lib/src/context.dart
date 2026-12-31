@@ -513,10 +513,61 @@ final class ContextReader {
     return lines.join();
   }
 
+  /// A router without a models directory may serve standalone named
+  /// presets. An alias need not resemble its file. Read only one explicit
+  /// declaration, never an inherited path or a prefix match in the cwd.
+  ({String file, int window})? _standalonePreset(String name) {
+    if (name.isEmpty || name == '*') return null;
+    final text = files.text(modelsIni);
+    if (text == null) return null;
+    final own = <String, String>{}, shared = <String, String>{};
+    final headers = <String>{};
+    Map<String, String>? section;
+    final header = RegExp(r'^\[([^\]]+)\]\s*(?:[#;].*)?$');
+    for (final raw in const LineSplitter().convert(text)) {
+      final line = raw.trim();
+      if (line.startsWith('[')) {
+        final key = header.firstMatch(line)?[1];
+        section = key == name
+            ? own
+            : key == '*'
+            ? shared
+            : null;
+        if (section != null && !headers.add(key!)) return null;
+        continue;
+      }
+      final split = line.indexOf('=');
+      if (section == null || split <= 0) continue;
+      final key = line.substring(0, split).trim();
+      if (!const {'model', 'ctx-size', 'parallel'}.contains(key)) continue;
+      if (section.containsKey(key)) return null;
+      section[key] = line.substring(split + 1).trim();
+    }
+    var path = own['model'] ?? '';
+    if (path.length >= 2 && path.startsWith('"') && path.endsWith('"')) {
+      path = path.substring(1, path.length - 1);
+    }
+    path = files.expand(path);
+    if (!p.isAbsolute(path) ||
+        !path.toLowerCase().endsWith('.gguf') ||
+        path.contains('\x00') ||
+        path != p.normalize(path) ||
+        Platform.isWindows && !RegExp(r'^[A-Za-z]:\\').hasMatch(path) ||
+        FileSystemEntity.typeSync(path) != FileSystemEntityType.file) {
+      return null;
+    }
+    final total = int.tryParse(own['ctx-size'] ?? '', radix: 10) ?? 0;
+    final slots =
+        int.tryParse(own['parallel'] ?? shared['parallel'] ?? '1', radix: 10) ??
+        0;
+    return (file: path, window: total > 0 && slots > 0 ? total ~/ slots : 0);
+  }
+
   /// The model's file: `<name>.gguf` first, else the first `<name>*.gguf` of a
   /// small listing (it may run while a page is built: never a whole huge
   /// folder). Regular files only (or links to them), never a FIFO.
   String? llamaModelFile(String folder, String name) {
+    if (folder.isEmpty) return _standalonePreset(name)?.file;
     final exact = p.join(folder, '$name.gguf');
     final candidates = [exact];
     if (FileSystemEntity.typeSync(exact) != FileSystemEntityType.file) {
@@ -898,8 +949,33 @@ final class ContextReader {
   ) {
     const none = (<String, int>{}, <Change>[], <Map<String, dynamic>>[]);
     if (model.isEmpty) return none;
-    final vram = vramTotal();
+    late final vram = vramTotal();
     try {
+      if (rt.key == 'llamacpp' && rt.modelsDir.isEmpty) {
+        if (!rt.models.contains(model)) return none;
+        final preset = _standalonePreset(model);
+        if (preset == null ||
+            preset.window == 0 ||
+            !rt.modelFiles.contains(preset.file)) {
+          return none;
+        }
+        final file = Platform.isWindows
+            ? preset
+                  .file // The native GGUF reader rejects reparse points.
+            : File(preset.file).resolveSymbolicLinksSync();
+        if (files.credential(file)) return none;
+        final meta = readGguf(file);
+        final arch = meta['general.architecture'];
+        final trained = meta['$arch.context_length'];
+        if (arch is! String ||
+            arch.isEmpty ||
+            trained is! int ||
+            trained <= 0) {
+          return none;
+        }
+        final window = preset.window < trained ? preset.window : trained;
+        return ({model: window}, <Change>[], <Map<String, dynamic>>[]);
+      }
       if (rt.key == 'lmstudio') {
         final entry = lmstudioEntry(model);
         final path = entry.isEmpty ? null : lmstudioDefaultsFile(entry);

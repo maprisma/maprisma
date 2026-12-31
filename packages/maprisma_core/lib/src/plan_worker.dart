@@ -50,6 +50,7 @@ import 'agent_updates.dart' show AgentUpdates;
 import 'context.dart' show ContextReader;
 import 'tuning_goals.dart';
 import 'provider_measure.dart';
+import 'setup_diagnostics.dart';
 import 'llama_tune.dart'
     show LlamaTuner, matchingTuningRecord, readTuningRecord, untunedModels;
 import 'model_hub.dart' show netFetch;
@@ -656,6 +657,19 @@ Future<int> runWorker(List<String> args) async {
       send({'type': 'result', 'result': result});
       return 0;
     }
+    if (args.isEmpty && request['operation'] == 'models.setup') {
+      final service = CoreService(migrate: false, projectSchedules: false);
+      try {
+        final result = await diagnoseSetup(
+          service.reads,
+          request['params'] as Map,
+        );
+        send({'type': 'result', 'result': result});
+        return 0;
+      } finally {
+        service.dispose();
+      }
+    }
     if (args.isEmpty && request['operation'] == 'models.measure') {
       final params = request['params'] as Map;
       final files = ScanFiles(AppIdentity());
@@ -802,7 +816,7 @@ Future<int> runWorker(List<String> args) async {
     if (args.isEmpty && request['operation'] == 'models.tune') {
       final params = request['params'] as Map;
       if (params.length != (params.containsKey('goal') ? 4 : 3) ||
-          params.containsKey('goal') && !tuningGoals.contains(params['goal']) ||
+          params.containsKey('goal') && !validLlamaGoal(params['goal']) ||
           params['models'] is! List ||
           params['models_dir'] is! String ||
           params['address'] is! String) {

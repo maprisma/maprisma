@@ -203,6 +203,8 @@ const portedRoutes = {
   'skills.web_preview',
   'models.config',
   'models.measure',
+  'models.setup',
+  'models.monitor',
   'models.config_check',
   'models.config_preview',
   'models.config_ask',
@@ -389,8 +391,10 @@ final class CoreService {
     reads,
   );
   String? migrationError;
-  late final tasks = CoreTasks(defaultWorkerCommand(identity.environment))
-    ..onEnded = growDiscovery;
+  late final tasks = CoreTasks(
+    defaultWorkerCommand(identity.environment),
+    stateDir: identity.stateDir,
+  )..onEnded = growDiscovery;
   late final config = ConfigFiles(Posix(), identity.home);
   late final connections =
       CoreConnections(
@@ -2627,7 +2631,7 @@ final class CoreService {
           params.keys.any(
             (k) => !const {'key', 'models', 'goal'}.contains(k),
           ) ||
-          params.containsKey('goal') && !tuningGoals.contains(goal) ||
+          params.containsKey('goal') && !validLlamaGoal(goal) ||
           rt.key != 'llamacpp' ||
           models != null &&
               (models is! List ||
@@ -2642,6 +2646,7 @@ final class CoreService {
       if (names.isEmpty) throw const FormatException('No model to measure');
       return {
         ...tasks.start('models.tune', {
+          'key': rt.key,
           'goal': ?goal,
           'models': names,
           'models_dir': rt.modelsDir,
@@ -4730,6 +4735,20 @@ final class CoreService {
       if (method == 'help.snapshot') return {'manual': manual != null};
       if (manual == null) throw const FormatException('No user manual here');
       return {'opened': openDocument(manual, identity.environment['PATH'])};
+    }
+    if (method == 'models.monitor' || method == 'models.setup') {
+      final key = params['key'], agent = params['agent'];
+      if (key is! String ||
+          !configurable(key) ||
+          params.keys.any(
+            (k) => k != 'key' && (method != 'models.setup' || k != 'agent'),
+          ) ||
+          params.containsKey('agent') &&
+              (agent is! String || agent.isEmpty || agent.length > 128)) {
+        throw const FormatException('Invalid diagnostic request');
+      }
+      if (method == 'models.monitor') return tasks.monitor(key);
+      return tasks.start(method, params, (facts) => facts);
     }
     if (method == 'models.measure' ||
         method == 'models.config' ||

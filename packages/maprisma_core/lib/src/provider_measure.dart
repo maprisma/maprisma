@@ -172,7 +172,7 @@ Future<Map<String, dynamic>> measureOllama(
   for (final s in samples.skip(1)) {
     final threshold = switch (goal) {
       'fast' => .97,
-      'sustained' => .95,
+      'sustained' || 'quiet' => .95,
       'long_context' => 0.0,
       _ => .9,
     };
@@ -266,9 +266,11 @@ Future<Map<String, dynamic>> _nativeStrata(
       '--time',
       '20',
       '--goal',
-      goal == 'long_context' || goal == 'sustained' ? 'room' : 'speed',
+      goal == 'long_context' || goal == 'sustained' || goal == 'quiet'
+          ? 'room'
+          : 'speed',
       '--use',
-      goal == 'long_context' ? 'coding' : 'chat',
+      goal == 'long_context' || goal == 'coding' ? 'coding' : 'chat',
       '--no-save',
       '--output',
       'json',

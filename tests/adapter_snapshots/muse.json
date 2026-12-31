@@ -21,7 +21,7 @@
  "install": [
   {
    "kind": "mise",
-   "spec": "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]",
+   "spec": "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]@4",
    "tool": "",
    "argv": [],
    "sudo": false,

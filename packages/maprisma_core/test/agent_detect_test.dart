@@ -53,6 +53,54 @@ void main() {
     expect(detect('$shims:$wrappers:$system'), (false, '', ''));
   });
 
+  test(
+    'global mise installs in shared folders resolve the selected CLI, including npm and nested bundles',
+    () {
+      final identity = AppIdentity(
+        environment: {'HOME': home.path, 'PATH': system},
+      );
+      final catalog = AgentCatalog(
+        ScanFiles(identity),
+        GenericDesktop(identity.environment),
+      );
+      final config = File(p.join(home.path, '.config/mise/config.toml'))
+        ..createSync(recursive: true);
+      final root = p.join(home.path, 'shared path', 'mise-installs');
+      for (final (cmd, spec, folder, sub) in [
+        ('pi', 'pi', 'pi', 'pi'),
+        ('cursor-agent', 'cursor-agent', 'cursor-agent', '.mise-bins'),
+        ('crush', 'crush', 'crush', 'crush_1.2.3_Linux_x86_64'),
+        (
+          'grok',
+          'npm:@xai-official/grok',
+          'npm-xai-official-grok',
+          'node_modules/.bin',
+        ),
+        ('goose', 'github:aaif-goose/goose', 'github-aaif-goose-goose', ''),
+      ]) {
+        final adapter = Adapter({'command': cmd, 'name': cmd, 'spec': spec});
+        final dir = p.join(root, folder, '1.2.3', sub);
+        final settings =
+            '[settings]\nshared_install_dirs = ["relative", "$root"]\n[tools]\n';
+        config.writeAsStringSync('$settings"$spec" = "latest"\n');
+        program(dir, 'other');
+        expect(catalog.detect(cmd, adapter).$1, isFalse);
+        program(dir, cmd);
+        expect(catalog.detect(cmd, adapter), (true, '1.2.3', 'mise'));
+        expect(catalog.resolveProgram(adapter), p.join(dir, cmd));
+        expect(catalog.realProgram(cmd, specs: [spec]), p.join(dir, cmd));
+        config.writeAsStringSync(
+          '[settings]\nshared_install_dirs = ["$root:$root"]\n[tools]\n"$spec" = "latest"\n',
+        );
+        expect(catalog.detect(cmd, adapter).$1, isFalse);
+        config.writeAsStringSync(settings);
+        expect(catalog.detect(cmd, adapter).$1, isFalse);
+        expect(catalog.resolveProgram(adapter), isNull);
+      }
+    },
+    skip: !Platform.isLinux,
+  );
+
   test('an agent with an own installer is also found in mise', () {
     final version = Directory(
       p.join(home.path, '.local/share/mise/installs/antigravity-cli/1.4.11'),
@@ -134,6 +182,64 @@ void main() {
     expect(catalog().detect('agy', agy), (true, '1.5.18', 'package'));
     expect(catalog().detect('claude', claude), (true, '2.1.332', 'package'));
   });
+
+  for (final (command, package) in [
+    ('hermes', 'hermes-desktop'),
+    ('openclaw', 'openclaw'),
+  ]) {
+    test('$command needs its CLI in addition to an Omarchy seed package', () {
+      final identity = AppIdentity(
+        environment: {
+          'HOME': home.path,
+          'PATH': system,
+          'MAPRISMA_SCAN_SYSTEM_ROOT': home.path,
+        },
+      );
+      final catalog = AgentCatalog(
+        ScanFiles(identity),
+        GenericDesktop(identity.environment),
+      );
+      final adapter = catalog.adapter(command)!;
+      (bool, String, String) status() => catalog.detect(command, adapter);
+      final manifest =
+          File(
+              p.join(
+                home.path,
+                'var/lib/pacman/local',
+                '$package-1:1.2.3-1',
+                'files',
+              ),
+            )
+            ..createSync(recursive: true)
+            ..writeAsStringSync(
+              '%FILES%\nusr/share/$package/install.sh\nusr/bin/$command-desktop\n',
+            );
+      expect(catalog.packageVersion(package), '1.2.3');
+      expect(status(), (false, '', ''));
+      program(system, command, '#!/bin/sh\n'); // Unrelated namesake.
+      expect(status(), (false, '', ''));
+      final entries = 'usr/share/$package/extra\n' * 22000;
+      manifest.writeAsStringSync('%FILES%\n${entries}usr/bin/$command\n');
+      expect(status(), (true, '1.2.3', 'package'));
+      program(system, command, '#!/bin/sh\nexec mise x tool -- $command\n');
+      expect(status(), (false, '', ''));
+      File(p.join(system, command)).deleteSync();
+      expect(status(), (false, '', ''));
+      program(
+        system,
+        command,
+        '#!/bin/sh\nexec "${home.path}/.$command/bin/$command"\n',
+      );
+      manifest.writeAsStringSync('%FILES%\nusr/share/$package/install.sh\n');
+      expect(status(), (true, '', 'system'));
+      program(
+        p.join(home.path, '.local/bin'),
+        command,
+        '#!/bin/sh\nexec "${home.path}/.$command/bin/$command"\n',
+      );
+      expect(status(), (true, '', 'own'));
+    }, skip: !Platform.isLinux);
+  }
 
   test('OpenClaw and Hermes outside their packages count when proven', () {
     // npm, upstream's installers, pipx or a wrapper of the user's count when

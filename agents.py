@@ -198,7 +198,7 @@ def mise_install(spec: str, mise_dir: Path = MISE_DIR) -> Path | None:
     return None
 
 
-def package_version(name: str, db: Path = PACMAN_DB) -> str | None:
+def package_version(name: str, db: Path = PACMAN_DB, *, program: str | None = None) -> str | None:
     """Version of an installed pacman package, or None when it is not installed."""
     prefix = name + "-"
     try:
@@ -211,6 +211,13 @@ def package_version(name: str, db: Path = PACMAN_DB) -> str | None:
             if len(parts) == 2 and parts[0] and parts[1].replace(".", "").isdigit():
                 version = parts[0].split(":", 1)[-1]   # without an epoch
                 if not entry.is_symlink() and entry.is_dir() and _SEMVERISH.fullmatch(version):
+                    if program is not None:
+                        # Some packages only seed a later per-user CLI installation.
+                        root = Path(os.environ.get("MAPRISMA_SCAN_SYSTEM_ROOT") or "/")
+                        manifest = read_capped(entry / "files", 1024 * 1024)
+                        if (not manifest or lazy_launcher(program) or
+                                os.path.relpath(program, root) not in manifest.splitlines()):
+                            continue
                     return version
     except OSError:
         return None
@@ -358,9 +365,12 @@ def detect(command: str, bin_dir: Path = BIN_DIR, mise_dir: Path = MISE_DIR,
         # the user's own may still run mise's copy: show its version.
         return True, mise_version(folder) if folder is not None else link_version(command, bin_dir), "own"
     if h is not None and h.package:
-        version = package_version(h.package, db)
-        if version is not None:
-            return True, version, "package"
+        require_command = not anything and bool(marks)
+        binary = system_program(command, bin_dir, mise_dir) if require_command else None
+        if not require_command or binary is not None:
+            version = package_version(h.package, db, program=binary)
+            if version is not None:
+                return True, version, "package"
     if folder is not None:
         return True, mise_version(folder), "mise"
     program = system_program(command, bin_dir, mise_dir)

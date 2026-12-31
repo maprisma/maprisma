@@ -165,6 +165,16 @@ void main() {
         ..['measurements'] = {
           'model': {'mark': 'build-1', 'ctx': 8192, 'ubatch': 4096},
         };
+      final quiet = ConfigMath(measured, 'model').recommend('quiet');
+      expect(quiet['values']['batch-size'], 512);
+      expect(quiet['values']['ubatch-size'], 128);
+      expect(
+        ConfigMath(
+          configFixture(),
+          'model',
+        ).recommend('coding')['values']['ubatch-size'],
+        1024,
+      );
       final sustained = ConfigMath(measured, 'model').recommend('sustained');
       expect(sustained['values']['ubatch-size'], 256);
       expect(sustained['values']['ctx-size'], 8192);

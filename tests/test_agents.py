@@ -111,7 +111,16 @@ class AgentsTest(unittest.TestCase):
     def test_openclaw_package(self):
         (self.db / "openclaw-desktop-1.0-1").mkdir()
         self.assertFalse(self.listed()["openclaw"].installed)
-        (self.db / "openclaw-2026.10.1-2").mkdir()
+        pkg = self.db / "openclaw-2026.10.1-2"
+        pkg.mkdir()
+        self.assertFalse(self.listed()["openclaw"].installed)
+        binary = self.db.parent / "usr/bin/openclaw"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+        os.environ.update(PATH=str(binary.parent), MAPRISMA_SCAN_SYSTEM_ROOT=str(self.db.parent))
+        self.assertFalse(self.listed()["openclaw"].installed)
+        (pkg / "files").write_text("%FILES%\nusr/bin/openclaw\n")
         found = self.listed()["openclaw"]
         self.assertTrue(found.installed)
         self.assertEqual(found.version, "2026.10.1")

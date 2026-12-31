@@ -9,7 +9,7 @@ home = "~/.config/muse"
 
 [[install]]
 kind = "mise"
-spec = "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]"
+spec = "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]@4"
 
 [skills]
 dirs = ["~/.config/muse/skills", "~/.agents/skills", "~/.claude/skills", "~/.codex/skills"]

@@ -434,9 +434,9 @@ final class DetailReaders {
           if (entry.value is Map) {
             info.providers.add(
               provider(
-                boundedText(entry.value['name'], 40).isNotEmpty
-                    ? entry.value['name']
-                    : entry.key,
+                // model_provider selects the TOML key. The optional
+                // display name can be shared by unrelated providers.
+                entry.key,
                 entry.value['base_url'],
                 active: entry.key == chosen,
               ),

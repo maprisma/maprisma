@@ -577,7 +577,14 @@ final class AgentActions {
       final note = logins[index]['note'];
       public['note'] = note is String && note.isNotEmpty ? translate(note) : '';
     }
-    final binary = argv.isEmpty ? null : whichIn(argv.first, path);
+    // Shared mise tools do not always have a shim. Only resolve a fallback
+    // for the registered agent itself, never a helper named by its recipe.
+    final binary = argv.isEmpty
+        ? null
+        : whichIn(argv.first, path) ??
+              (agent.source == 'mise' && argv.first == command
+                  ? catalog.resolveProgram(agent.adapter)
+                  : null);
     if (binary == null) throw const FormatException('Program unavailable');
     argv[0] = binary;
     public

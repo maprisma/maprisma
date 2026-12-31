@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
 import 'line_diff.dart';
 import 'tuning_temperature.dart';
+import 'tuning_monitor.dart';
 import 'protocol.dart' show ServiceError;
 
 /// Handles this core made start with this prefix, so a Devel router can send
@@ -255,8 +256,20 @@ final class CoreTask {
 /// Python flutter_tasks.Tasks for the operations this core runs: a worker
 /// process per commit, its progress and result lines, commits never cancelled.
 final class CoreTasks {
-  CoreTasks(this.workerCommand, {this.tooHot = tuningTooHot});
-  final bool Function() tooHot;
+  CoreTasks(
+    this.workerCommand, {
+    String? stateDir,
+    bool Function()? tooHot,
+    TuningSample Function() sample = readTuningSensors,
+  }) : _monitor = TuningMonitor(
+         stateDir: stateDir,
+         tooHot: tooHot,
+         sample: sample,
+       );
+  final TuningMonitor _monitor;
+
+  Map<String, dynamic> monitor(String key) => _monitor.snapshot(key);
+
   bool _measuring = false;
   final List<String> workerCommand;
 
@@ -285,7 +298,13 @@ final class CoreTasks {
     final measure =
         Platform.isLinux &&
         (operation == 'models.measure' || operation == 'models.tune');
-    if (measure && (_measuring || tooHot())) {
+    // The provider key identifies a monitor record but is not part of
+    // models.tune's private worker request.
+    final names = params['models'];
+    final model = names is List && names.length == 1
+        ? names.single
+        : params['model'];
+    if (measure && (_measuring || _monitor.begin('${params['key']}', model))) {
       _refuseTest(
         task,
         _measuring
@@ -300,7 +319,12 @@ final class CoreTasks {
       task,
       null,
       measure: measure,
-      request: {'operation': operation, 'params': params},
+      request: {
+        'operation': operation,
+        'params': operation == 'models.tune'
+            ? (Map.of(params)..remove('key'))
+            : params,
+      },
     );
     return {'task': ident};
   }
@@ -363,6 +387,7 @@ final class CoreTasks {
     bool measure = false,
   }) async {
     Timer? watch;
+    var thermal = false;
     try {
       final process = await Process.start(workerCommand.first, [
         ...workerCommand.skip(1),
@@ -376,7 +401,8 @@ final class CoreTasks {
       }
       if (measure) {
         watch = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (task.state == 'running' && tooHot()) {
+          if (task.state == 'running' && _monitor.sampleNow()) {
+            thermal = true;
             _refuseTest(
               task,
               'Temperature limit reached. Let the PC cool down before retrying.',
@@ -419,9 +445,18 @@ final class CoreTasks {
       if (task.state == 'running') task.state = 'failed';
     } finally {
       watch?.cancel();
-      if (measure) _measuring = false;
+      if (task.state == 'running') task.state = 'failed';
+      if (measure) {
+        _measuring = false;
+        _monitor.finish(
+          thermal
+              ? 'thermal'
+              : task.result['refused'] != null
+              ? 'refused'
+              : task.state,
+        );
+      }
     }
-    if (task.state == 'running') task.state = 'failed';
     // Every way a worker task ends (done, failed, oversized, crashed,
     // stopped): whatever it changed is on disk now.
     onEnded?.call();
