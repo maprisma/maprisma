@@ -1,3 +1,4 @@
+import 'package:maprisma/setup_view.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma/agent_map.dart';
@@ -25,6 +26,7 @@ Map<String, dynamic> adapter(
   'state': verified ? 'verified' : 'refused',
 };
 Widget focus({
+  SetupMenu? setupMenu,
   bool welcome = false,
   bool detecting = false,
   Map<String, List<String>> locked = const {},
@@ -39,6 +41,7 @@ Widget focus({
 }) => MaterialApp(
   home: Scaffold(
     body: MapAddonsFocus(
+      setupMenu: setupMenu,
       category: 1,
       items: items,
       nodes: nodes,
@@ -68,6 +71,69 @@ Widget focus({
   ),
 );
 void main() {
+  testWidgets(
+    'the agent list exposes both setup actions alongside add-on management',
+    (tester) async {
+      final selected = <(String, String?)>[];
+      await tester.pumpWidget(
+        focus(
+          items: [
+            {
+              ...adapter('agent-a', enabled: true),
+              'provides': ['a', 'b'],
+            },
+          ],
+          nodes: [
+            {'id': 'agent:b', 'kind': 'agent', 'label': 'Agent B'},
+            {'id': 'agent:a', 'kind': 'agent', 'label': 'Agent A'},
+          ],
+          setupMenu: SetupMenu({
+            'edges': [
+              {'source': 'agent:a', 'target': 'runtime:r', 'kind': 'uses'},
+            ],
+          }, (action, {agent, key}) => selected.add((action, agent))),
+        ),
+      );
+      for (final label in ['Diagnostics', 'Tuning']) {
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Add-on…'), findsOneWidget);
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(selected, [('diagnose', 'a'), ('tune', 'a')]);
+    },
+  );
+  testWidgets(
+    'a multi-agent add-on does not pick between two connected agents',
+    (tester) async {
+      await tester.pumpWidget(
+        focus(
+          items: [
+            {
+              ...adapter('pair', enabled: true),
+              'provides': ['a', 'b'],
+            },
+          ],
+          nodes: [
+            for (final id in ['a', 'b'])
+              {'id': 'agent:$id', 'kind': 'agent', 'label': id},
+          ],
+          setupMenu: SetupMenu({
+            'edges': [
+              for (final id in ['a', 'b'])
+                {'source': 'agent:$id', 'target': 'runtime:r', 'kind': 'uses'},
+            ],
+          }, (action, {agent, key}) => fail('Ambiguous binding')),
+        ),
+      );
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Diagnostics'), findsNothing);
+      expect(find.text('Tuning'), findsNothing);
+      expect(find.text('Add-on…'), findsOneWidget);
+    },
+  );
   test('group metadata never enters graph counts or AI-help facts', () {
     final graph = <String, dynamic>{'nodes': <dynamic>[], 'edges': <dynamic>[]};
     final before = jsonEncode(graph);

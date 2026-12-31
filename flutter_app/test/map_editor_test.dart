@@ -1,3 +1,4 @@
+import 'package:maprisma/setup_view.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -51,6 +52,7 @@ Future<void> mount(
   Map<String, dynamic>? graph,
   Map<String, dynamic>? saved,
   ValueChanged<Map<String, dynamic>>? onLayout,
+  SetupMenu? setupMenu,
   bool active = false,
   bool reduced = false,
   String mode = 'all',
@@ -80,6 +82,7 @@ Future<void> mount(
         child: Scaffold(
           body: MapEditor(
             graph: g,
+            setupMenu: setupMenu,
             saved: saved ?? {},
             onLayout: onLayout,
             onEdit: (e) async {
@@ -962,6 +965,49 @@ void main() {
     await mount(tester, edits: [], graph: graph);
     expect(card, findsNothing);
   });
+  testWidgets(
+    'first-level map menu opens diagnostics and tuning for the clicked local path',
+    (tester) async {
+      final edits = <Map<String, dynamic>>[];
+      final graph = fixtureGraph();
+      final selected = <(String, String?, String?)>[];
+      final menu = SetupMenu(
+        graph,
+        (action, {agent, key}) => selected.add((action, agent, key)),
+      );
+      await mount(tester, edits: edits, graph: graph, setupMenu: menu);
+      Future<void> open(String id) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey('map-node-$id')),
+            matching: find.byType(PopupMenuButton<String>),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      for (final id in ['agent:a', 'runtime:r']) {
+        for (final label in ['Diagnostics', 'Tuning']) {
+          await open(id);
+          expect(find.text('Details'), findsOneWidget);
+          expect(find.text('Connect'), findsOneWidget);
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(selected, [
+        ('diagnose', 'a', null),
+        ('tune', 'a', null),
+        ('diagnose', null, 'r'),
+        ('tune', null, 'r'),
+      ]);
+      await open('agent:b');
+      expect(find.text('Diagnostics'), findsNothing);
+      expect(find.text('Tuning'), findsNothing);
+      expect(edits, isEmpty);
+    },
+  );
+
   testWidgets('a secondary click on a local connection requests setup only', (
     tester,
   ) async {

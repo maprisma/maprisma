@@ -27,20 +27,14 @@ void main() {
     expect(setupProviders(graph, 'pi'), ['a', 'b']);
     expect(setupProviders(graph, 'other'), isEmpty);
   });
-  testWidgets('menu actions are direct, with agent and provider labels', (
+  testWidgets('secondary-click sheet offers both shortcuts directly', (
     tester,
   ) async {
     final calls = <String>[];
-    for (final agent in [true, false]) {
-      await tester.pumpWidget(
-        page(SetupActions(agent: agent, tr: tr, onChoose: calls.add)),
-      );
-      await tester.tap(
-        find.text(agent ? 'Diagnose setup' : 'Diagnose provider'),
-      );
-      await tester.tap(find.text('Tune for this PC'));
-    }
-    expect(calls, ['diagnose', 'tune', 'diagnose', 'tune']);
+    await tester.pumpWidget(page(SetupActions(tr: tr, onChoose: calls.add)));
+    await tester.tap(find.text('Diagnostics'));
+    await tester.tap(find.text('Tuning'));
+    expect(calls, ['diagnose', 'tune']);
   });
   testWidgets(
     'agent limits and shared consumers remain visible in a narrow card',

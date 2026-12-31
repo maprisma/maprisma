@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'addon_details.dart';
 import 'app_look.dart';
 import 'map_groups.dart';
+import 'setup_view.dart';
 
 /// Why an agent's own add-on cannot be switched off, updated or removed
 /// now: the agents running in the app's terminals, by name (task 028).
@@ -46,6 +47,7 @@ class MapAddonsFocus extends StatefulWidget {
     this.onLater,
     this.onLogin,
     this.onNodeMenu,
+    this.setupMenu,
     this.locked = const {},
     this.onShowTerminal,
     this.onAdd,
@@ -70,6 +72,7 @@ class MapAddonsFocus extends StatefulWidget {
   final ValueChanged<bool> onOnline;
   final ValueChanged<String>? onLogin;
   final void Function(BuildContext, Map<String, dynamic>)? onNodeMenu;
+  final SetupMenu? setupMenu;
   final Future<void> Function(String, bool) onToggle;
   final ValueChanged<Map<String, dynamic>> onInstall, onNode;
   final void Function(BuildContext, Map<String, dynamic>) onMenu;
@@ -188,6 +191,17 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
 
   Widget addon(Map<String, dynamic> item) {
     final blocked = widget.busy;
+    final provides = item['provides'] as List? ?? const [];
+    // A single add-on can provide both local and cloud entries. Only
+    // actionable local nodes participate in the ambiguity check.
+    final matching = [
+      if (item['enabled'] == true)
+        for (final node in widget.nodes)
+          if (provides.contains('${node['id']}'.split(':').skip(1).join(':')))
+            if (widget.setupMenu?.forNode(node) case final action?)
+              (node, action),
+    ];
+    final (node, setup) = matching.length == 1 ? matching.single : (null, null);
     final lock = lockOf(item);
     // Switching on is always allowed; switching off waits for the agent.
     final offLock = item['enabled'] == true ? lock : null;
@@ -200,7 +214,13 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
         )
         .firstOrNull;
     return GestureDetector(
-      onSecondaryTap: () => widget.onMenu(context, item),
+      onSecondaryTap: () {
+        if (setup != null && widget.onNodeMenu != null && node != null) {
+          widget.onNodeMenu!(context, node);
+        } else {
+          widget.onMenu(context, item);
+        }
+      },
       child: Card(
         child: Column(
           children: [
@@ -247,7 +267,9 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                   : PopupMenuButton<String>(
                       tooltip: widget.tr('Actions'),
                       onSelected: (action) {
-                        if (action == 'on') {
+                        if (action == 'diagnose' || action == 'tune') {
+                          setup?.call(action);
+                        } else if (action == 'on') {
                           widget.onToggle(
                             item['id'] as String,
                             item['enabled'] != true,
@@ -261,6 +283,8 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                         }
                       },
                       itemBuilder: (_) => [
+                        if (setup != null)
+                          ...SetupMenu.entries(widget.tr, enabled: !blocked),
                         PopupMenuItem(
                           value: 'on',
                           enabled:

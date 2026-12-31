@@ -26,16 +26,62 @@ List<String> setupProviders(Map graph, String agent) {
   }.toList();
 }
 
+/// Offered only for a local provider or an agent with a local connection.
+/// Reuse the normal provider chooser and the existing, reviewed settings flow.
+class SetupMenu {
+  const SetupMenu(this.graph, this.open);
+  final Map graph;
+  final void Function(String choice, {String? agent, String? key}) open;
+
+  ValueChanged<String>? forNode(Map node) {
+    final id = node['id'];
+    if (node['status'] == 'missing' || id is! String) return null;
+    if (node['kind'] == 'runtime' &&
+        id.startsWith('runtime:') &&
+        id.length > 8) {
+      return (choice) => open(choice, key: id.substring(8));
+    }
+    if (node['kind'] == 'agent' && id.startsWith('agent:') && id.length > 6) {
+      final agent = id.substring(6);
+      if (setupProviders(graph, agent).isNotEmpty) {
+        return (choice) => open(choice, agent: agent);
+      }
+    }
+    return null;
+  }
+
+  static List<PopupMenuEntry<String>> entries(
+    String Function(String) tr, {
+    bool enabled = true,
+  }) => [
+    for (final (action, label, icon) in [
+      ('diagnose', 'Diagnostics', Icons.monitor_heart_outlined),
+      ('tune', 'Tuning', Icons.speed),
+    ])
+      PopupMenuItem<String>(
+        value: action,
+        enabled: enabled,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: AppSpace.sm),
+            Flexible(child: Text(tr(label))),
+          ],
+        ),
+      ),
+  ];
+}
+
 class SetupActions extends StatelessWidget {
   const SetupActions({
     super.key,
     required this.tr,
-    required this.agent,
     required this.onChoose,
     this.enabled = true,
   });
   final String Function(String) tr;
-  final bool agent, enabled;
+  final bool enabled;
   final ValueChanged<String> onChoose;
   @override
   Widget build(BuildContext context) => Wrap(
@@ -46,13 +92,13 @@ class SetupActions extends StatelessWidget {
         key: const ValueKey('setup-diagnose'),
         onPressed: enabled ? () => onChoose('diagnose') : null,
         icon: const Icon(Icons.monitor_heart_outlined),
-        label: Text(tr(agent ? 'Diagnose setup' : 'Diagnose provider')),
+        label: Text(tr('Diagnostics')),
       ),
       FilledButton.tonalIcon(
         key: const ValueKey('setup-tune'),
         onPressed: enabled ? () => onChoose('tune') : null,
         icon: const Icon(Icons.speed),
-        label: Text(tr('Tune for this PC')),
+        label: Text(tr('Tuning')),
       ),
     ],
   );

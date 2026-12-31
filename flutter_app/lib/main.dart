@@ -2156,6 +2156,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       onInstall: _installAddon,
       onMenu: _addonMenu,
       onNodeMenu: _nodeMenu,
+      setupMenu: SetupMenu(_mapGraph, _openSetup),
       onLogin: (command) => _agentAction(command, 'login'),
       onNode: _aiNode,
       onModels: () => _guideAction('', 'providers'),
@@ -2196,7 +2197,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                 const SizedBox(height: 12),
                 SetupActions(
                   tr: tr,
-                  agent: agent != null,
                   onChoose: (id) => Navigator.pop(sheet, id),
                 ),
                 if (node != null)
@@ -2369,7 +2369,6 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                   if (hasSetup)
                     SetupActions(
                       tr: tr,
-                      agent: activityCommand != null,
                       enabled: !_busy,
                       onChoose: (id) => Navigator.pop(sheet, id),
                     ),
@@ -8265,6 +8264,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                               onAgent: _selectAgent,
                                               onSubagents: _openSubagents,
                                               onNodeMenu: _nodeMenu,
+                                              setupMenu: SetupMenu(
+                                                _mapGraph,
+                                                _openSetup,
+                                              ),
                                               onNodeAsk: (node) => _openAskAi(
                                                 null,
                                                 tr(

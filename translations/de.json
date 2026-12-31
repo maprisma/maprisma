@@ -4408,5 +4408,6 @@
   "No": "Nein",
   "Minimum context": "Mindestkontext",
   "Context below the agent minimum": "Kontext unter dem Mindestwert des Agenten",
-  "Video memory temperature": "Videospeichertemperatur"
+  "Video memory temperature": "Videospeichertemperatur",
+  "Tuning": "Optimierung"
 }
