@@ -82,6 +82,32 @@ void main() {
         return {'models': models};
       });
 
+  test(
+    'OpenCode without a declared limit can run bounded document checks',
+    () async {
+      final settings = {...path, 'agent': 'opencode', 'compatible': true}
+        ..remove('agent_ctx');
+      expect((await llama(settings: settings))['context'], 8192);
+      expect((await running(settings: settings))['context'], 4096);
+      expect(
+        (await llama(settings: {...settings, 'trained_ctx': 4096}))['context'],
+        4096,
+      );
+      expect(
+        (await llama(settings: {...settings, 'agent_ctx': 3072}))['context'],
+        3072,
+      );
+      expect(
+        await llama(settings: Map.of(settings)..remove('provider_ctx')),
+        isEmpty,
+      );
+      expect(
+        await llama(settings: Map.of(settings)..remove('trained_ctx')),
+        isNot(contains('context')),
+      );
+    },
+  );
+
   test('caller cannot supply runtime or connection details', () async {
     final (:home, :core) = llamaSetup('local');
     addTearDown(core.dispose);

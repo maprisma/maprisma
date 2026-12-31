@@ -210,8 +210,12 @@ Future<Map<String, dynamic>> comparisonSnapshot(
     ]);
   }
 
-  final agent = _positive(path['agent_ctx']),
-      trained = _positive(path['trained_ctx']);
+  // OpenCode can delegate its limit to the provider. Use the same cap as
+  // its temporary profile when deciding which document samples will fit.
+  final agent = path['agent'] == 'opencode'
+      ? benchmarkContext(path)
+      : _positive(path['agent_ctx']);
+  final trained = _positive(path['trained_ctx']);
   final context = live != null && agent != null && trained != null
       ? min(live, min(agent, trained))
       : null;
