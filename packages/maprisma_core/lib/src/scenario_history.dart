@@ -87,6 +87,11 @@ class ScenarioHistory {
       )
       .toString();
 
+  // Include the setup and goal in the identifier. Neither the displayed
+  // date nor the position in a list identifies a run across windows.
+  String _runId(String id, Map row) =>
+      sha256.convert(utf8.encode(jsonEncode([id, row]))).toString();
+
   Map<String, dynamic> _read() {
     if (FileSystemEntity.typeSync(_file, followLinks: false) ==
         FileSystemEntityType.notFound) {
@@ -100,7 +105,8 @@ class ScenarioHistory {
     final data = _read();
     final entries = <Map<String, dynamic>>[];
     for (final goal in _goals) {
-      final item = data[_id(p, goal)];
+      final key = _id(p, goal);
+      final item = data[key];
       if (item is! Map) continue;
       final runs = item['runs'];
       entries.add({
@@ -111,6 +117,7 @@ class ScenarioHistory {
             for (final r in runs.take(3).whereType<Map>())
               if (r['at'] is int && r['result'] is Map)
                 {
+                  'id': _runId(key, r),
                   'at': r['at'],
                   'current': stamp != null && r['stamp'] == stamp,
                   'result': {
@@ -152,6 +159,41 @@ class ScenarioHistory {
       }
       settings.posix.atomicWrite(_file, bytes);
     });
+  }
+
+  bool deleteRuns(Map<String, dynamic> p) {
+    final selection = p['ids'];
+    if (!validScenario(Map.of(p)..remove('ids')) ||
+        selection is! List ||
+        selection.isEmpty ||
+        selection.length > 21 ||
+        !selection.every((id) => id is String && _digest.hasMatch(id)) ||
+        selection.toSet().length != selection.length) {
+      throw const FormatException('Invalid scenario selection');
+    }
+    try {
+      return settings.withConfigLock(() {
+        final data = _read();
+        final pending = selection.toSet();
+        for (final goal in _goals) {
+          final key = _id(p, goal);
+          final item = data[key];
+          if (item is! Map || item['runs'] is! List) continue;
+          final runs = item['runs'] as List;
+          runs.removeWhere((r) => r is Map && pending.remove(_runId(key, r)));
+          if (runs.isEmpty && (item['note'] ?? '') == '') data.remove(key);
+        }
+        // A removed or replaced run invalidates the whole selection. Newly
+        // completed tests were never confirmed and must always survive.
+        if (pending.isNotEmpty) return false;
+        final bytes = utf8.encode(jsonEncode(data));
+        if (bytes.length > _maxBytes) return false;
+        settings.posix.atomicWrite(_file, bytes);
+        return true;
+      });
+    } on Object {
+      return false;
+    }
   }
 
   bool saveNote(Map<String, dynamic> p) {

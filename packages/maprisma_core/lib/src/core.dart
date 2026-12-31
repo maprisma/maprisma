@@ -211,6 +211,7 @@ const portedRoutes = {
   'models.benchmark',
   'models.scenarios',
   'models.scenario_note',
+  'models.scenario_delete',
   'models.measure',
   'models.validate_draft',
   'models.setup',
@@ -4774,6 +4775,12 @@ final class CoreService {
       }
       if (method == 'models.monitor') return tasks.monitor(key);
       return tasks.start(method, params, (facts) => facts);
+    }
+    if (method == 'models.scenario_delete') {
+      if (!Platform.isLinux) {
+        throw const FormatException('Unsupported operation');
+      }
+      return {'deleted': ScenarioHistory(settings).deleteRuns(params)};
     }
     if (method == 'models.scenario_note') {
       if (!Platform.isLinux) {

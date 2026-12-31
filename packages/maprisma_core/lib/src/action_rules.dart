@@ -442,8 +442,8 @@ const rulesExempt = {
   // A running session's input and size, tasks, and the app's own state.
   'sessions.read', 'sessions.resize', 'sessions.write',
   'tasks.cancel', 'tasks.status',
-  // User annotations only. Editing a note cannot start or alter a model.
-  'models.scenario_note',
+  // User annotations and test history cannot start or alter a model.
+  'models.scenario_note', 'models.scenario_delete',
   'agents.usage_refresh', 'checks.mcp_release', 'found.seen', 'guide.choose',
   'help.open_manual', 'jobs.discard', 'limits.notify', 'models.slots_reload',
   'projects.forget', 'projects.pin', 'setup.later', 'system.forget_disk',

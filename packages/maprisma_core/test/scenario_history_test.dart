@@ -117,6 +117,91 @@ void main() {
     expect(store.saveNote({...request, 'note': 'example'}), isFalse);
     expect(file.readAsStringSync(), 'invalid');
   });
+  test(
+    'reset only seen scores, preserve newer tests, notes and other setups',
+    () {
+      add(1);
+      add(2);
+      final runs = entries().single['runs'] as List;
+      final id = runs.first['id'];
+      final older = runs.last['id'];
+      add(3);
+      expect(store.saveNote({...request, 'note': 'Keep this'}), isTrue);
+      expect(
+        store.deleteRuns({
+          ...path,
+          'model': 'other',
+          'ids': [id],
+        }),
+        isFalse,
+      );
+      expect(
+        store.deleteRuns({
+          ...path,
+          'ids': [older],
+        }),
+        isTrue,
+      );
+      expect(
+        store.deleteRuns({
+          ...path,
+          'ids': [older, id],
+        }),
+        isFalse,
+      );
+      expect(entries().single['runs'], hasLength(2));
+      expect(
+        store.deleteRuns({
+          ...path,
+          'ids': [id],
+        }),
+        isTrue,
+      );
+      final fresh = entries().single['runs'].single;
+      expect(fresh['result']['turns'][0]['ms'], 3);
+      expect(
+        store.deleteRuns({
+          ...path,
+          'ids': [fresh['id']],
+        }),
+        isTrue,
+      );
+      expect(entries().single['runs'], isEmpty);
+      expect(entries().single['note'], 'Keep this');
+      for (final ids in [
+        [],
+        [id, id],
+        ['bad'],
+        [null],
+        null,
+      ]) {
+        expect(
+          () => store.deleteRuns({...path, 'ids': ids}),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+  test('reset can span several goals without touching another model', () {
+    add(1);
+    for (final model in ['small', 'second']) {
+      final q = {...path, 'model': model, 'goal': 'fast'};
+      store.finish(q, {
+        ...q,
+        'advice': 'keep',
+        'direct': {'ms': 99},
+      });
+    }
+    final ids = [for (final entry in entries()) entry['runs'].single['id']];
+    expect(ids, hasLength(2));
+    expect(store.deleteRuns({...path, 'ids': ids}), isTrue);
+    expect(entries(), isEmpty);
+    expect(
+      store.lookup({...path, 'model': 'second'}, null)['entries'],
+      hasLength(1),
+    );
+  });
+
   test('redaction covers note requests and task responses', () {
     for (final method in [
       'models.scenario_note',
