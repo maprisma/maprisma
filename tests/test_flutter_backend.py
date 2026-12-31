@@ -171,6 +171,16 @@ class FlutterBackendTest(unittest.TestCase):
                     self.service.dispatch('settings.update', {'values': {'language': 'de', key: value}})
                 self.assertEqual(self.settings.read_bytes(), before)
 
+    def test_local_session_requires_a_resolved_linux_cli(self):
+        with mock.patch.object(flutter_backend.sys, 'platform', 'linux'):
+            for command in ('codex', 'claude'):
+                agent = agents.Agent(command, command, '', installed=True)
+                with mock.patch.object(agents, 'real_program', return_value='/fixture/cli'):
+                    self.assertTrue(self.service.action_choices(agent)['ollama_session'])
+                    self.assertNotIn('ollama_session', self.service.action_choices(self.catalog[0]))
+                with mock.patch.object(agents, 'real_program', return_value=None):
+                    self.assertNotIn('ollama_session', self.service.action_choices(agent))
+
     def test_details_are_explicit_metadata_and_datetime_fields_are_json_safe(self):
         import datetime
         import agent_details
