@@ -321,9 +321,10 @@ final class CoreTasks {
       task.completion = Future.value();
       return {'task': ident};
     }
-    if (operation == 'models.validate_draft' &&
-        measure &&
-        !_monitor.hasTemperatures) {
+    final requireReadings =
+        operation == 'models.validate_draft' ||
+        operation == 'models.benchmark' && params['goal'] == 'long_context';
+    if (requireReadings && measure && !_monitor.hasTemperatures) {
       _refuseTest(task, 'sensors');
       _monitor.finish('refused');
       task.completion = Future.value();
@@ -334,6 +335,7 @@ final class CoreTasks {
       task,
       null,
       measure: measure,
+      requireReadings: requireReadings,
       request: {
         'operation': operation,
         'params': operation == 'models.tune'
@@ -400,6 +402,7 @@ final class CoreTasks {
     List<int>? body, {
     Map<String, dynamic>? request,
     bool measure = false,
+    bool requireReadings = false,
   }) async {
     Timer? watch;
     var thermal = false;
@@ -434,7 +437,7 @@ final class CoreTasks {
             );
             _stop(process);
           } else if (task.state == 'running' &&
-              task.operation == 'models.validate_draft' &&
+              requireReadings &&
               !_monitor.hasTemperatures) {
             _refuseTest(task, 'sensors');
             _stop(process);

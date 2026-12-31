@@ -112,7 +112,13 @@ Future<Candidate> compareSetups(
           ? Timer.periodic(const Duration(milliseconds: 250), (_) => sample())
           : null;
       try {
-        final result = await benchmarkAgent(reads, request, relay, report);
+        final result = await benchmarkAgent(
+          reads,
+          request,
+          relay,
+          report,
+          comparison: true,
+        );
         return {
           ...result,
           if (power.length >= 3)

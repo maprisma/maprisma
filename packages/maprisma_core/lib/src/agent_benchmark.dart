@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'benchmark_sandbox.dart';
+import 'comparison_evidence.dart';
+import 'document_benchmark.dart';
 import 'local_server.dart' show checkOwnPeer;
 import 'model_guard.dart';
 import 'provider_ops.dart';
@@ -35,8 +37,9 @@ Future<Map<String, dynamic>> benchmarkAgent(
   ReadService reads,
   Map params,
   String relay,
-  void Function(double) progress,
-) async {
+  void Function(double) progress, {
+  bool comparison = false,
+}) async {
   if (!Platform.isLinux ||
       !validBenchmarkRequest(params) ||
       !RegExp(r'^/tmp/maprisma-check-[A-Za-z0-9]+$').hasMatch(relay)) {
@@ -98,30 +101,58 @@ Future<Map<String, dynamic>> benchmarkAgent(
       return {'refused': 'busy'};
     }
     if (!await ready()) return unavailable;
+    final documents = goal == 'long_context' && !comparison;
+    final identity = {'key': key, 'agent': agent, 'model': model};
+    final initial = documents
+        ? await comparisonEvidence(reads, identity)
+        : null;
+    if (documents && initial?['stamp'] == null) return unavailable;
+    Future<bool> current() async =>
+        await ready() &&
+        (!documents ||
+            (await comparisonEvidence(reads, identity))['stamp'] ==
+                initial?['stamp']);
     progress(.08);
-    final direct = BenchmarkRun(port, uid, model, ollama: key == 'ollama');
-    try {
-      await direct.complete({
-        'model': model,
-        'stream': true,
-        'messages': [
-          {'role': 'user', 'content': _question},
-        ],
-      });
-    } finally {
-      direct.close();
+    Future<Map<String, dynamic>> ask([DocumentTask? sample]) async {
+      final direct = BenchmarkRun(
+        port,
+        uid,
+        model,
+        ollama: key == 'ollama',
+        document: sample,
+        ready: documents ? current : null,
+      );
+      try {
+        await direct.complete({
+          'model': model,
+          'stream': true,
+          'messages': [
+            {'role': 'user', 'content': sample?.prompt ?? _question},
+          ],
+        });
+      } finally {
+        direct.close();
+      }
+      return direct.score(direct.answer);
     }
-    final baseline = direct.score(direct.answer);
-    Future<Map<String, dynamic>> test(String marker) async {
+
+    final baseline = await ask();
+    Future<Map<String, dynamic>> test(
+      String marker, [
+      DocumentTask? sample,
+    ]) async {
       final run = BenchmarkRun(
         port,
         uid,
         model,
         marker: marker,
-        ready: ready,
+        ready: current,
+        document: sample,
         ollama: key == 'ollama',
       );
-      final socket = '$relay/${marker.isEmpty ? "math" : "file"}';
+      final socket = sample != null
+          ? '$relay/doc-${sample.prompt.length}'
+          : '$relay/${marker.isEmpty ? "math" : "file"}';
       final server = await HttpServer.bind(
         InternetAddress(socket, type: InternetAddressType.unix),
         0,
@@ -141,7 +172,7 @@ Future<Map<String, dynamic>> benchmarkAgent(
           socket: socket,
           model: model,
           context: path['usable_ctx'] ?? path['agent_ctx'],
-          prompt: marker.isEmpty ? _question : _file,
+          prompt: sample?.prompt ?? (marker.isEmpty ? _question : _file),
           marker: marker,
         );
         final output = <int>[];
@@ -175,20 +206,36 @@ Future<Map<String, dynamic>> benchmarkAgent(
     progress(.25);
     if (!await ready()) return unavailable;
     final math = await test('');
-    progress(.60);
+    progress(documents ? .32 : .60);
     if (!await ready()) return unavailable;
     final file = await test(
       (100000 + Random.secure().nextInt(900000)).toString(),
     );
+    Map<String, dynamic>? checks;
+    if (documents) {
+      progress(.4);
+      checks = await runDocuments(
+        context: initial?['context'] as int? ?? 0,
+        measure: (sample, agent) async {
+          if (!await ready()) throw const FormatException();
+          return agent ? test('', sample) : ask(sample);
+        },
+        progress: (v) => progress(.4 + .59 * v),
+      );
+      if (!await current()) return unavailable;
+    }
     progress(1);
     return {
+      ...?checks,
       'agent': agent,
       'model': model,
       'goal': goal,
       'direct': baseline,
       'agent_run': math,
       'file_run': file,
-      'advice': benchmarkAdvice(goal, path, baseline, math, file),
+      'advice': checks?['documents_passed'] == false
+          ? 'incomplete'
+          : benchmarkAdvice(goal, path, baseline, math, file),
     };
   } on FormatException {
     return unavailable;
@@ -236,9 +283,12 @@ final class BenchmarkRun {
     this.uid,
     this.model, {
     this.marker = '',
+    this.document,
     this.ready,
     this.ollama = false,
   });
+  final DocumentTask? document;
+  int? _input, _startup;
   final bool ollama;
   final Future<bool> Function()? ready;
   final int port, uid;
@@ -257,11 +307,20 @@ final class BenchmarkRun {
     _client?.close(force: true);
   }
 
+  bool matchesDocument(String value) =>
+      value.trim().split(RegExp(r'\s+')).join(' ') == document?.expected;
+
   Map<String, dynamic> score(String text) {
     final error = failed || _active || _calls == 0 || text.trim().isEmpty;
     return {
       'ms': _watch.elapsedMilliseconds,
-      'correct': !error && text.trim() == (marker.isEmpty ? '12' : marker),
+      'correct':
+          !error &&
+          (document != null
+              ? matchesDocument(text) && matchesDocument(answer)
+              : text.trim() == (marker.isEmpty ? '12' : marker)),
+      if (document != null) 'input': ?_input,
+      if (document != null) 'startup_ms': ?_startup,
       if (error) 'error': true,
       'first_ms': ?_first,
       'tg': ?_rate,
@@ -283,6 +342,7 @@ final class BenchmarkRun {
           }),
         );
       } else if (request.method == 'POST' && request.uri.toString() == _chat) {
+        _startup ??= _watch.elapsedMilliseconds;
         final bytes = <int>[];
         await for (final chunk in request) {
           if (bytes.length + chunk.length > 512 * 1024) {
@@ -321,12 +381,18 @@ final class BenchmarkRun {
       throw const FormatException();
     }
     final messages = input['messages'] as List;
-    final question = marker.isEmpty ? _question : _file;
+    final question = document?.prompt ?? (marker.isEmpty ? _question : _file);
+    bool containsQuestion(Object? content) =>
+        content is String && content.contains(question) ||
+        content is List &&
+            content.whereType<Map>().any(
+              (part) =>
+                  part['type'] == 'text' &&
+                  part['text'] is String &&
+                  (part['text'] as String).contains(question),
+            );
     if (!messages.any(
-      (m) =>
-          m is Map &&
-          m['role'] == 'user' &&
-          jsonEncode(m['content']).contains(question),
+      (m) => m is Map && m['role'] == 'user' && containsQuestion(m['content']),
     )) {
       throw const FormatException();
     }
@@ -395,7 +461,16 @@ final class BenchmarkRun {
       );
     };
     try {
-      if (ready != null && !await ready!()) throw const FormatException();
+      // A fresh inventory scan may take longer than inference. Keep its
+      // time out of both the provider and agent measurements.
+      if (ready != null) {
+        _watch.stop();
+        try {
+          if (!await ready!()) throw const FormatException();
+        } finally {
+          _watch.start();
+        }
+      }
       if (_closed) throw const FormatException();
       final ok = await withHttpDeadline(client, _timeout, () async {
         final req = await client.post('127.0.0.1', port, _chat);
@@ -437,7 +512,7 @@ final class BenchmarkRun {
           _observe(jsonDecode(json) as Map, false);
           response?.write(json);
         }
-        return count > 0;
+        return count > 0 && (document == null || !stream || done);
       });
       if (ok != true) throw const HttpException('Local benchmark failed');
     } finally {
@@ -449,6 +524,9 @@ final class BenchmarkRun {
 
   void _observe(Map event, bool stream) {
     if (event['error'] != null) throw const FormatException();
+    if (event['usage'] case {'prompt_tokens': final int count}) {
+      if (count > 0) _input = count;
+    }
     final timing = event['timings'];
     if (timing is Map) {
       final speed = timing['predicted_per_second'];
