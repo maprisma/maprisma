@@ -82,6 +82,7 @@ class DiscoverView extends StatefulWidget {
 
 class DiscoverViewState extends State<DiscoverView> {
   final _query = TextEditingController();
+  final _resultsButton = FocusNode();
   final _scroll = ScrollController();
   final _found = <String, List<DiscoverData>>{};
   final _online = <_Match>[];
@@ -104,6 +105,7 @@ class DiscoverViewState extends State<DiscoverView> {
   void dispose() {
     _scroll.dispose();
     _query.dispose();
+    _resultsButton.dispose();
     super.dispose();
   }
 
@@ -122,6 +124,8 @@ class DiscoverViewState extends State<DiscoverView> {
 
   bool backToResults() {
     if (_selected == null) return false;
+    // The Results button goes away. Keep Esc on the page for the next Back.
+    Focus.maybeOf(context)?.requestFocus();
     setState(() => _selected = null);
     return true;
   }
@@ -344,6 +348,7 @@ class DiscoverViewState extends State<DiscoverView> {
                           Align(
                             alignment: Alignment.centerLeft,
                             child: TextButton.icon(
+                              focusNode: _resultsButton,
                               onPressed: widget.busy ? null : backToResults,
                               icon: const Icon(Icons.arrow_back),
                               label: Text(tr('Results')),
@@ -584,7 +589,11 @@ class DiscoverViewState extends State<DiscoverView> {
             child: InkWell(
               onTap: widget.busy
                   ? null
-                  : () => setState(() => _selected = m.id),
+                  : () {
+                      setState(() => _selected = m.id);
+                      // Keep keyboard navigation inside the visible details.
+                      _resultsButton.requestFocus();
+                    },
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(

@@ -97,6 +97,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(field), findsNothing);
     expect(tester.testTextInput.isVisible, isFalse);
+    expect(Focus.of(tester.element(find.text('Results'))).hasFocus, isTrue);
     await tester.tap(find.text('Results'));
     await tester.pumpAndSettle();
     expect(

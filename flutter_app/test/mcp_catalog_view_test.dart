@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:maprisma/mcp_catalog_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,7 +221,11 @@ void main() {
     expect(find.text('Official · GitHub'), findsOneWidget);
     expect(find.textContaining('Web service · recommended'), findsOneWidget);
     expect(
-      find.textContaining('Node.js (npx) is not installed yet'),
+      find.textContaining(
+        Platform.isWindows
+            ? 'Needs npx, not installed'
+            : 'Node.js (npx) is not installed yet',
+      ),
       findsOneWidget,
     );
     final field = find.byKey(const ValueKey('mcp-need-GITHUB_TOKEN'));

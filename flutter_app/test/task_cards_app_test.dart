@@ -504,7 +504,7 @@ void main() {
         'invoices',
       );
       expect(find.text('Check setup online'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('task-back')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleService(tester);
       expect(find.byKey(const ValueKey('discover-search')), findsNothing);
       await unmountApp(tester);
