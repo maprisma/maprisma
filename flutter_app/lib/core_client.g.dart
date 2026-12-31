@@ -118,7 +118,7 @@ class CoreClient {
   Future<Map<String, dynamic>> agentsCosts({required String command}) =>
       transport.call('agents.costs', {'command': command});
 
-  Future<Map<String, dynamic>> agentsDetails({required Object? command}) =>
+  Future<Map<String, dynamic>> agentsDetails({required String command}) =>
       transport.call('agents.details', {'command': command});
 
   Future<Map<String, dynamic>> agentsHaltApply({required Object? preview}) =>
@@ -418,11 +418,13 @@ class CoreClient {
     String? installRoot,
     required String key,
     required String kind,
+    String? maintenance,
   }) => transport.call('installers.preview', {
     'build': ?build,
     'install_root': ?installRoot,
     'key': key,
     'kind': kind,
+    'maintenance': ?maintenance,
   });
 
   Future<Map<String, dynamic>> jobsContinue({required Object? id}) =>

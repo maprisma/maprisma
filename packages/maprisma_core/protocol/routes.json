@@ -349,7 +349,7 @@
   "agents.action_preview": {
    "area": "agents",
    "kind": "preview",
-   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying.",
+   "note": "On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. For existing Linux installations, repair and update must respect the detected installation method. A manual step has runnable false and no executable preview.",
    "optional": [
     "install_root",
     "kind",
@@ -513,12 +513,31 @@
   "agents.details": {
    "area": "agents",
    "kind": "read",
-   "note": "",
+   "note": "Capabilities include actions.repair on Linux. An available action can return manual instructions when ownership is uncertain.",
    "params": {
-    "command": "?"
+    "command": "string"
    },
-   "result": null,
-   "source": null
+   "result": {
+    "acp": "object",
+    "actions": "object",
+    "active_days": "int|null",
+    "command": "string",
+    "extra_usage": "object",
+    "last_used": "null|string",
+    "limits": [
+     "object"
+    ],
+    "model": "string",
+    "plan": "string",
+    "providers": [
+     "object"
+    ],
+    "today_prompts": "int|null",
+    "today_sessions": "int|null",
+    "today_tokens": "int|null",
+    "total_sessions": "int|null"
+   },
+   "source": "manual"
   },
   "agents.halt_apply": {
    "area": "agents",
@@ -1482,15 +1501,17 @@
   "installers.preview": {
    "area": "installers",
    "kind": "preview",
-   "note": "Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change.",
+   "note": "Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change. On Linux, maintenance (repair or update) targets an existing provider and excludes install_root. A manual response offers guidance without an installer handle.",
    "optional": [
     "build",
-    "install_root"
+    "install_root",
+    "maintenance"
    ],
    "params": {
     "build": "string",
     "install_root": "string",
     "key": "string",
+    "maintenance": "string",
     "kind": "string"
    },
    "result": {

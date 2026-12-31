@@ -39,11 +39,11 @@ A parameter written `name?` may be left out.
 | Route | Kind | Params | Result |
 |---|---|---|---|
 | `agents.action_apply` | change | `preview`: ? | ? |
-| `agents.action_preview` | preview | `action`: string, `command`: string, `install_root?`: string, `kind?`: string, `login?`: int | `action`, `command`, `commands`, `data`, `external`, `install_folder`, `installed`, `logins`, `name`, `note`, `preview`, `runnable`, `source`, `url`, `version` On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. |
+| `agents.action_preview` | preview | `action`: string, `command`: string, `install_root?`: string, `kind?`: string, `login?`: int | `action`, `command`, `commands`, `data`, `external`, `install_folder`, `installed`, `logins`, `name`, `note`, `preview`, `runnable`, `source`, `url`, `version` On a first install, an empty install_root requests folder support. Supported mise agents return install_folder (empty for default). A chosen parent uses its mise subdirectory. Review the new commands before applying. For existing Linux installations, repair and update must respect the detected installation method. A manual step has runnable false and no executable preview. |
 | `agents.activity` | read | `command`: ? | ? |
 | `agents.activity_report` | read | `command`: string, `instance?`: string | `instances`, `observed_at`, `report`, `status` Local observations for a running agent. Omit instance to pick the only live process or list choices. The report, its progress and stuck evidence, and the details request may be null. |
 | `agents.costs` | read | `command`: string | `card`, `rate_due` |
-| `agents.details` | read | `command`: ? | ? |
+| `agents.details` | read | `command`: string | `acp`, `actions`, `active_days`, `command`, `extra_usage`, `last_used`, `limits`, `model`, `plan`, `providers`, `today_prompts`, `today_sessions`, `today_tokens`, `total_sessions` Capabilities include actions.repair on Linux. An available action can return manual instructions when ownership is uncertain. |
 | `agents.halt_apply` | change | `preview`: ? | ? |
 | `agents.halt_preview` | preview | `command`: ? | ? |
 | `agents.health` | read | — | ? |
@@ -197,7 +197,7 @@ A parameter written `name?` may be left out.
 | Route | Kind | Params | Result |
 |---|---|---|---|
 | `installers.install` | change | — | ? |
-| `installers.preview` | preview | `build?`: string, `install_root?`: string, `key`: string, `kind`: string | `task` Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change. |
+| `installers.preview` | preview | `build?`: string, `install_root?`: string, `key`: string, `kind`: string, `maintenance?`: string | `task` Task returns a single-use installer handle and review details. Send empty install_root to request folder support. For supported installers the review includes install_folder and a chosen parent gets a dedicated program subdirectory. Repeat preview for every change. On Linux, maintenance (repair or update) targets an existing provider and excludes install_root. A manual response offers guidance without an installer handle. |
 
 ## jobs
 
