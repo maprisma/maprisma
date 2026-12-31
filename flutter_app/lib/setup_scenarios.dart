@@ -27,7 +27,7 @@ class _SetupScenariosState extends State<_SetupScenarios> {
   String _goal = 'balanced';
   String? _task;
   bool _closed = false, _loading = true, _saving = false;
-  bool _loadError = false, _saveError = false;
+  bool _loadError = false, _saveError = false, _resetError = false;
 
   String tr(String s) => widget.tr(s);
   bool get _dirty => _editor.text != (_notes[_goal] ?? '');
@@ -59,6 +59,7 @@ class _SetupScenariosState extends State<_SetupScenarios> {
     _goal = goal;
     _editor.text = _notes[goal] ?? '';
     _saveError = false;
+    _resetError = false;
   }
 
   Future<void> _load() async {
@@ -146,6 +147,86 @@ class _SetupScenariosState extends State<_SetupScenarios> {
     }
   }
 
+  Future<void> _reset({Map? run}) async {
+    if (_saving || _dirty) return;
+    final goal = _goal;
+    final selected = run == null ? _runs[goal]! : [run];
+    final all = _runs.values.expand((rows) => rows).toList();
+    bool allGoals = false;
+    final title = tr(run == null ? 'Reset test history' : 'Delete result');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: AppSpace.md,
+            children: [
+              Text('${widget.agent} → ${widget.provider} → ${widget.model}'),
+              if (!allGoals) Text(tr(_singleSetupGoals(widget.agent)[goal]!)),
+              if (run != null) Text(_when(run['at'] as int)),
+              if (run == null && all.length > selected.length)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(tr('All goals for this setup')),
+                  value: allGoals,
+                  onChanged: (value) => update(() => allGoals = value == true),
+                ),
+              Text(
+                tr(
+                  'Your notes and settings will be kept. This cannot be undone.',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('Cancel')),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+                foregroundColor: Theme.of(context).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr(run == null ? 'Reset' : 'Delete result')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (_closed || confirmed != true || _dirty || _saving) return;
+    setState(() {
+      _saving = true;
+      _resetError = false;
+    });
+    try {
+      final ids = (allGoals ? all : selected)
+          .map((r) => r['id'] as String)
+          .toList();
+      if (ids.isEmpty) throw const FormatException();
+      final response = await widget.client.modelsScenarioDelete(
+        agent: widget.agent,
+        key: widget.providerKey,
+        model: widget.model,
+        ids: ids,
+      );
+      if (_closed) return;
+      if (response['deleted'] != true) throw const FormatException();
+      for (final rows in _runs.values) {
+        rows.removeWhere((row) => ids.contains(row['id']));
+      }
+    } catch (_) {
+      if (!_closed) _resetError = true;
+    } finally {
+      if (!_closed) setState(() => _saving = false);
+    }
+  }
+
   String _when(int stamp) {
     final local = MaterialLocalizations.of(context);
     if (stamp < 0 || stamp > 8640000000000000) return tr('not known');
@@ -203,6 +284,8 @@ class _SetupScenariosState extends State<_SetupScenarios> {
                           if (goal != null) setState(() => _select(goal));
                         },
                 ),
+                if (_resetError)
+                  Text(tr('Could not reset test history.'), style: error),
                 if (suggestion != null)
                   SectionCard(
                     title: tr('Suggestions'),
@@ -231,7 +314,7 @@ class _SetupScenariosState extends State<_SetupScenarios> {
                 if (runs.isEmpty) Text(tr('No tests for this goal yet.')),
                 for (final (index, run) in runs.indexed)
                   ExpansionTile(
-                    key: ValueKey((_goal, index)),
+                    key: ValueKey(run['id'] ?? (_goal, index)),
                     tilePadding: EdgeInsets.zero,
                     title: Text(
                       tr(
@@ -243,6 +326,14 @@ class _SetupScenariosState extends State<_SetupScenarios> {
                     subtitle: Text(_when(run['at'] as int)),
                     children: [
                       _BenchmarkScores(result: run['result'] as Map, tr: tr),
+                      if (run['id'] is String)
+                        TextButton.icon(
+                          onPressed: _dirty || _saving
+                              ? null
+                              : () => _reset(run: run),
+                          icon: const Icon(Icons.delete_outline),
+                          label: Text(tr('Delete result')),
+                        ),
                     ],
                   ),
               ],
@@ -262,8 +353,13 @@ class _SetupScenariosState extends State<_SetupScenarios> {
               ),
             ),
           ] else ...[
+            if (runs.isNotEmpty && runs.every((r) => r['id'] is String))
+              TextButton(
+                onPressed: _saving ? null : () => _reset(),
+                child: Text(tr('Reset test history')),
+              ),
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: _saving ? null : () => Navigator.pop(context),
               child: Text(tr(_loading ? 'Cancel' : 'Close')),
             ),
             if (_loadError)

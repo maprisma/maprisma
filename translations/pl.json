@@ -4592,5 +4592,10 @@
   "Could not load test history.": "Nie udało się wczytać historii testów.",
   "Could not save your note.": "Nie udało się zapisać notatki.",
   "Save note": "Zapisz notatkę",
-  "Delete note": "Usuń notatkę"
+  "Delete note": "Usuń notatkę",
+  "Reset test history": "Wyczyść historię testów",
+  "All goals for this setup": "Wszystkie cele dla tej konfiguracji",
+  "Your notes and settings will be kept. This cannot be undone.": "Twoje notatki i ustawienia zostaną zachowane. Tej czynności nie można cofnąć.",
+  "Could not reset test history.": "Nie udało się wyczyścić historii testów.",
+  "Delete result": "Usuń wynik"
 }

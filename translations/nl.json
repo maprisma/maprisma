@@ -4511,5 +4511,10 @@
   "Could not load test history.": "De testgeschiedenis kon niet worden geladen.",
   "Could not save your note.": "Je notitie kon niet worden opgeslagen.",
   "Save note": "Notitie opslaan",
-  "Delete note": "Notitie verwijderen"
+  "Delete note": "Notitie verwijderen",
+  "Reset test history": "Testgeschiedenis wissen",
+  "All goals for this setup": "Alle doelen voor deze configuratie",
+  "Your notes and settings will be kept. This cannot be undone.": "Je notities en instellingen blijven behouden. Je kunt dit niet ongedaan maken.",
+  "Could not reset test history.": "De testgeschiedenis kon niet worden gewist.",
+  "Delete result": "Resultaat verwijderen"
 }

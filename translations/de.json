@@ -4511,5 +4511,10 @@
   "Could not load test history.": "Der Testverlauf konnte nicht geladen werden.",
   "Could not save your note.": "Deine Notiz konnte nicht gespeichert werden.",
   "Save note": "Notiz speichern",
-  "Delete note": "Notiz löschen"
+  "Delete note": "Notiz löschen",
+  "Reset test history": "Testverlauf zurücksetzen",
+  "All goals for this setup": "Alle Ziele dieser Einrichtung",
+  "Your notes and settings will be kept. This cannot be undone.": "Deine Notizen und Einstellungen bleiben erhalten. Das Zurücksetzen lässt sich nicht rückgängig machen.",
+  "Could not reset test history.": "Der Testverlauf konnte nicht zurückgesetzt werden.",
+  "Delete result": "Ergebnis löschen"
 }

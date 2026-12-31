@@ -4511,5 +4511,10 @@
   "Could not load test history.": "Impossibile caricare la cronologia dei test.",
   "Could not save your note.": "Impossibile salvare la nota.",
   "Save note": "Salva nota",
-  "Delete note": "Elimina nota"
+  "Delete note": "Elimina nota",
+  "Reset test history": "Azzera cronologia dei test",
+  "All goals for this setup": "Tutti gli obiettivi di questa configurazione",
+  "Your notes and settings will be kept. This cannot be undone.": "Le note e le impostazioni verranno conservate. Questa operazione è irreversibile.",
+  "Could not reset test history.": "Impossibile azzerare la cronologia dei test.",
+  "Delete result": "Elimina risultato"
 }

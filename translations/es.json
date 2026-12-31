@@ -4511,5 +4511,10 @@
   "Could not load test history.": "No se pudo cargar el historial de pruebas.",
   "Could not save your note.": "No se pudo guardar tu nota.",
   "Save note": "Guardar nota",
-  "Delete note": "Eliminar nota"
+  "Delete note": "Eliminar nota",
+  "Reset test history": "Restablecer el historial de pruebas",
+  "All goals for this setup": "Todos los objetivos de esta configuración",
+  "Your notes and settings will be kept. This cannot be undone.": "Se conservarán tus notas y ajustes. Esta acción no se puede deshacer.",
+  "Could not reset test history.": "No se pudo restablecer el historial de pruebas.",
+  "Delete result": "Eliminar resultado"
 }

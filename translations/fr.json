@@ -4511,5 +4511,10 @@
   "Could not load test history.": "Impossible de charger l’historique des tests.",
   "Could not save your note.": "Impossible d’enregistrer votre note.",
   "Save note": "Enregistrer la note",
-  "Delete note": "Supprimer la note"
+  "Delete note": "Supprimer la note",
+  "Reset test history": "Réinitialiser l’historique des tests",
+  "All goals for this setup": "Tous les objectifs de cette configuration",
+  "Your notes and settings will be kept. This cannot be undone.": "Vos notes et vos paramètres seront conservés. Cette action est irréversible.",
+  "Could not reset test history.": "Impossible de réinitialiser l’historique des tests.",
+  "Delete result": "Supprimer le résultat"
 }

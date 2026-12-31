@@ -481,6 +481,106 @@ void main() {
     },
   );
 
+  for (final allGoals in [false, true]) {
+    testWidgets(
+      'confirm result deletion and reset history (all goals: $allGoals)',
+      (tester) async {
+        final requests = <Map>[];
+        final client = CoreClient.fromCall((method, params) async {
+          if (method == 'models.scenarios') return {'task': 'read'};
+          if (method == 'models.scenario_delete') {
+            requests.add(params);
+            return {'deleted': requests.length > 1};
+          }
+          return {
+            'state': 'done',
+            'result': {
+              'entries': [
+                {
+                  'goal': 'session',
+                  'note': 'Avoid cold starts',
+                  'runs': [
+                    {
+                      'id': 'new',
+                      'at': 2000,
+                      'current': true,
+                      'result': sessionResult,
+                    },
+                    {
+                      'id': 'old',
+                      'at': 1000,
+                      'current': false,
+                      'result': sessionResult,
+                    },
+                  ],
+                },
+                {
+                  'goal': 'fast',
+                  'note': 'Keep this',
+                  'runs': [
+                    {
+                      'id': 'other',
+                      'at': 500,
+                      'current': false,
+                      'result': sessionResult,
+                    },
+                  ],
+                },
+              ],
+            },
+          };
+        });
+        Future<void> tap(String label) async {
+          final target = find.text(label).last;
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.pumpWidget(benchmark(client, compact: true));
+        await tap('Test history and notes · pi · Qwen');
+        await tap('Reset test history');
+        await tap('Cancel');
+        expect(requests, isEmpty);
+        await tap('Earlier setup');
+        await tap('Delete result');
+        expect(find.text('All goals for this setup'), findsNothing);
+        await tap('Delete result');
+        expect(find.text('Could not reset test history.'), findsOneWidget);
+        expect(find.text('Earlier setup'), findsOneWidget);
+        await tap('Delete result');
+        await tap('Delete result');
+        expect(requests.last, {
+          'agent': 'pi',
+          'key': 'llamacpp',
+          'model': 'Qwen',
+          'ids': ['old'],
+        });
+        expect(find.text('Earlier setup'), findsNothing);
+        expect(find.text('Current setup'), findsOneWidget);
+        expect(find.text('Suggestions'), findsOneWidget);
+        expect(find.text('Could not reset test history.'), findsNothing);
+        await tap('Reset test history');
+        if (allGoals) await tap('All goals for this setup');
+        await tap('Reset');
+        expect(requests, hasLength(3));
+        expect(requests.last['ids'], ['new', if (allGoals) 'other']);
+        expect(find.text('No tests for this goal yet.'), findsOneWidget);
+        expect(find.text('Suggestions'), findsNothing);
+        expect(find.text('Avoid cold starts'), findsOneWidget);
+        expect(find.text('Reset test history'), findsNothing);
+        await tap('Follow-up replies');
+        await tap('Quick replies');
+        expect(
+          find.text('Earlier setup'),
+          allGoals ? findsNothing : findsOneWidget,
+        );
+        expect(find.text('Keep this'), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('closing test history cancels late task handles', (tester) async {
     final handle = Completer<Map<String, dynamic>>();
     final calls = <String>[];
