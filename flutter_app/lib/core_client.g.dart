@@ -672,6 +672,30 @@ class CoreClient {
     required Object? model,
   }) => transport.call('models.remove_preview', {'key': key, 'model': model});
 
+  Future<Map<String, dynamic>> modelsScenarioNote({
+    required String agent,
+    required String goal,
+    required String key,
+    required String model,
+    required String note,
+  }) => transport.call('models.scenario_note', {
+    'agent': agent,
+    'goal': goal,
+    'key': key,
+    'model': model,
+    'note': note,
+  });
+
+  Future<Map<String, dynamic>> modelsScenarios({
+    required String agent,
+    required String key,
+    required String model,
+  }) => transport.call('models.scenarios', {
+    'agent': agent,
+    'key': key,
+    'model': model,
+  });
+
   Future<Map<String, dynamic>> modelsSetup({
     String? agent,
     required String key,

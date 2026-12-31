@@ -2128,10 +2128,40 @@
    },
    "source": "observed"
   },
+  "models.scenarios": {
+   "area": "models",
+   "kind": "read",
+   "note": "Linux task returning entries for a local setup. Each entry contains goal, note and runs (latest first, each with at in epoch milliseconds, current, and result containing benchmark scores and advice). Current requires matching verified evidence.",
+   "params": {
+    "agent": "string",
+    "key": "string",
+    "model": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
+  "models.scenario_note": {
+   "area": "models",
+   "kind": "change",
+   "note": "Save a local user hint for this setup and goal. Empty text removes the hint. Up to 500 characters. Never sent to a provider.",
+   "params": {
+    "agent": "string",
+    "key": "string",
+    "model": "string",
+    "goal": "string",
+    "note": "string"
+   },
+   "result": {
+    "saved": "bool"
+   },
+   "source": "manual"
+  },
   "models.benchmark": {
    "area": "models",
    "kind": "read",
-   "note": "Explicit Linux benchmark for an active Pi, Hermes or OpenClaw connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). For long_context the single setup test also returns documents (ordered samples with direct and agent_run scores including optional input token counts and startup_ms to the agent’s first chat request) and documents_passed (all three sample pairs verified, never full-window proof). Does not apply changes.",
+   "note": "Explicit Linux benchmark for an active Pi, Hermes or OpenClaw connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). For long_context the single setup test also returns documents (ordered samples with direct and agent_run scores including optional input token counts and startup_ms to the agent’s first chat request) and documents_passed (all three sample pairs verified, never full-window proof). The Pi-only session goal instead returns agent, model, goal, turns (three scores), advice. Completed benchmarks may save local numeric evidence and verdicts. Does not apply provider changes.",
    "params": {
     "agent": "string",
     "goal": "string",
