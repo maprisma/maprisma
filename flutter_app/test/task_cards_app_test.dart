@@ -237,6 +237,7 @@ for line in sys.stdin:
  elif m=='models.config_preview':r={'ok':True,'plan':'opaque-tune','empty':False,'files':[{'path':'~/.config/x.ini','added':1,'removed':0}],'links_add':[],'links_remove':[],'item':'Fixture provider','notes':[],'warnings':[],'restart':'service','focus':['runtime:fixture']}
  elif m=='models.tuning' and Path('slots_full').exists():Path('slots_full').unlink();print(json.dumps({'id':q['id'],'error':{'code':'operation_failed'}}),flush=True);continue
  elif m=='models.tuning' and p.get('key')=='llamacpp' and Path('llama').exists():tasks['tune']={'runtime':'llama.cpp','key':'llamacpp','gpu':'GPU','vram':24<<30,'stacks':['Vulkan'],'build':'vulkan','builds':[],'devices':'','settings':{'*':{}},'tuning':{},'per_model':True,'models':[],'loaded':[],'vram_used':0,'helpers':[],'build_path':'/x/llama-server','untuned':[] if Path('tuned').exists() else ['Big']};r={'task':'tune'}
+ elif m=='models.tune' and Path('smaller_trial').exists():tasks['measure']={'plan':'opaque-measure','empty':True,'item':'llama.cpp','models':[],'skipped':[{'name':'Big','reason':'Current context kept. To shorten it, use Advanced.','ctx':90112,'ubatch':512}],'notes':[]};r={'task':'measure'}
  elif m=='models.tune' and Path('card_busy').exists():tasks['measure']={'refused':'The card is in use: a model is loaded in llama.cpp. Measure again when it is idle.','item':'llama.cpp','models':[],'skipped':[],'notes':[]};r={'task':'measure'}
  elif m=='models.tune':tasks['measure']={'plan':'opaque-measure','empty':False,'files':[{'path':'~/.config/llama.cpp/models.ini','added':5,'removed':1}],'links_add':[],'links_remove':[],'item':'llama.cpp','build':'vulkan','models':[{'name':'Big','ctx':131072,'ubatch':1024,'batch':2048,'pp':8500,'tg':235}],'skipped':[],'notes':[],'focus':['runtime:llamacpp']};r={'task':'measure'}
  elif m=='models.tuning':tasks['tune']={'runtime':'Fixture provider','key':'fixture','gpu':'GPU','vram':8<<30,'stacks':[],'build':'','builds':[],'devices':'','settings':{'*':{}},'tuning':{'mode':['a|b','A mode']},'per_model':False,'models':[],'loaded':[],'vram_used':0,'helpers':[{'command':'test','name':'Test agent'}]};tasks['tune_slow']=tasks['tune'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'tune'}
@@ -2081,6 +2082,34 @@ void main() {
     );
     await unmountApp(tester);
   }, skip: !Platform.isLinux);
+
+  testWidgets('Measure and tune shows a smaller result without applying it', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      supportsModelTuning: true,
+      beforeStart: (dir) {
+        for (final name in ['llama', 'tuned', 'smaller_trial']) {
+          File('${dir.path}/$name').createSync();
+        }
+      },
+    );
+    await openFromHelp(tester, 'Providers and models');
+    await tester.tap(find.byKey(const ValueKey('performance-llamacpp')));
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('tune-all')));
+    await settleService(tester);
+    expect(find.textContaining('Measured context 90112'), findsOneWidget);
+    expect(find.textContaining('Physical batch size 512'), findsOneWidget);
+    expect(find.textContaining('To shorten it, use Advanced.'), findsOneWidget);
+    expect(find.textContaining('Not measured:'), findsNothing);
+    expect(
+      requests(dir).where((q) => q['method'] == 'connections.apply'),
+      isEmpty,
+    );
+    await unmountApp(tester);
+  });
 
   testWidgets('Measure and tune says why when the card is in use', (
     tester,

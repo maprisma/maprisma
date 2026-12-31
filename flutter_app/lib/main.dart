@@ -6098,9 +6098,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           .replaceAll('{2}', '${m['pp']}')
           .replaceAll('{3}', '${m['tg']}'),
     for (final s in (plan['skipped'] as List? ?? const []).cast<Map>())
-      tr(
-        'Not measured: {0}',
-      ).replaceAll('{0}', '${s['name']} (${tr(s['reason'] as String)})'),
+      if (s['ctx'] is int && s['ubatch'] is int)
+        "${s['name']} · ${tr('Measured context')} ${s['ctx']} · "
+            "${tr('Physical batch size')} ${s['ubatch']}\n${tr(s['reason'] as String)}"
+      else
+        tr(
+          'Not measured: {0}',
+        ).replaceAll('{0}', '${s['name']} (${tr(s['reason'] as String)})'),
   ];
 
   /// Measure and tune, asked for in the Performance view: the measurement
