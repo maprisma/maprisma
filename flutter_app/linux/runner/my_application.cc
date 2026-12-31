@@ -12,6 +12,12 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // GTK destroys the view inside a main-context dispatch. Keep its engine
+  // (and FlTaskRunner) alive until g_application_run returns, since another
+  // Flutter timeout can already be in that dispatch batch.
+  FlEngine* engine;
+  // A queued activation must not replace the engine during that last dispatch.
+  gboolean quitting;
   // "maprisma/window": tells the app its window is shown again (popup mode
   // places it then).
   FlMethodChannel* window_channel;
@@ -224,10 +230,13 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // The window closes: an open folder dialog answers null and closes with it.
 static void main_window_destroyed_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  self->quitting = TRUE;
   self->main_window = nullptr;
   if (self->folder_dialog != nullptr || self->folder_call != nullptr) {
     folder_dialog_finish(self, nullptr);
   }
+  // Let GTK drain pending callbacks after its last window closes. Forcing
+  // the loop to quit here can strand references to the engine.
 }
 
 static void window_hidden_cb(GtkWidget* widget, gpointer user_data) {
@@ -258,6 +267,7 @@ static void show_main_window(GtkWindow* window) {
 static void toggle_activated(GSimpleAction* action, GVariant* parameter,
                              gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  if (self->quitting) return;
   GtkWindow* window =
       gtk_application_get_active_window(GTK_APPLICATION(self));
   if (window == nullptr) {
@@ -282,6 +292,7 @@ static void toggle_activated(GSimpleAction* action, GVariant* parameter,
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  if (self->quitting) return;
   GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(application));
   if (existing != nullptr) {
     show_main_window(existing);
@@ -353,6 +364,7 @@ static void my_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  g_set_object(&self->engine, fl_view_get_engine(view));
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
@@ -451,6 +463,7 @@ static void my_application_dispose(GObject* object) {
     folder_dialog_finish(self, nullptr);
   }
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->engine);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
