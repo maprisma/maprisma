@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/connect_apply.dart';
+import 'package:maprisma_core/src/core.dart' show CoreService;
 import 'package:maprisma_core/src/core_tasks.dart' show encodePlan;
 import 'package:maprisma_core/src/plan_worker.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
@@ -118,6 +119,193 @@ void main() {
     expect(restored, isNotNull);
     expect(script.existsSync(), isFalse);
   });
+
+  test(
+    'instruction review uses the staged revision and hides local paths',
+    () async {
+      final (_, result) = await fetched();
+      final exposed = WebSkills(() => 'token').register(result, 'PDF');
+      expect(exposed['instructions'], utf8.decode(_skillMd));
+      expect(exposed['instructions_truncated'], isFalse);
+      expect(jsonEncode(exposed), isNot(contains(staging)));
+      expect(exposed['commit'], _commit);
+    },
+  );
+
+  test(
+    'large instructions are bounded and executable files identified',
+    () async {
+      final large = utf8.encode('a' * 70000);
+      final result = await fetchSkill(
+        'someone/skills',
+        'pdf',
+        staging,
+        posix,
+        get: (url, limit, accept) async {
+          if (url.contains('/git/trees/')) {
+            return utf8.encode(
+              jsonEncode({
+                'tree': [
+                  {
+                    'path': 'SKILL.md',
+                    'type': 'blob',
+                    'mode': '100644',
+                    'size': large.length,
+                    'sha': gitBlobId(large),
+                  },
+                  for (final file in ['app', 'task.PS1'])
+                    {
+                      'path': file,
+                      'type': 'blob',
+                      'mode': file == 'app' ? '100755' : '100644',
+                      'size': _runSh.length,
+                      'sha': gitBlobId(_runSh),
+                    },
+                ],
+              }),
+            );
+          }
+          if (url.endsWith('SKILL.md')) return large;
+          if (url.endsWith('/app') || url.endsWith('.PS1')) return _runSh;
+          return _get(url, limit, accept);
+        },
+      );
+      expect(result['instructions'], 'a' * 65536);
+      expect(result['instructions_truncated'], isTrue);
+      expect(result['scripts'], ['app', 'task.PS1']);
+    },
+  );
+
+  test('the preview names readers of an empty shared folder', () async {
+    final bin = Directory(p.join(home.path, 'bin'))..createSync();
+    for (final name in ['codex', 'claude']) {
+      if (Platform.isWindows) {
+        File(p.join(bin.path, '$name.cmd')).writeAsStringSync('@echo 1.0\r\n');
+      } else {
+        final file = File(p.join(bin.path, name))
+          ..writeAsStringSync('#!/bin/sh\necho 1.0\n');
+        Process.runSync('chmod', ['+x', file.path]);
+      }
+    }
+    final core = CoreService(
+      migrate: false,
+      environment: {
+        'HOME': home.path,
+        'USERPROFILE': home.path,
+        'PATH': bin.path,
+        'MAPRISMA_DESKTOP': 'generic',
+        'MAPRISMA_SCAN_PROC': p.join(home.path, 'proc'),
+        'MAPRISMA_SCAN_SYSTEM_ROOT': home.path,
+      },
+    );
+    final (_, result) = await fetched();
+    final exposed = core.webSkills.register(result, 'PDF');
+    addTearDown(core.dispose);
+    expect(
+      () => core.webSkillRoute('skills.web_preview', {
+        'fetched': exposed['fetched'],
+        'folder': sharedSkills,
+        'agents': ['claude'],
+      }),
+      throwsFormatException,
+    );
+    final preview = core.webSkillRoute('skills.web_preview', {
+      'fetched': exposed['fetched'],
+      'folder': sharedSkills,
+      'agents': [],
+    });
+    expect(preview['agents'], contains('Codex'));
+    expect(preview['agents'], isNot(contains('Claude Code')));
+    expect(preview['new_files'], hasLength(2));
+    expect(
+      Directory(p.join(home.path, '.agents', 'skills')).existsSync(),
+      isFalse,
+    );
+  });
+
+  test(
+    'audit lookup matches one exact directory record and limits text',
+    () async {
+      final calls = <String>[];
+      final result = await skillAudits(
+        'demo/tools',
+        'pdf',
+        get: (url, limit, contentType) async {
+          calls.add(url);
+          expect(contentType, 'application/json');
+          expect(limit, 128 * 1024);
+          return utf8.encode(
+            jsonEncode({
+              'id': 'demo/tools/pdf',
+              'source': 'demo/tools',
+              'slug': 'pdf',
+              'audits': [
+                {
+                  'provider': 'Example',
+                  'status': 'warn',
+                  'auditedAt': '2026-12-29T20:30:09.567021+00:00',
+                  'summary': 'Tools\nneeded',
+                },
+                {
+                  'provider': 'Test Lab',
+                  'status': 'green',
+                  'auditedAt': 'broken',
+                  'summary': 'x' * 1500,
+                },
+              ],
+            }),
+          );
+        },
+      );
+      expect(calls, ['https://skills.sh/api/v1/skills/audit/demo/tools/pdf']);
+      expect(result.first, {
+        'provider': 'Example',
+        'status': 'warn',
+        'date': '2026-12-29',
+        'summary': 'Tools needed',
+      });
+      expect(result.last['date'], '');
+      expect(result.last['status'], 'unknown');
+      expect(result.last['summary']!.length, 601);
+    },
+  );
+
+  test(
+    'audits refuse bad paths before the network and unrelated results',
+    () async {
+      var count = 0;
+      Future<List<int>> get(String url, int limit, String contentType) async {
+        count++;
+        return utf8.encode(
+          jsonEncode({
+            'id': 'other/tools/pdf',
+            'source': 'demo/tools',
+            'slug': 'pdf',
+            'audits': [
+              {'provider': 'Test Lab', 'status': 'pass'},
+            ],
+          }),
+        );
+      }
+
+      for (final (repo, id) in [
+        ('demo/tools', '../path'),
+        ('demo/tool#s', 'pdf'),
+        ('//a', 'pdf'),
+      ]) {
+        await expectLater(
+          skillAudits(repo, id, get: get),
+          throwsFormatException,
+        );
+      }
+      expect(count, 0);
+      await expectLater(
+        skillAudits('demo/tools', 'pdf', get: get),
+        throwsFormatException,
+      );
+      expect(count, 1);
+    },
+  );
 
   test('a staged file changed since the review is not written', () async {
     final (plan, result) = await fetched();

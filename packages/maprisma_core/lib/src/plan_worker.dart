@@ -633,6 +633,7 @@ Future<int> runWorker(List<String> args) async {
     if (args.isEmpty &&
         const {
           'skills.web_search',
+          'skills.web_audit',
           'skills.web_fetch',
         }.contains(request['operation'])) {
       final params = request['params'] as Map;
@@ -652,12 +653,16 @@ Future<int> runWorker(List<String> args) async {
             params['skill_id'] is! String) {
           throw const FormatException('Invalid worker request');
         }
-        result = await skills_web.fetchSkill(
-          params['repo'] as String,
-          params['skill_id'] as String,
-          p.join(AppIdentity().cacheDir, 'skill-staging'),
-          Posix(),
-        );
+        final repo = params['repo'] as String,
+            id = params['skill_id'] as String;
+        result = request['operation'] == 'skills.web_audit'
+            ? {'audits': await skills_web.skillAudits(repo, id)}
+            : await skills_web.fetchSkill(
+                repo,
+                id,
+                p.join(AppIdentity().cacheDir, 'skill-staging'),
+                Posix(),
+              );
       }
       send({'type': 'result', 'result': result});
       return 0;
