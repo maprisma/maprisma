@@ -8,7 +8,10 @@ class _DraftTestCard extends StatelessWidget {
     required this.gpu,
     required this.tr,
     required this.ready,
+    required this.baselineReady,
+    required this.comparing,
     required this.onTest,
+    required this.onCompare,
     required this.onCancel,
     required this.progress,
     required this.monitor,
@@ -18,8 +21,8 @@ class _DraftTestCard extends StatelessWidget {
   final String model;
   final String? gpu;
   final String Function(String) tr;
-  final bool ready;
-  final VoidCallback? onTest, onCancel;
+  final bool ready, baselineReady, comparing;
+  final VoidCallback? onTest, onCompare, onCancel;
   final double? progress;
   final Map? monitor, result;
 
@@ -51,6 +54,45 @@ class _DraftTestCard extends StatelessWidget {
       row!['complete'] == true &&
       row['tested_tokens'] == row['context'] - 256;
 
+  // The comparison endpoint is opt-in. A single-test reply (for instance
+  // from an older worker) cannot be interpreted as matched measurements.
+  static bool validComparison(Map report, Object? baseline, Object? expected) {
+    final current = report['current'], draft = report['draft'];
+    if (current is! Map ||
+        draft is! Map ||
+        !measured(current) ||
+        !measured(draft) ||
+        current['context'] != baseline ||
+        expected != null && draft['context'] != expected ||
+        current['device'] != draft['device'] ||
+        current['device'] is! String ||
+        (current['device'] as String).trim().isEmpty) {
+      return false;
+    }
+    final a = current['context'] as int, b = draft['context'] as int;
+    if (a < 1024 || b < 1024) return false;
+    final target = ((a < b ? a : b) - 256).clamp(0, 32768);
+    for (final row in [current, draft]) {
+      final codes = row['retrieved'];
+      if (codes is! List ||
+          codes.length != 3 ||
+          !codes.every((v) => v is bool) ||
+          row['tested_tokens'] != target ||
+          row['complete'] != (target == row['context'] - 256)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool completedDraft(Map? result) {
+    if (result?['draft'] case final Map draft) {
+      return complete(draft) &&
+          (draft['retrieved'] as List).every((v) => v == true);
+    }
+    return complete(result);
+  }
+
   String _failure(Object? code) => tr(switch (code) {
     'unsupported' => 'This draft contains unsupported settings.',
     'capacity' => 'There is not enough capacity to test this draft safely.',
@@ -64,7 +106,110 @@ class _DraftTestCard extends StatelessWidget {
     _ => 'The private server could not verify this draft.',
   });
 
-  Widget _report(BuildContext context, Map row) {
+  Widget _comparison(BuildContext context, Map current, Map draft) {
+    final theme = Theme.of(context);
+    final warn = StatusColors.warnFor(context);
+    final local = MaterialLocalizations.of(context);
+    String tokens(int value) => '${local.formatDecimal(value)} ${tr('tokens')}';
+    const positions = ['Near the start', 'In the middle', 'Near the end'];
+    final rows = [current, draft];
+    final partial = rows.any((row) => !complete(row));
+    int score(Map row) =>
+        (row['retrieved'] as List).where((v) => v == true).length;
+    final missed = rows.any((row) => score(row) != 3);
+    TableRow line(
+      String label,
+      String Function(Map) value, {
+      bool heading = false,
+      Color? Function(Map)? color,
+    }) {
+      final emphasis = heading
+          ? theme.textTheme.titleSmall
+          : theme.textTheme.bodyMedium;
+      Widget cell(String text, {Color? tone}) => Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpace.sm,
+          vertical: AppSpace.xs,
+        ),
+        child: Text(text, style: emphasis?.copyWith(color: tone)),
+      );
+      return TableRow(
+        decoration: heading
+            ? BoxDecoration(color: theme.colorScheme.surfaceContainerHighest)
+            : null,
+        children: [
+          cell(label.isEmpty ? '' : tr(label)),
+          for (final row in rows) cell(value(row), tone: color?.call(row)),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpace.sm,
+      children: [
+        Table(
+          key: const ValueKey('config-draft-comparison'),
+          columnWidths: const {0: FlexColumnWidth(1.3)},
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: [
+            line(
+              '',
+              (row) => tr(identical(row, current) ? 'Current' : 'Draft'),
+              heading: true,
+            ),
+            line('Context size (total)', (r) => tokens(r['context'])),
+            line(
+              'Tested input',
+              (r) => [
+                tokens(r['tested_tokens']),
+                if (!complete(r)) tr('Partial'),
+              ].join(' · '),
+              color: (r) => complete(r) ? null : warn,
+            ),
+            line('Server startup', (r) => "${r['startup_ms'].round()} ms"),
+            line('Median warm request', (r) => "${r['warm_ms'].round()} ms"),
+            line(
+              'Median generation speed',
+              (r) =>
+                  "${r['tokens_per_second'].toStringAsFixed(1)} ${tr('tokens/s')}",
+            ),
+            line(
+              'Exact code retrieval',
+              (r) => '${score(r)} / 3',
+              heading: true,
+            ),
+            for (var i = 0; i < positions.length; i++)
+              line(
+                positions[i],
+                (r) => tr(r['retrieved'][i] ? 'Passed' : 'Failed'),
+                color: (r) => r['retrieved'][i]
+                    ? StatusColors.okFor(context)
+                    : theme.colorScheme.error,
+              ),
+          ],
+        ),
+        if (missed)
+          Text(
+            tr(
+              'Some codes were missed. This test checks exact retrieval only.',
+            ),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        if (partial)
+          Text(
+            tr(
+              'Only part of the context was tested. The full window remains unverified.',
+            ),
+            style: TextStyle(color: warn),
+          ),
+      ],
+    );
+  }
+
+  Widget _report(BuildContext context, Map result) {
+    final row = result['draft'] as Map? ?? result;
+    final current = result['current'] as Map?;
     if (row['cancelled'] == true) return Text(tr('Cancelled'));
     if (!measured(row)) {
       return Text(
@@ -82,7 +227,7 @@ class _DraftTestCard extends StatelessWidget {
       ],
     );
     final full = complete(row);
-    final peaks = row['peaks'];
+    final peaks = result['peaks'];
     const names = {
       'cpu_c': 'CPU',
       'gpu_c': 'GPU',
@@ -99,36 +244,43 @@ class _DraftTestCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppSpace.sm,
       children: [
-        Text(
-          tr(
-            full
-                ? 'Input target reached'
-                : 'Only part of the context was tested. The full window remains unverified.',
+        if (current == null)
+          Text(
+            tr(
+              full
+                  ? 'Input target reached'
+                  : 'Only part of the context was tested. The full window remains unverified.',
+            ),
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: full ? null : StatusColors.warnFor(context),
+            ),
           ),
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: full ? null : StatusColors.warnFor(context),
-          ),
-        ),
         if (row['device'] case final String device)
           value('GPU', [if (gpu?.isNotEmpty == true) gpu!, device].join(' · ')),
-        Wrap(
-          spacing: AppSpace.lg,
-          runSpacing: AppSpace.sm,
-          children: [
-            value(
-              'Tested input',
-              "${number(row['tested_tokens'])} ${tr('tokens')}",
-            ),
-            value('Draft context', "${number(row['context'])} ${tr('tokens')}"),
-            value('Server startup', "${row['startup_ms'].round()} ms"),
-            value('Median warm request', "${row['warm_ms'].round()} ms"),
-            value(
-              'Median generation speed',
-              "${row['tokens_per_second'].toStringAsFixed(1)} ${tr('tokens/s')}",
-            ),
-          ],
-        ),
+        if (current != null)
+          _comparison(context, current, row)
+        else
+          Wrap(
+            spacing: AppSpace.lg,
+            runSpacing: AppSpace.sm,
+            children: [
+              value(
+                'Tested input',
+                "${number(row['tested_tokens'])} ${tr('tokens')}",
+              ),
+              value(
+                'Draft context',
+                "${number(row['context'])} ${tr('tokens')}",
+              ),
+              value('Server startup', "${row['startup_ms'].round()} ms"),
+              value('Median warm request', "${row['warm_ms'].round()} ms"),
+              value(
+                'Median generation speed',
+                "${row['tokens_per_second'].toStringAsFixed(1)} ${tr('tokens/s')}",
+              ),
+            ],
+          ),
         if (temperatures.isNotEmpty)
           Text([tr('Peak readings'), ...temperatures].join(' · ')),
         Text(tr('The test reserves 256 tokens for the reply.')),
@@ -148,6 +300,13 @@ class _DraftTestCard extends StatelessWidget {
             'A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.',
           ),
         ),
+        Text(
+          tr(
+            baselineReady
+                ? 'The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.'
+                : 'Comparison requires a saved context of at least 1,024 tokens and one parallel request.',
+          ),
+        ),
         Text(tr('The test does not apply or approve settings.')),
         if (!ready)
           Text(
@@ -156,20 +315,33 @@ class _DraftTestCard extends StatelessWidget {
             ),
           ),
         if (onCancel != null) ...[
+          if (comparing) Text(tr((progress ?? 0) < .5 ? 'Current' : 'Draft')),
           LinearProgressIndicator(value: progress),
           if (progress != null) Text('${(progress! * 100).round()}%'),
           if (monitor case final Map current)
             HardwareReadings(monitor: current, tr: tr),
         ] else if (result case final Map row)
           _report(context, row),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            key: const ValueKey('config-test-draft'),
-            onPressed: onCancel ?? onTest,
-            icon: Icon(onCancel == null ? Icons.science_outlined : Icons.stop),
-            label: Text(tr(onCancel == null ? 'Test draft' : 'Cancel')),
-          ),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('config-test-draft'),
+              onPressed: onCancel ?? onTest,
+              icon: Icon(
+                onCancel == null ? Icons.science_outlined : Icons.stop,
+              ),
+              label: Text(tr(onCancel == null ? 'Test draft' : 'Cancel')),
+            ),
+            if (onCancel == null)
+              OutlinedButton.icon(
+                key: const ValueKey('config-compare-draft'),
+                onPressed: onCompare,
+                icon: const Icon(Icons.compare_arrows),
+                label: Text(tr('Compare with current')),
+              ),
+          ],
         ),
       ],
     ),

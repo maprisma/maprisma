@@ -1666,5 +1666,15 @@
   "The model or configuration changed. Read the settings again.": "O modelo ou a configuração mudou. Leia as configurações novamente.",
   "Temperature readings are unavailable. The test cannot start.": "As leituras de temperatura estão indisponíveis. Não é possível iniciar o teste.",
   "The test reserves 256 tokens for the reply.": "O teste reserva 256 tokens para a resposta.",
-  "Set a context size and one parallel request to test this draft.": "Para testar este rascunho, defina o tamanho do contexto e limite as solicitações simultâneas a uma."
+  "Set a context size and one parallel request to test this draft.": "Para testar este rascunho, defina o tamanho do contexto e limite as solicitações simultâneas a uma.",
+  "Current": "Atual",
+  "Context size (total)": "Tamanho total do contexto",
+  "Compare with current": "Comparar com as configurações atuais",
+  "The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.": "O Maprisma inicia dois servidores privados, um de cada vez. Ambos recebem a mesma entrada com três códigos ocultos. A entrada tem no máximo 32.768 tokens e deixa pelo menos 256 tokens livres na janela menor.",
+  "Exact code retrieval": "Recuperação exata dos códigos",
+  "Near the start": "Perto do início",
+  "In the middle": "No meio",
+  "Near the end": "Perto do fim",
+  "Some codes were missed. This test checks exact retrieval only.": "Alguns códigos estão incorretos ou ausentes. O teste verifica apenas se os códigos são reproduzidos com exatidão.",
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Para comparar, as configurações salvas precisam ter um contexto de pelo menos 1.024 tokens e permitir apenas uma solicitação por vez."
 }

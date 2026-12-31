@@ -1682,6 +1682,17 @@ KEYS = (
     "Temperature readings are unavailable. The test cannot start.",
     "The test reserves 256 tokens for the reply.",
     "Set a context size and one parallel request to test this draft.",
+    # Compare current and proposed settings on the same input.
+    "Current",
+    "Context size (total)",
+    "Compare with current",
+    "The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.",
+    "Exact code retrieval",
+    "Near the start",
+    "In the middle",
+    "Near the end",
+    "Some codes were missed. This test checks exact retrieval only.",
+    "Comparison requires a saved context of at least 1,024 tokens and one parallel request.",
 )
 
 

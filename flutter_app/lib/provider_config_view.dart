@@ -179,7 +179,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
-  bool _testingDraft = false;
+  bool _testingDraft = false, _comparingDraft = false;
   Map? _draftResult, _draftMonitor;
   double? _draftProgress;
 
@@ -219,13 +219,21 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       errors.isEmpty &&
       _message.isEmpty;
 
-  Future<void> _testDraft() async {
-    if (!_canTestDraft) return;
+  bool get _baselineReady =>
+      configInt(current['ctx-size']) >= 1024 && current['parallel'] == 1;
+
+  Future<void> _testDraft({bool compare = false}) async {
+    if (!_canTestDraft || compare && !_baselineReady) return;
     final pending = Map.of(values), selected = model, goal = profile;
+    final baseline = current['ctx-size'];
+    final expected = pending.containsKey('ctx-size')
+        ? pending['ctx-size']
+        : baseline;
     final generation = ++_generation, validation = _validation;
     bool active() => mounted && generation == _generation && _testingDraft;
     setState(() {
       _working = _testingDraft = true;
+      _comparingDraft = compare;
       _draftProgress = null;
       _draftMonitor = _draftResult = null;
     });
@@ -251,6 +259,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           key: providerKey,
           model: selected,
           values: pending,
+          compare: compare ? true : null,
         ),
         generation,
         onProgress: (status) {
@@ -270,6 +279,13 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         selected == model &&
         goal == profile &&
         mapEquals(pending, values);
+    if (result['refused'] != null) {
+      result = {'refused': result['refused']};
+    } else if (compare
+        ? !_DraftTestCard.validComparison(result, baseline, expected)
+        : result.containsKey('current') || result.containsKey('draft')) {
+      result = const {'refused': 'probe'};
+    }
     if (same && result['refused'] == 'changed') _staleAsk();
     setState(() {
       _testingDraft = _working = false;
@@ -1477,7 +1493,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.facts['comparison'] == true &&
-                !_DraftTestCard.complete(_draftResult))
+                !_DraftTestCard.completedDraft(_draftResult))
               SectionCard(
                 child: Text(
                   tr(
@@ -1559,7 +1575,12 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 gpu: hardware['gpu'] as String?,
                 tr: tr,
                 ready: _draftReady,
+                baselineReady: _baselineReady,
+                comparing: _testingDraft && _comparingDraft,
                 onTest: _canTestDraft ? _testDraft : null,
+                onCompare: _canTestDraft && _baselineReady
+                    ? () => _testDraft(compare: true)
+                    : null,
                 onCancel: _testingDraft ? _cancel : null,
                 progress: _draftProgress,
                 monitor: _draftMonitor,

@@ -213,6 +213,242 @@ void main() {
         expect(calls.where((c) => c.$1 == 'models.validate_draft'), isEmpty);
       }
 
+      const compare = ValueKey('config-compare-draft');
+      const table = ValueKey('config-draft-comparison');
+      final saved = {
+        ...measurement,
+        'context': 131072,
+        'complete': false,
+        'startup_ms': 910,
+        'warm_ms': 267,
+        'tokens_per_second': 203.8,
+        'retrieved': [true, false, true],
+      };
+      const proposed = {
+        ...measurement,
+        'retrieved': [false, true, false],
+      };
+      final paired = {
+        'current': saved,
+        'draft': proposed,
+        'peaks': {'cpu_c': 71, 'hotspot_c': 83},
+      };
+
+      for (final width in [460.0, 1050.0]) {
+        testWidgets(
+          'compares matched retrieval and times at width $width without applying',
+          (tester) async {
+            jobs['draft-test'] = paired;
+            await mount(tester, width: width);
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pumpAndSettle();
+            expect(
+              calls.where((c) => c.$1 == 'models.validate_draft'),
+              isEmpty,
+            );
+            expect(find.textContaining('two private servers'), findsOneWidget);
+            await tap(tester, compare);
+            expect(
+              calls.where((c) => c.$1 == 'models.validate_draft').single.$2,
+              {
+                'key': 'llamacpp',
+                'model': model,
+                'values': {'ctx-size': 16384},
+                'compare': true,
+              },
+            );
+            expect(find.byKey(table), findsOneWidget);
+            for (final text in [
+              'Current',
+              'Draft',
+              '131,072 tokens',
+              '16,384 tokens',
+              '16,128 tokens · Partial',
+              '16,128 tokens',
+              '910 ms',
+              '990 ms',
+              '267 ms',
+              '324 ms',
+              '203.8 tokens/s',
+              '176.3 tokens/s',
+              'Near the start',
+              'In the middle',
+              'Near the end',
+              '2 / 3',
+              '1 / 3',
+            ]) {
+              expect(
+                find.descendant(
+                  of: find.byKey(table),
+                  matching: find.text(text),
+                ),
+                findsOneWidget,
+              );
+            }
+            final rows = tester.widget<Table>(find.byKey(table)).children;
+            expect(
+              rows.last.children.map(
+                (c) => ((c as Padding).child as Text).data,
+              ),
+              ['Near the end', 'Passed', 'Failed'],
+            );
+            expect(
+              find.textContaining('Some codes were missed.'),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining('The full window remains unverified.'),
+              findsOneWidget,
+            );
+            expect(
+              find.text('Peak readings · CPU 71.0 °C · GPU hotspot 83.0 °C'),
+              findsOneWidget,
+            );
+            expect(
+              find.text('AMD Radeon RX 7900 XTX · Vulkan0'),
+              findsOneWidget,
+            );
+            expect(
+              calls.where(
+                (c) => [
+                  'models.config_preview',
+                  'connections.apply',
+                ].contains(c.$1),
+              ),
+              isEmpty,
+            );
+            expect(draft['_approvedContext'], isNull);
+            expect(tester.takeException(), isNull);
+            await tap(tester, const ValueKey('config-reset'));
+            expect(find.byKey(table), findsNothing);
+          },
+        );
+      }
+      testWidgets('a smaller saved context limits the draft sample', (
+        tester,
+      ) async {
+        facts['current']['ctx-size'] = 4096;
+        jobs['draft-test'] = {
+          'current': {
+            ...proposed,
+            'context': 4096,
+            'tested_tokens': 3840,
+            'retrieved': [true, true, true],
+          },
+          'draft': {
+            ...proposed,
+            'tested_tokens': 3840,
+            'complete': false,
+            'retrieved': [true, true, true],
+          },
+        };
+        await open(tester);
+        await tap(tester, compare);
+        expect(find.text('3 / 3'), findsNWidgets(2));
+        expect(find.text('3,840 tokens · Partial'), findsOneWidget);
+        expect(find.textContaining('Some codes were missed.'), findsNothing);
+        expect(
+          find.textContaining('The full window remains unverified.'),
+          findsOneWidget,
+        );
+        await tap(tester, const ValueKey('profile-coding'));
+        expect(find.byKey(table), findsNothing);
+      });
+      testWidgets(
+        'rejects mismatched samples, devices, codes and incomplete results',
+        (tester) async {
+          await open(tester);
+          for (final result in <Map<String, dynamic>>[
+            measurement,
+            {'draft': proposed},
+            {...paired, 'current': 'bad'},
+            for (final edit in [
+              {'context': 65536},
+              {'tested_tokens': 16383},
+              {'device': 'Vulkan1'},
+              {'complete': true},
+              {
+                'retrieved': [false, true],
+              },
+              {
+                'retrieved': [true, 0, true],
+              },
+              {'rounds': 2},
+            ])
+              {
+                ...paired,
+                'current': {...saved, ...edit},
+              },
+          ]) {
+            jobs['draft-test'] = result;
+            await tap(tester, compare);
+            expect(
+              find.textContaining('could not verify this draft'),
+              findsOneWidget,
+            );
+            expect(find.byKey(table), findsNothing);
+            expect(find.text('Input target reached'), findsNothing);
+          }
+          jobs['draft-test'] = {...paired, 'refused': 'changed'};
+          await tap(tester, compare);
+          expect(find.byKey(table), findsNothing);
+          expect(
+            find.textContaining('The model or configuration changed'),
+            findsOneWidget,
+          );
+          expect(
+            tester.widget<OutlinedButton>(find.byKey(compare)).onPressed,
+            isNull,
+          );
+        },
+      );
+      testWidgets('invalid saved parallel count permits only the new draft', (
+        tester,
+      ) async {
+        facts['current']['parallel'] = 2;
+        draft['values']['parallel'] = 1;
+        await open(tester);
+        expect(
+          find.textContaining('Comparison requires a saved context'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<OutlinedButton>(find.byKey(compare)).onPressed,
+          isNull,
+        );
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+      });
+      testWidgets(
+        'comparison cancellation ignores late results from the second server',
+        (tester) async {
+          final original = client;
+          final done = Completer<Map<String, dynamic>>();
+          var statusCalls = 0;
+          client = CoreClient.fromCall((method, params) async {
+            if (method == 'tasks.status') {
+              if (statusCalls++ == 0) {
+                return {'state': 'running', 'fraction': .63};
+              }
+              return done.future;
+            }
+            return original.transport.call(method, params);
+          });
+          await open(tester);
+          await tap(tester, compare);
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.text('63%'), findsOneWidget);
+          expect(find.byKey(compare), findsNothing);
+          await tap(tester, key);
+          expect(calls.where((c) => c.$1 == 'tasks.cancel').single.$2, {
+            'task': 'draft-test',
+          });
+          done.complete({'state': 'done', 'result': paired});
+          await tester.pumpAndSettle();
+          expect(find.byKey(table), findsNothing);
+          expect(find.text('Cancelled'), findsOneWidget);
+        },
+      );
+
       testWidgets('exact edits, private GPU and warm timing without approval', (
         tester,
       ) async {
