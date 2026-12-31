@@ -374,6 +374,7 @@ final class BenchmarkRun {
     );
     _calls++;
     _active = true;
+    var done = false;
     final client = _client = localProviderClient(port, _timeout);
     client.connectionFactory = (_, _, _) async {
       final pending = await Socket.startConnect(
@@ -407,21 +408,26 @@ final class BenchmarkRun {
         response?.headers.contentType = stream
             ? ContentType('text', 'event-stream')
             : ContentType.json;
+        if (stream) response?.bufferOutput = false;
         var count = 0;
-        Stream<List<int>> limited() async* {
-          await for (final chunk in result) {
-            count += chunk.length;
-            if (count > 1024 * 1024) throw const FormatException();
-            yield chunk;
-          }
-        }
-
-        final data = limited().transform(utf8.decoder);
+        final data = result
+            .map<List<int>>((chunk) {
+              count += chunk.length;
+              if (count > 1024 * 1024) throw const FormatException();
+              return chunk;
+            })
+            .transform(utf8.decoder);
         if (stream) {
           await for (final line in data.transform(const LineSplitter())) {
             if (line.startsWith('data:')) {
               final json = line.substring(5).trim();
-              if (json != '[DONE]') _observe(jsonDecode(json) as Map, true);
+              // The CLI can exit (or start its next turn) on this event.
+              // Settle the exchange before exposing it, regardless of EOF.
+              if (json == '[DONE]') {
+                done = true;
+                break;
+              }
+              _observe(jsonDecode(json) as Map, true);
             }
             response?.writeln(line);
             if (line.isEmpty) await response?.flush();
@@ -438,6 +444,7 @@ final class BenchmarkRun {
       client.close(force: true);
       _active = false;
     }
+    if (done) response?.write('data: [DONE]\n\n');
   }
 
   void _observe(Map event, bool stream) {

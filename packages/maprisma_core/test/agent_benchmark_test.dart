@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/action_rules.dart';
@@ -230,5 +231,61 @@ void main() {
         expect(run.score('line 1: 581429')['correct'], false);
       },
     );
+    test('a streaming CLI can finish on DONE before provider EOF', () async {
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final relay = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final run = BenchmarkRun(upstream.port, Posix().uid, 'local');
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      final release = Completer<void>();
+      addTearDown(() async {
+        release.complete();
+        run.close();
+        client.close(force: true);
+        await relay.close(force: true);
+        await upstream.close(force: true);
+      });
+      upstream.listen((req) async {
+        await req.drain<void>();
+        req.response.bufferOutput = false;
+        req.response.write(
+          'data: {"choices":[{"delta":{"content":"12"}}]}\n\ndata: [DONE]\n\n',
+        );
+        await req.response.flush();
+        await release.future;
+        try {
+          await req.response.close();
+        } on Object {
+          /* Relay already left. */
+        }
+      });
+      relay.listen(run.handle);
+      final request = await client.post(
+        '127.0.0.1',
+        relay.port,
+        '/v1/chat/completions',
+      );
+      request.write(
+        jsonEncode({
+          'model': 'local',
+          'stream': true,
+          'messages': [
+            {
+              'role': 'user',
+              'content': 'What is 7 plus 5? Reply only with the number.',
+            },
+          ],
+        }),
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 5),
+      );
+      final lines = response
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await lines
+          .firstWhere((line) => line == 'data: [DONE]')
+          .timeout(const Duration(seconds: 5));
+      expect(run.score(run.answer)['correct'], true);
+    });
   }, skip: !Platform.isLinux);
 }
