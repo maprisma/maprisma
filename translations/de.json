@@ -4540,5 +4540,13 @@
   "Local observations cannot confirm sign-in or connectivity.": "Lokale Daten können weder Anmeldung noch Verbindung bestätigen.",
   "This single test may use your online quota. Your default settings stay unchanged.": "Dieser einzelne Test kann dein Online-Kontingent belasten. Deine Standardeinstellungen bleiben unverändert.",
   "Review test": "Test prüfen",
-  "The agent uses its default account and model.": "Der Agent verwendet sein Standardkonto und sein Standardmodell."
+  "The agent uses its default account and model.": "Der Agent verwendet sein Standardkonto und sein Standardmodell.",
+  "Desktop apps": "Desktop-Apps",
+  "Open app": "App öffnen",
+  "Open website": "Website öffnen",
+  "Opening an app or website leaves your model settings unchanged.": "Beim Öffnen einer App oder Website bleiben deine Modelleinstellungen unverändert.",
+  "Start with Ollama": "Mit Ollama starten",
+  "Use this model only for this terminal session. Your default settings stay unchanged.": "Verwende dieses Modell nur für diese Terminalsitzung. Deine Standardeinstellungen bleiben unverändert.",
+  "Start Ollama, then try again.": "Starte Ollama und versuche es erneut.",
+  "Add a local model in Ollama, then try again.": "Füge in Ollama ein lokales Modell hinzu und versuche es erneut."
 }

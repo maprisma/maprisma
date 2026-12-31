@@ -23,6 +23,7 @@ class AgentDetailsView extends StatelessWidget {
     this.onAction,
     this.onConnections,
     this.onSetup,
+    this.onOllama,
     this.onCall,
   });
   final List<Map<String, dynamic>> catalog;
@@ -38,6 +39,7 @@ class AgentDetailsView extends StatelessWidget {
   final ValueChanged<String>? onSubagents;
   final void Function(String, String)? onAction;
   final VoidCallback? onConnections;
+  final ValueChanged<String>? onOllama;
   final void Function(String command, String choice)? onSetup;
 
   /// A plain service call (the Health card's agents.health).
@@ -49,25 +51,85 @@ class AgentDetailsView extends StatelessWidget {
     if (matches.isEmpty) return Center(child: Text(tr('Select an agent')));
     final agent = matches.first;
     final command = agent['command'] as String;
+    final heading = <Widget>[
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: onBack,
+          icon: const Icon(Icons.arrow_back),
+          label: Text(tr('Back')),
+        ),
+      ),
+      Text(
+        agent['name'] as String,
+        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 12),
+      if ((agent['version'] as String? ?? '').isNotEmpty ||
+          agent['desktop_client'] == null)
+        SelectableText('${tr('Version')}: ${agent['version']}'),
+    ];
+    if (agent['desktop_client'] is String) {
+      final installed = agent['installed'] == true;
+      final actions = info?['command'] == command
+          ? (info?['actions'] as Map?)
+          : null;
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          ...heading,
+          Text(tr(installed ? 'Installed' : 'Not installed')),
+          const SizedBox(height: 12),
+          Text(
+            tr(
+              'Opening an app or website leaves your model settings unchanged.',
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (installed)
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => onStart({
+                          'command': command,
+                          'outside': false,
+                          'path': null,
+                        }),
+                  icon: const Icon(Icons.desktop_windows_outlined, size: 18),
+                  label: Text(tr('Open app')),
+                ),
+              if (onAction != null)
+                for (final action
+                    in (installed
+                            ? const {
+                                'update': 'Update',
+                                'repair': 'Repair',
+                                'uninstall': 'Remove',
+                              }
+                            : const {'install': 'Install'})
+                        .entries)
+                  if (actions?[action.key] == true)
+                    OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => onAction!(command, action.key),
+                      child: Text(tr(action.value)),
+                    ),
+            ],
+          ),
+        ],
+      );
+    }
     final projects = projectsByAgent[command] as Map;
     final history = projects['history'] as List;
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back),
-            label: Text(tr('Back')),
-          ),
-        ),
-        Text(
-          agent['name'] as String,
-          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        SelectableText('${tr('Version')}: ${agent['version']}'),
+        ...heading,
         if (agent['installed'] == true && onSetup != null) ...[
           const SizedBox(height: 8),
           SetupActions(
@@ -173,17 +235,27 @@ class AgentDetailsView extends StatelessWidget {
             ],
           ),
         const SizedBox(height: 16),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ProjectStartMenu(
-            key: ValueKey(command),
-            command: command,
-            projects: projects,
-            controller: startMenu,
-            enabled: !busy && agent['installed'] == true,
-            tr: tr,
-            onStart: onStart,
-          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ProjectStartMenu(
+              key: ValueKey(command),
+              command: command,
+              projects: projects,
+              controller: startMenu,
+              enabled: !busy && agent['installed'] == true,
+              tr: tr,
+              onStart: onStart,
+            ),
+            if (onOllama != null)
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => onOllama!(command),
+                icon: const Icon(Icons.terminal, size: 18),
+                label: Text(tr('Start with Ollama')),
+              ),
+          ],
         ),
         const SizedBox(height: 24),
         if (onSubagents != null && agent['installed'] == true)

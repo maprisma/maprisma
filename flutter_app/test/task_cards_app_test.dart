@@ -10,6 +10,7 @@ import 'package:maprisma/install_folder.dart';
 import 'package:maprisma/action_rules_window.dart';
 import 'package:maprisma/overlay_window.dart';
 import 'package:maprisma/agent_map.dart';
+import 'package:maprisma/agent_details_view.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/main.dart';
@@ -59,11 +60,15 @@ nodes=[{'id':ident,'kind':kind,'column':column,'label':label,'detail':''}
 def configuration(key,model='*',profile='balanced'):
  schema=[{'id':'mode','label':'A mode','role':'mode','type':'enum','values':['a','b'],'default':'a','wire':'mode','scope':'default' if Path('config_default').exists() else 'global','importance':'main','writer':'fixture','restart':'service','verified':True}]
  return {'key':key,'runtime':'Fixture provider' if key=='fixture' else 'llama.cpp','schema':schema,'model':model,'profile':profile,'current':{'mode':'a'},'recommended':[{'id':'mode','current':'a','recommended':'b','reason':'Faster.','source':'calculated'}],'fit':{'weights':1<<30,'kv':1<<30,'reserve':1<<30,'total':3<<30,'available':8<<30,'basis':'vram'},'hardware':{'gpu':'Fixture GPU','vram_total':8<<30,'ram_available':16<<30,'physical_cores':8},'scope_models':['*','gone-model'] if Path('config_default').exists() and not Path('model_gone').exists() and not Path('model_unlisted').exists() else ['*'],'models':[],'helpers':[{'command':'test','name':'Test agent','web_search':True}],'build':'vulkan','untuned':[],'writable':True,'can_control':False,'running':True,'can_reload':False,'restart':'service','notes':['Freshly measured configuration'] if Path('tune_applied').exists() else []}
+desktop_installed=Path('desktop_installed').exists()
+desktop_addons=[{**addon,'id':'agent-'+cmd,'name':name,'enabled':desktop_installed,'provides':[cmd]} for cmd,name in [('chatgpt','ChatGPT'),('claude-desktop','Claude Desktop')]] if Path('desktop_addons').exists() else []
+desktop_agents=[{'command':a['provides'][0],'name':a['name'],'version':'1.0','installed':True,'desktop_client':'chatgpt' if a['id']=='agent-chatgpt' else 'claude'} for a in desktop_addons] if desktop_installed else []
+nodes.extend({'id':'agent:'+a['command'],'kind':'agent','column':1,'label':a['name'],'detail':''} for a in desktop_agents)
 tasks={};slow_polls=[];cancelled=set()
 for line in sys.stdin:
  q=json.loads(line);m=q['method'];p=q.get('params',{})
  with open('requests.jsonl','a') as log:log.write(json.dumps(q)+'\n')
- if m=='app.snapshot':r={'agents':[{'command':'test','name':'Test agent','version':'1.0','installed':True}]+([{'command':'codex','name':'Codex','version':'','installed':False}] if Path('missing_program').exists() else []),
+ if m=='app.snapshot':r={'agents':desktop_agents+[{'command':'test','name':'Test agent','version':'1.0','installed':not Path('no_cli').exists()}]+([{'command':'codex','name':'Codex','version':'','installed':False}] if Path('missing_program').exists() else []),
   'projects':{'test':{'history':[],'default':'/home/u','pinned':''}},'settings':settings,'language':'en','setup_needed':welcome,'theme':{}}
  elif m=='settings.update':settings.update(p['values']);r=settings
  elif m=='features.summary' and Path('slow_summary').exists():Path('slow_summary').unlink();time.sleep(4);r=json.loads(Path('summary.json').read_text())
@@ -85,11 +90,16 @@ for line in sys.stdin:
  elif m=='window.popup':r={'placed':True,'x':10,'y':40,'width':p['width'],'height':p['height']}
  elif m=='agents.usage_refresh':tasks['usage']={'ok':True};r={'task':'usage'}
  elif m=='app.theme':r={'theme':json.loads(Path('theme.json').read_text()) if Path('theme.json').exists() else {}}
- elif m=='addons.list':r={'addons':[addon]+([new_addon] if installed else [])+([{**addon,'id':'agent-codex','name':'Codex','enabled':True,'state':'loaded','loaded':True,'provides':['codex']}] if Path('missing_program').exists() else [])+([{**addon,'id':'llm-ollama','name':'Ollama','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['ollama'],'capabilities':['provider','installer']},{**addon,'id':'llm-vllm','name':'vLLM','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['vllm'],'capabilities':['provider','installer']},{**addon,'id':'llm-fixture','name':'Fixture provider','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['fixture'],'capabilities':['provider','installer']},{**addon,'id':'providers-online','name':'Online providers','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['anthropic'],'capabilities':['provider']}] if Path('missing_runtime').exists() else [])}
+ elif m=='addons.set_enabled' and desktop_addons:
+  chosen=next(a for a in desktop_addons if a['id']==p['id']);chosen.update(enabled=p['enabled'],state='loaded');r={'addons':desktop_addons}
+ elif m=='addons.list':r={'addons':[addon]+desktop_addons+([new_addon] if installed else [])+([{**addon,'id':'agent-codex','name':'Codex','enabled':True,'state':'loaded','loaded':True,'provides':['codex']}] if Path('missing_program').exists() else [])+([{**addon,'id':'llm-ollama','name':'Ollama','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['ollama'],'capabilities':['provider','installer']},{**addon,'id':'llm-vllm','name':'vLLM','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['vllm'],'capabilities':['provider','installer']},{**addon,'id':'llm-fixture','name':'Fixture provider','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['fixture'],'capabilities':['provider','installer']},{**addon,'id':'providers-online','name':'Online providers','kind':'provider','enabled':True,'state':'loaded','loaded':True,'provides':['anthropic'],'capabilities':['provider']}] if Path('missing_runtime').exists() else [])}
  elif m=='system.cached':r={'nodes':[],'edges':[],'notes':[],'helpers':[]}
  elif m=='map.snapshot' and Path('switch').exists():r={'nodes':nodes+[{'id':'model:runtime:fixture:other-model','kind':'model','column':3,'label':'other-model','detail':''}],'edges':[{'source':'agent:test','target':'runtime:fixture','kind':'uses'},{'source':'agent:test','target':'model:runtime:fixture:example-model','kind':'default'}]+[{'source':'runtime:fixture','target':'model:runtime:fixture:'+n,'kind':'serves'} for n in ('example-model','other-model')],'activity':{},'pending':False}
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
+ elif m=='agents.action_preview' and desktop_addons:
+  chosen=next(a for a in desktop_addons if a['provides']==[p['command']] and a['enabled'])
+  r={**p,'name':chosen['name'],'commands':['review '+p['command']],'data':[],'runnable':True,'external':True,'preview':'agent-handle','url':'','note':''}
  elif m=='agents.action_preview' and 'effort' in p:
   r={**p,'name':'Test agent','commands':['test --effort '+p['effort']],'data':[],'runnable':True,'note':'Please answer.','preview':'trial','url':''}
   if Path('trial_mismatch').exists():
@@ -179,8 +189,15 @@ for line in sys.stdin:
    if Path('legacy_preview').exists():tasks['ipreview'].pop('maintenance',None)
   r={'task':'ipreview'}
  elif m=='installers.install':installed_runtime=True;tasks['iinstall']={'ok':True,'kind':'runtime','key':'llamacpp','version':'b9000'};r={'task':'iinstall'}
+ elif m=='desktop.clients' and desktop_addons:
+  r={'clients':[{'id':'chatgpt' if a['id']=='agent-chatgpt' else 'claude','name':a['name'],'installed':desktop_installed,'web_url':'https://example.test/','install_command':a['provides'][0] if a['enabled'] else None} for a in desktop_addons]}
+ elif m=='desktop.clients':r={'clients':[{'id':i,'name':n,'installed':i!='chatgpt','shared_app':'ChatGPT' if i=='codex' else None,'web_url':'https://example.test/'+i} for i,n in [('codex','Codex'),('chatgpt','ChatGPT'),('claude','Claude')]]}
+ elif m=='desktop.launch_client':r={'opened':True}
+ elif m=='agents.ollama_models':r={'running':not Path('stopped').exists(),'models':[] if Path('empty_models').exists() else ['small:1b','test:2b']}
+ elif m=='agents.details' and desktop_addons:
+  r={'command':p['command'],'actions':{'install':not desktop_installed,'repair':False,'update':False}}
  elif m=='agents.details' and Path('trial_details').exists():
-  r={'command':'other' if Path('wrong_agent').exists() else p['command'],'model':'Moon','plan':'','providers':[{'name':'Cloud','active':True,'local':False},{'name':'Other','active':False,'local':False}],'limits':[],'today_prompts':0,'today_tokens':42,'actions':{'verify_effort':not Path('trial_disabled').exists()}}
+  r={'command':'other' if Path('wrong_agent').exists() else p['command'],'model':'Moon','plan':'','providers':[{'name':'Cloud','active':True,'local':False},{'name':'Other','active':False,'local':False}],'limits':[],'today_prompts':0,'today_tokens':42,'actions':{'verify_effort':not Path('trial_disabled').exists(),'ollama_session':Path('offer_ollama').exists()}}
  elif m=='agents.details':r={'model':'','plan':'','providers':[],'limits':[],'today_prompts':0,'today_sessions':0,'today_tokens':0,'actions':{'update':True,'repair':True,'install':True} if Path('agent_maintenance').exists() else {}}
  elif m=='agents.security':r={'agent':'test','name':'Test agent','known':True,'level':'high','rules':[],'files':[],'note':'',
   'settings':[{'key':'ask','title':'Asks first','explain':'','editable':True,'current':'never','default':'always','recommended':'always',
@@ -4114,6 +4131,257 @@ void main() {
         .onAgent('test');
     await settleService(tester);
     return dir;
+  }
+
+  testWidgets(
+    'desktop clients keep installed and website choices separate without a CLI',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/no_cli').createSync(),
+      );
+      List<dynamic> launches() => requests(dir)
+          .where((q) => q['method'] == 'desktop.launch_client')
+          .map((q) => q['params'])
+          .toList();
+      await tester.tap(find.byKey(const ValueKey('desktop-clients')));
+      await settleService(tester);
+      expect(find.text('Open app'), findsOneWidget);
+      expect(find.text('Open app · ChatGPT'), findsOneWidget);
+      expect(find.text('Open website'), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('app-chatgpt')), findsNothing);
+      expect(launches(), isEmpty);
+      await tester.tap(find.byKey(const ValueKey('web-chatgpt')));
+      await settleService(tester);
+      tester.view.physicalSize = const Size(680, 900);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Desktop apps'));
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('app-claude')));
+      await settleService(tester);
+      expect(launches(), [
+        {'id': 'chatgpt', 'target': 'web'},
+        {'id': 'claude', 'target': 'desktop'},
+      ]);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'desktop add-ons enable independently and require install review',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) => File('${dir.path}/desktop_addons').createSync(),
+      );
+      List<dynamic> params(String method) => requests(
+        dir,
+      ).where((q) => q['method'] == method).map((q) => q['params']).toList();
+      final clients = find.byKey(const ValueKey('desktop-clients'));
+      await tester.tap(clients);
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('install-claude')), findsNothing);
+      await tester.tap(find.text('Close').last);
+      await settleService(tester);
+      tester.widget<AgentMap>(find.byType(AgentMap)).onExpandGroup!(1);
+      await settleService(tester);
+      for (final name in ['Claude Desktop', 'ChatGPT']) {
+        final row = find.widgetWithText(ListTile, '$name · 1.0');
+        await tester.ensureVisible(row);
+        await tester.tap(
+          find.descendant(of: row, matching: find.byTooltip('Actions')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Switch on'));
+        await settleService(tester);
+      }
+      expect(params('addons.set_enabled'), [
+        {'id': 'agent-claude-desktop', 'enabled': true},
+        {'id': 'agent-chatgpt', 'enabled': true},
+      ]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await settleService(tester);
+      for (final (id, command) in [
+        ('claude', 'claude-desktop'),
+        ('chatgpt', 'chatgpt'),
+      ]) {
+        await tester.tap(clients);
+        await settleService(tester);
+        await tester.tap(find.byKey(ValueKey('install-$id')));
+        await settleService(tester);
+        expect(params('agents.action_preview').last['command'], command);
+        expect(find.text('review $command'), findsOneWidget);
+        expect(params('agents.action_apply'), isEmpty);
+        await tester.tap(
+          find.text(id == 'claude' ? 'Cancel' : 'Continue').last,
+        );
+        await settleService(tester);
+      }
+      expect(params('agents.action_apply'), [
+        {'preview': 'agent-handle'},
+      ]);
+      expect(params('desktop.launch_client'), isEmpty);
+      expect(params('sessions.start'), isEmpty);
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets('desktop add-ons open apps without terminal actions', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        File('${dir.path}/desktop_addons').createSync();
+        File('${dir.path}/desktop_installed').createSync();
+      },
+    );
+    final map = tester.widget<AgentMap>(find.byType(AgentMap));
+    final launch = tester.widget<IconButton>(
+      find.byKey(const ValueKey('start-agent-claude-desktop')),
+    );
+    expect(launch.tooltip, 'Open app');
+    expect(
+      find.byKey(const ValueKey('usage-agent-claude-desktop')),
+      findsNothing,
+    );
+    launch.onPressed!();
+    await settleService(tester);
+    for (final command in ['claude-desktop', 'chatgpt']) {
+      map.onAgent(command);
+      await settleService(tester);
+      final details = find.byType(AgentDetailsView);
+      for (final text in [
+        'Start',
+        'Start with Ollama',
+        'Repair',
+        'Update',
+        'Install',
+        'Connections',
+      ]) {
+        expect(
+          find.descendant(of: details, matching: find.text(text)),
+          findsNothing,
+        );
+      }
+      await tester.tap(
+        find.descendant(of: details, matching: find.text('Open app')),
+      );
+      await settleService(tester);
+    }
+    final calls = requests(dir);
+    expect(
+      calls
+          .where((q) => q['method'] == 'desktop.launch_client')
+          .map((q) => q['params']),
+      [
+        {'id': 'claude', 'target': 'desktop'},
+        {'id': 'claude', 'target': 'desktop'},
+        {'id': 'chatgpt', 'target': 'desktop'},
+      ],
+    );
+    expect(
+      calls.where(
+        (q) =>
+            q['method'] == 'agents.usage_refresh' &&
+            q['params']['command'] != 'test',
+      ),
+      isEmpty,
+    );
+    expect(calls.where((q) => q['method'] == 'sessions.start'), isEmpty);
+    expect(find.byType(TerminalView), findsNothing);
+    await unmountApp(tester);
+  });
+
+  testWidgets('temporary Ollama requires an explicit model and confirmation', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
+    List<dynamic> starts() => requests(dir)
+        .where((q) => q['method'] == 'sessions.start')
+        .map((q) => q['params'])
+        .toList();
+    final open = find.text('Start with Ollama');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await settleService(tester);
+    final start = find.byKey(const ValueKey('start-ollama-approved'));
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    expect(find.text('Default folder · /home/u'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settleService(tester);
+    expect(starts(), isEmpty);
+    await tester.tap(open);
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('ollama-model')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('test:2b').last);
+    await tester.pumpAndSettle();
+    expect(starts(), isEmpty);
+    await tester.tap(start);
+    await settleService(tester);
+    expect(starts(), [
+      {
+        'command': 'test',
+        'path': '/home/u',
+        'outside': false,
+        'ollama_model': 'test:2b',
+      },
+    ]);
+    await unmountApp(tester);
+  });
+
+  testWidgets('temporary Ollama leaves ordinary Start unchanged', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester, ['offer_ollama', 'trial_disabled']);
+    await tester.ensureVisible(find.text('Start with Ollama'));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start · Default folder'));
+    await settleService(tester);
+    final calls = requests(dir);
+    expect(calls.where((q) => q['method'] == 'agents.ollama_models'), isEmpty);
+    expect(
+      calls.singleWhere((q) => q['method'] == 'sessions.start')['params'],
+      {'command': 'test', 'path': '/home/u', 'outside': false},
+    );
+    await unmountApp(tester);
+  });
+
+  for (final flag in ['stopped', 'empty_models', 'wrong_agent']) {
+    testWidgets('temporary Ollama never starts with $flag', (tester) async {
+      final dir = await trialDetails(tester, ['offer_ollama', flag]);
+      final open = find.text('Start with Ollama');
+      await tester.drag(find.byType(AgentDetailsView), const Offset(0, -550));
+      await settleService(tester);
+      if (flag == 'wrong_agent') {
+        expect(open, findsNothing);
+      } else {
+        await tester.ensureVisible(open);
+        await tester.tap(open);
+        await settleService(tester);
+        expect(
+          find.text(
+            flag == 'stopped'
+                ? 'Start Ollama, then try again.'
+                : 'Add a local model in Ollama, then try again.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('start-ollama-approved')),
+          findsNothing,
+        );
+      }
+      expect(
+        requests(dir).where((q) => q['method'] == 'sessions.start'),
+        isEmpty,
+      );
+      await unmountApp(tester);
+    });
   }
 
   testWidgets('online trial uses local observations then a separate review', (

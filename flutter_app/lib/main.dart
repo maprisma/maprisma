@@ -35,6 +35,7 @@ import 'agent_terminal.dart';
 import 'agent_map.dart';
 import 'agent_list_view.dart';
 import 'agent_details_view.dart';
+import 'launch_dialogs.dart';
 import 'agent_usage.dart';
 import 'usage_sweep.dart';
 import 'cost_card.dart';
@@ -1510,14 +1511,115 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     await windowManager.destroy();
   }
 
-  Future<void> _start(Map<String, dynamic> choice) async {
+  String? _desktopClient(String command) =>
+      _catalog
+              .where(
+                (row) => row['command'] == command && row['installed'] == true,
+              )
+              .firstOrNull?['desktop_client']
+          as String?;
+
+  Future<void> _launchClient(String id, String target) async {
+    if (_busy || !mounted || !Platform.isLinux) return;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.desktopLaunchClient(id: id, target: target);
+      if (result['opened'] != true) _actionFailed();
+    } catch (error) {
+      _actionFailed(error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openDesktopClients() async {
+    if (_busy || !mounted || !Platform.isLinux) return;
+    ClientChoice? client;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.desktopClients();
+      if (!mounted) return;
+      client = await _review(
+        () => chooseDesktopClient(
+          _navigator.currentContext!,
+          result['clients'] as List,
+          tr,
+        ),
+      );
+    } catch (error) {
+      _actionFailed(error);
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted || client == null) return;
+    if (client.target == 'install') {
+      await _agentAction(client.id, 'install');
+    } else {
+      await _launchClient(client.id, client.target);
+    }
+  }
+
+  Future<void> _startWithOllama(String command) async {
+    String? folder() =>
+        ((_snapshot?['projects'] as Map?)?[command] as Map?)?['default']
+            as String?;
+    final project = folder();
+    bool current() =>
+        mounted &&
+        _offersAgentAction(command, 'ollama_session') &&
+        folder() == project;
+    if (_busy || project == null || project.isEmpty || !current()) return;
+    final agent = _catalog.firstWhere((row) => row['command'] == command);
+    String? model;
+    setState(() => _busy = true);
+    try {
+      final result = await _client.agentsOllamaModels(command: command);
+      if (!current()) return;
+      final models = (result['models'] as List)
+          .whereType<String>()
+          .toSet()
+          .toList();
+      model = await _review(
+        () => chooseOllamaModel(
+          _navigator.currentContext!,
+          agent: agent['name'] as String,
+          project: project,
+          running: result['running'] == true,
+          models: models,
+          tr: tr,
+        ),
+      );
+      if (model == null || !models.contains(model) || !current()) return;
+    } catch (error) {
+      _actionFailed(error);
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _start({
+      'command': command,
+      'outside': false,
+      'path': project,
+    }, ollamaModel: model);
+  }
+
+  Future<void> _start(
+    Map<String, dynamic> choice, {
+    String? ollamaModel,
+  }) async {
     if (_busy || !mounted) return;
     final command = choice['command'] as String;
+    if (_desktopClient(command) case final String client) {
+      if (ollamaModel == null) await _launchClient(client, 'desktop');
+      return;
+    }
     setState(() => _busy = true);
     try {
       final result = await _client.sessionsStart(
         command: command,
         outside: choice['outside'] as bool,
+        ollamaModel: ollamaModel,
         path: choice['path'],
       );
       if (!mounted) return;
@@ -2177,10 +2279,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   bool _offersEffort(String agent) =>
+      _offersAgentAction(agent, 'verify_effort');
+
+  bool _offersAgentAction(String agent, String action) =>
       Platform.isLinux &&
       agent == _selected &&
       _agentInfo?['command'] == agent &&
-      (_agentInfo?['actions'] as Map?)?['verify_effort'] == true &&
+      (_agentInfo?['actions'] as Map?)?[action] == true &&
       _catalog.any(
         (row) => row['command'] == agent && row['installed'] == true,
       );
@@ -3398,8 +3503,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// while the map is open without an agent's details (round 2 #15). In the
   /// background, one sweep at a time; true when a record was renewed.
   Future<bool> _sweepUsage() => _usage.sweep([
-    for (final agent in _catalog.where((a) => a['installed'] == true))
-      agent['command'] as String,
+    for (final agent in _catalog)
+      if (agent['installed'] == true && agent['desktop_client'] == null)
+        agent['command'] as String,
   ], (command) async => mounted && await _askUsage(command));
 
   Future<void> _loadBadges() async {
@@ -3685,6 +3791,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       case ('agents', 'key' || 'security'):
         unawaited(_agentAction(key, '${c['step']}'));
       case ('agents', 'start'):
+        if (_desktopClient(key) case final String client) {
+          unawaited(_launchClient(client, 'desktop'));
+          return;
+        }
         final projects = (_snapshot?['projects'] as Map?)?[key] as Map?;
         if (projects == null) {
           _selectAgent(key);
@@ -4172,6 +4282,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   final _usage = UsageSweep();
 
   Future<void> _refreshUsage(String command) async {
+    if (_desktopClient(command) != null) return;
     if (_usage.take(command)) await _askUsage(command);
   }
 
@@ -6202,7 +6313,18 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                 size: 16,
               ),
             ),
-          if (node['kind'] == 'agent') ...[
+          if (_desktopClient(command) case final String client
+              when node['kind'] == 'agent')
+            IconButton(
+              key: ValueKey('start-agent-$command'),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: compact,
+              tooltip: tr('Open app'),
+              onPressed: () => _launchClient(client, 'desktop'),
+              icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+            )
+          else if (node['kind'] == 'agent') ...[
             IconButton(
               key: ValueKey('usage-agent-$command'),
               padding: EdgeInsets.zero,
@@ -7774,6 +7896,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           enabled: !_keysBlocked,
           onSelected: (choice) {
             switch (choice) {
+              case 'desktop-clients':
+                _openDesktopClients();
               case 'reports':
                 _openReports();
               case 'help':
@@ -7785,6 +7909,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             }
           },
           itemBuilder: (context) => [
+            if (Platform.isLinux)
+              PopupMenuItem(
+                value: 'desktop-clients',
+                enabled: !pagesOff && !_busy,
+                child: Text(tr('Desktop apps')),
+              ),
             PopupMenuItem(
               value: 'reports',
               enabled: !pagesOff,
@@ -7804,6 +7934,27 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           ],
         )
       else ...[
+        if (Platform.isLinux)
+          Builder(
+            builder: (context) {
+              final open = pagesOff || _busy ? null : _openDesktopClients;
+              const key = ValueKey('desktop-clients');
+              const icon = Icon(Icons.apps_outlined);
+              return MediaQuery.sizeOf(context).width >= 1180
+                  ? TextButton.icon(
+                      key: key,
+                      onPressed: open,
+                      icon: icon,
+                      label: Text(tr('Desktop apps')),
+                    )
+                  : IconButton(
+                      key: key,
+                      tooltip: tr('Desktop apps'),
+                      icon: icon,
+                      onPressed: open,
+                    );
+            },
+          ),
         IconButton(
           key: const ValueKey('reports-open'),
           tooltip: tr(MaprismaFeatures.reports.title),
@@ -8655,6 +8806,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     tr: tr,
     onBack: _goBack,
     onStart: _start,
+    onOllama:
+        _selected != null && _offersAgentAction(_selected!, 'ollama_session')
+        ? _startWithOllama
+        : null,
     startMenu: _startMenu,
     onProjectAction: _projectAction,
     onSubagents: _openSubagents,
