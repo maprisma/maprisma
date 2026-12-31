@@ -61,6 +61,7 @@ void main() {
           'links_remove': [],
         };
       }
+      if (method == 'models.validate_draft') return {'task': 'draft-test'};
       if (method == 'models.benchmark') {
         jobs['benchmark'] = {
           ...params,
@@ -183,6 +184,253 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  if (Platform.isLinux) {
+    group('Test draft', () {
+      const key = ValueKey('config-test-draft');
+      final button = find.byKey(key);
+      const model = 'Qwen 7B Q4';
+      const measurement = {
+        'context': 16384,
+        'tested_tokens': 16128,
+        'rounds': 3,
+        'complete': true,
+        'startup_ms': 990,
+        'warm_ms': 324,
+        'tokens_per_second': 176.3,
+        'device': 'Vulkan0',
+      };
+      setUp(() {
+        facts = configurationFixture('llamacpp', model: model);
+        facts['current']['ctx-size'] = 131072;
+        draft['values'] = <String, dynamic>{'ctx-size': 16384};
+        jobs['draft-test'] = measurement;
+      });
+      Future<void> open(WidgetTester tester) async {
+        await mount(tester);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(calls.where((c) => c.$1 == 'models.validate_draft'), isEmpty);
+      }
+
+      testWidgets('exact edits, private GPU and warm timing without approval', (
+        tester,
+      ) async {
+        facts.remove('defaults');
+        draft['values']['parallel'] = null;
+        await open(tester);
+        expect(
+          find.textContaining('A temporary private server'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('The test does not apply or approve'),
+          findsOneWidget,
+        );
+        await tap(tester, key);
+        expect(calls.where((c) => c.$1 == 'models.validate_draft').single.$2, {
+          'key': 'llamacpp',
+          'model': model,
+          'values': {'ctx-size': 16384, 'parallel': null},
+        });
+        expect(find.text('Input target reached'), findsOneWidget);
+        for (final v in [
+          '16,128 tokens',
+          '16,384 tokens',
+          '990 ms',
+          '324 ms',
+          '176.3 tokens/s',
+          'AMD Radeon RX 7900 XTX · Vulkan0',
+        ]) {
+          expect(find.text(v), findsOneWidget);
+        }
+        expect(draft['_approvedContext'], isNull);
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+              .onPressed,
+          isNull,
+        );
+        expect(calls.where((c) => c.$1 == 'models.config_preview'), isEmpty);
+        await tap(tester, const ValueKey('profile-coding'));
+        expect(find.text('Input target reached'), findsNothing);
+        expect(find.text('324 ms'), findsNothing);
+      });
+
+      testWidgets('partial coverage stays explicit and disappears on edit', (
+        tester,
+      ) async {
+        draft['values']['ctx-size'] = 65536;
+        jobs['draft-test'] = {
+          ...measurement,
+          'context': 65536,
+          'tested_tokens': 32768,
+          'complete': false,
+        };
+        await open(tester);
+        await tap(tester, key);
+        expect(
+          find.textContaining('The full window remains unverified.'),
+          findsOneWidget,
+        );
+        expect(find.text('Input target reached'), findsNothing);
+        expect(find.text('32,768 tokens'), findsOneWidget);
+        await tap(tester, const ValueKey('config-advanced'));
+        await tester.enterText(
+          find.byKey(const ValueKey('config-ctx-size')),
+          '8192',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(find.text('32,768 tokens'), findsNothing);
+        await tap(tester, const ValueKey('config-reset'));
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+      });
+
+      testWidgets('requires writable model, skips global configuration', (
+        tester,
+      ) async {
+        facts = configurationFixture('llamacpp');
+        await open(tester);
+        expect(button, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        facts = configurationFixture('llamacpp', model: model)
+          ..['writable'] = false;
+        await open(tester);
+        expect(button, findsNothing);
+      });
+
+      testWidgets('rejects invalid edits and multiple requests', (
+        tester,
+      ) async {
+        draft['values']['parallel'] = 2;
+        await open(tester);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        draft['values'] = {'ctx-size': 16384, 'unverified': true};
+        await open(tester);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+      });
+
+      testWidgets('safe refusals and stale settings require a fresh read', (
+        tester,
+      ) async {
+        jobs['draft-test'] = {'refused': 'capacity'};
+        await open(tester);
+        await tap(tester, key);
+        expect(find.textContaining('not enough capacity'), findsOneWidget);
+        jobs['draft-test'] = {'refused': 'changed'};
+        await tap(tester, key);
+        expect(
+          find.textContaining('The model or configuration changed'),
+          findsOneWidget,
+        );
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+        await tester.ensureVisible(find.text('Read again'));
+        await tester.tap(find.text('Read again'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('The model or configuration changed'),
+          findsNothing,
+        );
+      });
+
+      testWidgets('stale before startup blocks review', (tester) async {
+        final original = client;
+        client = CoreClient.fromCall((method, params) async {
+          if (method == 'models.validate_draft') return {'error': 'stale'};
+          return original.transport.call(method, params);
+        });
+        facts['current']['ctx-size'] = 8192;
+        await open(tester);
+        await tap(tester, key);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const ValueKey('config-apply')))
+              .onPressed,
+          isNull,
+        );
+        expect(
+          find.textContaining('The model or configuration changed'),
+          findsOneWidget,
+        );
+        expect(calls.where((c) => c.$1 == 'tasks.status'), isEmpty);
+      });
+
+      testWidgets('malformed report and thermal stop cannot imply success', (
+        tester,
+      ) async {
+        jobs['draft-test'] = {...measurement, 'rounds': 2};
+        await open(tester);
+        await tap(tester, key);
+        expect(
+          find.textContaining('could not verify this draft'),
+          findsOneWidget,
+        );
+        expect(find.text('Input target reached'), findsNothing);
+        jobs['draft-test'] = {
+          'refused':
+              'Temperature limit reached. Let the PC cool down before retrying.',
+        };
+        await tap(tester, key);
+        expect(find.textContaining('Let the PC cool down'), findsOneWidget);
+        expect(find.text('Input target reached'), findsNothing);
+      });
+
+      testWidgets('progress, provider readings and cancellation', (
+        tester,
+      ) async {
+        final original = client;
+        client = CoreClient.fromCall((method, params) async {
+          if (method == 'tasks.status') {
+            return {'state': 'running', 'fraction': 0.67};
+          }
+          if (method == 'models.monitor') {
+            calls.add((method, params));
+            return {
+              'current': {'gpu_busy_percent': 49},
+            };
+          }
+          return original.transport.call(method, params);
+        });
+        await open(tester);
+        await tap(tester, key);
+        expect(calls.where((c) => c.$1 == 'models.monitor').first.$2, {
+          'key': 'llamacpp',
+        });
+        expect(find.text('67%'), findsOneWidget);
+        expect(find.textContaining('GPU load 49%'), findsOneWidget);
+        await tap(tester, key);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Cancelled'), findsOneWidget);
+        expect(calls.where((c) => c.$1 == 'tasks.cancel').single.$2, {
+          'task': 'draft-test',
+        });
+      });
+
+      testWidgets('closing during startup cancels the late task', (
+        tester,
+      ) async {
+        final original = client, started = Completer<Map<String, dynamic>>();
+        client = CoreClient.fromCall((method, params) async {
+          if (method == 'models.validate_draft') return started.future;
+          return original.transport.call(method, params);
+        });
+        await open(tester);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        started.complete({'task': 'late'});
+        await tester.pump();
+        expect(calls.where((c) => c.$1 == 'tasks.cancel').single.$2, {
+          'task': 'late',
+        });
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
+
   Future<void> runBenchmark(WidgetTester tester) async {
     facts['setup'] = {
       'provider': facts['runtime'],
@@ -245,6 +493,7 @@ void main() {
       final original = client;
       client = CoreClient.fromCall((method, params) async {
         final reply = await original.transport.call(method, params);
+        if (method == 'models.validate_draft') return {'task': 'draft-test'};
         if (method == 'models.benchmark') {
           jobs['benchmark']!['file_run']['tool'] = false;
         }

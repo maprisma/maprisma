@@ -1649,5 +1649,22 @@
   "We compare configured slots without running simultaneous requests.": "Comparamos los espacios configurados sin ejecutar consultas simultáneas.",
   "At least two active connections with loaded models are required.": "Se necesitan al menos dos conexiones activas con modelos cargados.",
   "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Elige de 2 a 6 configuraciones. Cada una se prueba en tres rondas consecutivas con datos de prueba aislados.",
-  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Las medianas del agente y del archivo incluyen el inicio de la CLI. Las diferencias de tiempo o potencia de hasta el 5 % se consideran un empate."
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Las medianas del agente y del archivo incluyen el inicio de la CLI. Las diferencias de tiempo o potencia de hasta el 5 % se consideran un empate.",
+  "Test draft": "Probar borrador",
+  "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.": "Un servidor privado temporal carga este modelo con los ajustes del borrador y ejecuta tres solicitudes tras el calentamiento. Esto consume memoria de la GPU y puede aumentar la temperatura.",
+  "The test does not apply or approve settings.": "La prueba no aplica ni aprueba los ajustes.",
+  "Tested input": "Longitud de entrada probada",
+  "Draft context": "Contexto del borrador",
+  "Server startup": "Inicio del servidor",
+  "Median warm request": "Mediana del tiempo de solicitud tras el calentamiento",
+  "Median generation speed": "Mediana de la velocidad de generación",
+  "Input target reached": "Longitud de entrada prevista alcanzada",
+  "Only part of the context was tested. The full window remains unverified.": "Solo se probó una parte del contexto. Falta verificar la ventana completa.",
+  "The private server could not verify this draft.": "El servidor privado no pudo verificar este borrador.",
+  "This draft contains unsupported settings.": "Este borrador contiene ajustes no compatibles.",
+  "There is not enough capacity to test this draft safely.": "No hay suficientes recursos para probar este borrador de forma segura.",
+  "The model or configuration changed. Read the settings again.": "El modelo o la configuración ha cambiado. Vuelve a leer los ajustes.",
+  "Temperature readings are unavailable. The test cannot start.": "No hay lecturas de temperatura disponibles. No se puede iniciar la prueba.",
+  "The test reserves 256 tokens for the reply.": "La prueba reserva 256 tokens para la respuesta.",
+  "Set a context size and one parallel request to test this draft.": "Para probar este borrador, define el tamaño del contexto y limita las solicitudes en paralelo a una."
 }

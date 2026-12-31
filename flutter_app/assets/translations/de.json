@@ -1649,5 +1649,22 @@
   "We compare configured slots without running simultaneous requests.": "Wir vergleichen die eingestellten Slots, ohne Anfragen gleichzeitig auszuführen.",
   "At least two active connections with loaded models are required.": "Du brauchst mindestens zwei aktive Verbindungen mit geladenen Modellen.",
   "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Wähle 2 bis 6 Einrichtungen. Jede wird in drei Durchgängen mit isolierten Testdaten geprüft. Die Tests laufen nacheinander.",
-  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Die Medianzeiten für Agent und Dateitest enthalten den Start der Kommandozeile. Bis zu 5 % Unterschied bei Zeit oder Leistung gelten als Gleichstand."
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Die Medianzeiten für Agent und Dateitest enthalten den Start der Kommandozeile. Bis zu 5 % Unterschied bei Zeit oder Leistung gelten als Gleichstand.",
+  "Test draft": "Entwurf testen",
+  "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.": "Ein temporärer privater Server lädt dieses Modell mit den Einstellungen aus deinem Entwurf und führt nach dem Aufwärmen drei Anfragen aus. Das belegt GPU-Speicher und kann die Temperaturen erhöhen.",
+  "The test does not apply or approve settings.": "Der Test wendet keine Einstellungen an und gibt sie auch nicht frei.",
+  "Tested input": "Getestete Eingabelänge",
+  "Draft context": "Kontext im Entwurf",
+  "Server startup": "Serverstart",
+  "Median warm request": "Anfragezeit nach dem Aufwärmen (Median)",
+  "Median generation speed": "Erzeugungsgeschwindigkeit (Median)",
+  "Input target reached": "Geplante Eingabelänge erreicht",
+  "Only part of the context was tested. The full window remains unverified.": "Nur ein Teil des Kontexts wurde getestet. Das vollständige Kontextfenster bleibt ungeprüft.",
+  "The private server could not verify this draft.": "Der private Server konnte diesen Entwurf nicht prüfen.",
+  "This draft contains unsupported settings.": "Dieser Entwurf enthält nicht unterstützte Einstellungen.",
+  "There is not enough capacity to test this draft safely.": "Die verfügbaren Ressourcen reichen nicht aus, um diesen Entwurf sicher zu testen.",
+  "The model or configuration changed. Read the settings again.": "Das Modell oder die Konfiguration hat sich geändert. Lies die Einstellungen erneut ein.",
+  "Temperature readings are unavailable. The test cannot start.": "Es liegen keine Temperaturmesswerte vor. Der Test kann nicht starten.",
+  "The test reserves 256 tokens for the reply.": "Der Test reserviert 256 Token für die Antwort.",
+  "Set a context size and one parallel request to test this draft.": "Lege zum Testen dieses Entwurfs eine Kontextgröße fest und stelle die Anzahl paralleler Anfragen auf 1."
 }

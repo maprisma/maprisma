@@ -1664,6 +1664,24 @@ KEYS = (
     "At least two active connections with loaded models are required.",
     "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.",
     "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.",
+    # Test a llama.cpp tuning draft.
+    "Test draft",
+    "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.",
+    "The test does not apply or approve settings.",
+    "Tested input",
+    "Draft context",
+    "Server startup",
+    "Median warm request",
+    "Median generation speed",
+    "Input target reached",
+    "Only part of the context was tested. The full window remains unverified.",
+    "The private server could not verify this draft.",
+    "This draft contains unsupported settings.",
+    "There is not enough capacity to test this draft safely.",
+    "The model or configuration changed. Read the settings again.",
+    "Temperature readings are unavailable. The test cannot start.",
+    "The test reserves 256 tokens for the reply.",
+    "Set a context size and one parallel request to test this draft.",
 )
 
 

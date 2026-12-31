@@ -1649,5 +1649,22 @@
   "We compare configured slots without running simultaneous requests.": "Nous comparons les emplacements configurés sans lancer de requêtes simultanées.",
   "At least two active connections with loaded models are required.": "Il faut au moins deux connexions actives avec des modèles chargés.",
   "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Choisissez de 2 à 6 configurations. Chacune est testée en trois tours successifs avec des données de test isolées.",
-  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Les temps médians de l’agent et du test de fichier incluent le démarrage de la CLI. Un écart de temps ou de puissance de 5 % ou moins vaut égalité."
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Les temps médians de l’agent et du test de fichier incluent le démarrage de la CLI. Un écart de temps ou de puissance de 5 % ou moins vaut égalité.",
+  "Test draft": "Tester le brouillon",
+  "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.": "Un serveur privé temporaire charge ce modèle avec les paramètres du brouillon et exécute trois requêtes après préchauffage. Cette opération utilise de la mémoire GPU et peut faire monter la température.",
+  "The test does not apply or approve settings.": "Le test n’applique ni n’approuve les paramètres.",
+  "Tested input": "Longueur d’entrée testée",
+  "Draft context": "Contexte du brouillon",
+  "Server startup": "Démarrage du serveur",
+  "Median warm request": "Durée médiane des requêtes à chaud",
+  "Median generation speed": "Vitesse médiane de génération",
+  "Input target reached": "Longueur d’entrée visée atteinte",
+  "Only part of the context was tested. The full window remains unverified.": "Seule une partie du contexte a été testée. La fenêtre complète reste à vérifier.",
+  "The private server could not verify this draft.": "Le serveur privé n’a pas pu vérifier ce brouillon.",
+  "This draft contains unsupported settings.": "Ce brouillon contient des paramètres non pris en charge.",
+  "There is not enough capacity to test this draft safely.": "Les ressources disponibles ne suffisent pas pour tester ce brouillon en toute sécurité.",
+  "The model or configuration changed. Read the settings again.": "Le modèle ou la configuration a changé. Relisez les paramètres.",
+  "Temperature readings are unavailable. The test cannot start.": "Les relevés de température sont indisponibles. Le test ne peut pas démarrer.",
+  "The test reserves 256 tokens for the reply.": "Le test réserve 256 jetons pour la réponse.",
+  "Set a context size and one parallel request to test this draft.": "Pour tester ce brouillon, définissez la taille du contexte et limitez le nombre de requêtes simultanées à une."
 }

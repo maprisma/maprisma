@@ -1,6 +1,7 @@
 import 'setup_view.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maprisma_core/maprisma_core.dart'
@@ -10,6 +11,8 @@ import 'app_look.dart';
 import 'core_client.g.dart';
 import 'backend.dart' show failureText;
 import 'task_card.dart';
+
+part 'provider_draft_test.dart';
 
 /// The draft outlives a review, so Cancel preserves edits and AI provenance.
 class ProviderConfigurationView extends StatefulWidget {
@@ -133,33 +136,145 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   Future<Map<String, dynamic>> _job(
     Future<Map<String, dynamic>> started,
-    int generation,
-  ) async {
+    int generation, {
+    void Function(Map status)? onProgress,
+  }) async {
+    final client = widget.client;
     final first = await started;
+    if (onProgress != null && first['error'] == 'stale') {
+      return {'refused': 'changed'};
+    }
     if (first['task'] is! String) {
       throw StateError('${first['error'] ?? 'No configuration task'}');
     }
     final task = first['task'] as String;
     if (!mounted || generation != _generation) {
-      await widget.client.tasksCancel(task: task);
+      await client.tasksCancel(task: task);
       throw StateError('Stopped');
     }
     _task = task;
     try {
       while (mounted && generation == _generation) {
-        final status = await widget.client.tasksStatus(task: task);
+        final status = await client.tasksStatus(task: task);
+        if (!mounted || generation != _generation) throw StateError('Stopped');
         if (status['state'] == 'done') {
           return Map<String, dynamic>.from(status['result'] as Map);
         }
         if (status['state'] != 'running') {
           throw StateError('${status['text'] ?? 'Stopped'}');
         }
+        onProgress?.call(status);
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       throw StateError('Stopped');
+    } catch (_) {
+      if (onProgress != null && mounted && _task == task) {
+        unawaited(
+          client.tasksCancel(task: task).catchError((_) => <String, dynamic>{}),
+        );
+      }
+      rethrow;
     } finally {
       if (_task == task) _task = null;
     }
+  }
+
+  bool _testingDraft = false;
+  Map? _draftResult, _draftMonitor;
+  double? _draftProgress;
+
+  bool get _draftEligible =>
+      Platform.isLinux &&
+      providerKey == 'llamacpp' &&
+      writable &&
+      schema.firstOrNull?['scope'] != 'global' &&
+      schema.any((s) => s['verified'] == true) &&
+      !_missingModel &&
+      model.isNotEmpty &&
+      model != '*' &&
+      (_facts['models'] as List? ?? const [])
+              .whereType<Map>()
+              .where((m) => m['name'] == model)
+              .length ==
+          1;
+
+  bool get _draftReady {
+    // A null edit removes an override. The UI doesn't receive inherited
+    // values, so leave those checks to the worker reading the pending INI.
+    bool valid(String key, bool Function(int) accepts) {
+      final edited = values.containsKey(key);
+      final value = edited ? values[key] : current[key];
+      return edited && value == null || value is int && accepts(value);
+    }
+
+    return valid('ctx-size', (n) => n > 0) && valid('parallel', (n) => n == 1);
+  }
+
+  bool get _canTestDraft =>
+      _draftEligible &&
+      _draftReady &&
+      changed &&
+      !_working &&
+      !_checking &&
+      errors.isEmpty &&
+      _message.isEmpty;
+
+  Future<void> _testDraft() async {
+    if (!_canTestDraft) return;
+    final pending = Map.of(values), selected = model, goal = profile;
+    final generation = ++_generation, validation = _validation;
+    bool active() => mounted && generation == _generation && _testingDraft;
+    setState(() {
+      _working = _testingDraft = true;
+      _draftProgress = null;
+      _draftMonitor = _draftResult = null;
+    });
+    var ticks = 0, sampling = false;
+    Future<void> readSensors() async {
+      sampling = true;
+      try {
+        final monitor = await widget.client.modelsMonitor(key: providerKey);
+        if (active() && monitor['current'] is Map) {
+          setState(() => _draftMonitor = {'current': monitor['current']});
+        }
+      } catch (_) {
+        // The worker enforces its own temperature guard.
+      } finally {
+        sampling = false;
+      }
+    }
+
+    Map result;
+    try {
+      result = await _job(
+        widget.client.modelsValidateDraft(
+          key: providerKey,
+          model: selected,
+          values: pending,
+        ),
+        generation,
+        onProgress: (status) {
+          final fraction = status['fraction'];
+          if (fraction is num && fraction.isFinite && fraction > 0) {
+            setState(() => _draftProgress = fraction.clamp(0, 1).toDouble());
+          }
+          if (ticks++ % 5 == 0 && !sampling) unawaited(readSensors());
+        },
+      );
+    } catch (_) {
+      result = const {'refused': 'probe'};
+    }
+    if (!active()) return;
+    final same =
+        validation == _validation &&
+        selected == model &&
+        goal == profile &&
+        mapEquals(pending, values);
+    if (same && result['refused'] == 'changed') _staleAsk();
+    setState(() {
+      _testingDraft = _working = false;
+      _draftResult = same ? result : null;
+    });
   }
 
   bool get _agentBound => widget.facts['testModel'] is String;
@@ -312,9 +427,20 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     _generation++;
     final task = _task;
     _task = null;
-    if (task != null) await widget.client.tasksCancel(task: task);
+    var cancelled = true;
+    try {
+      if (task != null) await widget.client.tasksCancel(task: task);
+    } catch (_) {
+      cancelled = false;
+    }
     if (mounted) {
       setState(() {
+        if (_testingDraft) {
+          _draftResult = cancelled
+              ? const {'cancelled': true}
+              : const {'refused': 'probe'};
+          _testingDraft = false;
+        }
         _working = false;
         _measuring = false;
       });
@@ -364,6 +490,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }) async {
     final generation = ++_generation;
     _measurement = null;
+    _draftResult = null;
     if (!preserveDraft) _dropProposal();
     setState(() {
       _working = true;
@@ -474,6 +601,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 )
               : model != _testModel));
   void _validate({bool rebuild = true}) {
+    _draftResult = null;
     _debounce?.cancel();
     final generation = ++_validation;
     if (rebuild) {
@@ -809,6 +937,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   void _staleAsk() {
+    _draftResult = null;
     _debounce?.cancel();
     ++_validation;
     setState(() {
@@ -824,6 +953,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
 
   Future<void> _apply() async {
     if (needsConsent) return;
+    _draftResult = null;
     setState(() => _working = true);
     try {
       final preview = await widget.client.modelsConfigPreview(
@@ -1234,7 +1364,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 icon: const Icon(Icons.auto_awesome_outlined),
                 label: Text(tr('Ask AI')),
               ),
-              if (_working)
+              if (_working && !_testingDraft)
                 TextButton(onPressed: _cancel, child: Text(tr('Cancel'))),
             ],
           ),
@@ -1346,7 +1476,8 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.facts['comparison'] == true)
+            if (widget.facts['comparison'] == true &&
+                !_DraftTestCard.complete(_draftResult))
               SectionCard(
                 child: Text(
                   tr(
@@ -1422,6 +1553,20 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 ),
               ),
             const SizedBox(height: AppSpace.lg),
+            if (_draftEligible) ...[
+              _DraftTestCard(
+                model: model,
+                gpu: hardware['gpu'] as String?,
+                tr: tr,
+                ready: _draftReady,
+                onTest: _canTestDraft ? _testDraft : null,
+                onCancel: _testingDraft ? _cancel : null,
+                progress: _draftProgress,
+                monitor: _draftMonitor,
+                result: _draftResult,
+              ),
+              const SizedBox(height: AppSpace.lg),
+            ],
             if (Platform.isLinux &&
                 const {
                   'ollama',
@@ -1509,7 +1654,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               ),
             for (final note in _facts['notes'] as List? ?? const [])
               Text(tr('$note')),
-            if (_working) const LinearProgressIndicator(),
+            if (_working && !_testingDraft) const LinearProgressIndicator(),
             if (_message.isNotEmpty)
               Row(
                 children: [

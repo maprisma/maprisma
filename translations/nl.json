@@ -4452,5 +4452,22 @@
   "At least two active connections with loaded models are required.": "Er zijn minstens twee actieve verbindingen met geladen modellen nodig.",
   "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Kies 2 tot 6 configuraties. Elke configuratie doorloopt drie rondes na elkaar met afzonderlijke testgegevens.",
   "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "De mediane tijden voor de agent en de bestandstest omvatten het starten van de CLI. Verschillen tot en met 5% in tijd of vermogen gelden als gelijkspel.",
-  "The comparison tested the current settings. The proposed changes still need testing.": "De vergelijking gebruikte de huidige instellingen. De voorgestelde wijzigingen moeten nog worden getest."
+  "The comparison tested the current settings. The proposed changes still need testing.": "De vergelijking gebruikte de huidige instellingen. De voorgestelde wijzigingen moeten nog worden getest.",
+  "Test draft": "Concept testen",
+  "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.": "Een tijdelijke privéserver laadt dit model met de instellingen uit je concept en voert na het opwarmen drie verzoeken uit. Dit gebruikt GPU-geheugen en kan de temperatuur verhogen.",
+  "The test does not apply or approve settings.": "De test past geen instellingen toe en keurt ze ook niet goed.",
+  "Tested input": "Geteste invoerlengte",
+  "Draft context": "Context in concept",
+  "Server startup": "Opstarttijd server",
+  "Median warm request": "Mediane verzoekduur na opwarmen",
+  "Median generation speed": "Mediane generatiesnelheid",
+  "Input target reached": "Beoogde invoerlengte bereikt",
+  "Only part of the context was tested. The full window remains unverified.": "Slechts een deel van de context is getest. Het volledige contextvenster moet nog worden gecontroleerd.",
+  "The private server could not verify this draft.": "De privéserver kon dit concept niet controleren.",
+  "This draft contains unsupported settings.": "Dit concept bevat instellingen die niet worden ondersteund.",
+  "There is not enough capacity to test this draft safely.": "Er zijn onvoldoende middelen om dit concept veilig te testen.",
+  "The model or configuration changed. Read the settings again.": "Het model of de configuratie is gewijzigd. Lees de instellingen opnieuw in.",
+  "Temperature readings are unavailable. The test cannot start.": "Er zijn geen temperatuurmetingen beschikbaar. De test kan niet starten.",
+  "The test reserves 256 tokens for the reply.": "De test reserveert 256 tokens voor het antwoord.",
+  "Set a context size and one parallel request to test this draft.": "Stel de contextgrootte in en beperk het aantal gelijktijdige verzoeken tot één om dit concept te testen."
 }

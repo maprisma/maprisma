@@ -1649,5 +1649,22 @@
   "We compare configured slots without running simultaneous requests.": "We compare configured slots without running simultaneous requests.",
   "At least two active connections with loaded models are required.": "At least two active connections with loaded models are required.",
   "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.",
-  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie."
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.",
+  "Test draft": "Test draft",
+  "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.": "A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.",
+  "The test does not apply or approve settings.": "The test does not apply or approve settings.",
+  "Tested input": "Tested input",
+  "Draft context": "Draft context",
+  "Server startup": "Server startup",
+  "Median warm request": "Median warm request",
+  "Median generation speed": "Median generation speed",
+  "Input target reached": "Input target reached",
+  "Only part of the context was tested. The full window remains unverified.": "Only part of the context was tested. The full window remains unverified.",
+  "The private server could not verify this draft.": "The private server could not verify this draft.",
+  "This draft contains unsupported settings.": "This draft contains unsupported settings.",
+  "There is not enough capacity to test this draft safely.": "There is not enough capacity to test this draft safely.",
+  "The model or configuration changed. Read the settings again.": "The model or configuration changed. Read the settings again.",
+  "Temperature readings are unavailable. The test cannot start.": "Temperature readings are unavailable. The test cannot start.",
+  "The test reserves 256 tokens for the reply.": "The test reserves 256 tokens for the reply.",
+  "Set a context size and one parallel request to test this draft.": "Set a context size and one parallel request to test this draft."
 }
