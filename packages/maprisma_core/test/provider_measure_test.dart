@@ -102,6 +102,73 @@ void main() {
       );
     },
   );
+  test(
+    'Ollama retries a large miss only on an empty or matching server',
+    () async {
+      for (final mode in [
+        'budget',
+        'clamp',
+        'load',
+        'busy',
+        'other',
+        'exhaust',
+      ]) {
+        final trials = <int>[];
+        final result = await measureOllama(
+          (path, body) async {
+            if (path == '/api/show') return {'model_info': {}};
+            if (path == '/api/ps') {
+              if (trials.isEmpty || mode == 'load' && trials.length == 2) {
+                return {'models': []};
+              }
+              final miss = trials.length == 2;
+              return {
+                'models': [
+                  {
+                    'model': miss && mode == 'other' ? 'wrong' : 'local',
+                    'context_length': miss && mode == 'clamp'
+                        ? 8192
+                        : trials.last,
+                    'size': 300,
+                    'size_vram':
+                        miss && mode == 'budget' ||
+                            trials.length > 1 && mode == 'exhaust'
+                        ? 201
+                        : 150,
+                  },
+                  if (miss && mode == 'busy') {'model': 'other'},
+                ],
+              };
+            }
+            expect(path, '/api/generate');
+            trials.add(body!['options']['num_ctx'] as int);
+            if (mode == 'load' && trials.length == 2) return null;
+            return {
+              'model': 'local',
+              'response': 'text',
+              'done': true,
+              'eval_count': 128,
+              'eval_duration': 1000000000,
+            };
+          },
+          'local',
+          'long_context',
+          98304,
+          200,
+        );
+        final recover = const ['budget', 'clamp', 'load'].contains(mode);
+        expect(trials, [
+          4096,
+          98304,
+          if (recover || mode == 'exhaust') 90112,
+          if (mode == 'exhaust') 65536,
+        ]);
+        expect(result['recommended'], recover ? 90112 : 4096);
+        expect(result['samples'], hasLength(recover ? 2 : 1));
+      }
+    },
+  );
+
   test('local chat comparisons require real output and usage', () async {
     expect(
       await measureChat((_, _) async => {'choices': []}, 'local'),

@@ -2528,6 +2528,7 @@ final class CoreService {
       for (final m in measured['models'] as List? ?? const [])
         Map<String, dynamic>.from(m as Map)
           ..remove('probe')
+          ..remove('sourceProbe')
           ..remove('vram'),
     ];
     final skipped = [...measured['skipped'] as List? ?? const []];
@@ -2535,6 +2536,8 @@ final class CoreService {
       if (!wouldShrinkContext(before, m)) return false;
       skipped.add({
         'name': m['name'],
+        'ctx': m['ctx'],
+        'ubatch': m['ubatch'],
         'reason': 'Current context kept. To shorten it, use Advanced.',
       });
       return true;

@@ -416,6 +416,9 @@ void main() {
       final math = ConfigMath(facts, 'model');
       final draft = math.recommend('balanced');
       expect(draft['values']['ctx-size'], 98304);
+      facts['measurements']['model']['sourceProbe'] = 'larger preset';
+      expect(math.recommend('long_context')['values']['ctx-size'], 98304);
+      facts['measurements']['model'].remove('sourceProbe');
       expect(draft['fit']['total'], 22 * gib + gib ~/ 2);
       expect(draft['recommended'].first['source'], 'measured');
       expect(math.validate(draft['values'])['errors'], isEmpty);

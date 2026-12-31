@@ -13,6 +13,17 @@ import 'windows_scan_files.dart';
 /// how llama.cpp, LM Studio and Ollama keep it.
 const gib = 1 << 30;
 const reserve = gib * 3 ~/ 2, step = 4096, minContext = 4096, ubatch = 1024;
+
+/// First back off by at least 1/16, then by a quarter for a larger miss.
+/// Keep candidates on the sizing grid and never go below the trial floor.
+int smallerTrialContext(int window, int retry) {
+  final divisor = retry == 1 ? 16 : 4;
+  return (window * (divisor - 1) ~/ divisor ~/ step * step).clamp(
+    minContext,
+    window,
+  );
+}
+
 const cacheBytes = {
   'f16': 2.0,
   'bf16': 2.0,

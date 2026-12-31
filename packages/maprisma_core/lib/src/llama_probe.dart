@@ -137,15 +137,17 @@ typedef ServerProbe =
       String binary,
       Map<String, String> env,
       List<String> args,
-      int context,
-    );
+      int context, {
+      Future<void>? pressure,
+    });
 
 Future<ProbeRate?> probeLlamaServer(
   String binary,
   Map<String, String> env,
   List<String> args,
-  int context,
-) => _privateServer<ProbeRate>(binary, env, args, context, (
+  int context, {
+  Future<void>? pressure,
+}) => _privateServer<ProbeRate>(binary, env, args, context, (
   request,
   _,
   _,
@@ -200,7 +202,7 @@ Future<ProbeRate?> probeLlamaServer(
     return null;
   }
   return (pp: pp.round(), tg: tg.round());
-});
+}, pressure: pressure);
 
 /// The caller resolves the executable, model and permitted draft options.
 /// No server is retained between drafts or shared with a running provider.
@@ -244,8 +246,9 @@ Future<T?> _privateServer<T>(
   Map<String, String> env,
   List<String> args,
   int context,
-  Future<T?> Function(ProbeRequest, int, Map) run,
-) async {
+  Future<T?> Function(ProbeRequest, int, Map) run, {
+  Future<void>? pressure,
+}) async {
   final dir = await Directory.systemTemp.createTemp('maprisma-tune-');
   final socket = p.join(dir.path, 'probe.sock');
   final client = HttpClient()
@@ -318,6 +321,15 @@ Future<T?> _privateServer<T>(
         exited = true;
       }),
     );
+    // A peak below the required free margin already invalidates this
+    // attempt. Stop only our child and reap it before starting a retry.
+    if (pressure != null) {
+      unawaited(
+        pressure.then((_) {
+          if (!exited) child?.kill(ProcessSignal.sigkill);
+        }),
+      );
+    }
     while (true) {
       if (stopping || exited || wait.elapsed > const Duration(minutes: 3)) {
         return null;

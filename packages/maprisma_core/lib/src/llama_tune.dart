@@ -346,6 +346,7 @@ final class LlamaTuner {
         final result = await _one(
           built,
           bench,
+          address,
           name,
           folder,
           ini,
@@ -372,6 +373,7 @@ final class LlamaTuner {
   Future<Map<String, dynamic>> _one(
     LlamaBuild built,
     String bench,
+    String address,
     String name,
     String folder,
     String ini,
@@ -397,6 +399,17 @@ final class LlamaTuner {
     }
     final card = vram();
     if (card == null) return {'name': name, 'reason': 'no graphics card found'};
+    (int, int)? baseline() {
+      final now = vram();
+      if (now == null ||
+          now.$1 != card.$1 ||
+          now.$2 > card.$2 + tuneMargin ||
+          now.$1 - now.$2 <= tuneMargin) {
+        return null;
+      }
+      return now;
+    }
+
     if (advanced) {
       final List<String> options;
       final String signature;
@@ -409,7 +422,9 @@ final class LlamaTuner {
           'reason': 'Check the local model files and inference settings',
         };
       }
-      final batch = settings.batch, physical = settings.physical;
+      final batch = settings.batch;
+      var physical = settings.physical;
+      var testedSignature = signature;
       final args = [
         '--model',
         file,
@@ -423,7 +438,6 @@ final class LlamaTuner {
         '--batch-size',
         '$batch',
         '--ubatch-size',
-        '$physical',
       ];
       final limit = trained is int && trained > 0 ? trained : 0;
       final current = int.tryParse(have['ctx-size'] ?? '') ?? 0;
@@ -436,30 +450,51 @@ final class LlamaTuner {
       }
       var window = current.clamp(minContext, limit);
       Map<String, dynamic>? best;
-      // Start with the working preset. Grow from observed headroom, testing
-      // each proposed window before keeping it. No extrapolated result.
+      // Grow a verified preset, or back off a failed start. Never regrow
+      // into a failed window, or replace a working result after a miss.
+      var retries = 0;
       for (var attempt = 0; attempt < 3; attempt++) {
-        final before = vram();
-        if (before == null ||
-            before.$1 != card.$1 ||
-            before.$2 > card.$2 + tuneMargin ||
-            before.$1 - before.$2 <= tuneMargin) {
-          break;
-        }
+        final before = baseline();
+        if (before == null) break;
         var peak = before.$2;
+        final pressure = Completer<void>();
         final timer = Timer.periodic(sample, (_) {
           final now = vram();
           if (now != null) peak = math.max(peak, now.$2);
+          if (card.$1 - peak < tuneMargin && !pressure.isCompleted) {
+            pressure.complete();
+          }
         });
         ProbeRate? rate;
         try {
-          rate = await probe(built.binary, built.environment, args, window);
+          rate = await probe(
+            built.binary,
+            built.environment,
+            [...args, '$physical'],
+            window,
+            pressure: pressure.future,
+          );
         } finally {
           timer.cancel();
         }
         final used = peak - before.$2;
         final free = card.$1 - peak - tuneMargin;
-        if (rate == null || used <= 0 || free < 0) break;
+        if (rate == null || free < 0) {
+          if (best != null || attempt == 2) break;
+          final smaller = smallerTrialContext(window, ++retries);
+          final nextBatch = math.max(1, physical ~/ 2);
+          if (smaller == window && nextBatch == physical) break;
+          if (await busy(address) != '') break;
+          if (probeKey(file, have, built.devices) != signature) break;
+          testedSignature = probeKey(file, {
+            ...have,
+            'ubatch-size': '$nextBatch',
+          }, built.devices);
+          window = smaller;
+          physical = nextBatch;
+          continue;
+        }
+        if (used <= 0) break;
         best = {
           'name': name,
           'goal': ?goal,
@@ -474,9 +509,11 @@ final class LlamaTuner {
           'cache_v': cacheV,
           'cache': cacheK,
           'flash': flash,
-          'probe': signature,
+          'probe': testedSignature,
+          if (retries > 0) 'sourceProbe': signature,
           'vram': card.$1,
         };
+        if (retries > 0) break;
         final next = math.min(
           limit,
           (window + free ~/ perToken) ~/ step * step,
@@ -523,11 +560,18 @@ final class LlamaTuner {
     ];
     // Speed: the fastest prompt processing; within 3 % the smaller batch,
     // which needs less memory. Generation barely depends on it.
-    final (speedText, done) = await run(
-      argv(tuneUbatches, tuneGen, 2),
+    var candidates = tuneUbatches;
+    Future<(String, bool)> speeds() => run(
+      argv(candidates, tuneGen, 2),
       built.environment,
       const Duration(minutes: 10),
     );
+    var (speedText, done) = await speeds();
+    // A large batch can abort the entire combined run, losing the JSON.
+    if (!done && await busy(address) == '' && baseline() != null) {
+      candidates = [tuneUbatches.first];
+      (speedText, done) = await speeds();
+    }
     if (!done) return {'name': name, 'reason': 'llama-bench did not finish'};
     final rows = _rows(speedText);
     double rate(int ub, {required bool prompt}) =>
@@ -545,63 +589,71 @@ final class LlamaTuner {
     double score(int ub) => rate(ub, prompt: goal != 'fast');
     final tolerance = goal == 'sustained' ? 1.10 : 1.03;
     var winner = 0;
-    for (final ub in tuneUbatches) {
+    for (final ub in candidates) {
       if (score(ub) <= 0 || !score(ub).isFinite) continue;
       if (winner == 0 || score(ub) > score(winner) * tolerance) {
         winner = ub;
       }
     }
     if (winner == 0) return {'name': name, 'reason': 'llama-bench failed'};
-    // Memory: one short run with the winner, the card's use sampled from
-    // just before it.
-    final before = vram()?.$2 ?? card.$2;
-    var peak = before;
-    final timer = Timer.periodic(sample, (_) {
+    // Only fall back to smaller batches with a measured speed.
+    var reason = 'it does not fit on the card';
+    for (final trial in candidates.reversed) {
+      if (trial > winner || score(trial) <= 0 || !score(trial).isFinite) {
+        continue;
+      }
+      if (trial != winner && await busy(address) != '') break;
+      final before = baseline()?.$2;
+      if (before == null) break;
+      var peak = before;
+      final timer = Timer.periodic(sample, (_) {
+        final now = vram();
+        if (now != null && now.$2 > peak) peak = now.$2;
+      });
+      bool memDone;
+      try {
+        (_, memDone) = await run(
+          argv([trial], tuneMemGen, 1),
+          built.environment,
+          const Duration(minutes: 5),
+        );
+      } finally {
+        timer.cancel();
+      }
+      if (!memDone) {
+        reason = 'llama-bench did not finish';
+        continue;
+      }
       final now = vram();
       if (now != null && now.$2 > peak) peak = now.$2;
-    });
-    bool memDone;
-    try {
-      (_, memDone) = await run(
-        argv([winner], tuneMemGen, 1),
-        built.environment,
-        const Duration(minutes: 5),
-      );
-    } finally {
-      timer.cancel();
+      final used = peak - before;
+      // The run held a KV cache for its own tokens; the context gets the rest.
+      final tokens = tunePrompt + tuneMemGen;
+      final room = card.$1 - before - tuneMargin - used;
+      var ctx = room > 0 ? room ~/ perToken + tokens : 0;
+      ctx = ctx ~/ step * step;
+      if (trained is int && trained > 0 && ctx > trained) ctx = trained;
+      if (used <= 0) break;
+      if (ctx < minContext) continue;
+      return {
+        'name': name,
+        'goal': ?goal,
+        'ctx': ctx,
+        'ubatch': trial,
+        'batch': tuneBatch,
+        'pp': rate(trial, prompt: true).round(),
+        'tg': rate(trial, prompt: false).round(),
+        'used': used,
+        'reserve':
+            (used - sizeOf(file) - fixed - tokens * perToken).clamp(0, used) +
+            tuneMargin,
+        'cache_k': cacheK,
+        'cache_v': cacheV,
+        'cache': cacheK,
+        'flash': flash,
+      };
     }
-    if (!memDone) {
-      return {'name': name, 'reason': 'llama-bench did not finish'};
-    }
-    final now = vram();
-    if (now != null && now.$2 > peak) peak = now.$2;
-    final used = peak - before;
-    // The run held a KV cache for its own tokens; the context gets the rest.
-    final tokens = tunePrompt + tuneMemGen;
-    final room = card.$1 - before - tuneMargin - used;
-    var ctx = room > 0 ? room ~/ perToken + tokens : 0;
-    ctx = ctx ~/ step * step;
-    if (trained is int && trained > 0 && ctx > trained) ctx = trained;
-    if (used <= 0 || ctx < minContext) {
-      return {'name': name, 'reason': 'it does not fit on the card'};
-    }
-    return {
-      'name': name,
-      'goal': ?goal,
-      'ctx': ctx,
-      'ubatch': winner,
-      'batch': tuneBatch,
-      'pp': rate(winner, prompt: true).round(),
-      'tg': rate(winner, prompt: false).round(),
-      'used': used,
-      'reserve':
-          (used - sizeOf(file) - fixed - tokens * perToken).clamp(0, used) +
-          tuneMargin,
-      'cache_k': cacheK,
-      'cache_v': cacheV,
-      'cache': cacheK,
-      'flash': flash,
-    };
+    return {'name': name, 'reason': reason};
   }
 
   static List<Map> _rows(String text) {
@@ -675,6 +727,7 @@ Map<String, dynamic> withMeasurement(
       ...common,
       if (m['probe'] != null) ...{
         'probe': m['probe'],
+        'sourceProbe': ?m['sourceProbe'],
         'vram': m['vram'],
         'batch': m['batch'],
         'flash': m['flash'],
@@ -724,8 +777,11 @@ Map<String, dynamic> matchingTuningRecord(
           : '';
       final have = ContextReader.llamaEffective(ini, name);
       if (row['probe'] != null) {
+        // A retry can change the physical batch. Recognize both the
+        // original preset and the exact tested settings after approval.
+        final current = probeKey(file, have, built.devices);
         if (row['vram'] != vram ||
-            row['probe'] != probeKey(file, have, built.devices)) {
+            (row['probe'] != current && row['sourceProbe'] != current)) {
           rows.remove(name);
         }
       } else if (Platform.isLinux &&

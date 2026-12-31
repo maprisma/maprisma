@@ -505,7 +505,7 @@ final class ConfigMath {
     final verified = serverMeasurement;
     if (verified.isNotEmpty &&
         profile != 'several_agents' &&
-        profile != 'long_context' &&
+        (profile != 'long_context' || verified['sourceProbe'] != null) &&
         profile != 'quiet' &&
         (profile != 'sustained' || configInt(verified['ubatch']) <= 256) &&
         configInt(verified['used']) + configInt(verified['reserve']) <=

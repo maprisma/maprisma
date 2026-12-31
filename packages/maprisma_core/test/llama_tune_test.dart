@@ -3,6 +3,10 @@ import 'dart:io';
 import 'support/test_link.dart';
 import 'dart:typed_data';
 import 'package:maprisma_core/src/context.dart';
+import 'package:maprisma_core/src/connect_apply.dart';
+import 'package:maprisma_core/src/identity.dart';
+import 'package:maprisma_core/src/posix_ffi.dart';
+import 'package:maprisma_core/src/scan_files.dart';
 import 'package:maprisma_core/src/llama_tune.dart';
 import 'package:maprisma_core/src/llama_probe.dart';
 import 'package:path/path.dart' as p;
@@ -54,6 +58,7 @@ void main() {
   String? routerAnswer, ollamaAnswer;
   var mainPid = 0;
   var memoryRunFails = false;
+  var failBatch = '';
 
   setUp(() {
     root = Directory(
@@ -85,6 +90,7 @@ void main() {
     ollamaAnswer = null;
     mainPid = 0;
     memoryRunFails = false;
+    failBatch = '';
     execPath = binary;
   });
   tearDown(() => root.deleteSync(recursive: true));
@@ -118,7 +124,8 @@ void main() {
       }
       if (argv.contains('--version')) return ('version: 12078 (abc)\n', true);
       final ub = argv[argv.indexOf('-ub') + 1];
-      if (ub.contains(',')) {
+      if (ub == failBatch) return ('', false);
+      if (argv[argv.indexOf('-n') + 1] == '$tuneGen') {
         // 2048 is faster than 1024, but by less than 3 %: 1024 stays.
         const pp = {512: 8000.0, 1024: 8500.0, 2048: 8700.0};
         return (
@@ -304,7 +311,7 @@ void main() {
       late List<String> options;
       File('${root.path}/llama/llama-bench').deleteSync();
       final t = tuner(
-        probe: (exe, env, args, ctx) async {
+        probe: (exe, env, args, ctx, {pressure}) async {
           options = args;
           windows.add(ctx);
           File(
@@ -384,6 +391,140 @@ void main() {
   );
 
   test(
+    'a failed or over-budget preset backs off and keeps both fingerprints',
+    () async {
+      const ini =
+          '[Big]\nspec-type = draft-mtp\nctx-size = 98304\nubatch-size = 1024\n';
+      final folder = '${root.path}/models';
+      final reader = ContextReader(
+        ScanFiles(AppIdentity(environment: {'HOME': root.path})),
+        ConfigFiles(Posix(), root.path),
+      );
+      final config = File(reader.modelsIni)..createSync(recursive: true);
+      for (final failed in [false, true]) {
+        config.writeAsStringSync(ini);
+        final trials = <(int, String)>[];
+        final t = tuner(
+          probe: (_, _, args, window, {pressure}) async {
+            trials.add((window, args[args.indexOf('--ubatch-size') + 1]));
+            expect(args[args.indexOf('--batch-size') + 1], '2048');
+            if (failed && trials.length == 1) return null;
+            File(used).writeAsStringSync(
+              '${24 * gib - (trials.length == 1 ? 452 : 1099) * (1 << 20)}',
+            );
+            if (trials.length == 1) {
+              await pressure!.timeout(const Duration(seconds: 1));
+            } else {
+              await Future<void>.delayed(const Duration(milliseconds: 35));
+            }
+            File(used).writeAsStringSync('$gib');
+            return (pp: 123, tg: 161);
+          },
+        );
+        final result = await t.measure(
+          ['Big'],
+          folder,
+          'localhost',
+          ini,
+          reader.llamaModelFile,
+          goal: 'long_context',
+        );
+        expect(trials, [(98304, '1024'), (90112, '512')]);
+        final row = result['models'].single as Map<String, dynamic>;
+        expect(row['ctx'], 90112);
+        expect(row['ubatch'], 512);
+        expect(row['reserve'], tuneMargin);
+        expect(wouldShrinkContext(ini, row), isTrue);
+        expect(config.readAsStringSync(), ini);
+        final saved = withMeasurement({}, result, DateTime.utc(2026));
+        final build = (await t.build())!;
+        Map matching() =>
+            matchingTuningRecord(saved, build, reader, folder, [
+                  'Big',
+                ], 24 * gib)['models']
+                as Map;
+        expect(matching()['Big']['ctx'], 90112);
+        final next = tunedIniText(ini, row);
+        config.writeAsStringSync(next);
+        expect(matching()['Big']['ubatch'], 512);
+        config.writeAsStringSync(next.replaceAll('512', '256'));
+        expect(matching(), isEmpty);
+      }
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'fallback stops at the trial limit, minimum pair or newly busy GPU',
+    () async {
+      for (final mode in ['limit', 'floor', 'busy', 'no sample']) {
+        final trials = <int>[];
+        final t = tuner(
+          probe: (_, _, _, window, {pressure}) async {
+            trials.add(window);
+            if (mode == 'busy') ollamaAnswer = '{"models":[{}]}';
+            return mode == 'no sample' ? (pp: 1, tg: 1) : null;
+          },
+        );
+        final result = await t.measure(
+          ['Big'],
+          '${root.path}/models',
+          'localhost',
+          '[Big]\nspec-type = draft-mtp\n${mode == 'floor' ? 'ubatch-size = 1' : 'ctx-size = 98304'}\n',
+          (f, n) => '$f/$n.gguf',
+        );
+        ollamaAnswer = null;
+        expect(trials, switch (mode) {
+          'limit' => [98304, 90112, 65536],
+          'floor' => [4096],
+          _ => [98304],
+        });
+        expect(result['models'], isEmpty);
+      }
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'ordinary models retry an aborted speed sweep or memory winner',
+    () async {
+      for (final batch in ['512,1024,2048', '1024']) {
+        failBatch = batch;
+        final result = await tuner().measure(
+          ['Big'],
+          '${root.path}/models',
+          'localhost',
+          '',
+          (f, n) => '$f/$n.gguf',
+        );
+        final row = result['models'].single as Map;
+        expect(row['ubatch'], 512);
+        expect(row['pp'], 8000);
+        expect(row['used'], 6 * gib);
+      }
+    },
+  );
+
+  test('memory pressure reaps the private server before returning', () async {
+    final marker = File(p.join(root.path, 'pid'));
+    final stub = File(p.join(root.path, 'server.sh'))
+      ..writeAsStringSync(r'''
+echo $$ > "$1"
+exec /bin/sleep 15
+''');
+    final result = await probeLlamaServer(
+      '/bin/sh',
+      Platform.environment,
+      [stub.path, marker.path],
+      4096,
+      pressure: Future<void>.delayed(const Duration(milliseconds: 350)),
+    ).timeout(const Duration(seconds: 3));
+    expect(result, isNull);
+    final pid = int.parse(marker.readAsStringSync().trim());
+    expect(Directory('/proc/$pid').existsSync(), isFalse);
+  }, skip: !Platform.isLinux);
+
+  test(
     'stopping a probe removes its private server and socket directory',
     () async {
       final launcher = File(p.join(root.path, 'probe.dart'))
@@ -436,7 +577,7 @@ exec /bin/sleep 15
     'unverified probes and missing companion files never yield a draft',
     () async {
       expect(needsServerProbe('a-00001-of-00002.gguf', {}), isTrue);
-      final t = tuner(probe: (_, _, _, _) async => null);
+      final t = tuner(probe: (_, _, _, _, {pressure}) async => null);
       for (final setting in ['spec-type = draft-mtp', 'ple = missing.gguf']) {
         final result = await t.measure(
           ['Big'],

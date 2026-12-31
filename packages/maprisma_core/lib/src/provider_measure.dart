@@ -136,8 +136,18 @@ Future<Map<String, dynamic>> measureOllama(
     return _failed;
   }
   final samples = <Map<String, dynamic>>[];
-  final windows = <int>{math.min(limit, 4096), limit};
-  for (final context in windows) {
+  // Start small. If the upper trial cannot load or fit, work down
+  // towards the measured baseline without ever accepting a clamped run.
+  final baseline = math.min(limit, minContext);
+  var context = baseline;
+  var retries = 0;
+  bool backOff() {
+    if (context <= baseline || retries >= 2) return false;
+    context = smallerTrialContext(context, ++retries);
+    return context > baseline;
+  }
+
+  while (true) {
     final response = await call('/api/generate', {
       'model': name,
       'prompt': _prompt,
@@ -147,25 +157,35 @@ Future<Map<String, dynamic>> measureOllama(
     });
     final active = await call('/api/ps', null);
     final models = active is Map ? active['models'] : null;
-    if (models is! List || models.length != 1 || models.single is! Map) break;
+    if (models is! List) break;
+    if (models.isEmpty && response == null && backOff()) continue;
+    if (models.length != 1 || models.single is! Map) break;
     final row = models.single as Map;
     if (row['name'] != name && row['model'] != name) break;
+    if (response == null && backOff()) continue;
     if (response is! Map ||
         response['done'] != true ||
         response['model'] != name ||
-        '${response['response'] ?? ''}'.trim().isEmpty ||
-        configInt(row['context_length']) != context) {
+        '${response['response'] ?? ''}'.trim().isEmpty) {
       break;
     }
     final used = configInt(row['size_vram']), size = configInt(row['size']);
     final count = configInt(response['eval_count']),
         ns = configInt(response['eval_duration']);
-    if (used <= 0 || size <= 0 || used > budget || count < 8 || ns <= 0) break;
+    if (used <= 0 || size <= 0 || count < 8 || ns <= 0) break;
+    final actual = configInt(row['context_length']);
+    if (actual <= 0) break;
+    if (actual != context || used > budget) {
+      if (backOff()) continue;
+      break;
+    }
     samples.add({
       'ctx': context,
       'tg': count * 1e9 / ns,
       'gpu': (100 * used / size).round().clamp(0, 100),
     });
+    if (context != baseline || limit == baseline) break;
+    context = limit;
   }
   if (samples.isEmpty) return _failed;
   var best = samples.first;
