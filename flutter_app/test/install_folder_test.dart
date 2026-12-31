@@ -9,6 +9,35 @@ void main() {
   Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
   testWidgets(
+    'manual agent install offers guidance without terminal or approval',
+    (tester) async {
+      await tester.pumpWidget(
+        host(
+          AgentActionReview(
+            plan: {
+              'name': 'Sample',
+              'action': 'install',
+              'external': true,
+              'commands': [],
+              'data': [],
+              'url': 'https://example.org',
+              'runnable': false,
+            },
+            tr: tr,
+            onConfirm: () => fail('unexpected install'),
+            onCancel: () {},
+          ),
+        ),
+      );
+      expect(find.text('https://example.org'), findsOneWidget);
+      expect(find.textContaining('no automatic installer'), findsOneWidget);
+      expect(find.textContaining('separate terminal'), findsNothing);
+      expect(find.text('Continue'), findsNothing);
+      expect(find.text('Copy command'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'a cancelled or unchanged selection leaves the review alone and reset requests the default',
     (tester) async {
       final answers = <String?>[null, '/mounted', '/new drive'];

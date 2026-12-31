@@ -64,7 +64,7 @@ class AgentActionReview extends StatelessWidget {
               Text(tr('The agent uses its default account and model.')),
               Text(tr(effortWarning)),
             ],
-            if (plan['external'] == true && (!_maintenance || _runnable))
+            if (plan['external'] == true && _runnable)
               Text(
                 tr(
                   'This runs in a separate terminal; passwords are entered there. Refresh when it finishes.',
@@ -114,7 +114,13 @@ class AgentActionReview extends StatelessWidget {
                 ).replaceAll('{0}', (plan['data'] as List).join(', ')),
               ),
             ],
-            if (!_runnable &&
+            if (plan['action'] == 'install' && !_runnable)
+              Text(
+                tr(
+                  'Maprisma has no automatic installer for this agent on this PC.',
+                ),
+              )
+            else if (!_runnable &&
                 (!_maintenance || (plan['note'] as String? ?? '').isEmpty))
               Text(tr('Not available in this version')),
           ],
