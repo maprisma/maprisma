@@ -203,6 +203,47 @@ final class Recipes {
     return null;
   }
 
+  // Check the local sync databases only on an explicit Linux agent install
+  // (including revalidation at Apply). Never execute a PATH wrapper to probe.
+  static bool _pacmanHas(String name) {
+    try {
+      return Process.runSync(
+            '/usr/bin/timeout',
+            ['2s', '/usr/bin/pacman', '-Si', '--', name],
+            stdoutEncoding: null,
+            stderrEncoding: null,
+          ).exitCode ==
+          0;
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  Step? agentInstall(
+    List ways,
+    String homepage, {
+    bool Function(String) available = _pacmanHas,
+  }) {
+    final step = choose(ways, 'install', '');
+    final argv = step?.run?.singleOrNull;
+    if (step?.kind != 'package' ||
+        argv == null ||
+        argv[1] != 'pacman' ||
+        available(argv.last)) {
+      return step;
+    }
+    // Do not let the copy-only fallback resurrect an unavailable package.
+    return choose(
+      [
+        for (final way in ways.whereType<Map>())
+          if (way['kind'] != 'package') way,
+        {'kind': 'manual', 'url': homepage},
+      ],
+      'install',
+      '',
+    );
+  }
+
   /// choose: the way to install (update, remove) on this PC.
   Step? choose(List ways, String action, String source) {
     var list = ways
@@ -658,6 +699,11 @@ final class AgentActions {
               'found',
               commands: [shellJoin(found)],
               run: Recipes.runnable([found]),
+            )
+          : Platform.isLinux && action == 'install'
+          ? Recipes(path).agentInstall(
+              facts['install'] as List? ?? const [],
+              facts['homepage'] as String? ?? '',
             )
           : Recipes(path).choose(
               facts['install'] as List? ?? const [],

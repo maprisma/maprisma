@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +34,15 @@ class Plan:
 
     def signature(self):
         return json.dumps([self.public, self.argv, self.step.run if self.step else None, self.binding], sort_keys=True)
+
+
+def _pacman_has(name: str) -> bool:
+    """Consult the local sync databases without refreshing them."""
+    try:
+        return subprocess.run(['/usr/bin/pacman', '-Si', '--', name], timeout=2,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _maintenance(agent, harness, repair):
@@ -153,6 +163,11 @@ def resolve(params: dict) -> Plan:
             step, binding = _maintenance(agent, harness, action == 'repair')
         else:
             step = install_recipes.choose(harness.install, action, agent.source)
+            if (linux and action == 'install' and step and step.kind == 'package' and step.run
+                    and step.run[0][1] == 'pacman' and not _pacman_has(step.run[0][-1])):
+                ways = [way for way in harness.install if way.kind != 'package']
+                ways.append(harnesses.Way('manual', url=harness.homepage))
+                step = install_recipes.choose(ways)
         if step is None:
             raise ValueError('No installation recipe')
         public.update(commands=step.commands, note=step.note, url=step.url,

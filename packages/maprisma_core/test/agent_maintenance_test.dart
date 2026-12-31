@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:maprisma_core/maprisma_core.dart';
+import 'package:maprisma_core/src/agent_actions.dart' show Recipes;
 import 'package:maprisma_core/src/agent_updates.dart';
 import 'package:test/test.dart';
 
@@ -48,6 +49,44 @@ void main() {
     );
   });
   tearDown(() => temp.deleteSync(recursive: true));
+
+  test('a Pacman agent preview needs a package in the local index', () {
+    file('$bin/pacman');
+    final recipes = Recipes(bin);
+    const ways = [
+      {
+        'kind': 'command',
+        'argv': ['desktop-helper'],
+      },
+      {
+        'kind': 'package',
+        'packages': [
+          ['pacman', 'sample'],
+        ],
+      },
+    ];
+    const site = 'https://example.org';
+    final found = recipes.agentInstall(
+      ways,
+      site,
+      available: (name) => name == 'sample',
+    )!;
+    expect(found.commands, ['sudo pacman -S --needed sample']);
+    final absent = recipes.agentInstall(ways, site, available: (_) => false)!;
+    expect(absent.url, site);
+    expect(absent.run, isNull);
+    expect(absent.commands, isEmpty);
+    expect(recipes.choose(ways, 'uninstall', 'package')!.commands, [
+      'sudo pacman -R sample',
+    ]);
+    file('$bin/desktop-helper');
+    expect(
+      recipes
+          .agentInstall(ways, site, available: (_) => fail('unexpected probe'))!
+          .kind,
+      'command',
+    );
+  });
 
   test('a broken shared install requires the selected version link', () {
     Directory('$shared/pi/1.2.3').createSync(recursive: true);

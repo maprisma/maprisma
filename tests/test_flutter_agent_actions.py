@@ -1,6 +1,7 @@
 """Named, reviewed actions and isolated test completion. Never starts real agents."""
 from pathlib import Path
 import os
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -90,6 +91,26 @@ class AgentActionsTest(unittest.TestCase):
             self.assertEqual(self.actions.apply(token,self.sessions),{'external':True})
         self.assertEqual(run.call_count,2)
         self.sessions.start.assert_not_called()
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux package preview')
+    def test_removed_pacman_package_invalidates_approval(self):
+        self.agent.installed = False
+        self.agent.source = ''
+        self.harness.install = (harnesses.Way('package', packages=(('pacman', 'sample'),)),)
+        self.harness.homepage = 'https://example.org'
+        params = {'command': 'fixture', 'action': 'install'}
+        with mock.patch.object(api, '_pacman_has', side_effect=[True, False, False]) as probe, \
+             mock.patch.object(install_recipes, 'run') as run:
+            token = self.actions.preview(params)['preview']
+            self.assertTrue(token)
+            with self.assertRaises(ValueError):
+                self.actions.apply(token, self.sessions)
+            manual = self.actions.preview(params)
+            self.assertEqual(manual['url'], self.harness.homepage)
+            self.assertIsNone(manual['preview'])
+            self.assertEqual(manual['commands'], [])
+            probe.assert_called_with('sample')
+            run.assert_not_called()
 
     def test_manual_and_internal_installer_recipes_cannot_be_executed(self):
         self.agent.installed = False
