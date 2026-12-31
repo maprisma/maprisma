@@ -2193,8 +2193,12 @@
   "models.validate_draft": {
    "area": "models",
    "kind": "read",
-   "note": "Linux llama.cpp only. Test a per-model draft on a temporary private server. No writes or restarts. A stale configuration may return error=stale instead of a task. Task returns refused or context, tested_tokens, device (private test GPU), startup_ms, warm_ms (median request time), tokens_per_second (median generation), rounds, complete (false for a capped prompt), and peaks (recorded CPU, GPU, hotspot and memory temperatures in Celsius when available). No generated text. Uses models.monitor with the provider key.",
+   "note": "Linux llama.cpp only. Test a per-model draft on a temporary private server. No writes or restarts. A stale configuration may return error=stale instead of a task. Task returns refused or context, tested_tokens, device (private test GPU), startup_ms, warm_ms (median request time), tokens_per_second (median generation), rounds, complete (false for a capped prompt), and peaks (recorded CPU, GPU, hotspot and memory temperatures in Celsius when available). No generated text. Uses models.monitor with the provider key. Optional compare=true runs the saved settings then the proposed draft on the same input. Result is refused or {current, draft, peaks}, with each row containing context, tested_tokens, device, startup_ms, warm_ms, tokens_per_second, rounds, complete and retrieved (three booleans in early, middle, late order). Tested input is min(32768, smaller context minus 256). Only exact code retrieval is checked. No prompt, code or answer is returned.",
+   "optional": [
+    "compare"
+   ],
    "params": {
+    "compare": "bool",
     "key": "string",
     "model": "string",
     "values": {}

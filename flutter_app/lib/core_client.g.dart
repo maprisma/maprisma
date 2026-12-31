@@ -717,10 +717,12 @@ class CoreClient {
   ]) => transport.call('models.tuning_preview', params);
 
   Future<Map<String, dynamic>> modelsValidateDraft({
+    bool? compare,
     required String key,
     required String model,
     required Object? values,
   }) => transport.call('models.validate_draft', {
+    'compare': ?compare,
     'key': key,
     'model': model,
     'values': values,
