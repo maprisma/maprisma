@@ -16,6 +16,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:maprisma_core/maprisma_core.dart'
     show
         InstanceLockState,
+        runtimeInstallAvailable,
         windowsInstallAvailable,
         maprismaVersion,
         takeInstanceLock,
@@ -2030,8 +2031,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             (addon['capabilities'] as List? ?? const []).contains('installer'))
           for (final key in (addon['provides'] as List? ?? const []))
             if (key is String &&
-                (!Platform.isWindows ||
-                    windowsInstallAvailable('runtime', key)) &&
+                runtimeInstallAvailable(key) &&
                 !onMap.contains('runtime:$key') &&
                 seen.add('runtime:$key'))
               {
@@ -2509,8 +2509,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   Future<Map<String, dynamic>?> _addonOperation(
     String method,
-    Map<String, dynamic> params,
-  ) async {
+    Map<String, dynamic> params, {
+    String? title,
+  }) async {
     if (_busy) return null;
     setState(() {
       _busy = true;
@@ -2523,17 +2524,19 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         operation: method,
         params: const {},
         existingTask: started['task'] as String,
-        title: tr(
-          (method.startsWith('existing.') || method == 'system.refresh')
-              ? 'Find existing AI'
-              : method == 'system.move_undo'
-              ? 'Undo'
-              : method == 'guide.snapshot'
-              ? 'Your first agent'
-              : method.startsWith('installers.')
-              ? 'Install'
-              : 'Add-ons',
-        ),
+        title:
+            title ??
+            tr(
+              (method.startsWith('existing.') || method == 'system.refresh')
+                  ? 'Find existing AI'
+                  : method == 'system.move_undo'
+                  ? 'Undo'
+                  : method == 'guide.snapshot'
+                  ? 'Your first agent'
+                  : method.startsWith('installers.')
+                  ? 'Install'
+                  : 'Add-ons',
+            ),
       );
     } catch (_) {
       _actionFailed();
@@ -3838,11 +3841,19 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// Update: its own command in a terminal, or the app's install review.
   Future<void> _runUpdate(Map<String, dynamic> update) async {
-    if ((update['command'] as List? ?? const []).isEmpty) {
-      await _installProgram(
-        update['kind'] == 'runtime' ? 'runtime' : 'agent',
-        '${update['key']}',
-      );
+    if (update['page'] == true ||
+        (update['command'] as List? ?? const []).isEmpty) {
+      final kind = update['kind'] == 'runtime' ? 'runtime' : 'agent';
+      final key = '${update['key']}';
+      if (Platform.isLinux && kind == 'agent') {
+        await _agentAction(key, 'update');
+      } else {
+        await _installProgram(
+          kind,
+          key,
+          maintenance: Platform.isLinux ? 'update' : null,
+        );
+      }
       if (mounted) unawaited(_checkUpdates());
       return;
     }
@@ -5498,23 +5509,63 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   /// A program the app installs itself (mise, a local LLM): the release is
   /// looked up, reviewed (build, service) and installed in the worker.
-  Future<bool> _installProgram(String kind, String key) async {
+  Future<bool> _installProgram(
+    String kind,
+    String key, {
+    String? maintenance,
+  }) async {
     if (_busy) return false;
+    final verb = switch (maintenance) {
+      'update' => tr('Update'),
+      'repair' => tr('Repair'),
+      _ => null,
+    };
     var root = '';
     InstallerChoice? previous;
     while (true) {
       final preview = await _addonOperation('installers.preview', {
         'kind': kind,
         'key': key,
-        'install_root': root,
+        if (maintenance == null)
+          'install_root': root
+        else
+          'maintenance': maintenance,
         if (previous != null) 'build': previous.build,
-      });
+      }, title: verb);
       if (!mounted || preview == null) return false;
+      final title = verb == null
+          ? tr('Install {0}').replaceAll('{0}', '${preview['name']}')
+          : '$verb · ${preview['name']}';
+      // A stale or incompatible core must not turn a repair or update
+      // request into a fresh installation with a different destination.
+      if (maintenance != null &&
+          (preview['manual'] == true ||
+              preview['maintenance'] != maintenance ||
+              preview['key'] != key ||
+              preview['kind'] != kind ||
+              preview['command'] != null ||
+              (preview['installer'] as String? ?? '').isEmpty ||
+              (preview['folder'] as String? ?? '').isEmpty)) {
+        await _cardReview(
+          title,
+          (_, close) => TaskReview(
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr(maintenanceNotice(preview['reason']))),
+                if (preview['path'] case final String path when path.isNotEmpty)
+                  SelectableText(path),
+              ],
+            ),
+            actions: [TextButton(onPressed: close, child: Text(tr('Close')))],
+          ),
+        );
+        return false;
+      }
       final choice = InstallerChoice(preview['build'] as String? ?? '')
         ..startNow = previous?.startNow ?? false
         ..startAtLogin = previous?.startAtLogin ?? false;
       String? next;
-      final title = tr('Install {0}').replaceAll('{0}', '${preview['name']}');
       if (!await _cardReview(
             title,
             (yes, no) => InstallerReview(
@@ -5543,13 +5594,25 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         'installer': preview['installer'],
         'start_now': choice.startNow,
         'start_at_login': choice.startAtLogin,
-      });
+      }, title: verb);
       if (!mounted || result == null) return false;
-      setState(() => _card = null);
+      setState(() {
+        _card = null;
+        if (maintenance != null) {
+          _updates = [
+            for (final update in _updates)
+              if (update['key'] != key || update['kind'] != kind) update,
+          ];
+        }
+      });
       ScaffoldMessenger.of(_navigator.currentContext!).showSnackBar(
         SnackBar(
           content: Text(
-            tr('{0} is installed.').replaceAll('{0}', '${preview['name']}'),
+            verb == null
+                ? tr(
+                    '{0} is installed.',
+                  ).replaceAll('{0}', '${preview['name']}')
+                : '$title · ${tr('Completed')}',
           ),
         ),
       );
@@ -5703,6 +5766,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         installRoot: action == 'install' && kind == null ? '' : null,
       );
       if (!mounted) return false;
+      if (Platform.isLinux &&
+          (action == 'repair' || action == 'update') &&
+          (plan['command'] != command || plan['action'] != action)) {
+        throw StateError('Unexpected maintenance preview');
+      }
       if (action == 'login' && (plan['logins'] as List).length > 1) {
         int? index;
         final chosen = await _cardReview(
@@ -8135,6 +8203,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                         tr: tr,
                                         onInstall: (key) =>
                                             _installProgram('runtime', key),
+                                        onMaintenance: Platform.isLinux
+                                            ? (key, action) => _installProgram(
+                                                'runtime',
+                                                key,
+                                                maintenance: action,
+                                              )
+                                            : null,
                                         onOperation: _providerOperation,
                                         onConfirm: (title, runtime) => _cardReview(
                                           title,

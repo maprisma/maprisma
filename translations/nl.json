@@ -4522,5 +4522,13 @@
   "When the GPU is idle, test new models and apply settings in the background. Repeat after changing the llama.cpp build.": "Test nieuwe modellen en pas de instellingen op de achtergrond toe als de GPU vrij is. Herhaal dit na een wijziging van de llama.cpp-build.",
   "To tune this agent, connect it to one available local model and try again.": "Verbind deze agent met een beschikbaar lokaal model en probeer de afstemming opnieuw.",
   "Skipped": "Overgeslagen",
-  "Partially completed": "Gedeeltelijk voltooid"
+  "Partially completed": "Gedeeltelijk voltooid",
+  "Use the original installer or package manager to repair or update this provider.": "Gebruik het oorspronkelijke installatieprogramma of de pakketbeheerder om deze aanbieder te herstellen of bij te werken.",
+  "Stop this provider before repairing or updating it.": "Stop deze aanbieder voordat je hem herstelt of bijwerkt.",
+  "Maprisma could not verify this installation. No files were changed.": "Maprisma kon deze installatie niet verifiëren. Er zijn geen bestanden gewijzigd.",
+  "This version is already installed.": "Deze versie is al geïnstalleerd.",
+  "A newer version is already installed.": "Er is al een nieuwere versie geïnstalleerd.",
+  "The program folder, build and service settings will stay the same.": "De programmamap, build en service-instellingen blijven behouden.",
+  "Use the original installer or package manager to repair or update this agent.": "Gebruik het oorspronkelijke installatieprogramma of de pakketbeheerder om deze agent te herstellen of bij te werken.",
+  "This agent has multiple installations. Check the active program first.": "Deze agent is meerdere keren geïnstalleerd. Controleer eerst welk programma actief is."
 }

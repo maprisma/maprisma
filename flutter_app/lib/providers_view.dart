@@ -34,6 +34,7 @@ class ProvidersView extends StatelessWidget {
     this.onBrowse,
     this.onConfirm,
     this.onInstall,
+    this.onMaintenance,
     this.onPerformance,
     this.onDiagnostics,
     this.onCall,
@@ -57,6 +58,7 @@ class ProvidersView extends StatelessWidget {
   final Future<bool> Function(String, Map<String, dynamic>)? onConfirm;
   final Future<void> Function(String, String)? onRemove;
   final ValueChanged<String>? onInstall;
+  final void Function(String key, String action)? onMaintenance;
 
   Future<bool> _confirm(
     BuildContext context,
@@ -137,7 +139,9 @@ class ProvidersView extends StatelessWidget {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        if (rt['installable'] == true && onInstall != null)
+                        if (rt['installed'] != true &&
+                            rt['installable'] == true &&
+                            onInstall != null)
                           FilledButton.icon(
                             onPressed: busy
                                 ? null
@@ -145,6 +149,22 @@ class ProvidersView extends StatelessWidget {
                             icon: const Icon(Icons.download_for_offline),
                             label: Text(tr('Install')),
                           ),
+                        if (rt['installed'] == true && onMaintenance != null)
+                          for (final (action, label, icon) in const [
+                            ('update', 'Update', Icons.update),
+                            ('repair', 'Repair', Icons.build_outlined),
+                          ])
+                            OutlinedButton.icon(
+                              key: ValueKey('provider-$action-${rt['key']}'),
+                              onPressed: busy
+                                  ? null
+                                  : () => onMaintenance!(
+                                      rt['key'] as String,
+                                      action,
+                                    ),
+                              icon: Icon(icon),
+                              label: Text(tr(label)),
+                            ),
                         if (rt['can_control'] == true)
                           OutlinedButton.icon(
                             onPressed: busy

@@ -140,13 +140,15 @@ class AgentDetailsView extends StatelessWidget {
               for (final action in const {
                 'install': 'Install',
                 'update': 'Update',
+                'repair': 'Repair',
                 'uninstall': 'Remove',
                 'login': 'Sign in…',
                 'key': 'API key…',
                 'verify': 'Send the test question',
               }.entries)
                 if ((info?['actions'] as Map?)?[action.key] == true &&
-                    (action.key != 'install' || agent['installed'] != true))
+                    (action.key != 'install' || agent['installed'] != true) &&
+                    (action.key != 'repair' || agent['installed'] == true))
                   OutlinedButton(
                     onPressed: busy
                         ? null

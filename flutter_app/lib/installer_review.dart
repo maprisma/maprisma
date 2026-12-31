@@ -11,7 +11,18 @@ class InstallerChoice {
   bool startAtLogin = false;
 }
 
-/// The reviewed first install of a program (installers.preview): the release
+/// The original installer owns each location. A manual preview has no
+/// installer handle and must never fall back to a clean installation.
+String maintenanceNotice(Object? reason) => switch (reason) {
+  'external' || 'unsupported' =>
+    'Use the original installer or package manager to repair or update this provider.',
+  'running' => 'Stop this provider before repairing or updating it.',
+  'current' => 'This version is already installed.',
+  'downgrade' => 'A newer version is already installed.',
+  _ => 'Maprisma could not verify this installation. No files were changed.',
+};
+
+/// The reviewed installation of a program (installers.preview): the release
 /// and its files, where it goes, the hardware build and its user service.
 class InstallerReview extends StatefulWidget {
   const InstallerReview({
@@ -57,13 +68,20 @@ class _InstallerReviewState extends State<InstallerReview> {
         ],
       );
     }
+    final maintenance = p['maintenance'] as String?;
+    final label = maintenance == 'repair' ? 'Repair' : 'Update';
+    final version = '${p['version']}';
+    final current = p['current_version'] as String? ?? '';
+    final release = current.isNotEmpty && current != version
+        ? '$current → $version'
+        : version;
     final builds = [
       for (final b in p['builds'] as List? ?? const [])
         ((b as List)[0] as String, b[1] as String),
     ];
     final files = (p['files'] as List? ?? const []).cast<Map>();
     final gpu = p['gpu'] is Map ? p['gpu'] as Map : const {};
-    final changed = choice.build != p['build'];
+    final changed = maintenance == null && choice.build != (p['build'] ?? '');
     Widget fact(String label, String value) => Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -76,7 +94,9 @@ class _InstallerReviewState extends State<InstallerReview> {
     );
     return TaskReview(
       title: Text(
-        tr('Install {0}?').replaceAll('{0}', '${p['name']} · ${p['version']}'),
+        maintenance == null
+            ? tr('Install {0}?').replaceAll('{0}', '${p['name']} · $version')
+            : '${tr(label)} · ${p['name']} · $release',
         style: Theme.of(context).textTheme.titleLarge,
       ),
       content: Column(
@@ -94,7 +114,14 @@ class _InstallerReviewState extends State<InstallerReview> {
             'Program folder',
             '${p['folder']}\n${tr('Where the program goes. Each version gets its own folder in it.')}',
           ),
-          if (p['install_folder'] is String && widget.onFolder != null)
+          if (maintenance != null) ...[
+            if (choice.build.isNotEmpty) fact('Build', choice.build),
+            Text(
+              tr(
+                'The program folder, build and service settings will stay the same.',
+              ),
+            ),
+          ] else if (p['install_folder'] is String && widget.onFolder != null)
             InstallFolder(
               root: widget.root,
               tr: tr,
@@ -103,7 +130,7 @@ class _InstallerReviewState extends State<InstallerReview> {
           if (p['models'] is String) fact('Model folder', '${p['models']}'),
           if (gpu.isNotEmpty && gpu['vendor'] != 'cpu')
             fact('GPU', '${gpu['name'] ?? gpu['vendor']}'),
-          if (builds.length > 1) ...[
+          if (maintenance == null && builds.length > 1) ...[
             const SizedBox(height: 8),
             Text(tr('Build'), style: Theme.of(context).textTheme.titleSmall),
             RadioGroup<String>(
@@ -124,7 +151,7 @@ class _InstallerReviewState extends State<InstallerReview> {
               ),
             ),
           ],
-          if (p['has_service'] == true) ...[
+          if (maintenance == null && p['has_service'] == true) ...[
             const SizedBox(height: 8),
             SwitchListTile(
               value: choice.startNow,
@@ -148,7 +175,15 @@ class _InstallerReviewState extends State<InstallerReview> {
         FilledButton(
           onPressed: widget.onConfirm,
           // Another build is looked up again before anything is installed.
-          child: Text(tr(changed ? 'Change' : 'Install')),
+          child: Text(
+            tr(
+              maintenance != null
+                  ? label
+                  : changed
+                  ? 'Change'
+                  : 'Install',
+            ),
+          ),
         ),
       ],
     );

@@ -8,6 +8,7 @@ String actionLabel(String action) =>
     const {
       'install': 'Install',
       'update': 'Update',
+      'repair': 'Repair',
       'uninstall': 'Remove',
       'login': 'Sign in…',
       'logout': 'Sign out',
@@ -33,6 +34,14 @@ class AgentActionReview extends StatelessWidget {
   final String Function(String) tr;
   final VoidCallback onConfirm;
   final VoidCallback onCancel;
+  bool get _maintenance => const {'repair', 'update'}.contains(plan['action']);
+  bool get _runnable =>
+      plan['runnable'] == true &&
+      (!_maintenance ||
+          plan['preview'] is String &&
+              (plan['preview'] as String).isNotEmpty &&
+              (plan['commands'] as List).isNotEmpty);
+
   @override
   Widget build(BuildContext context) => TaskReview(
     title: Text(
@@ -45,7 +54,7 @@ class AgentActionReview extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (plan['external'] == true)
+            if (plan['external'] == true && (!_maintenance || _runnable))
               Text(
                 tr(
                   'This runs in a separate terminal; passwords are entered there. Refresh when it finishes.',
@@ -54,9 +63,15 @@ class AgentActionReview extends StatelessWidget {
             if ((plan['note'] as String? ?? '').isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(plan['note'] as String),
+                child: Text(
+                  _maintenance
+                      ? tr(plan['note'] as String)
+                      : plan['note'] as String,
+                ),
               ),
-            if (plan['install_folder'] is String && onFolder != null) ...[
+            if (!_maintenance &&
+                plan['install_folder'] is String &&
+                onFolder != null) ...[
               const SizedBox(height: 12),
               Text(
                 tr('Program folder'),
@@ -89,14 +104,18 @@ class AgentActionReview extends StatelessWidget {
                 ).replaceAll('{0}', (plan['data'] as List).join(', ')),
               ),
             ],
-            if (plan['runnable'] != true)
+            if (!_runnable &&
+                (!_maintenance || (plan['note'] as String? ?? '').isEmpty))
               Text(tr('Not available in this version')),
           ],
         ),
       ),
     ),
     actions: [
-      TextButton(onPressed: onCancel, child: Text(tr('Cancel'))),
+      TextButton(
+        onPressed: onCancel,
+        child: Text(tr(_maintenance && !_runnable ? 'Close' : 'Cancel')),
+      ),
       if ((plan['commands'] as List).isNotEmpty)
         TextButton(
           onPressed: () => Clipboard.setData(
@@ -104,8 +123,15 @@ class AgentActionReview extends StatelessWidget {
           ),
           child: Text(tr('Copy command')),
         ),
-      if (plan['runnable'] == true)
-        FilledButton(onPressed: onConfirm, child: Text(tr('Continue'))),
+      if (_runnable)
+        FilledButton(
+          onPressed: onConfirm,
+          child: Text(
+            tr(
+              _maintenance ? actionLabel(plan['action'] as String) : 'Continue',
+            ),
+          ),
+        ),
     ],
   );
 }

@@ -4522,5 +4522,13 @@
   "When the GPU is idle, test new models and apply settings in the background. Repeat after changing the llama.cpp build.": "Lorsque le GPU est libre, tester les nouveaux modèles et appliquer les réglages en arrière-plan. Répéter après un changement de version de llama.cpp.",
   "To tune this agent, connect it to one available local model and try again.": "Pour optimiser cet agent, connectez-le à un modèle local disponible et réessayez.",
   "Skipped": "Ignoré",
-  "Partially completed": "Partiellement terminé"
+  "Partially completed": "Partiellement terminé",
+  "Use the original installer or package manager to repair or update this provider.": "Utilisez le programme d’installation d’origine ou le gestionnaire de paquets pour réparer ou mettre à jour ce fournisseur.",
+  "Stop this provider before repairing or updating it.": "Arrêtez ce fournisseur avant de le réparer ou de le mettre à jour.",
+  "Maprisma could not verify this installation. No files were changed.": "Maprisma n’a pas pu vérifier cette installation. Aucun fichier n’a été modifié.",
+  "This version is already installed.": "Cette version est déjà installée.",
+  "A newer version is already installed.": "Une version plus récente est déjà installée.",
+  "The program folder, build and service settings will stay the same.": "Le dossier du programme, la variante et les paramètres du service seront conservés.",
+  "Use the original installer or package manager to repair or update this agent.": "Utilisez le programme d’installation d’origine ou le gestionnaire de paquets pour réparer ou mettre à jour cet agent.",
+  "This agent has multiple installations. Check the active program first.": "Cet agent est installé plusieurs fois. Vérifiez d’abord quel programme est actif."
 }
