@@ -209,8 +209,9 @@ Future<Map<String, dynamic>> probeDraft(
   Map<String, String> env,
   List<String> args,
   int context,
-  void Function(double) progress,
-) async {
+  void Function(double) progress, {
+  DraftChallenge? challenge,
+}) async {
   const refused = {'refused': 'probe'};
   if (!Platform.isLinux || context <= 256) return refused;
   try {
@@ -221,7 +222,13 @@ Future<Map<String, dynamic>> probeDraft(
       context,
       (request, startupMs, props) async {
         if (props['total_slots'] != 1) return refused;
-        return runDraftWorkload(request, context, startupMs, progress);
+        return runDraftWorkload(
+          request,
+          context,
+          startupMs,
+          progress,
+          challenge: challenge,
+        );
       },
     );
     return result ?? refused;

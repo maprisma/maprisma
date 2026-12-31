@@ -15,8 +15,8 @@ extension ProviderConfigurationRoutes on CoreService {
   Map<String, dynamic> configRoute(String method, Map<String, dynamic> params) {
     final allowed = switch (method) {
       'models.config' || 'models.measure' => const {'key', 'model', 'profile'},
-      'models.config_check' ||
-      'models.validate_draft' => const {'key', 'model', 'values'},
+      'models.config_check' => const {'key', 'model', 'values'},
+      'models.validate_draft' => const {'key', 'model', 'values', 'compare'},
       'models.config_preview' => const {
         'key',
         'model',

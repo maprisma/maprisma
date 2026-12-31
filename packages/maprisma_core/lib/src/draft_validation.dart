@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'draft_workload.dart';
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'connect_apply.dart';
@@ -16,7 +19,7 @@ import 'tuning_temperature.dart';
 bool validDraftRequest(Map params) {
   final model = params['model'], values = params['values'];
   return Platform.isLinux &&
-      params.length == 3 &&
+      (params.length == 3 || params.length == 4 && params['compare'] is bool) &&
       params['key'] == 'llamacpp' &&
       model is String &&
       model.trim().isNotEmpty &&
@@ -173,6 +176,58 @@ bool draftFits(ConfigMath math, Map values, Map sensors) {
           configInt(math.hardware['ram_available']);
 }
 
+typedef DraftOptions = ({List<String> args, int context});
+typedef DraftRun =
+    Future<Map<String, dynamic>> Function(
+      DraftOptions options,
+      DraftChallenge challenge,
+      void Function(double) progress,
+    );
+
+/// The private server is torn down before starting the next one. Never
+/// return a partial pair, even if the second run is refused.
+Future<Map<String, dynamic>> compareDrafts({
+  required DraftOptions current,
+  required DraftOptions draft,
+  required DraftRun run,
+  required void Function(double) progress,
+  required String? Function() preflight,
+  required bool Function() unchanged,
+  Duration cooldown = const Duration(seconds: 2),
+}) async {
+  final target = math.min(
+    32768,
+    math.min(current.context, draft.context) - 256,
+  );
+  final challenge = DraftChallenge(target);
+  final rows = <String, dynamic>{};
+  for (final entry in {'current': current, 'draft': draft}.entries) {
+    final second = entry.key == 'draft';
+    if (second) await Future<void>.delayed(cooldown);
+    if (!unchanged()) return {'refused': 'changed'};
+    if (preflight() case final String reason) return {'refused': reason};
+    final result = await run(
+      entry.value,
+      challenge,
+      (x) => progress((second ? .5 : 0) + x * .5),
+    );
+    if (!unchanged()) return {'refused': 'changed'};
+    if (result['refused'] case final String reason) return {'refused': reason};
+    final hits = result['retrieved'];
+    if (result['context'] != entry.value.context ||
+        result['tested_tokens'] != target ||
+        result['complete'] != (target == entry.value.context - 256) ||
+        result['rounds'] != 3 ||
+        hits is! List ||
+        hits.length != 3 ||
+        !hits.every((e) => e is bool)) {
+      return {'refused': 'probe'};
+    }
+    rows[entry.key] = result;
+  }
+  return rows;
+}
+
 Future<Map<String, dynamic>> validateDraft(
   ScanFiles files,
   Map request,
@@ -214,37 +269,77 @@ Future<Map<String, dynamic>> validateDraft(
       return {'refused': 'unsupported'};
     }
     final path = store.paths(rt, model)['main']!;
-    final change = store
-        .changes(rt, model, values)
-        .where((e) => e.path == path)
-        .firstOrNull;
-    final options = draftOptions(
-      store,
-      facts,
-      model,
-      file,
-      change?.next ?? store.read(path),
-      values,
-    );
+    DraftOptions optionsFor(Map edits) {
+      // Preview also migrates flags from an owned launcher. Passing empty
+      // edits yields the current effective settings without writing them.
+      final change = store
+          .changes(rt, model, edits)
+          .where((e) => e.path == path)
+          .firstOrNull;
+      return draftOptions(
+        store,
+        facts,
+        model,
+        file,
+        change?.next ?? store.read(path),
+        edits,
+      );
+    }
+
+    final draft = optionsFor(values);
     final sensors = readTuningSensors().readings;
     final device = draftDevice(built.devices, configInt(sensors['vram_total']));
     if (device == null) return {'refused': 'unsupported'};
-    if (!draftFits(math, values, sensors)) {
-      return {'refused': 'capacity'};
+    final binary = File(built.binary).resolveSymbolicLinksSync();
+    final signature = files.posix.signature(binary);
+    bool unchanged() =>
+        draftRevision(store, rt, facts, model) == revision &&
+        File(built.binary).resolveSymbolicLinksSync() == binary &&
+        signature != null &&
+        const ListEquality<int>().equals(
+          files.posix.signature(binary),
+          signature,
+        );
+    Future<Map<String, dynamic>> launch(
+      DraftOptions options,
+      DraftChallenge? challenge,
+      void Function(double) report,
+    ) async {
+      final result = await probeDraft(
+        binary,
+        built.environment,
+        [...options.args, '--device', device],
+        options.context,
+        report,
+        challenge: challenge,
+      );
+      return result.containsKey('refused')
+          ? result
+          : {...result, 'device': device};
     }
-    final result = await probeDraft(
-      built.binary,
-      built.environment,
-      [...options.args, '--device', device],
-      options.context,
-      progress,
-    );
-    if (draftRevision(store, rt, facts, model) != revision) {
-      return {'refused': 'changed'};
+
+    if (params['compare'] == true) {
+      final current = optionsFor(const {});
+      return await compareDrafts(
+        current: current,
+        draft: draft,
+        run: launch,
+        progress: progress,
+        unchanged: unchanged,
+        preflight: () {
+          final sample = readTuningSensors();
+          if (sample.hot) return 'thermal';
+          if (!draftFits(math, const {}, sample.readings) ||
+              !draftFits(math, values, sample.readings)) {
+            return 'capacity';
+          }
+          return null;
+        },
+      );
     }
-    return result.containsKey('refused')
-        ? result
-        : {...result, 'device': device};
+    if (!draftFits(math, values, sensors)) return {'refused': 'capacity'};
+    final result = await launch(draft, null, progress);
+    return unchanged() ? result : {'refused': 'changed'};
   } on FormatException catch (error) {
     return {'refused': error.message == 'changed' ? 'changed' : 'unsupported'};
   } on IOException {

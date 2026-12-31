@@ -62,6 +62,97 @@ Future<List<int>> _tokens(
   return ids.cast<int>();
 }
 
+typedef _Inputs = ({List<int> prompt, List<int> warm});
+
+/// A single in-memory comparison shares both the challenge and the exact
+/// token IDs for the long and warm requests. Only match flags leave the worker.
+final class DraftChallenge {
+  DraftChallenge(this.inputTokens) {
+    final random = math.Random.secure();
+    final numbers = <int>{};
+    while (numbers.length < 3) {
+      numbers.add(10000 + random.nextInt(90000));
+    }
+    _codes = numbers.map((n) => '$n').toList();
+  }
+
+  final int inputTokens;
+  late final List<String> _codes;
+  _Inputs? _inputs;
+
+  // Constrain the shape only. All possible five-digit answers are allowed.
+  static const _grammar =
+      'root ::= code " " code " " code\n'
+      'code ::= [0-9] [0-9] [0-9] [0-9] [0-9]';
+
+  List<bool> _score(String content) {
+    final fields = content.split(' ');
+    if (fields.length != 3 ||
+        fields.any((v) => !RegExp(r'^[0-9]{5}$').hasMatch(v))) {
+      return List.filled(3, false);
+    }
+    return [for (var i = 0; i < 3; i++) fields[i] == _codes[i]];
+  }
+}
+
+Future<_Inputs> _prepare(
+  ProbeRequest request,
+  int target,
+  DraftChallenge? challenge,
+) async {
+  final ending = await _tokens(
+    request,
+    challenge != null
+        ? '\n\nEnd of survey. Copy the three station codes in this order: '
+              'ALPHA, BRAVO, CHARLIE. Reply with only the three five-digit numbers '
+              'separated by single spaces.\nStation codes: '
+        : '\n\nSummarize recurring maintenance problems in the survey and recommend next steps.\nSummary:',
+  );
+  if (ending.length >= target) throw const FormatException('Input too short');
+  final prompt = <int>[];
+  final bodyLength = target - ending.length;
+  for (var block = 0; block < 16 && prompt.length < bodyLength; block++) {
+    final ids = await _tokens(
+      request,
+      _observations(block * 128),
+      first: block == 0,
+    );
+    prompt.addAll(ids.take(bodyLength - prompt.length));
+  }
+  if (prompt.length != bodyLength) {
+    throw const FormatException('Input too short');
+  }
+  if (challenge != null) {
+    // Replace small spans within the measured input. Keep all three codes
+    // well clear of the final question, even on a short context.
+    const names = ['ALPHA', 'BRAVO', 'CHARLIE'];
+    for (var i = 0; i < names.length; i++) {
+      final marker = await _tokens(
+        request,
+        '\n\n${names[i]} station code: ${challenge._codes[i]}\n\n',
+      );
+      if (marker.length > bodyLength ~/ 8) {
+        throw const FormatException('Marker too long');
+      }
+      final middle = bodyLength * (1 + 3 * i) ~/ 8;
+      final start = middle - marker.length ~/ 2;
+      prompt.setRange(start, start + marker.length, marker);
+    }
+  }
+  prompt.addAll(ending);
+  final warm = await _tokens(
+    request,
+    'Write a detailed field guide for students measuring water quality. '
+    'Include equipment, sampling technique and safety.\nField guide\n1. Equipment\n',
+    first: true,
+  );
+
+  return (
+    prompt: List<int>.unmodifiable(prompt),
+    warm: List<int>.unmodifiable(warm),
+  );
+}
+
 // Reject blank, punctuation-only and degenerate single-character output
 // without requiring an English response or storing any generated text.
 bool _substantive(String text) {
@@ -70,39 +161,45 @@ bool _substantive(String text) {
   return first != null && letters.any((match) => match[0] != first);
 }
 
-Future<double> _generate(
+Future<({double speed, List<bool>? retrieved})> _generate(
   ProbeRequest request,
   List<int> prompt,
   int count,
-  Duration timeout,
-) async {
+  Duration timeout, {
+  DraftChallenge? challenge,
+}) async {
   final response = await request('/completion', {
     'prompt': prompt,
     'n_predict': count,
-    'ignore_eos': true,
+    'ignore_eos': challenge == null,
+    if (challenge != null) 'grammar': DraftChallenge._grammar,
     'temperature': 0,
     'cache_prompt': false,
     'stream': false,
   }).timeout(timeout);
+  final predicted = response?['tokens_predicted'];
   final timings = response?['timings'];
   final content = response?['content'];
   if (response?['truncated'] != false ||
       response?['tokens_evaluated'] is! int ||
       response?['tokens_evaluated'] != prompt.length ||
-      response?['tokens_predicted'] is! int ||
-      response?['tokens_predicted'] != count ||
+      predicted is! int ||
+      predicted <= 0 ||
+      (challenge == null
+          ? predicted != count
+          : predicted >= count || response?['stop_type'] != 'eos') ||
       timings is! Map ||
       timings['predicted_n'] is! int ||
-      timings['predicted_n'] != count ||
+      timings['predicted_n'] != predicted ||
       content is! String ||
-      !_substantive(content)) {
+      (challenge == null ? !_substantive(content) : content.isEmpty)) {
     throw const FormatException('Incomplete generation');
   }
   final speed = timings['predicted_per_second'];
   if (speed is! num || !speed.isFinite || speed <= 0) {
     throw const FormatException('Missing generation rate');
   }
-  return speed.toDouble();
+  return (speed: speed.toDouble(), retrieved: challenge?._score(content));
 }
 
 /// Exercise the requested window once, then measure three identical short
@@ -113,37 +210,30 @@ Future<Map<String, dynamic>> runDraftWorkload(
   int startupMs,
   void Function(double) progress, {
   int Function()? clockMs,
+  DraftChallenge? challenge,
 }) async {
   if (context <= _reserve || startupMs < 0) return _refused;
   try {
     progress(.2);
     final target = math.min(context - _reserve, _maxInput);
-    final ending = await _tokens(
-      request,
-      '\n\nSummarize recurring maintenance problems in the survey and recommend next steps.\nSummary:',
-    );
-    if (ending.length >= target) return _refused;
-    final prompt = <int>[];
-    final bodyLength = target - ending.length;
-    for (var block = 0; block < 16 && prompt.length < bodyLength; block++) {
-      final ids = await _tokens(
-        request,
-        _observations(block * 128),
-        first: block == 0,
-      );
-      prompt.addAll(ids.take(bodyLength - prompt.length));
+    if (challenge != null &&
+        (challenge.inputTokens > target || challenge.inputTokens < 768)) {
+      return _refused;
     }
-    if (prompt.length != bodyLength) return _refused;
-    prompt.addAll(ending);
-    final warm = await _tokens(
-      request,
-      'Write a detailed field guide for students measuring water quality. '
-      'Include equipment, sampling technique and safety.\nField guide\n1. Equipment\n',
-      first: true,
-    );
+    final inputs =
+        challenge?._inputs ??
+        await _prepare(request, challenge?.inputTokens ?? target, challenge);
+    challenge?._inputs = inputs;
+    final (:prompt, :warm) = inputs;
     if (warm.length + 64 > context) return _refused;
     progress(.3);
-    await _generate(request, prompt, 24, const Duration(minutes: 5));
+    final long = await _generate(
+      request,
+      prompt,
+      challenge == null ? 24 : 48,
+      const Duration(minutes: 5),
+      challenge: challenge,
+    );
     progress(.7);
     final elapsed = <int>[];
     final speeds = <double>[];
@@ -152,7 +242,7 @@ Future<Map<String, dynamic>> runDraftWorkload(
     for (var i = 0; i < _warmRounds; i++) {
       final start = now();
       speeds.add(
-        await _generate(request, warm, 64, const Duration(minutes: 2)),
+        (await _generate(request, warm, 64, const Duration(minutes: 2))).speed,
       );
       elapsed.add(math.max(1, now() - start));
       progress(.7 + .3 * (i + 1) / _warmRounds);
@@ -166,6 +256,7 @@ Future<Map<String, dynamic>> runDraftWorkload(
       'warm_ms': elapsed[_warmRounds ~/ 2],
       'tokens_per_second': speeds[_warmRounds ~/ 2],
       'rounds': _warmRounds,
+      if (long.retrieved != null) 'retrieved': long.retrieved,
       'complete': prompt.length == context - _reserve,
     };
   } on Object {
