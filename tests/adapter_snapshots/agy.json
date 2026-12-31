@@ -58,7 +58,29 @@
     "--sandbox"
   ],
   "games": [],
-  "effort": [],
+  "effort": [
+    [
+      "quick",
+      [
+        "--effort",
+        "low"
+      ]
+    ],
+    [
+      "normal",
+      [
+        "--effort",
+        "medium"
+      ]
+    ],
+    [
+      "deep",
+      [
+        "--effort",
+        "high"
+      ]
+    ]
+  ],
   "configure": [],
   "home": "~/.gemini/antigravity-cli",
   "activity": [

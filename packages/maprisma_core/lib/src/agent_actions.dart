@@ -3,6 +3,7 @@ import 'dart:io';
 import 'windows_install.dart';
 import 'package:path/path.dart' as p;
 import 'agent_catalog.dart';
+import 'agent_details.dart' show verifyEffortArgv;
 import 'agent_start.dart' show isAgentSessionVar;
 import 'core_tasks.dart' show newHandle, coreHandle, HandleMap;
 import 'desktop.dart';
@@ -279,7 +280,13 @@ final class Recipes {
 }
 
 final class ActionPlan {
-  ActionPlan(this.public, this.argv, [this.step, this.stdin]);
+  ActionPlan(
+    this.public,
+    this.argv, [
+    this.step,
+    this.stdin,
+    this.programIdentity,
+  ]);
   final Map<String, dynamic> public;
   final List<String> argv;
   final Step? step;
@@ -287,8 +294,15 @@ final class ActionPlan {
   /// The test question's stdin mode (true, "agy-stream-json"), or null when
   /// its argv names the question's file instead (never the question itself).
   final Object? stdin;
-  String get signature =>
-      jsonEncode([public, argv, step?.run, step?.binding, stdin]);
+  final List<int>? programIdentity;
+  String get signature => jsonEncode([
+    public,
+    argv,
+    step?.run,
+    step?.binding,
+    stdin,
+    programIdentity,
+  ]);
 }
 
 /// flutter_agent_actions: reviewed agent actions; no command, argv or URL
@@ -523,7 +537,14 @@ final class AgentActions {
   }
 
   ActionPlan resolve(Map<String, dynamic> params) {
-    const allowed = {'command', 'action', 'login', 'kind', 'install_root'};
+    const allowed = {
+      'command',
+      'action',
+      'login',
+      'kind',
+      'install_root',
+      'effort',
+    };
     if (params.keys.any((k) => !allowed.contains(k)) ||
         !params.containsKey('command') ||
         !params.containsKey('action') ||
@@ -533,6 +554,13 @@ final class AgentActions {
     }
     final env = _env, path = env['PATH'];
     final kind = params['kind'] ?? 'agent';
+    final effort = params['effort'];
+    if (params.containsKey('effort') &&
+        (params['action'] != 'verify' ||
+            kind != 'agent' ||
+            effort is! String)) {
+      throw const FormatException('Invalid test effort');
+    }
     final root = params['install_root'];
     if (params.containsKey('install_root') &&
         (root is! String ||
@@ -674,9 +702,13 @@ final class AgentActions {
         throw const FormatException('Invalid test request');
       }
       final table = agent.adapter.table('ask');
-      final ask = [for (final a in table['argv'] as List? ?? const []) '$a'];
+      final ask = effort is String
+          ? verifyEffortArgv(agent, effort)
+          : [for (final a in table['argv'] as List? ?? const []) '$a'];
+      if (ask == null) throw const FormatException('Unsupported test effort');
+      if (effort != null) public['effort'] = effort;
       // The question on stdin (from its file) or in its file named in argv;
-      // never in argv (2.2.4). Thinking time: the agent's default.
+      // never in argv (2.2.4). Omitted effort keeps the agent's default.
       stdin = validPromptStdin(table['stdin']) ? table['stdin'] : null;
       if (ask.isEmpty ||
           ask.any((a) => a.contains(promptPlaceholder)) ||
@@ -705,20 +737,30 @@ final class AgentActions {
       final note = logins[index]['note'];
       public['note'] = note is String && note.isNotEmpty ? translate(note) : '';
     }
+    // Explicit reasoning trials require the active executable. A lazy shim
+    // could install a new version while running the approved question.
     // Shared mise tools do not always have a shim. Only resolve a fallback
     // for the registered agent itself, never a helper named by its recipe.
-    final binary = argv.isEmpty
+    final binary = effort != null
+        ? catalog.resolveProgram(agent.adapter)
+        : argv.isEmpty
         ? null
         : whichIn(argv.first, path) ??
               (agent.source == 'mise' && argv.first == command
                   ? catalog.resolveProgram(agent.adapter)
                   : null);
     if (binary == null) throw const FormatException('Program unavailable');
+    final programIdentity = effort == null
+        ? null
+        : catalog.files.posix.lstatFull(binary, follow: true)?.signature;
+    if (effort != null && programIdentity == null) {
+      throw const FormatException('Program unavailable');
+    }
     argv[0] = binary;
     public
       ..['commands'] = [shellJoin(argv)]
       ..['runnable'] = true;
-    return ActionPlan(public, argv, null, stdin);
+    return ActionPlan(public, argv, null, stdin, programIdentity);
   }
 
   Map<String, dynamic> preview(Map<String, dynamic> params) {

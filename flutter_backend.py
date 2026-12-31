@@ -707,6 +707,10 @@ class Service:
             choices['install'] = False
         if sys.platform.startswith('linux'):
             choices['repair'] = choices['update'] = bool(agent.installed)
+            if (agent.installed and harness and harness.ask and not harness.local_llm
+                    and {'quick', 'normal', 'deep'} <= dict(harness.effort).keys()
+                    and agents.real_program(agent.command, (harness.spec,) if harness.spec else ())):
+                choices['verify_effort'] = True
         return {**choices, 'managed_install':bool(not agent.installed and agent.command in __import__('install_ctl').AGENT_INSTALLERS), 'login':bool(agent.installed and access and access.logins),
                 'verify':bool(agent.installed and harness and harness.ask),
                 # An API key the agent reads: handed to its own command, or written to its .env file.
