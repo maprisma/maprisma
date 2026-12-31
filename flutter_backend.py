@@ -709,8 +709,7 @@ class Service:
             desktop = harness and harness.chat_app and (agent.command, harness.package) in {
                 ('chatgpt', 'openai-codex-desktop'), ('claude-desktop', 'claude-desktop')}
             choices['repair'] = choices['update'] = bool(agent.installed and not desktop)
-            if (agent.installed and harness and not harness.chat_app and harness.details
-                    and agent.command in ('codex', 'claude')
+            if (agent.installed and harness and harness.supports_ollama_session
                     and agents.real_program(agent.command, (harness.spec,) if harness.spec else ())):
                 choices['ollama_session'] = True
             if (agent.installed and harness and harness.ask and not harness.local_llm
