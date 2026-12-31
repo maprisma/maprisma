@@ -85,6 +85,82 @@ void main() {
 
   tearDown(() => home.deleteSync(recursive: true));
 
+  test('visible maps scan and light up by default, pause stays opt-in', () {
+    final settings = SettingsStore(AppIdentity(environment: env));
+    expect(settings.value({}, 'map_scan_pause_unfocused'), false);
+    expect(settings.value({}, 'map_animations'), 'all');
+    expect(settings.value({}, 'map_scan_targets'), contains('activity'));
+    expect(
+      settings.value({
+        'map_scan_pause_unfocused': true,
+      }, 'map_scan_pause_unfocused'),
+      true,
+    );
+  });
+
+  test('long rollouts stay active across scans until an end or abort', () {
+    writeProc(402, 'codex', ['/bin/codex']);
+    final readers = makeReaders();
+    final agent = recordFor('codex');
+    final file = writeHome(
+      '.codex/sessions/2026/12/31/rollout.jsonl',
+      '{"type":"event_msg","payload":{"type":"task_started"}}\n',
+    );
+    final chunk = '{"type":"response_item","text":"${'x' * 700000}"}\n';
+    final ago = DateTime.now().subtract(const Duration(seconds: 20));
+    for (final suffix in ['', '/2026', '/2026/12', '/2026/12/31']) {
+      backdate('${home.path}/.codex/sessions$suffix', 20);
+    }
+    bool working(String append) {
+      file.writeAsStringSync(append, mode: FileMode.append);
+      file.setLastModifiedSync(ago);
+      return readers.snapshot([agent]).$2['codex']['working'] as bool;
+    }
+
+    // Cold start after a long tool result, then more than the cold-read limit.
+    for (var i = 0; i < 7; i++) {
+      expect(working(chunk), isTrue);
+    }
+    expect(
+      working(
+        '{"type":"event_msg","payload":{"type":"task_complete"}}\n$chunk',
+      ),
+      isFalse,
+    );
+    expect(
+      working('{"type":"event_msg","payload":{"type":"task_started"}}\n$chunk'),
+      isTrue,
+    );
+    expect(
+      working('{"type":"event_msg","payload":{"type":"turn_aborted"}}\n'),
+      isFalse,
+    );
+    file.writeAsStringSync('{}\n');
+    expect(working(chunk), isFalse);
+  });
+
+  test(
+    'open rollout stays active during long quiet tool calls, then expires',
+    () {
+      writeProc(403, 'codex', ['/bin/codex']);
+      final readers = makeReaders();
+      final file = writeHome(
+        'open.jsonl',
+        '{"type":"event_msg","payload":{"type":"task_started"}}\n${'x' * 700000}',
+      );
+      Link('${fakeProc.path}/403/fd/7').createSync(file.path);
+      final now = file.lastModifiedSync().millisecondsSinceEpoch / 1000;
+      expect(readers.inTurn(403, now + 100), isTrue);
+      expect(readers.inTurn(403, now + 1801), isFalse);
+      file.writeAsStringSync(
+        '\n{"type":"event_msg","payload":{"type":"task_complete"}}\n',
+        mode: FileMode.append,
+      );
+      expect(readers.inTurn(403, now + 101), isFalse);
+    },
+    skip: Platform.isWindows,
+  );
+
   test('newestMtime sees SQLite -wal writes when main .sqlite is stale', () {
     final readers = makeReaders();
     final db = writeHome('.codex/state_5.sqlite', 'db');

@@ -62,13 +62,65 @@ final class ActivityReaders {
     r'"type"\s*:\s*"(task_started|task_complete|turn_aborted)"',
   );
 
+  static bool? _lastTurn(String source) {
+    final last = _codexTurnMarkers.allMatches(source).lastOrNull;
+    return last == null ? null : last[1] == 'task_started';
+  }
+
+  /// Keep only metadata and the last known state, never session content.
+  final _turns =
+      <String, ({String identity, int size, double stamp, bool active})>{};
+  static const _shortTail = 64 * 1024;
+  static const _maxTail = 4 * 1024 * 1024;
+
+  // Bound extended reads across all descriptors and fallback sessions in a scan.
+  int _remaining = 3 * _maxTail;
+
+  bool _codexTurn(String path, double stamp) {
+    final stat = File(path).statSync();
+    if (stat.type != FileSystemEntityType.file) return false;
+    final signature = Platform.isLinux ? files.posix.signature(path) : null;
+    final identity = signature?.take(3).join('/') ?? path;
+    final previous = _turns[path];
+    // Rollouts append. An unchanged session needs no additional read.
+    final same = previous != null && previous.identity == identity;
+    if (same && previous.size == stat.size && previous.stamp == stamp) {
+      return previous.active;
+    }
+    final appended =
+        same && previous.size < stat.size && previous.stamp <= stamp;
+    // Include overlap for an event split across scans. On first sight or
+    // replacement, try the cheap tail before looking further back.
+    final needed = appended ? stat.size - previous.size + 256 : stat.size;
+    final limit = needed.clamp(_shortTail, _maxTail);
+    final tail = files.text(path, limit: _shortTail, portion: 'tail');
+    if (tail == null) return false;
+    var active = _lastTurn(tail);
+    if (active == null && limit > _shortTail) {
+      if (limit > _remaining) return false;
+      _remaining -= limit;
+      final more = files.text(path, limit: limit, portion: 'tail');
+      if (more == null) return false;
+      active = _lastTurn(more);
+    }
+    final working =
+        active ?? (appended && needed <= _maxTail && previous.active);
+    if (_turns.length >= 32) _turns.remove(_turns.keys.first);
+    _turns[path] = (
+      identity: identity,
+      size: stat.size,
+      stamp: stamp,
+      active: working,
+    );
+    return working;
+  }
+
   /// Whether the tail of a session JSONL file indicates an in-flight turn
   /// (waiting on the model or tool execution, before turn completion).
   static bool isJsonlTurnActive(String format, String source) {
     if (source.isEmpty) return false;
     if (format == 'codex-jsonl') {
-      final markers = _codexTurnMarkers.allMatches(source).toList();
-      return markers.isNotEmpty && markers.last[1] == 'task_started';
+      return _lastTurn(source) ?? false;
     }
     if (format == 'claude-jsonl') {
       bool? active;
@@ -103,16 +155,19 @@ final class ActivityReaders {
     return false;
   }
 
-  bool inTurn(int pid, double now) {
+  bool inTurn(int pid, double now, {bool rollout = true}) {
     for (final fd in files.list('${provider.proc}/$pid/fd', limit: 512)) {
       try {
         final path = Link(fd).targetSync();
         if (!path.endsWith('.jsonl')) continue;
         final stamp = written(path);
         if (stamp == null || now - stamp > 1800) continue;
-        final source =
-            files.text(path, limit: 64 * 1024, portion: 'tail') ?? '';
-        if (isJsonlTurnActive('codex-jsonl', source)) {
+        if (rollout) {
+          if (_codexTurn(path, stamp)) return true;
+        } else if (isJsonlTurnActive(
+          'codex-jsonl',
+          files.text(path, limit: _shortTail, portion: 'tail') ?? '',
+        )) {
           return true;
         }
       } on FileSystemException {
@@ -220,7 +275,11 @@ final class ActivityReaders {
       final stamp = written(path);
       if (stamp == null || now - stamp > window) continue;
       if (earliestStart != null && stamp < earliestStart - 2.0) continue;
-      final source = files.text(path, limit: 64 * 1024, portion: 'tail') ?? '';
+      if (format == 'codex-jsonl') {
+        if (_codexTurn(path, stamp)) return true;
+        continue;
+      }
+      final source = files.text(path, limit: _shortTail, portion: 'tail') ?? '';
       if (isJsonlTurnActive(format, source)) return true;
     }
     return false;
@@ -231,6 +290,7 @@ final class ActivityReaders {
     double recent = 1800,
     int kept = 10,
   }) {
+    _remaining = 3 * _maxTail;
     final names = {
           for (final a in catalog.where((a) => a.installed)) a.command: a,
         },
@@ -348,10 +408,12 @@ final class ActivityReaders {
           ? 0.0
           : newest.microsecondsSinceEpoch / 1e6;
       final justWritten = newest != null && now - activityMtime <= 8;
+      final rollout = agent.adapter.table('replies')['format'] == 'codex-jsonl';
       final busy =
           cpu >= 0.02 ||
           justWritten ||
-          !nativeWindows && owned.take(8).any((pid) => inTurn(pid, now)) ||
+          !nativeWindows &&
+              owned.take(8).any((pid) => inTurn(pid, now, rollout: rollout)) ||
           (owned.isNotEmpty &&
               inSessionTurn(
                 agent,

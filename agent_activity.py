@@ -23,7 +23,8 @@ import agent_details
 CPU_BUSY = 0.02                  # share of one core over the last interval that counts as working
 RECENT = 8                       # seconds: session files written this recently
 TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
-TURN_TAIL = 64 * 1024            # bytes read from the end of an open session file
+TURN_TAIL = 64 * 1024
+LONG_TURN_TAIL = 4 * 1024 * 1024  # bounded fallback for long tool output
 TURN_MARK = re.compile(rb'"type"\s*:\s*"(task_started|task_complete|turn_aborted)"')
 TURN_STALE = 30 * 60             # a turn begun but not written to for this long: ended without a mark
 
@@ -52,6 +53,9 @@ def in_turn(pid: int, proc: str = "/proc", wall: float | None = None) -> bool:
             with open(target, "rb") as handle:
                 handle.seek(max(0, info.st_size - TURN_TAIL))
                 marks = TURN_MARK.findall(handle.read(TURN_TAIL))
+                if not marks and info.st_size > TURN_TAIL:
+                    handle.seek(max(0, info.st_size - LONG_TURN_TAIL))
+                    marks = TURN_MARK.findall(handle.read(LONG_TURN_TAIL))
         except OSError:
             continue
         if marks and marks[-1] == b"task_started":
