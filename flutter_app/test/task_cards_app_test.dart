@@ -174,6 +174,19 @@ for line in sys.stdin:
     'publisher':{'kind':'','who':''},'options':[{'option':'opt-time','kind':'pypi','label':'pypi · mcp-server-time 1.0','runnable':True,'command':'uvx',
      'args':['mcp-server-time==1.0'],'env':[],'url':'','headers':[],'needs':[],'on_command_line':[]}]}}]}
   r={'task':'mcpcat'}
+ elif m=='models.setup' and Path('comparison').exists():
+  tasks['setup']={'paths':[{'agent':'pi','model':'Big','active':True,'available':True,'loaded':True,'benchmark':True}],'shared':['pi']};r={'task':'setup'}
+ elif m=='models.candidates':
+  tasks['discover']={'candidates':[{'agent':'pi','key':'llamacpp','model':'Big','revision':'changed' if Path('stale_comparison').exists() else 'initial'},{'agent':'hermes','key':'ollama','model':'Small','revision':'second'}]};r={'task':'discover'}
+ elif m=='models.compare':
+  tasks['compare']={'goal':p['goal'],'rows':[{**v,'passed':3 if v['agent']=='pi' else 1,'agent_ms':123,'file_ms':123,'combined_ms':246} for v in p['candidates']],'winner':0};r={'task':'compare'}
+ elif m=='models.config' and Path('comparison').exists():
+  v=configuration(p['key'],'Big',p.get('profile','balanced'));v.update(models=[{'name':'Big','size':1<<30,'meta':{}}],scope_models=['Big'])
+  v['schema'][0]['scope']='per_model'
+  v['schema'].append({'id':'ctx-size','role':'context','label':'Context','scope':'per_model','verified':True,'type':'int','default':4096,'importance':'main','writer':'fixture','restart':'service'})
+  v['current']['ctx-size']=4096
+  v['recommended'].append({'id':'ctx-size','recommended':4096,'current':4096,'source':'calculated','reason':'OK'})
+  tasks['config']=v;r={'task':'config'}
  elif m=='models.config' and Path('config_busy').exists():print(json.dumps({'id':q['id'],'error':{'code':'busy'}}),flush=True);continue
  elif m=='models.config' and Path('model_gone').exists() and p.get('model')=='gone-model':r={'task':'config_gone'}
  elif m=='models.config':tasks['config']=configuration(p['key'],p.get('model','*'),p.get('profile','balanced'));tasks['tune_slow']=tasks['config'];r={'task':'tune_slow' if Path('slow_tuning').exists() and p.get('key')=='fixture' else 'config'}
@@ -1886,6 +1899,43 @@ void main() {
     );
     await unmountApp(tester);
   }, skip: !Platform.isWindows);
+
+  testWidgets(
+    'a changed comparison winner exits review and keeps the warning visible',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final name in ['llama', 'tuned', 'card_busy', 'comparison']) {
+            File('${dir.path}/$name').createSync();
+          }
+        },
+      );
+      await openFromHelp(tester, 'Providers and models');
+      Future<void> tap(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await settleService(tester);
+      }
+
+      await tap(find.byKey(const ValueKey('diagnostics-llamacpp')));
+      await tap(find.byKey(const ValueKey('compare-setups')));
+      await tap(find.text('Run comparison'));
+      await tap(find.text('Review in Tuning'));
+      final apply = find.byKey(const ValueKey('config-apply'));
+      await tap(apply);
+      File('${dir.path}/stale_comparison').createSync();
+      await tap(find.widgetWithText(FilledButton, 'Apply'));
+      expect(apply, findsNothing);
+      expect(find.textContaining('This setup changed'), findsOneWidget);
+      expect(
+        requests(dir).where((q) => q['method'] == 'connections.apply'),
+        isEmpty,
+      );
+      await unmountApp(tester);
+    },
+    skip: !Platform.isLinux,
+  );
 
   testWidgets('diagnostics never starts tuning or applies changes', (
     tester,

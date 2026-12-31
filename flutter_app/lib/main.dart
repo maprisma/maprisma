@@ -3179,14 +3179,26 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           ...preview!,
           'notes': [...notes, ...?preview!['notes'] as List?],
         };
+        final winner = comparison;
         refresh = await _connectionPreview(
           const {},
           method: 'models.config_preview',
           ready: preview,
           configuration: options,
-          comparison: comparison,
+          beforeApply: winner == null
+              ? null
+              : () async {
+                  lostBinding = !await _comparisonCurrent(winner);
+                  return !lostBinding;
+                },
           onApplied: (undo) => applyUndo = undo,
         );
+        // A cancelled preview can return to the same draft. A stale
+        // comparison must leave review before displaying the warning.
+        if (lostBinding) {
+          _comparisonChanged();
+          return;
+        }
         if (refresh) comparison = null;
       } else if (undo != null) {
         refresh = await _undoConnection(token: undo);
@@ -6536,7 +6548,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String? mapLine,
     Map<String, dynamic>? ready,
     Map<String, dynamic>? configuration,
-    Map<String, dynamic>? comparison,
+    Future<bool> Function()? beforeApply,
     void Function(String? undo)? onApplied,
   }) async {
     setState(() => _busy = true);
@@ -6618,10 +6630,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               ),
             );
       if (apply) {
-        if (comparison != null && !await _comparisonCurrent(comparison)) {
-          _comparisonChanged();
-          return false;
-        }
+        if (beforeApply != null && !await beforeApply()) return false;
+        if (!mounted) return false;
         setState(() => _taskActive = true);
         var result = await _client.connectionsApply(
           plan: plan['plan'] as String,
