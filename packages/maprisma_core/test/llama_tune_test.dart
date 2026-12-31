@@ -470,7 +470,7 @@ void main() {
           ['Big'],
           '${root.path}/models',
           'localhost',
-          '[Big]\nspec-type = draft-mtp\n${mode == 'floor' ? 'ubatch-size = 1' : 'ctx-size = 98304'}\n',
+          '[Big]\nspec-type = draft-mtp\n${mode == 'floor' ? 'ubatch-size = 64' : 'ctx-size = 98304'}\n',
           (f, n) => '$f/$n.gguf',
         );
         ollamaAnswer = null;

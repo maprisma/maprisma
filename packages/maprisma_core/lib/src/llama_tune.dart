@@ -482,7 +482,9 @@ final class LlamaTuner {
         if (rate == null || free < 0) {
           if (best != null || attempt == 2) break;
           final smaller = smallerTrialContext(window, ++retries);
-          final nextBatch = math.max(1, physical ~/ 2);
+          // Advanced accepts physical batches from 64. Never raise an
+          // existing smaller value to reach that floor.
+          final nextBatch = math.min(physical, math.max(64, physical ~/ 2));
           if (smaller == window && nextBatch == physical) break;
           if (await busy(address) != '') break;
           if (probeKey(file, have, built.devices) != signature) break;
