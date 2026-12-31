@@ -1632,5 +1632,22 @@
   "Use goal in draft": "Use goal in draft",
   "Video memory temperature": "Video memory temperature",
   "Yes": "Yes",
-  "tokens/s": "tokens/s"
+  "tokens/s": "tokens/s",
+  "Compare setups": "Compare setups",
+  "The comparison tested the current settings. The proposed changes still need testing.": "The comparison tested the current settings. The proposed changes still need testing.",
+  "This setup changed or already has a draft. Open Tuning to review it.": "This setup changed or already has a draft. Open Tuning to review it.",
+  "Run comparison": "Run comparison",
+  "Review in Tuning": "Review in Tuning",
+  "Best match": "Best match",
+  "No clear winner": "No clear winner",
+  "Passed": "Passed",
+  "Setup changed": "Setup changed",
+  "File test failed": "File test failed",
+  "Agent request + file test": "Agent request + file test",
+  "Usable context per request": "Usable context per request",
+  "This goal ranks GPU power only.": "This goal ranks GPU power only.",
+  "We compare configured slots without running simultaneous requests.": "We compare configured slots without running simultaneous requests.",
+  "At least two active connections with loaded models are required.": "At least two active connections with loaded models are required.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie."
 }

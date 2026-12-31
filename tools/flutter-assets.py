@@ -1646,6 +1646,24 @@ KEYS = (
     "Video memory temperature",
     "Yes",
     "tokens/s",
+    # Compare local setups.
+    "Compare setups",
+    "The comparison tested the current settings. The proposed changes still need testing.",
+    "This setup changed or already has a draft. Open Tuning to review it.",
+    "Run comparison",
+    "Review in Tuning",
+    "Best match",
+    "No clear winner",
+    "Passed",
+    "Setup changed",
+    "File test failed",
+    "Agent request + file test",
+    "Usable context per request",
+    "This goal ranks GPU power only.",
+    "We compare configured slots without running simultaneous requests.",
+    "At least two active connections with loaded models are required.",
+    "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.",
+    "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.",
 )
 
 

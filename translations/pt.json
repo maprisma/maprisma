@@ -4435,5 +4435,22 @@
   "Let the PC cool down before longer runs.": "Deixe o PC arrefecer antes de tarefas mais longas.",
   "Keep the current settings.": "Mantenha as definições atuais.",
   "Some checks did not finish. Retry with an idle provider.": "Algumas verificações ficaram incompletas. Tente novamente quando o fornecedor estiver livre.",
-  "Use goal in draft": "Usar objetivo no rascunho"
+  "Use goal in draft": "Usar objetivo no rascunho",
+  "Compare setups": "Comparar configurações",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Esta configuração mudou ou já tem um rascunho. Abra a Otimização para a rever.",
+  "Run comparison": "Iniciar comparação",
+  "Review in Tuning": "Rever na Otimização",
+  "Best match": "Melhor opção",
+  "No clear winner": "Sem vencedor claro",
+  "Passed": "Testes aprovados",
+  "Setup changed": "Configuração alterada",
+  "File test failed": "O teste de ficheiro falhou",
+  "Agent request + file test": "Pedido através do agente + teste de ficheiro",
+  "Usable context per request": "Contexto utilizável por pedido",
+  "This goal ranks GPU power only.": "Para este objetivo conta apenas a potência consumida pela GPU.",
+  "We compare configured slots without running simultaneous requests.": "Comparamos os lugares configurados sem executar pedidos em simultâneo.",
+  "At least two active connections with loaded models are required.": "São necessárias pelo menos duas ligações ativas com modelos carregados.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Escolha entre 2 e 6 configurações. Cada uma passa por três rondas seguidas com dados de teste isolados.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Os tempos medianos do agente e do teste de ficheiro incluem o arranque da CLI. Diferenças de tempo ou potência até 5% contam como empate.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "A comparação testou as configurações atuais. As alterações propostas ainda precisam ser testadas."
 }

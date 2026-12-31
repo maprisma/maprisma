@@ -5,6 +5,7 @@ import 'core_client.g.dart';
 import 'app_look.dart';
 
 part 'setup_benchmark.dart';
+part 'setup_compare.dart';
 
 /// The map can contain cloud, suggested, stale and project edges too.
 ({String agent, String key})? setupConnection(Map edge) {

@@ -4516,5 +4516,22 @@
   "Let the PC cool down before longer runs.": "Przed dłuższymi zadaniami poczekaj, aż komputer ostygnie.",
   "Keep the current settings.": "Zachowaj bieżące ustawienia.",
   "Some checks did not finish. Retry with an idle provider.": "Niektóre testy nie zakończyły się. Spróbuj ponownie, gdy dostawca będzie wolny.",
-  "Use goal in draft": "Użyj celu w wersji roboczej"
+  "Use goal in draft": "Użyj celu w wersji roboczej",
+  "Compare setups": "Porównaj konfiguracje",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Ta konfiguracja zmieniła się lub ma już wersję roboczą. Otwórz dostrajanie, aby ją sprawdzić.",
+  "Run comparison": "Rozpocznij porównanie",
+  "Review in Tuning": "Sprawdź w dostrajaniu",
+  "Best match": "Najlepszy wybór",
+  "No clear winner": "Brak wyraźnego zwycięzcy",
+  "Passed": "Zaliczone testy",
+  "Setup changed": "Konfiguracja uległa zmianie",
+  "File test failed": "Test pliku nie powiódł się",
+  "Agent request + file test": "Zapytanie przez agenta + test pliku",
+  "Usable context per request": "Dostępny kontekst na zapytanie",
+  "This goal ranks GPU power only.": "W tym celu liczy się tylko pobór mocy GPU.",
+  "We compare configured slots without running simultaneous requests.": "Porównujemy skonfigurowane sloty bez wykonywania jednoczesnych zapytań.",
+  "At least two active connections with loaded models are required.": "Potrzeba co najmniej dwóch aktywnych połączeń z wczytanymi modelami.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Wybierz od 2 do 6 konfiguracji. Każda przejdzie trzy kolejne rundy z izolowanymi danymi testowymi.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Mediany czasu agenta i testu pliku obejmują uruchomienie CLI. Różnice czasu lub poboru mocy do 5% oznaczają remis.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "Porównanie sprawdziło bieżące ustawienia. Proponowane zmiany wymagają jeszcze przetestowania."
 }

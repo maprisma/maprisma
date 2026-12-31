@@ -4435,5 +4435,22 @@
   "Let the PC cool down before longer runs.": "Laat de pc afkoelen voor langere taken.",
   "Keep the current settings.": "Behoud de huidige instellingen.",
   "Some checks did not finish. Retry with an idle provider.": "Sommige controles zijn niet voltooid. Probeer het opnieuw als de provider vrij is.",
-  "Use goal in draft": "Doel gebruiken in concept"
+  "Use goal in draft": "Doel gebruiken in concept",
+  "Compare setups": "Configuraties vergelijken",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Deze configuratie is gewijzigd of heeft al een concept. Open Afstemming om deze te controleren.",
+  "Run comparison": "Vergelijking starten",
+  "Review in Tuning": "Controleren in Afstemming",
+  "Best match": "Beste keuze",
+  "No clear winner": "Geen duidelijke winnaar",
+  "Passed": "Geslaagd",
+  "Setup changed": "Configuratie gewijzigd",
+  "File test failed": "Bestandstest mislukt",
+  "Agent request + file test": "Verzoek via agent + bestandstest",
+  "Usable context per request": "Bruikbare context per verzoek",
+  "This goal ranks GPU power only.": "Bij dit doel telt alleen het opgenomen vermogen van de GPU.",
+  "We compare configured slots without running simultaneous requests.": "We vergelijken de ingestelde slots zonder gelijktijdige verzoeken uit te voeren.",
+  "At least two active connections with loaded models are required.": "Er zijn minstens twee actieve verbindingen met geladen modellen nodig.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Kies 2 tot 6 configuraties. Elke configuratie doorloopt drie rondes na elkaar met afzonderlijke testgegevens.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "De mediane tijden voor de agent en de bestandstest omvatten het starten van de CLI. Verschillen tot en met 5% in tijd of vermogen gelden als gelijkspel.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "De vergelijking gebruikte de huidige instellingen. De voorgestelde wijzigingen moeten nog worden getest."
 }

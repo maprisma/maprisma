@@ -4435,5 +4435,22 @@
   "Let the PC cool down before longer runs.": "Lascia raffreddare il PC prima delle attività lunghe.",
   "Keep the current settings.": "Mantieni le impostazioni attuali.",
   "Some checks did not finish. Retry with an idle provider.": "Alcune verifiche non sono terminate. Riprova quando il fornitore è libero.",
-  "Use goal in draft": "Usa obiettivo nella bozza"
+  "Use goal in draft": "Usa obiettivo nella bozza",
+  "Compare setups": "Confronta configurazioni",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Questa configurazione è cambiata o ha già una bozza. Apri Ottimizzazione per verificarla.",
+  "Run comparison": "Avvia confronto",
+  "Review in Tuning": "Verifica in Ottimizzazione",
+  "Best match": "Scelta migliore",
+  "No clear winner": "Nessun vincitore netto",
+  "Passed": "Test superati",
+  "Setup changed": "Configurazione modificata",
+  "File test failed": "Test del file non riuscito",
+  "Agent request + file test": "Richiesta tramite agente + test del file",
+  "Usable context per request": "Contesto utilizzabile per richiesta",
+  "This goal ranks GPU power only.": "Per questo obiettivo conta solo la potenza assorbita dalla GPU.",
+  "We compare configured slots without running simultaneous requests.": "Confrontiamo gli slot configurati senza eseguire richieste simultanee.",
+  "At least two active connections with loaded models are required.": "Servono almeno due connessioni attive con modelli caricati.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Scegli da 2 a 6 configurazioni. Ciascuna viene provata in tre turni consecutivi con dati di test isolati.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "I tempi mediani dell’agente e del test del file includono l’avvio della CLI. Differenze di tempo o potenza fino al 5% valgono come pareggio.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "Il confronto ha verificato le impostazioni attuali. Le modifiche proposte devono ancora essere provate."
 }

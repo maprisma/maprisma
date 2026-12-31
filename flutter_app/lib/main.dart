@@ -1,4 +1,5 @@
 import 'setup_view.dart';
+import 'comparison_review.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
@@ -2842,6 +2843,41 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   /// Diagnostics only reads status and previously recorded measurements.
+  void _comparisonChanged() => _mapNote(
+    tr('This setup changed or already has a draft. Open Tuning to review it.'),
+  );
+
+  Future<bool> _comparisonCurrent(Map winner) async {
+    try {
+      final result = await _awaitTask(
+        'models.candidates',
+        await _client.modelsCandidates(),
+      );
+      return mounted && comparisonCurrent(winner, result);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _reviewComparison(Map<String, dynamic> winner) async {
+    final key = winner['key'] as String, agent = winner['agent'] as String;
+    final runtime = await _localRuntime(key);
+    if (!mounted || _busy) return;
+    if (runtime == null ||
+        runtime['installed'] != true ||
+        runtime['configurable'] != true ||
+        hasSetupEdits(_configurationDrafts['agent:$agent:$key']) ||
+        hasSetupEdits(_configurationDrafts[key])) {
+      _comparisonChanged();
+      return;
+    }
+    await _performance(
+      Map<String, dynamic>.from(runtime),
+      agent: agent,
+      comparison: winner,
+    );
+  }
+
   Future<void> _providerDiagnostics(
     Map<String, dynamic> runtime, {
     String? agent,
@@ -2926,6 +2962,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       }
       if (!mounted) return;
       var refresh = false;
+      Map<String, dynamic>? winner;
       await _cardReview(
         title,
         (yes, no) => TaskReview(
@@ -2939,10 +2976,35 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               no();
             },
           ),
-          actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+          actions: [
+            if (Platform.isLinux &&
+                facts['setup'] is Map &&
+                (facts['setup']['paths'] as List? ?? const [])
+                    .whereType<Map>()
+                    .any((p) => p['benchmark'] == true))
+              OutlinedButton.icon(
+                key: const ValueKey('compare-setups'),
+                icon: const Icon(Icons.compare_arrows),
+                label: Text(tr('Compare setups')),
+                onPressed: () async {
+                  final result = await _review(
+                    () =>
+                        compareSetups(_navigator.currentContext!, _client, tr),
+                  );
+                  if (!mounted || result == null) return;
+                  winner = result;
+                  no();
+                },
+              ),
+            TextButton(onPressed: no, child: Text(tr('Close'))),
+          ],
         ),
       );
       if (!mounted) return;
+      if (winner != null) {
+        await _reviewComparison(winner!);
+        return;
+      }
       if (!refresh) return;
     }
   }
@@ -2951,10 +3013,16 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     Map<String, dynamic> runtime, {
     String? agent,
     Map<String, dynamic>? prefill,
+    Map<String, dynamic>? comparison,
   }) async {
     if (_busy) return;
     final key = '${runtime['key']}',
-        draft = agent == null
+        draft = comparison != null
+            ? <String, dynamic>{
+                '_bound': comparison['model'],
+                'profile': comparison['goal'],
+              }
+            : agent == null
             ? _configurationDraft(key, prefill)
             : _configurationDrafts.putIfAbsent(
                 'agent:$agent:$key',
@@ -2988,6 +3056,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       if (agent != null && model == null) {
         throw StateError('unresolved binding');
       }
+      if (comparison != null &&
+          (model != comparison['model'] ||
+              !await _comparisonCurrent(comparison))) {
+        throw StateError('changed comparison');
+      }
       if (agent != null && draft['_bound'] != model) {
         draft.clear();
         draft['_bound'] = model;
@@ -3004,10 +3077,17 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             ..clear()
             ..['model'] = model
             ..['_bound'] = model;
+          if (comparison != null) draft['profile'] = comparison['goal'];
           data = await _readConfiguration(key, draft);
           if (data['model'] != model) throw StateError('changed model');
         }
         data['testModel'] = model;
+      }
+      if (comparison != null && !draft.containsKey('values')) {
+        final values = comparisonValues(comparison, data);
+        if (values == null) throw StateError('comparison draft unavailable');
+        draft['values'] = values;
+        data['comparison'] = true;
       }
       data['setup'] = setup;
       return data;
@@ -3019,7 +3099,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         return mounted;
       } catch (error) {
         if (mounted && (_backend?.isConnected ?? false)) {
-          if (agent != null && error is StateError) {
+          if (comparison != null) {
+            _comparisonChanged();
+          } else if (agent != null && error is StateError) {
             await _providerDiagnostics(runtime, agent: agent);
           } else {
             _actionFailed(error);
@@ -3077,7 +3159,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             no();
             return false;
           },
-          onTune: _supportsModelTuning && key == 'llamacpp'
+          onTune:
+              comparison == null && _supportsModelTuning && key == 'llamacpp'
               ? (models) {
                   tune = models;
                   tuneAsked = true;
@@ -3101,8 +3184,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           method: 'models.config_preview',
           ready: preview,
           configuration: options,
+          comparison: comparison,
           onApplied: (undo) => applyUndo = undo,
         );
+        if (refresh) comparison = null;
       } else if (undo != null) {
         refresh = await _undoConnection(token: undo);
       } else if (tuneAsked) {
@@ -6451,6 +6536,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String? mapLine,
     Map<String, dynamic>? ready,
     Map<String, dynamic>? configuration,
+    Map<String, dynamic>? comparison,
     void Function(String? undo)? onApplied,
   }) async {
     setState(() => _busy = true);
@@ -6532,6 +6618,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               ),
             );
       if (apply) {
+        if (comparison != null && !await _comparisonCurrent(comparison)) {
+          _comparisonChanged();
+          return false;
+        }
         setState(() => _taskActive = true);
         var result = await _client.connectionsApply(
           plan: plan['plan'] as String,

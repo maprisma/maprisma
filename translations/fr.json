@@ -4435,5 +4435,22 @@
   "Let the PC cool down before longer runs.": "Laissez le PC refroidir avant les tâches longues.",
   "Keep the current settings.": "Conservez les paramètres actuels.",
   "Some checks did not finish. Retry with an idle provider.": "Certains contrôles sont restés inachevés. Réessayez lorsque le fournisseur sera disponible.",
-  "Use goal in draft": "Utiliser l’objectif dans le brouillon"
+  "Use goal in draft": "Utiliser l’objectif dans le brouillon",
+  "Compare setups": "Comparer les configurations",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Cette configuration a changé ou possède déjà un brouillon. Ouvrez Optimisation pour la vérifier.",
+  "Run comparison": "Lancer la comparaison",
+  "Review in Tuning": "Vérifier dans Optimisation",
+  "Best match": "Meilleur choix",
+  "No clear winner": "Aucun gagnant clair",
+  "Passed": "Tests réussis",
+  "Setup changed": "Configuration modifiée",
+  "File test failed": "Échec du test de fichier",
+  "Agent request + file test": "Requête via l’agent + test de fichier",
+  "Usable context per request": "Contexte utilisable par requête",
+  "This goal ranks GPU power only.": "Ce classement ne tient compte que de la puissance consommée par le GPU.",
+  "We compare configured slots without running simultaneous requests.": "Nous comparons les emplacements configurés sans lancer de requêtes simultanées.",
+  "At least two active connections with loaded models are required.": "Il faut au moins deux connexions actives avec des modèles chargés.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Choisissez de 2 à 6 configurations. Chacune est testée en trois tours successifs avec des données de test isolées.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Les temps médians de l’agent et du test de fichier incluent le démarrage de la CLI. Un écart de temps ou de puissance de 5 % ou moins vaut égalité.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "La comparaison a testé les réglages actuels. Les modifications proposées restent à tester."
 }

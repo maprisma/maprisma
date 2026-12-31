@@ -4435,5 +4435,22 @@
   "Let the PC cool down before longer runs.": "Deja que el equipo se enfríe antes de las tareas largas.",
   "Keep the current settings.": "Mantén los ajustes actuales.",
   "Some checks did not finish. Retry with an idle provider.": "Algunas comprobaciones no terminaron. Vuelve a intentarlo cuando el proveedor esté libre.",
-  "Use goal in draft": "Usar el objetivo en el borrador"
+  "Use goal in draft": "Usar el objetivo en el borrador",
+  "Compare setups": "Comparar configuraciones",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Esta configuración ha cambiado o ya tiene un borrador. Abre Ajuste para revisarla.",
+  "Run comparison": "Iniciar comparación",
+  "Review in Tuning": "Revisar en Ajuste",
+  "Best match": "Mejor opción",
+  "No clear winner": "Sin ganador claro",
+  "Passed": "Pruebas superadas",
+  "Setup changed": "Configuración modificada",
+  "File test failed": "Falló la prueba de archivo",
+  "Agent request + file test": "Consulta al agente + prueba de archivo",
+  "Usable context per request": "Contexto utilizable por consulta",
+  "This goal ranks GPU power only.": "Este objetivo solo compara el consumo de la GPU.",
+  "We compare configured slots without running simultaneous requests.": "Comparamos los espacios configurados sin ejecutar consultas simultáneas.",
+  "At least two active connections with loaded models are required.": "Se necesitan al menos dos conexiones activas con modelos cargados.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Elige de 2 a 6 configuraciones. Cada una se prueba en tres rondas consecutivas con datos de prueba aislados.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Las medianas del agente y del archivo incluyen el inicio de la CLI. Las diferencias de tiempo o potencia de hasta el 5 % se consideran un empate.",
+  "The comparison tested the current settings. The proposed changes still need testing.": "La comparación probó los ajustes actuales. Aún hay que probar los cambios propuestos."
 }

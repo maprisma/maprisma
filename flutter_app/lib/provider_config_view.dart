@@ -1346,6 +1346,14 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.facts['comparison'] == true)
+              SectionCard(
+                child: Text(
+                  tr(
+                    'The comparison tested the current settings. The proposed changes still need testing.',
+                  ),
+                ),
+              ),
             if (widget.facts['setup'] case final Map setup)
               SetupPanel(
                 setup: setup,

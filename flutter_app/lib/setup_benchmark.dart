@@ -24,6 +24,24 @@ const _advice = {
 const _thermal =
     'Temperature limit reached. Let the PC cool down before retrying.';
 
+String _benchmarkRefusal(Object? reason) => switch (reason) {
+  'unavailable' => 'Check the active connection and load the selected model.',
+  'busy' => 'The provider is busy. Try again when it is idle.',
+  'Another measurement is running' => 'Another measurement is running',
+  'thermal' || _thermal => _thermal,
+  _ => 'Could not verify a local result',
+};
+
+// The dialog owns the task, including the gap between Run and the first
+// reply. A late task handle must still be cancelled after dismissal.
+Future<void> _cancelSetupTask(CoreClient client, String task) async {
+  try {
+    await client.tasksCancel(task: task);
+  } catch (_) {
+    // The core may have already ended the task or disconnected.
+  }
+}
+
 class _SetupBenchmark extends StatefulWidget {
   const _SetupBenchmark({
     required this.client,
@@ -52,21 +70,11 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
   Timer? _timer;
   String tr(String s) => widget.tr(s);
 
-  // The dialog owns the task, including the gap between Run and the first
-  // reply. A late task handle must still be cancelled after dismissal.
-  static Future<void> _cancel(CoreClient client, String task) async {
-    try {
-      await client.tasksCancel(task: task);
-    } catch (_) {
-      // The core may have already ended the task or disconnected.
-    }
-  }
-
   void _stop() {
     _timer?.cancel();
     final task = _task;
     _task = null;
-    if (task != null) unawaited(_cancel(widget.client, task));
+    if (task != null) unawaited(_cancelSetupTask(widget.client, task));
   }
 
   @override
@@ -93,7 +101,7 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
       );
       final task = started['task'] as String;
       if (_closed) {
-        await _cancel(client, task);
+        await _cancelSetupTask(client, task);
         return;
       }
       _task = task;
@@ -205,14 +213,7 @@ class _SetupBenchmarkState extends State<_SetupBenchmark> {
 
   Widget _report(Map result) {
     if (result.containsKey('refused')) {
-      final message = switch (result['refused']) {
-        'unavailable' =>
-          'Check the active connection and load the selected model.',
-        'busy' => 'The provider is busy. Try again when it is idle.',
-        'Another measurement is running' => 'Another measurement is running',
-        'thermal' || _thermal => _thermal,
-        _ => 'Could not verify a local result',
-      };
+      final message = _benchmarkRefusal(result['refused']);
       return Text(
         tr(message),
         style: TextStyle(color: Theme.of(context).colorScheme.error),

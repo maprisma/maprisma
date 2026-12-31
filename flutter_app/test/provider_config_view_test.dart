@@ -155,6 +155,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'comparison distinguishes the proposed draft from tested settings',
+    (tester) async {
+      facts['comparison'] = true;
+      draft['values'] = <String, dynamic>{'ctx-size': 8192};
+      await mount(tester);
+      expect(
+        find.textContaining('The comparison tested the current settings.'),
+        findsOneWidget,
+      );
+      expect(
+        calls.any(
+          (call) =>
+              call.$1 == 'connections.apply' ||
+              call.$1 == 'models.config_preview',
+        ),
+        isFalse,
+      );
+    },
+  );
+
   Future<void> tap(WidgetTester tester, Key key) async {
     await tester.ensureVisible(find.byKey(key));
     await tester.pumpAndSettle();

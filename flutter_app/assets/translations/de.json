@@ -1632,5 +1632,22 @@
   "Use goal in draft": "Ziel in Entwurf übernehmen",
   "Video memory temperature": "Videospeichertemperatur",
   "Yes": "Ja",
-  "tokens/s": "Token/s"
+  "tokens/s": "Token/s",
+  "Compare setups": "Einrichtungen vergleichen",
+  "The comparison tested the current settings. The proposed changes still need testing.": "Der Vergleich hat die aktuellen Einstellungen geprüft. Die vorgeschlagenen Änderungen müssen noch getestet werden.",
+  "This setup changed or already has a draft. Open Tuning to review it.": "Diese Einrichtung hat sich geändert oder hat bereits einen Entwurf. Öffne die Optimierung, um sie zu prüfen.",
+  "Run comparison": "Vergleich starten",
+  "Review in Tuning": "In der Optimierung prüfen",
+  "Best match": "Beste Wahl",
+  "No clear winner": "Kein eindeutiger Sieger",
+  "Passed": "Bestanden",
+  "Setup changed": "Einrichtung geändert",
+  "File test failed": "Dateitest fehlgeschlagen",
+  "Agent request + file test": "Agentenanfrage + Dateitest",
+  "Usable context per request": "Nutzbarer Kontext pro Anfrage",
+  "This goal ranks GPU power only.": "Bei diesem Ziel zählt nur die Leistungsaufnahme der GPU.",
+  "We compare configured slots without running simultaneous requests.": "Wir vergleichen die eingestellten Slots, ohne Anfragen gleichzeitig auszuführen.",
+  "At least two active connections with loaded models are required.": "Du brauchst mindestens zwei aktive Verbindungen mit geladenen Modellen.",
+  "Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.": "Wähle 2 bis 6 Einrichtungen. Jede wird in drei Durchgängen mit isolierten Testdaten geprüft. Die Tests laufen nacheinander.",
+  "Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.": "Die Medianzeiten für Agent und Dateitest enthalten den Start der Kommandozeile. Bis zu 5 % Unterschied bei Zeit oder Leistung gelten als Gleichstand."
 }
