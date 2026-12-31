@@ -1,4 +1,5 @@
 import 'setup_view.dart';
+import 'online_agent_setup.dart';
 import 'comparison_review.dart';
 import 'dart:convert';
 import 'dart:async';
@@ -2175,18 +2176,39 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
+  bool _offersEffort(String agent) =>
+      Platform.isLinux &&
+      agent == _selected &&
+      _agentInfo?['command'] == agent &&
+      (_agentInfo?['actions'] as Map?)?['verify_effort'] == true &&
+      _catalog.any(
+        (row) => row['command'] == agent && row['installed'] == true,
+      );
+
   Future<void> _openAgentSetup(String agent, String choice) async {
-    if (_busy || !mounted) return;
+    if (_busy || !mounted || agent != _selected) return;
     final keys = setupProviders(_mapGraph, agent);
-    if (keys.isEmpty) return;
-    final selected = keys.length == 1
+    final trial = _offersEffort(agent);
+    if (keys.isEmpty && !trial) return;
+    // Local provider keys are nonempty. An empty selection uses the agent's
+    // own defaults, without overriding its configured provider or model.
+    final selected = keys.isEmpty
+        ? ''
+        : keys.length == 1 && !trial
         ? keys.single
         : await _review(
             () => showDialog<String>(
               context: _navigator.currentContext!,
               builder: (dialog) => SimpleDialog(
-                title: Text(tr('Choose a local provider')),
+                title: Text(
+                  tr(trial ? 'Choose a provider' : 'Choose a local provider'),
+                ),
                 children: [
+                  if (trial)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialog, ''),
+                      child: Text(tr('Agent default')),
+                    ),
                   for (final id in keys)
                     SimpleDialogOption(
                       onPressed: () => Navigator.pop(dialog, id),
@@ -2198,7 +2220,27 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
               ),
             ),
           );
-    if (selected == null || !mounted || _busy) return;
+    if (selected == null || !mounted || _busy || _selected != agent) return;
+    if (selected.isEmpty) {
+      if (!_offersEffort(agent)) return;
+      final row = _catalog.firstWhere((row) => row['command'] == agent);
+      final info = _agentInfo!;
+      final effort = await _review(
+        () => showDialog<String>(
+          context: _navigator.currentContext!,
+          builder: (_) => OnlineAgentSetup(
+            agent: row,
+            info: info,
+            tuning: choice == 'tune',
+            tr: tr,
+          ),
+        ),
+      );
+      if (mounted && effort != null && _offersEffort(agent)) {
+        await _agentAction(agent, 'verify', effort: effort);
+      }
+      return;
+    }
     final runtime = await _localRuntime(selected);
     if (!mounted || _busy) return;
     if (runtime == null || runtime['installed'] != true) {
@@ -5743,7 +5785,14 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     String command,
     String action, {
     String? kind,
+    String? effort,
   }) async {
+    if (effort != null &&
+        (action != 'verify' ||
+            !_offersEffort(command) ||
+            !effortLabels.containsKey(effort))) {
+      return false;
+    }
     if (action == 'activity') {
       await _openAgentActivity(command);
       return true;
@@ -5763,9 +5812,22 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         command: command,
         action: action,
         kind: kind,
+        effort: effort,
         installRoot: action == 'install' && kind == null ? '' : null,
       );
       if (!mounted) return false;
+      if (effort != null &&
+          (plan['effort'] != effort ||
+              plan['command'] != command ||
+              plan['action'] != action ||
+              plan['runnable'] != true ||
+              (plan['commands'] as List? ?? const []).isEmpty ||
+              (plan['preview'] as String? ?? '').isEmpty ||
+              plan['install_folder'] != null ||
+              !_offersEffort(command))) {
+        _mapNote(tr('Not available in this version'));
+        return false;
+      }
       if (Platform.isLinux &&
           (action == 'repair' || action == 'update') &&
           (plan['command'] != command || plan['action'] != action)) {
@@ -8599,7 +8661,9 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     onAction: _agentAction,
     onConnections: () => _guideAction(_selected ?? '', 'connections'),
     onSetup:
-        _selected != null && setupProviders(_mapGraph, _selected!).isNotEmpty
+        _selected != null &&
+            (_offersEffort(_selected!) ||
+                setupProviders(_mapGraph, _selected!).isNotEmpty)
         ? _openAgentSetup
         : null,
     onCall: (method, params) => _backend!.call(method, params),

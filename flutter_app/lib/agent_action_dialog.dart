@@ -1,4 +1,5 @@
 import 'task_card.dart';
+import 'online_agent_setup.dart' show effortLabels, effortWarning;
 import 'install_folder.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -54,6 +55,15 @@ class AgentActionReview extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (effortLabels[plan['effort']] case final String label) ...[
+              Text(
+                '${tr('Reasoning')} · ${tr(label)}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(tr('The agent uses its default account and model.')),
+              Text(tr(effortWarning)),
+            ],
             if (plan['external'] == true && (!_maintenance || _runnable))
               Text(
                 tr(

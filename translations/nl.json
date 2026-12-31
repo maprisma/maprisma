@@ -4530,5 +4530,15 @@
   "A newer version is already installed.": "Er is al een nieuwere versie geïnstalleerd.",
   "The program folder, build and service settings will stay the same.": "De programmamap, build en service-instellingen blijven behouden.",
   "Use the original installer or package manager to repair or update this agent.": "Gebruik het oorspronkelijke installatieprogramma of de pakketbeheerder om deze agent te herstellen of bij te werken.",
-  "This agent has multiple installations. Check the active program first.": "Deze agent is meerdere keren geïnstalleerd. Controleer eerst welk programma actief is."
+  "This agent has multiple installations. Check the active program first.": "Deze agent is meerdere keren geïnstalleerd. Controleer eerst welk programma actief is.",
+  "Choose a provider": "Kies een aanbieder",
+  "Quick": "Snel",
+  "Deep": "Diepgaand",
+  "Use less reasoning for simple questions.": "Denk minder lang na over eenvoudige vragen.",
+  "Balance speed and reasoning for everyday work.": "Houd snelheid en redeneren in balans voor dagelijks werk.",
+  "Allow more reasoning for complex tasks.": "Denk langer na over complexe taken.",
+  "Local observations cannot confirm sign-in or connectivity.": "Lokale gegevens kunnen de aanmelding of verbinding niet bevestigen.",
+  "This single test may use your online quota. Your default settings stay unchanged.": "Deze ene test kan je online tegoed gebruiken. Je standaardinstellingen blijven ongewijzigd.",
+  "Review test": "Test controleren",
+  "The agent uses its default account and model.": "De agent gebruikt het standaardaccount en het standaardmodel."
 }

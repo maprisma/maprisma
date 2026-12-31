@@ -13,6 +13,7 @@ import 'package:maprisma/agent_map.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/reports_page.dart';
 import 'package:maprisma/main.dart';
+import 'package:maprisma/online_agent_setup.dart';
 import 'package:maprisma/map_welcome.dart' show SetupProgress, UseCaseCards;
 import 'package:maprisma/connections_view.dart';
 import 'package:maprisma/test_shots.dart';
@@ -89,6 +90,13 @@ for line in sys.stdin:
  elif m=='map.snapshot' and Path('switch').exists():r={'nodes':nodes+[{'id':'model:runtime:fixture:other-model','kind':'model','column':3,'label':'other-model','detail':''}],'edges':[{'source':'agent:test','target':'runtime:fixture','kind':'uses'},{'source':'agent:test','target':'model:runtime:fixture:example-model','kind':'default'}]+[{'source':'runtime:fixture','target':'model:runtime:fixture:'+n,'kind':'serves'} for n in ('example-model','other-model')],'activity':{},'pending':False}
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
+ elif m=='agents.action_preview' and 'effort' in p:
+  r={**p,'name':'Test agent','commands':['test --effort '+p['effort']],'data':[],'runnable':True,'note':'Please answer.','preview':'trial','url':''}
+  if Path('trial_mismatch').exists():
+   key=Path('trial_mismatch').read_text()
+   if key=='missing':del r['effort']
+   else:r[key]='wrong'
+ elif m=='agents.action_apply' and p.get('preview')=='trial':r={'ok':True}
  elif m=='agents.action_preview' and p['action'] in ('repair','update'):
   manual=Path('manual_action').exists()
   r={'action':p['action'],'name':'Test agent','command':p['command'],'commands':[] if manual else ['mise install --force test@1.0' if p['action']=='repair' else 'mise upgrade test'],'data':[],'runnable':not manual,'note':'Use the original installer or package manager to repair or update this agent.' if manual else '','preview':None if manual else 'agent-handle','url':'','external':True}
@@ -171,6 +179,8 @@ for line in sys.stdin:
    if Path('legacy_preview').exists():tasks['ipreview'].pop('maintenance',None)
   r={'task':'ipreview'}
  elif m=='installers.install':installed_runtime=True;tasks['iinstall']={'ok':True,'kind':'runtime','key':'llamacpp','version':'b9000'};r={'task':'iinstall'}
+ elif m=='agents.details' and Path('trial_details').exists():
+  r={'command':'other' if Path('wrong_agent').exists() else p['command'],'model':'Moon','plan':'','providers':[{'name':'Cloud','active':True,'local':False},{'name':'Other','active':False,'local':False}],'limits':[],'today_prompts':0,'today_tokens':42,'actions':{'verify_effort':not Path('trial_disabled').exists()}}
  elif m=='agents.details':r={'model':'','plan':'','providers':[],'limits':[],'today_prompts':0,'today_sessions':0,'today_tokens':0,'actions':{'update':True,'repair':True,'install':True} if Path('agent_maintenance').exists() else {}}
  elif m=='agents.security':r={'agent':'test','name':'Test agent','known':True,'level':'high','rules':[],'files':[],'note':'',
   'settings':[{'key':'ask','title':'Asks first','explain':'','editable':True,'current':'never','default':'always','recommended':'always',
@@ -4061,6 +4071,170 @@ void main() {
     expect(map, findsOneWidget);
     await unmountApp(tester);
   });
+
+  testWidgets(
+    'online trial reports missing usage and ignores inactive providers',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OnlineAgentSetup(
+              agent: const {'name': 'Fixture', 'version': ''},
+              info: const {
+                'providers': [
+                  {'name': 'Unavailable', 'active': false},
+                ],
+              },
+              tuning: true,
+              tr: (key) => key,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('not known'), findsNWidgets(4));
+      expect(find.text('Unavailable'), findsNothing);
+      expect(find.textContaining('online quota'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  Future<Directory> trialDetails(
+    WidgetTester tester, [
+    List<String> flags = const [],
+  ]) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) {
+        for (final flag in ['trial_details', ...flags]) {
+          File('${dir.path}/$flag').createSync();
+        }
+      },
+    );
+    tester
+        .widget<AgentMap>(find.byKey(const ValueKey('ai-map')))
+        .onAgent('test');
+    await settleService(tester);
+    return dir;
+  }
+
+  testWidgets('online trial uses local observations then a separate review', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester);
+    final panel = find.byKey(const ValueKey('online-agent-setup'));
+    List<Map> calls(String method) =>
+        requests(dir).where((q) => q['method'] == method).toList();
+    await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+    await tester.pumpAndSettle();
+    for (final value in ['Cloud', 'Moon', '1.0', 'Prompts 0 · Tokens 42']) {
+      expect(
+        find.descendant(of: panel, matching: find.text(value)),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.descendant(of: panel, matching: find.text('Other')),
+      findsNothing,
+    );
+    expect(find.textContaining('cannot confirm sign-in'), findsOneWidget);
+    expect(find.byKey(const ValueKey('effort-review')), findsNothing);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    expect(calls('agents.action_preview'), isEmpty);
+
+    for (final effort in ['deep', 'quick']) {
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-normal')))
+            .selected,
+        isTrue,
+      );
+      expect(find.textContaining('online quota'), findsOneWidget);
+      final chip = find.byKey(ValueKey('effort-$effort'));
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('effort-review')));
+      await settleService(tester);
+      expect(calls('agents.action_preview').last['params'], {
+        'command': 'test',
+        'action': 'verify',
+        'effort': effort,
+      });
+      expect(calls('agents.action_apply'), isEmpty);
+      expect(find.textContaining('default account and model'), findsOneWidget);
+      expect(find.text('test --effort $effort'), findsOneWidget);
+      await tester.tap(
+        find.text(effort == 'deep' ? 'Cancel' : 'Continue').last,
+      );
+      await settleService(tester);
+    }
+    expect(calls('agents.action_apply').single['params'], {'preview': 'trial'});
+    expect(calls('settings.update'), isEmpty);
+    expect(calls('models.benchmark'), isEmpty);
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('online trial rejects old or mismatched previews', (
+    tester,
+  ) async {
+    final dir = await trialDetails(tester);
+    for (final mismatch in ['missing', 'command', 'action', 'effort']) {
+      File('${dir.path}/trial_mismatch').writeAsStringSync(mismatch);
+      await tester.tap(find.byKey(const ValueKey('setup-tune')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('effort-review')));
+      await settleService(tester);
+      expect(find.text('Please answer.'), findsNothing);
+    }
+    expect(
+      requests(dir).where((q) => q['method'] == 'agents.action_preview'),
+      hasLength(4),
+    );
+    expect(
+      requests(dir).any((q) => q['method'] == 'agents.action_apply'),
+      isFalse,
+    );
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('online trial checks identity and keeps local diagnostics', (
+    tester,
+  ) async {
+    for (final flag in ['wrong_agent', 'trial_disabled']) {
+      await trialDetails(tester, [flag]);
+      expect(find.byKey(const ValueKey('setup-tune')), findsNothing);
+      expect(find.byKey(const ValueKey('setup-diagnose')), findsNothing);
+      await unmountApp(tester);
+    }
+    final dir = await trialDetails(tester, ['switch']);
+    await tester.tap(find.byKey(const ValueKey('setup-tune')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Agent default'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('effort-review')), findsOneWidget);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('setup-diagnose')));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent default'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text('Fixture provider'),
+      ),
+    );
+    await settleService(tester);
+    expect(find.byType(ProviderDiagnosticsView), findsOneWidget);
+    expect(
+      requests(dir).any((q) => q['method'] == 'agents.action_preview'),
+      isFalse,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleService(tester);
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
 
   testWidgets(
     'right-click keeps management and connected agent Details offers setup',

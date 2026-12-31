@@ -4530,5 +4530,15 @@
   "A newer version is already installed.": "È già installata una versione più recente.",
   "The program folder, build and service settings will stay the same.": "La cartella del programma, la build e le impostazioni del servizio rimarranno invariate.",
   "Use the original installer or package manager to repair or update this agent.": "Usa il programma di installazione originale o il gestore di pacchetti per riparare o aggiornare questo agente.",
-  "This agent has multiple installations. Check the active program first.": "Esistono più installazioni di questo agente. Verifica prima quale programma è attivo."
+  "This agent has multiple installations. Check the active program first.": "Esistono più installazioni di questo agente. Verifica prima quale programma è attivo.",
+  "Choose a provider": "Scegli un fornitore",
+  "Quick": "Rapido",
+  "Deep": "Approfondito",
+  "Use less reasoning for simple questions.": "Usa meno ragionamento per le domande semplici.",
+  "Balance speed and reasoning for everyday work.": "Bilancia velocità e ragionamento per il lavoro quotidiano.",
+  "Allow more reasoning for complex tasks.": "Consenti più ragionamento per le attività complesse.",
+  "Local observations cannot confirm sign-in or connectivity.": "I dati locali non confermano l’accesso né la connessione.",
+  "This single test may use your online quota. Your default settings stay unchanged.": "Questo singolo test può consumare parte della quota online. Le impostazioni predefinite rimarranno invariate.",
+  "Review test": "Verifica test",
+  "The agent uses its default account and model.": "L’agente usa l’account e il modello predefiniti."
 }
