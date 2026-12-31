@@ -1604,8 +1604,7 @@ class _MapEditorState extends State<MapEditor>
       if (widget.animate != 'off')
         for (final entry in (widget.graph['activity'] as Map? ?? {}).entries)
           if (entry.value['working'] == true)
-            if (layout.boxes['agent:${entry.key}'] case final rect?)
-              'agent:${entry.key}': rect,
+            'agent:${entry.key}': ?layout.boxes['agent:${entry.key}'],
     };
     final active =
         widget.animate != 'off' &&
