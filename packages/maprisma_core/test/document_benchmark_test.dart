@@ -42,6 +42,39 @@ void main() {
     },
   );
 
+  test('basic failures take priority over document advice', () {
+    const ok = {'correct': true, 'tool': true, 'ms': 1};
+    String advice(Map math, Map file, String reason) => benchmarkAdvice(
+      'long_context',
+      {},
+      ok,
+      math,
+      file,
+      documentAdvice: reason,
+    );
+    expect(advice({'error': true}, ok, 'accuracy'), 'incomplete');
+    expect(advice(ok, {'tool': false}, 'context'), 'tools');
+    expect(advice(ok, {'tool': false}, 'accuracy'), 'tools');
+    expect(advice(ok, {'tool': true, 'correct': false}, 'context'), 'accuracy');
+    expect(advice(ok, {'tool': false}, 'incomplete'), 'incomplete');
+    expect(advice(ok, ok, 'context'), 'context');
+  });
+
+  test('a context overflow outranks a miss in either pair order', () async {
+    for (final first in [true, false]) {
+      final result = await runDocuments(
+        context: 32768,
+        cooldown: Duration.zero,
+        progress: (_) {},
+        measure: (task, agent) async => {
+          'input': agent == first ? 32768 : 1024,
+          'correct': false,
+        },
+      );
+      expect(result['advice'], 'context');
+    }
+  });
+
   test('never promotes a partial window or a failed pair', () async {
     for (final (context, bad, expected) in <(int, Map<String, dynamic>, int)>[
       (4096, {}, 0),

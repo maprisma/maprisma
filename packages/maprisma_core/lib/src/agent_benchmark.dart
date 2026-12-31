@@ -229,9 +229,14 @@ Future<Map<String, dynamic>> benchmarkAgent(
       'direct': baseline,
       'agent_run': math,
       'file_run': file,
-      'advice':
-          checks?['advice'] ??
-          benchmarkAdvice(goal, path, baseline, math, file),
+      'advice': benchmarkAdvice(
+        goal,
+        path,
+        baseline,
+        math,
+        file,
+        documentAdvice: checks?['advice'] as String?,
+      ),
     };
   } on FormatException {
     return unavailable;
@@ -255,11 +260,20 @@ String agentAnswer(String agent, String text) {
 
 /// One short cold CLI invocation includes startup and prompt processing.
 /// Avoid extrapolating a capacity or speed improvement from a two-digit reply.
-String benchmarkAdvice(String goal, Map path, Map direct, Map math, Map file) {
+String benchmarkAdvice(
+  String goal,
+  Map path,
+  Map direct,
+  Map math,
+  Map file, {
+  String? documentAdvice,
+}) {
+  if (documentAdvice == 'incomplete') return 'incomplete';
   if ([direct, math, file].any((r) => r['error'] == true)) return 'incomplete';
   if (direct['correct'] != true || math['correct'] != true) return 'accuracy';
   if (file['tool'] != true) return 'tools';
   if (file['correct'] != true) return 'accuracy';
+  if (documentAdvice != null) return documentAdvice;
   if (goal == 'quiet') return 'cool';
   if (goal == 'long_context' && path['limiting'] != null) return 'context';
   if (goal == 'several_agents' && path['parallel'] == 1) return 'parallel';

@@ -61,7 +61,7 @@ Future<DocumentScore> runDocuments({
           score['error'] == true) {
         advice = 'incomplete';
       } else if (input + 32 > context) {
-        advice ??= 'context';
+        if (advice != 'incomplete') advice = 'context';
       } else if (score['correct'] != true) {
         advice ??= 'accuracy';
       } else {
