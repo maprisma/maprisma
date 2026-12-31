@@ -1928,7 +1928,7 @@
   "models.compare": {
    "area": "models",
    "kind": "read",
-   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms (medians), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner.",
+   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms, combined_ms (medians, combined uses paired agent and file times), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner.",
    "params": {
     "candidates": "list",
     "goal": "string"
