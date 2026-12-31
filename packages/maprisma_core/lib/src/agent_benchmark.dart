@@ -107,11 +107,18 @@ Future<Map<String, dynamic>> benchmarkAgent(
         ? await comparisonEvidence(reads, identity)
         : null;
     if (documents && initial?['stamp'] == null) return unavailable;
-    Future<bool> current() async =>
-        await ready() &&
-        (!documents ||
-            (await comparisonEvidence(reads, identity))['stamp'] ==
-                initial?['stamp']);
+    var changed = false;
+    Future<bool> current() async {
+      if (changed) return false;
+      final valid =
+          await ready() &&
+          (!documents ||
+              (await comparisonEvidence(reads, identity))['stamp'] ==
+                  initial?['stamp']);
+      if (documents && !valid) changed = true;
+      return valid;
+    }
+
     progress(.08);
     Future<Map<String, dynamic>> ask([DocumentTask? sample]) async {
       final direct = BenchmarkRun(
@@ -122,18 +129,7 @@ Future<Map<String, dynamic>> benchmarkAgent(
         document: sample,
         ready: documents ? current : null,
       );
-      try {
-        await direct.complete({
-          'model': model,
-          'stream': true,
-          'messages': [
-            {'role': 'user', 'content': sample?.prompt ?? _question},
-          ],
-        });
-      } finally {
-        direct.close();
-      }
-      return direct.score(direct.answer);
+      return direct.runDirect();
     }
 
     final baseline = await ask();
@@ -233,9 +229,9 @@ Future<Map<String, dynamic>> benchmarkAgent(
       'direct': baseline,
       'agent_run': math,
       'file_run': file,
-      'advice': checks?['documents_passed'] == false
-          ? 'incomplete'
-          : benchmarkAdvice(goal, path, baseline, math, file),
+      'advice':
+          checks?['advice'] ??
+          benchmarkAdvice(goal, path, baseline, math, file),
     };
   } on FormatException {
     return unavailable;
@@ -305,6 +301,26 @@ final class BenchmarkRun {
   void close() {
     _closed = true;
     _client?.close(force: true);
+  }
+
+  Future<Map<String, dynamic>> runDirect() async {
+    try {
+      await complete({
+        'model': model,
+        'stream': true,
+        'messages': [
+          {'role': 'user', 'content': document?.prompt ?? _question},
+        ],
+      });
+    } on Object {
+      // Keep completed pairs if the next document exceeds a provider limit.
+      // The caller independently rejects stale bindings after the trial.
+      if (document == null) rethrow;
+      failed = true;
+    } finally {
+      close();
+    }
+    return score(answer);
   }
 
   bool matchesDocument(String value) =>

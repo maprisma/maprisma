@@ -70,6 +70,14 @@ void main() {
       expect(r['documents_passed'], isFalse);
       expect(r['documents'], hasLength(expected));
       expect(called, 2 * expected);
+      expect(
+        r['advice'],
+        bad.isEmpty || bad['input'] == 32760
+            ? 'context'
+            : bad['correct'] == false
+            ? 'accuracy'
+            : 'incomplete',
+      );
     }
   });
 

@@ -48,7 +48,7 @@ Future<DocumentScore> runDocuments({
     if (context < (8192 << i)) break;
     final task = _log(sizes[i]);
     final row = <String, dynamic>{};
-    var passed = true;
+    String? advice;
     for (var j = 0; j < 2; j++) {
       if (j == 0) await Future<void>.delayed(cooldown);
       final agent = (i + j).isOdd;
@@ -58,20 +58,29 @@ Future<DocumentScore> runDocuments({
       final input = score['input'];
       if (input is! int ||
           input <= (previous[key] ?? 0) ||
-          input + 32 > context ||
-          score['error'] == true ||
-          score['correct'] != true) {
-        passed = false;
+          score['error'] == true) {
+        advice = 'incomplete';
+      } else if (input + 32 > context) {
+        advice ??= 'context';
+      } else if (score['correct'] != true) {
+        advice ??= 'accuracy';
       } else {
         previous[key] = input;
       }
       progress((2 * i + j + 1) / 6);
     }
     samples.add(row);
-    if (!passed) return {'documents': samples, 'documents_passed': false};
+    if (advice != null) {
+      return {
+        'documents': samples,
+        'documents_passed': false,
+        'advice': advice,
+      };
+    }
   }
   return {
     'documents': samples,
     'documents_passed': samples.length == sizes.length,
+    if (samples.length != sizes.length) 'advice': 'context',
   };
 }

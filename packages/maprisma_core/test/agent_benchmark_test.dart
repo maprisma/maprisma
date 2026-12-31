@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma_core/src/action_rules.dart';
 import 'package:maprisma_core/src/agent_benchmark.dart';
+import 'package:maprisma_core/src/document_benchmark.dart';
 import 'package:maprisma_core/src/core_tasks.dart';
 import 'package:maprisma_core/src/posix_ffi.dart';
 import 'package:maprisma_core/src/provider_scans.dart';
@@ -229,6 +230,52 @@ void main() {
         expect(score['tg'], 52);
         expect(jsonEncode(score), isNot(contains('581429')));
         expect(run.score('line 1: 581429')['correct'], false);
+      },
+    );
+    test(
+      'direct document errors keep earlier pairs and prevent promotion',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var mode = 'http';
+        server.listen((req) async {
+          await req.drain<void>();
+          if (mode == 'http') {
+            req.response.statusCode = 400;
+          } else if (mode == 'error') {
+            req.response.write('data: {"error":"limit"}\n\n');
+          } else {
+            req.response.write(
+              'data: {"choices":[{"delta":{"content":"12345"}}]}\n\n',
+            );
+          }
+          await req.response.close();
+        });
+        for (final m in ['http', 'error', 'truncated']) {
+          mode = m;
+          var calls = 0;
+          final result = await runDocuments(
+            context: 32768,
+            cooldown: Duration.zero,
+            progress: (_) {},
+            measure: (sample, agent) async {
+              if (++calls < 4) return {'input': calls * 1000, 'correct': true};
+              expect(agent, isFalse);
+              return BenchmarkRun(
+                server.port,
+                Posix().uid,
+                'local',
+                document: sample,
+              ).runDirect();
+            },
+          );
+          expect(result['documents_passed'], isFalse);
+          expect(result['documents'], hasLength(2));
+          expect(result['documents'][0]['direct']['correct'], isTrue);
+          expect(result['documents'][1]['direct']['error'], isTrue);
+          expect(result['advice'], 'incomplete');
+          expect(calls, 4);
+        }
       },
     );
     test('a streaming CLI can finish on DONE before provider EOF', () async {
