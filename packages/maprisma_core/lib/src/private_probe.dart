@@ -82,6 +82,17 @@ Future<Map<String, dynamic>> privateProbe({
     workingDirectory: '/',
     includeParentEnvironment: false,
   );
+  return collectProbe(sandbox, input, progress, guard);
+}
+
+/// Keep the guard's decision even if terminating the child cuts a JSON line
+/// or breaks the input pipe. A protocol error alone is a failed probe.
+Future<Map<String, dynamic>> collectProbe(
+  Process sandbox,
+  Map<String, dynamic> input,
+  void Function(double) progress,
+  String? Function()? guard,
+) async {
   sandbox.stderr.drain<void>();
   String? stopped;
   final watch = guard == null
@@ -119,7 +130,11 @@ Future<Map<String, dynamic>> privateProbe({
     if (stopped != null) return {'refused': stopped};
     return status == 0 ? result ?? _refused : _refused;
   } on TimeoutException {
-    return _refused;
+    return {'refused': stopped ?? 'probe'};
+  } on FormatException {
+    return {'refused': stopped ?? 'probe'};
+  } on IOException {
+    return {'refused': stopped ?? 'probe'};
   } finally {
     watch?.cancel();
     sandbox.kill(ProcessSignal.sigkill);
