@@ -4477,5 +4477,11 @@
   "In the middle": "In der Mitte",
   "Near the end": "Nahe am Ende",
   "Some codes were missed. This test checks exact retrieval only.": "Einige Codes wurden nicht korrekt wiedergegeben. Der Test prüft nur die exakte Wiedergabe.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Für den Vergleich müssen in den gespeicherten Einstellungen mindestens 1.024 Token Kontext und genau eine gleichzeitige Anfrage festgelegt sein."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Für den Vergleich müssen in den gespeicherten Einstellungen mindestens 1.024 Token Kontext und genau eine gleichzeitige Anfrage festgelegt sein.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "Ollama läuft in einer privaten Bubblewrap-Sandbox mit einem Modell und jeweils einer Anfrage. Das belegt GPU-Speicher und kann die Temperaturen erhöhen.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "Der Test verwendet das ausgewählte Modell. Wenn du die Einstellungen übernimmst, gelten sie für alle Ollama-Modelle.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Lege eine Kontextgröße von mindestens 2.048 Token fest. Stelle die Anzahl geladener Modelle und paralleler Anfragen jeweils auf 1.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Für den Vergleich müssen diese Grenzen auch in den gespeicherten Einstellungen gelten. Die Kontextgröße muss dort ausdrücklich auf mindestens 2.048 Token festgelegt sein.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama meldet die gemessene Eingabelänge. Der Test kann weder die verwendete GPU noch den Cache-Typ oder den Einsatz von Flash Attention bestätigen.",
+  "The comparison checks the same three hidden codes on both runs.": "Der Vergleich prüft in beiden Durchläufen dieselben drei versteckten Codes."
 }

@@ -4477,5 +4477,11 @@
   "In the middle": "Al centro",
   "Near the end": "Verso la fine",
   "Some codes were missed. This test checks exact retrieval only.": "Alcuni codici mancano o sono errati. La prova verifica solo la riproduzione esatta dei codici.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Per il confronto, le impostazioni salvate devono prevedere un contesto di almeno 1.024 token e una sola richiesta alla volta."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Per il confronto, le impostazioni salvate devono prevedere un contesto di almeno 1.024 token e una sola richiesta alla volta.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "Ollama viene eseguito in una sandbox privata di Bubblewrap con un modello e una sola richiesta alla volta. La prova usa memoria della GPU e può far salire la temperatura.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "La prova usa il modello selezionato. Se applichi queste impostazioni, varranno per tutti i modelli di Ollama.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Imposta un contesto di almeno 2.048 token, un solo modello caricato e una sola richiesta alla volta.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Per il confronto, le impostazioni salvate devono rispettare questi limiti e indicare esplicitamente un contesto di almeno 2.048 token.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama indica la lunghezza misurata dell’input. La prova non può confermare la GPU utilizzata, il tipo di cache o l’uso di Flash Attention.",
+  "The comparison checks the same three hidden codes on both runs.": "Il confronto verifica gli stessi tre codici nascosti in entrambe le prove."
 }

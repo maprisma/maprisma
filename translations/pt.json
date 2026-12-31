@@ -4477,5 +4477,11 @@
   "In the middle": "No meio",
   "Near the end": "Perto do fim",
   "Some codes were missed. This test checks exact retrieval only.": "Alguns códigos estão incorretos ou ausentes. O teste verifica apenas se os códigos são reproduzidos com exatidão.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Para comparar, as configurações salvas precisam ter um contexto de pelo menos 1.024 tokens e permitir apenas uma solicitação por vez."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Para comparar, as configurações salvas precisam ter um contexto de pelo menos 1.024 tokens e permitir apenas uma solicitação por vez.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "O Ollama é executado em um ambiente privado do Bubblewrap com um modelo e uma solicitação por vez. Isso usa memória da GPU e pode elevar a temperatura.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "O teste usa o modelo selecionado. Ao aplicar estas configurações, elas passam a valer para todos os modelos do Ollama.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Defina um contexto de pelo menos 2.048 tokens, um único modelo carregado e uma solicitação por vez.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Para comparar, as configurações salvas devem respeitar esses limites e especificar um contexto de pelo menos 2.048 tokens.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "O Ollama informa o tamanho medido da entrada. O teste não permite confirmar qual GPU ou tipo de cache foi usado nem se o Flash Attention estava ativo.",
+  "The comparison checks the same three hidden codes on both runs.": "A comparação verifica os mesmos três códigos ocultos nos dois testes."
 }

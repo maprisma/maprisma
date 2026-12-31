@@ -4477,5 +4477,11 @@
   "In the middle": "In het midden",
   "Near the end": "Tegen het einde",
   "Some codes were missed. This test checks exact retrieval only.": "Sommige codes ontbreken of zijn onjuist. De test controleert alleen of de codes exact worden weergegeven.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Voor de vergelijking moeten de opgeslagen instellingen een context van minstens 1.024 tokens en één verzoek tegelijk toestaan."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Voor de vergelijking moeten de opgeslagen instellingen een context van minstens 1.024 tokens en één verzoek tegelijk toestaan.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "Ollama draait in een afgeschermde Bubblewrap-omgeving met één model en één verzoek tegelijk. Dit gebruikt GPU-geheugen en kan de temperatuur verhogen.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "De test gebruikt het geselecteerde model. Als je deze instellingen toepast, gelden ze voor alle Ollama-modellen.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Stel een context van minstens 2.048 tokens in. Beperk het aantal geladen modellen en gelijktijdige verzoeken elk tot één.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Voor de vergelijking moeten deze limieten ook gelden in de opgeslagen instellingen. De context moet daar expliciet op minstens 2.048 tokens zijn ingesteld.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama meldt de gemeten invoerlengte. De test kan niet bevestigen welke GPU of welk cachetype is gebruikt en of Flash Attention actief was.",
+  "The comparison checks the same three hidden codes on both runs.": "Bij de vergelijking worden in beide tests dezelfde drie verborgen codes gecontroleerd."
 }

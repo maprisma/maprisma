@@ -5,6 +5,7 @@ part of 'provider_config_view.dart';
 class _DraftTestCard extends StatelessWidget {
   const _DraftTestCard({
     required this.model,
+    required this.ollama,
     required this.gpu,
     required this.tr,
     required this.ready,
@@ -21,7 +22,7 @@ class _DraftTestCard extends StatelessWidget {
   final String model;
   final String? gpu;
   final String Function(String) tr;
-  final bool ready, baselineReady, comparing;
+  final bool ollama, ready, baselineReady, comparing;
   final VoidCallback? onTest, onCompare, onCancel;
   final double? progress;
   final Map? monitor, result;
@@ -54,13 +55,39 @@ class _DraftTestCard extends StatelessWidget {
       row!['complete'] == true &&
       row['tested_tokens'] == row['context'] - 256;
 
+  static bool _validCodes(Map row) {
+    final codes = row['retrieved'];
+    return codes is List && codes.length == 3 && codes.every((v) => v is bool);
+  }
+
+  // Ollama reports the tokenized input, which can be shorter than the target.
+  // This sample never verifies the entire configured window.
+  static bool validOllamaRow(Map row, Object? expected) =>
+      expected is int &&
+      expected >= 2048 &&
+      measured(row) &&
+      row['context'] == expected &&
+      row['device'] == 'Ollama GPU' &&
+      row['complete'] == false &&
+      row['tested_tokens'] <= 32768 &&
+      _validCodes(row);
+
   // The comparison endpoint is opt-in. A single-test reply (for instance
   // from an older worker) cannot be interpreted as matched measurements.
-  static bool validComparison(Map report, Object? baseline, Object? expected) {
+  static bool validComparison(
+    Map report,
+    Object? baseline,
+    Object? expected, {
+    required bool ollama,
+  }) {
     final current = report['current'], draft = report['draft'];
-    if (current is! Map ||
-        draft is! Map ||
-        !measured(current) ||
+    if (current is! Map || draft is! Map) return false;
+    if (ollama) {
+      return validOllamaRow(current, baseline) &&
+          validOllamaRow(draft, expected) &&
+          current['tested_tokens'] == draft['tested_tokens'];
+    }
+    if (!measured(current) ||
         !measured(draft) ||
         current['context'] != baseline ||
         expected != null && draft['context'] != expected ||
@@ -73,10 +100,7 @@ class _DraftTestCard extends StatelessWidget {
     if (a < 1024 || b < 1024) return false;
     final target = ((a < b ? a : b) - 256).clamp(0, 32768);
     for (final row in [current, draft]) {
-      final codes = row['retrieved'];
-      if (codes is! List ||
-          codes.length != 3 ||
-          !codes.every((v) => v is bool) ||
+      if (!_validCodes(row) ||
           row['tested_tokens'] != target ||
           row['complete'] != (target == row['context'] - 256)) {
         return false;
@@ -106,13 +130,13 @@ class _DraftTestCard extends StatelessWidget {
     _ => 'The private server could not verify this draft.',
   });
 
-  Widget _comparison(BuildContext context, Map current, Map draft) {
+  Widget _measurements(BuildContext context, Map? current, Map draft) {
     final theme = Theme.of(context);
     final warn = StatusColors.warnFor(context);
     final local = MaterialLocalizations.of(context);
     String tokens(int value) => '${local.formatDecimal(value)} ${tr('tokens')}';
     const positions = ['Near the start', 'In the middle', 'Near the end'];
-    final rows = [current, draft];
+    final rows = [?current, draft];
     final partial = rows.any((row) => !complete(row));
     int score(Map row) =>
         (row['retrieved'] as List).where((v) => v == true).length;
@@ -244,7 +268,7 @@ class _DraftTestCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppSpace.sm,
       children: [
-        if (current == null)
+        if (current == null && !ollama)
           Text(
             tr(
               full
@@ -256,10 +280,10 @@ class _DraftTestCard extends StatelessWidget {
               color: full ? null : StatusColors.warnFor(context),
             ),
           ),
-        if (row['device'] case final String device)
+        if (row['device'] case final String device when !ollama)
           value('GPU', [if (gpu?.isNotEmpty == true) gpu!, device].join(' · ')),
-        if (current != null)
-          _comparison(context, current, row)
+        if (current != null || ollama)
+          _measurements(context, current, row)
         else
           Wrap(
             spacing: AppSpace.lg,
@@ -283,7 +307,13 @@ class _DraftTestCard extends StatelessWidget {
           ),
         if (temperatures.isNotEmpty)
           Text([tr('Peak readings'), ...temperatures].join(' · ')),
-        Text(tr('The test reserves 256 tokens for the reply.')),
+        Text(
+          tr(
+            ollama
+                ? 'Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.'
+                : 'The test reserves 256 tokens for the reply.',
+          ),
+        ),
       ],
     );
   }
@@ -295,14 +325,26 @@ class _DraftTestCard extends StatelessWidget {
       spacing: AppSpace.sm,
       children: [
         Text(model, style: Theme.of(context).textTheme.titleSmall),
+        if (ollama)
+          Text(
+            tr(
+              'The test uses the selected model. Applying these settings affects all Ollama models.',
+            ),
+          ),
         Text(
           tr(
-            'A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.',
+            ollama
+                ? 'Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.'
+                : 'A temporary private server loads this model with your draft settings and runs three warm requests. This uses GPU memory and can raise temperatures.',
           ),
         ),
         Text(
           tr(
-            baselineReady
+            ollama
+                ? baselineReady
+                      ? 'The comparison checks the same three hidden codes on both runs.'
+                      : 'Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.'
+                : baselineReady
                 ? 'The comparison runs two private servers one at a time. Both use the same input with three hidden codes, up to 32,768 tokens or the smaller window minus 256.'
                 : 'Comparison requires a saved context of at least 1,024 tokens and one parallel request.',
           ),
@@ -311,7 +353,9 @@ class _DraftTestCard extends StatelessWidget {
         if (!ready)
           Text(
             tr(
-              'Set a context size and one parallel request to test this draft.',
+              ollama
+                  ? 'Set a context of at least 2,048 tokens, one loaded model and one parallel request.'
+                  : 'Set a context size and one parallel request to test this draft.',
             ),
           ),
         if (onCancel != null) ...[

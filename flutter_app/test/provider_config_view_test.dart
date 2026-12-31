@@ -667,6 +667,211 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     });
+
+    group('Ollama draft', () {
+      const key = ValueKey('config-test-draft');
+      const compare = ValueKey('config-compare-draft');
+      const table = ValueKey('config-draft-comparison');
+      const ctx = 'OLLAMA_CONTEXT_LENGTH';
+      const parallel = 'OLLAMA_NUM_PARALLEL';
+      const loaded = 'OLLAMA_MAX_LOADED_MODELS';
+      const row = {
+        'context': 4096,
+        'tested_tokens': 3679,
+        'rounds': 3,
+        'complete': false,
+        'device': 'Ollama GPU',
+        'startup_ms': 700,
+        'warm_ms': 327,
+        'tokens_per_second': 157.3,
+        'retrieved': [true, false, true],
+      };
+      final saved = {
+        ...row,
+        'context': 8192,
+        'retrieved': [true, true, true],
+      };
+      setUp(() {
+        facts = configurationFixture('ollama');
+        facts['current'][ctx] = 8192;
+        draft['values'] = <String, dynamic>{ctx: 4096};
+        jobs['draft-test'] = row;
+      });
+
+      Future<void> open(WidgetTester tester, {double width = 1050}) async {
+        await mount(tester, width: width);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(calls.where((c) => c.$1 == 'models.validate_draft'), isEmpty);
+      }
+
+      testWidgets('measures a selected model while keeping edits global', (
+        tester,
+      ) async {
+        (facts['models'] as List).add({'name': 'Second model'});
+        facts['current'][ctx] = null;
+        facts['current'][parallel] = null;
+        facts['current'][loaded] = null;
+        await open(tester);
+        expect(
+          find.textContaining('private Bubblewrap sandbox'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('affects all Ollama models'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('an explicit context'), findsOneWidget);
+        expect(
+          tester.widget<OutlinedButton>(find.byKey(compare)).onPressed,
+          isNull,
+        );
+        await tap(tester, const ValueKey('benchmark-model-Qwen 7B Q4'));
+        await tester.tap(find.text('Second model').last);
+        await tester.pumpAndSettle();
+        await tap(tester, key);
+        expect(calls.where((c) => c.$1 == 'models.validate_draft').single.$2, {
+          'key': 'ollama',
+          'model': 'Second model',
+          'values': {ctx: 4096},
+        });
+        expect(
+          calls.where((c) => c.$1 == 'models.config_check').last.$2['model'],
+          '',
+        );
+        expect(find.text('3,679 tokens · Partial'), findsOneWidget);
+        expect(find.text('2 / 3'), findsOneWidget);
+        expect(find.text('Failed'), findsOneWidget);
+        expect(
+          find.textContaining('cannot confirm the GPU identity'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Ollama GPU'), findsNothing);
+        expect(find.text('Input target reached'), findsNothing);
+        await tap(tester, const ValueKey('benchmark-model-Second model'));
+        await tester.tap(find.text('Qwen 7B Q4').last);
+        await tester.pumpAndSettle();
+        expect(find.byKey(table), findsNothing);
+        expect(draft['values'], {ctx: 4096});
+      });
+
+      testWidgets(
+        'compares measured input for the bound model without approval',
+        (tester) async {
+          (facts['models'] as List).add({'name': 'Agent model'});
+          facts['testModel'] = 'Agent model';
+          draft['values'].addAll(<String, dynamic>{
+            'OLLAMA_KV_CACHE_TYPE': 'q8_0',
+            'OLLAMA_FLASH_ATTENTION': '1',
+          });
+          jobs['draft-test'] = {
+            'current': saved,
+            'draft': row,
+            'peaks': {'gpu_c': 68},
+          };
+          await open(tester, width: 460);
+          expect(
+            find.textContaining('same three hidden codes'),
+            findsOneWidget,
+          );
+          await tap(tester, compare);
+          expect(
+            calls.where((c) => c.$1 == 'models.validate_draft').single.$2,
+            {
+              'key': 'ollama',
+              'model': 'Agent model',
+              'values': {
+                ctx: 4096,
+                'OLLAMA_KV_CACHE_TYPE': 'q8_0',
+                'OLLAMA_FLASH_ATTENTION': '1',
+              },
+              'compare': true,
+            },
+          );
+          expect(find.text('3,679 tokens · Partial'), findsNWidgets(2));
+          expect(find.text('3 / 3'), findsOneWidget);
+          expect(find.text('2 / 3'), findsOneWidget);
+          expect(find.text('Peak readings · GPU 68.0 °C'), findsOneWidget);
+          expect(
+            find.textContaining('The full window remains unverified.'),
+            findsOneWidget,
+          );
+          expect(draft['_approvedContext'], isNull);
+          expect(calls.where((c) => c.$1 == 'models.config_preview'), isEmpty);
+          expect(tester.takeException(), isNull);
+          await tap(tester, const ValueKey('profile-coding'));
+          expect(find.byKey(key), findsNothing);
+          expect(find.byKey(compare), findsNothing);
+        },
+      );
+
+      testWidgets('requires safe settings for each run separately', (
+        tester,
+      ) async {
+        for (final change in [
+          {ctx: 1024},
+          {ctx: null},
+          {parallel: 2},
+          {loaded: 2},
+        ]) {
+          draft['values'] = <String, dynamic>{ctx: 4096, ...change};
+          await open(tester);
+          expect(find.textContaining('one loaded model'), findsOneWidget);
+          for (final k in [key, compare]) {
+            expect(
+              tester.widget<OutlinedButton>(find.byKey(k)).onPressed,
+              isNull,
+            );
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        facts['current'][loaded] = 2;
+        draft['values'] = <String, dynamic>{ctx: 2048, loaded: 1};
+        await open(tester);
+        expect(
+          tester.widget<OutlinedButton>(find.byKey(key)).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<OutlinedButton>(find.byKey(compare)).onPressed,
+          isNull,
+        );
+      });
+
+      testWidgets('rejects invalid reports and mismatched input counts', (
+        tester,
+      ) async {
+        await open(tester);
+        for (final bad in [
+          {'tested_tokens': 0},
+          {'tested_tokens': 3841},
+          {'complete': true},
+          {'context': 8192},
+          {'device': 'Vulkan0'},
+          {
+            'retrieved': [true, true, 1],
+          },
+        ]) {
+          jobs['draft-test'] = {...row, ...bad};
+          await tap(tester, key);
+          expect(find.byKey(table), findsNothing);
+          expect(
+            find.textContaining('could not verify this draft'),
+            findsOneWidget,
+          );
+        }
+        jobs['draft-test'] = {
+          'current': {...saved, 'tested_tokens': 3678},
+          'draft': row,
+        };
+        await tap(tester, compare);
+        expect(find.byKey(table), findsNothing);
+        expect(
+          find.textContaining('could not verify this draft'),
+          findsOneWidget,
+        );
+      });
+    });
   }
 
   Future<void> runBenchmark(WidgetTester tester) async {

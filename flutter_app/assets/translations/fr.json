@@ -1676,5 +1676,11 @@
   "In the middle": "Au milieu",
   "Near the end": "Près de la fin",
   "Some codes were missed. This test checks exact retrieval only.": "Certains codes manquent ou sont incorrects. Ce test vérifie uniquement la restitution exacte des codes.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "La comparaison nécessite des paramètres enregistrés avec un contexte d’au moins 1 024 jetons et une seule requête à la fois."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "La comparaison nécessite des paramètres enregistrés avec un contexte d’au moins 1 024 jetons et une seule requête à la fois.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "Ollama s’exécute dans un bac à sable privé Bubblewrap avec un modèle et une seule requête à la fois. Cette opération utilise de la mémoire GPU et peut faire monter la température.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "Le test utilise le modèle sélectionné. Une fois appliqués, ces paramètres concernent tous les modèles Ollama.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Réglez le contexte sur au moins 2 048 jetons. Limitez le nombre de modèles chargés et de requêtes simultanées à 1 chacun.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Pour comparer, les paramètres enregistrés doivent respecter ces limites et indiquer explicitement un contexte d’au moins 2 048 jetons.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama indique la longueur d’entrée mesurée. Le test ne permet de confirmer ni le GPU utilisé, ni le type de cache, ni l’utilisation de Flash Attention.",
+  "The comparison checks the same three hidden codes on both runs.": "La comparaison vérifie les trois mêmes codes cachés lors des deux essais."
 }

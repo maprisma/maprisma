@@ -183,22 +183,57 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Map? _draftResult, _draftMonitor;
   double? _draftProgress;
 
-  bool get _draftEligible =>
-      Platform.isLinux &&
-      providerKey == 'llamacpp' &&
-      writable &&
-      schema.firstOrNull?['scope'] != 'global' &&
-      schema.any((s) => s['verified'] == true) &&
-      !_missingModel &&
-      model.isNotEmpty &&
-      model != '*' &&
-      (_facts['models'] as List? ?? const [])
-              .whereType<Map>()
-              .where((m) => m['name'] == model)
-              .length ==
-          1;
+  List<String> get _modelNames => [
+    for (final entry
+        in (_facts['models'] as List? ?? const []).whereType<Map>())
+      if (entry['name'] case final String name when name.trim().isNotEmpty)
+        name,
+  ];
+
+  // Global providers still need a specific model for the private test.
+  // Keep the configuration scope empty for validation, preview and apply.
+  String get _selectedTestModel {
+    if (schema.firstOrNull?['scope'] != 'global') return model;
+    final names = _modelNames;
+    if (_agentBound || names.contains(_testModel)) return _testModel ?? '';
+    return names.firstOrNull ?? '';
+  }
+
+  bool get _ollama => providerKey == 'ollama';
+
+  bool get _draftEligible {
+    if (!Platform.isLinux ||
+        !writable ||
+        _missingModel ||
+        !schema.any((s) => s['verified'] == true)) {
+      return false;
+    }
+    final global = schema.firstOrNull?['scope'] == 'global';
+    if (_ollama) {
+      if (!global || model.isNotEmpty || profile == 'several_agents') {
+        return false;
+      }
+    } else if (providerKey != 'llamacpp' || global) {
+      return false;
+    }
+    final selected = _selectedTestModel;
+    return selected.isNotEmpty &&
+        selected != '*' &&
+        _modelNames.where((name) => name == selected).length == 1;
+  }
+
+  bool _ollamaReady(Map edits) {
+    Object? effective(String key) =>
+        edits.containsKey(key) ? edits[key] : current[key];
+    final context = effective('OLLAMA_CONTEXT_LENGTH');
+    return context is int &&
+        context >= 2048 &&
+        (effective('OLLAMA_NUM_PARALLEL') ?? 1) == 1 &&
+        (effective('OLLAMA_MAX_LOADED_MODELS') ?? 1) == 1;
+  }
 
   bool get _draftReady {
+    if (_ollama) return _ollamaReady(values);
     // A null edit removes an override. The UI doesn't receive inherited
     // values, so leave those checks to the worker reading the pending INI.
     bool valid(String key, bool Function(int) accepts) {
@@ -219,16 +254,18 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
       errors.isEmpty &&
       _message.isEmpty;
 
-  bool get _baselineReady =>
-      configInt(current['ctx-size']) >= 1024 && current['parallel'] == 1;
+  bool get _baselineReady => _ollama
+      ? _ollamaReady(const {})
+      : configInt(current['ctx-size']) >= 1024 && current['parallel'] == 1;
 
   Future<void> _testDraft({bool compare = false}) async {
     if (!_canTestDraft || compare && !_baselineReady) return;
-    final pending = Map.of(values), selected = model, goal = profile;
-    final baseline = current['ctx-size'];
-    final expected = pending.containsKey('ctx-size')
-        ? pending['ctx-size']
-        : baseline;
+    final pending = Map.of(values),
+        selected = _selectedTestModel,
+        goal = profile;
+    final key = _ollama ? 'OLLAMA_CONTEXT_LENGTH' : 'ctx-size';
+    final baseline = current[key];
+    final expected = pending.containsKey(key) ? pending[key] : baseline;
     final generation = ++_generation, validation = _validation;
     bool active() => mounted && generation == _generation && _testingDraft;
     setState(() {
@@ -276,14 +313,21 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     if (!active()) return;
     final same =
         validation == _validation &&
-        selected == model &&
+        selected == _selectedTestModel &&
         goal == profile &&
         mapEquals(pending, values);
     if (result['refused'] != null) {
       result = {'refused': result['refused']};
     } else if (compare
-        ? !_DraftTestCard.validComparison(result, baseline, expected)
-        : result.containsKey('current') || result.containsKey('draft')) {
+        ? !_DraftTestCard.validComparison(
+            result,
+            baseline,
+            expected,
+            ollama: _ollama,
+          )
+        : result.containsKey('current') ||
+              result.containsKey('draft') ||
+              _ollama && !_DraftTestCard.validOllamaRow(result, expected)) {
       result = const {'refused': 'probe'};
     }
     if (same && result['refused'] == 'changed') _staleAsk();
@@ -333,19 +377,14 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   }
 
   Widget _providerTest() {
-    final names = [
-      for (final entry
-          in (_facts['models'] as List? ?? const []).whereType<Map>())
-        if (entry['name'] is String) entry['name'] as String,
-    ];
-    if (names.isEmpty || _missingModel || profile == 'several_agents') {
+    final names = _modelNames.toSet();
+    final selected = _selectedTestModel;
+    if (!names.contains(selected) ||
+        _missingModel ||
+        profile == 'several_agents') {
       return const SizedBox.shrink();
     }
     final global = schema.first['scope'] == 'global';
-    final selected = global
-        ? (names.contains(_testModel) ? _testModel! : names.first)
-        : model;
-    if (!names.contains(selected)) return const SizedBox.shrink();
     final strata = providerKey == 'strata', ollama = providerKey == 'ollama';
     final result = _measurement;
     final samples = (result?['samples'] as List? ?? const [])
@@ -372,6 +411,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                   ? null
                   : (v) => setState(() {
                       _testModel = v;
+                      _draftResult = null;
                       _measurement = null;
                     }),
             ),
@@ -1569,10 +1609,21 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
                 ),
               ),
             const SizedBox(height: AppSpace.lg),
+            if (Platform.isLinux &&
+                const {
+                  'ollama',
+                  'jan',
+                  'lmstudio',
+                  'koboldcpp',
+                  'strata',
+                  'vllm',
+                }.contains(providerKey))
+              _providerTest(),
             if (_draftEligible) ...[
               _DraftTestCard(
-                model: model,
-                gpu: hardware['gpu'] as String?,
+                model: _selectedTestModel,
+                ollama: _ollama,
+                gpu: _ollama ? null : hardware['gpu'] as String?,
                 tr: tr,
                 ready: _draftReady,
                 baselineReady: _baselineReady,
@@ -1588,16 +1639,6 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
               ),
               const SizedBox(height: AppSpace.lg),
             ],
-            if (Platform.isLinux &&
-                const {
-                  'ollama',
-                  'jan',
-                  'lmstudio',
-                  'koboldcpp',
-                  'strata',
-                  'vllm',
-                }.contains(providerKey))
-              _providerTest(),
             if (!writable)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpace.md),

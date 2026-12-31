@@ -1693,6 +1693,13 @@ KEYS = (
     "Near the end",
     "Some codes were missed. This test checks exact retrieval only.",
     "Comparison requires a saved context of at least 1,024 tokens and one parallel request.",
+    # Test Ollama drafts in an isolated server.
+    "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.",
+    "The test uses the selected model. Applying these settings affects all Ollama models.",
+    "Set a context of at least 2,048 tokens, one loaded model and one parallel request.",
+    "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.",
+    "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.",
+    "The comparison checks the same three hidden codes on both runs.",
 )
 
 

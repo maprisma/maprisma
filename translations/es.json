@@ -4477,5 +4477,11 @@
   "In the middle": "En el medio",
   "Near the end": "Cerca del final",
   "Some codes were missed. This test checks exact retrieval only.": "No se recuperaron todos los códigos. Esta prueba solo comprueba si se reproducen con exactitud.",
-  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Para comparar, los ajustes guardados deben tener un contexto de al menos 1024 tokens y permitir una sola solicitud a la vez."
+  "Comparison requires a saved context of at least 1,024 tokens and one parallel request.": "Para comparar, los ajustes guardados deben tener un contexto de al menos 1024 tokens y permitir una sola solicitud a la vez.",
+  "Ollama runs in a private Bubblewrap sandbox with one model and one request at a time. This uses GPU memory and can raise temperatures.": "Ollama se ejecuta en un entorno privado de Bubblewrap con un modelo y una sola solicitud a la vez. Esto usa memoria de la GPU y puede elevar la temperatura.",
+  "The test uses the selected model. Applying these settings affects all Ollama models.": "La prueba usa el modelo seleccionado. Si aplicas estos ajustes, se usarán en todos los modelos de Ollama.",
+  "Set a context of at least 2,048 tokens, one loaded model and one parallel request.": "Fija un contexto de al menos 2048 tokens. Permite un solo modelo cargado y una sola solicitud a la vez.",
+  "Comparison requires these limits in the saved settings and an explicit context of at least 2,048 tokens.": "Para comparar, los ajustes guardados deben respetar estos límites y especificar un contexto de al menos 2048 tokens.",
+  "Ollama reports the measured input size. The test cannot confirm the GPU identity, cache type or Flash Attention.": "Ollama indica la longitud de entrada medida. La prueba no permite confirmar qué GPU o tipo de caché se utilizó ni si se usó Flash Attention.",
+  "The comparison checks the same three hidden codes on both runs.": "La comparación comprueba los mismos tres códigos ocultos en ambas pruebas."
 }
