@@ -2178,7 +2178,7 @@
   "models.benchmark": {
    "area": "models",
    "kind": "read",
-   "note": "Explicit Linux benchmark for an active Pi, Hermes or OpenClaw connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). For long_context the single setup test also returns documents (ordered samples with direct and agent_run scores including optional input token counts and startup_ms to the agent’s first chat request) and documents_passed (all three sample pairs verified, never full-window proof). The single-setup session goal (Pi RPC, Hermes ACP or OpenClaw ACP) instead returns agent, model, goal, turns (three scores), advice. Completed benchmarks may save local numeric evidence and verdicts (saved false on storage failure). Does not apply provider changes.",
+   "note": "Explicit Linux benchmark for an active Pi, Hermes, OpenClaw, Oh My Pi, OpenCode or DeepSeek Harness connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). For long_context the single setup test also returns documents (ordered samples with direct and agent_run scores including optional input token counts and startup_ms to the agent’s first chat request) and documents_passed (all three sample pairs verified, never full-window proof). The single-setup session goal (Pi or Oh My Pi RPC, Hermes ACP or OpenClaw ACP) instead returns agent, model, goal, turns (three scores), advice. Completed benchmarks may save local numeric evidence and verdicts (saved false on storage failure). Does not apply provider changes.",
    "params": {
     "agent": "string",
     "goal": "string",
@@ -2207,7 +2207,7 @@
   "models.monitor": {
    "area": "models",
    "kind": "read",
-   "note": "Passive hardware readings and last local measurement for this provider or the comparison run (key comparison). Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. No model is started.",
+   "note": "Passive hardware readings and last local measurement for this provider or the comparison run (key comparison). Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. Skipped and partial runs are distinct from completed measurements. No model is started.",
    "params": {
     "key": "string"
    },
@@ -2794,6 +2794,7 @@
     },
     "flutter_theme_mode": "string",
     "language": "string",
+    "llama_auto_tune": "bool",
     "look": "string",
     "main_tab": "string|null",
     "map_animations": "string",
@@ -2875,6 +2876,7 @@
     },
     "flutter_theme_mode": "string",
     "language": "string",
+    "llama_auto_tune": "bool",
     "look": "string",
     "main_tab": "string|null",
     "map_animations": "string",
