@@ -61,6 +61,16 @@ void main() {
           'links_remove': [],
         };
       }
+      if (method == 'models.benchmark') {
+        jobs['benchmark'] = {
+          ...params,
+          'direct': {'correct': true, 'ms': 450},
+          'agent_run': {'correct': true, 'ms': 620},
+          'file_run': {'correct': true, 'ms': 1000, 'tool': true},
+          'advice': 'keep',
+        };
+        return {'task': 'benchmark'};
+      }
       if (method == 'models.measure') {
         jobs['measure'] = {
           'model': params['model'],
@@ -150,6 +160,88 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(key));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> runBenchmark(WidgetTester tester) async {
+    facts['setup'] = {
+      'provider': facts['runtime'],
+      'paths': [
+        {'agent': 'pi', 'model': 'Qwen 7B Q4', 'benchmark': true},
+      ],
+    };
+    await mount(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Benchmark · pi'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Everyday use').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cool and quiet').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Run benchmark'));
+    await tester.pumpAndSettle();
+  }
+
+  if (Platform.isLinux) {
+    testWidgets(
+      'a successful benchmark offers the exact goal as a draft only',
+      (tester) async {
+        await runBenchmark(tester);
+        expect(calls.where((c) => c.$1 == 'models.config'), isEmpty);
+        expect(draft['values'], isEmpty);
+        await tap(tester, const ValueKey('benchmark-draft'));
+        final read = calls.singleWhere((c) => c.$1 == 'models.config');
+        expect(read.$2, {
+          'key': 'llamacpp',
+          'profile': 'quiet',
+          'model': 'Qwen 7B Q4',
+        });
+        expect(draft['profile'], 'quiet');
+        expect(draft['values'], isNotEmpty);
+        expect(
+          calls.where(
+            (c) =>
+                c.$1 == 'models.config_preview' || c.$1 == 'connections.apply',
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    testWidgets('benchmark skips a stale or changed draft at click time', (
+      tester,
+    ) async {
+      await runBenchmark(tester);
+      final button = find.byKey(const ValueKey('benchmark-draft'));
+      expect(button, findsOneWidget);
+      draft['values'] = <String, dynamic>{'ctx-size': 8192};
+      await tap(tester, const ValueKey('benchmark-draft'));
+      expect(calls.where((c) => c.$1 == 'models.config'), isEmpty);
+      expect(draft['values'], {'ctx-size': 8192});
+    });
+
+    testWidgets('a failed tool check cannot fill a draft', (tester) async {
+      final original = client;
+      client = CoreClient.fromCall((method, params) async {
+        final reply = await original.transport.call(method, params);
+        if (method == 'models.benchmark') {
+          jobs['benchmark']!['file_run']['tool'] = false;
+        }
+        return reply;
+      });
+      await runBenchmark(tester);
+      expect(find.byKey(const ValueKey('benchmark-draft')), findsNothing);
+      expect(find.textContaining('File tool missing'), findsOneWidget);
+    });
+
+    testWidgets('the benchmark leaves edited configuration alone', (
+      tester,
+    ) async {
+      draft['values'] = <String, dynamic>{'ctx-size': 8192};
+      await runBenchmark(tester);
+      expect(find.byKey(const ValueKey('benchmark-draft')), findsNothing);
+      expect(draft['values'], {'ctx-size': 8192});
+    });
   }
 
   testWidgets(

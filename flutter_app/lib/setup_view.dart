@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'core_client.g.dart';
 import 'app_look.dart';
+
+part 'setup_benchmark.dart';
 
 /// The map can contain cloud, suggested, stale and project edges too.
 ({String agent, String key})? setupConnection(Map edge) {
@@ -110,7 +115,13 @@ class SetupPanel extends StatelessWidget {
     required this.setup,
     required this.tr,
     this.compact = false,
+    this.client,
+    this.providerKey,
+    this.draftFor,
   });
+  final VoidCallback? Function(String model, String goal)? draftFor;
+  final CoreClient? client;
+  final String? providerKey;
   final Map setup;
   final bool compact;
   final String Function(String) tr;
@@ -236,6 +247,42 @@ class SetupPanel extends StatelessWidget {
                   ],
                 ),
             ],
+            if (Platform.isLinux &&
+                path['benchmark'] == true &&
+                client != null &&
+                providerKey != null &&
+                providerKey!.isNotEmpty &&
+                path['agent'] is String &&
+                path['agent'] != '' &&
+                path['model'] is String &&
+                path['model'] != '')
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.timer_outlined),
+                  label: Text(
+                    [
+                      tr('Benchmark'),
+                      if (compact && setup['selectedAgent'] == null) ...[
+                        path['agent'] as String,
+                        path['model'] as String,
+                      ],
+                    ].join(' · '),
+                  ),
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => _SetupBenchmark(
+                      client: client!,
+                      draftFor: draftFor,
+                      providerKey: providerKey!,
+                      provider: setup['provider'] as String? ?? providerKey!,
+                      agent: path['agent'] as String,
+                      model: path['model'] as String,
+                      tr: tr,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ],
       ),
@@ -258,11 +305,14 @@ class HardwareReadings extends StatelessWidget {
       'gpu_c': 'GPU',
       'hotspot_c': 'GPU hotspot',
       'vram_c': 'Video memory temperature',
+      'gpu_busy_percent': 'GPU load',
       'power_w': 'GPU power',
       'vram_used': 'Video memory',
     };
     String format(String k, num n) => k == 'vram_used'
         ? '${(n / (1 << 30)).toStringAsFixed(2)} GiB'
+        : k == 'gpu_busy_percent'
+        ? '${n.round()}%'
         : k == 'power_w'
         ? '${n.round()} W'
         : '${n.toStringAsFixed(1)} °C';

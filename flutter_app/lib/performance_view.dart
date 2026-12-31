@@ -419,12 +419,14 @@ class ProviderDiagnosticsView extends StatefulWidget {
     super.key,
     required this.facts,
     required this.tr,
+    this.client,
     this.onRefresh,
     this.onSelected,
   });
 
   final Map<String, dynamic> facts;
   final String Function(String) tr;
+  final CoreClient? client;
   final VoidCallback? onRefresh;
   final ValueChanged<String>? onSelected;
 
@@ -526,7 +528,13 @@ class _ProviderDiagnosticsViewState extends State<ProviderDiagnosticsView> {
       ],
     );
     return group([
-      if (facts['setup'] case final Map setup) SetupPanel(setup: setup, tr: tr),
+      if (facts['setup'] case final Map setup)
+        SetupPanel(
+          setup: setup,
+          tr: tr,
+          client: widget.client,
+          providerKey: key is String ? key : null,
+        ),
       if (facts['monitor'] case final Map monitor)
         HardwareReadings(monitor: monitor, tr: tr),
       SectionCard(

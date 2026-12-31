@@ -2930,6 +2930,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         title,
         (yes, no) => TaskReview(
           content: ProviderDiagnosticsView(
+            client: _client,
             facts: facts,
             tr: tr,
             onSelected: (name) => selected = name,
@@ -2972,11 +2973,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       try {
         return await read();
       } finally {
-        if (mounted)
+        if (mounted) {
           setState(() {
             _card = null;
             _busy = false;
           });
+        }
       }
     }
 

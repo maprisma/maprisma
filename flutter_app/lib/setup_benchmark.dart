@@ -1,0 +1,321 @@
+part of 'setup_view.dart';
+
+const _goals = {
+  'balanced': 'Everyday use',
+  'fast': 'Quick replies',
+  'long_context': 'Large documents',
+  'coding': 'Coding',
+  'several_agents': 'Multiple agents',
+  'quiet': 'Cool and quiet',
+};
+
+const _advice = {
+  'accuracy': 'Check answer accuracy before tuning speed.',
+  'tools': 'Check the agent’s file tools and permissions.',
+  'agent': 'Review the agent’s instructions and tools.',
+  'provider': 'Tune the provider for quicker replies.',
+  'context': 'Check the agent and provider context limits.',
+  'parallel': 'Check the context available per parallel request.',
+  'cool': 'Let the PC cool down before longer runs.',
+  'keep': 'Keep the current settings.',
+  'incomplete': 'Some checks did not finish. Retry with an idle provider.',
+};
+
+const _thermal =
+    'Temperature limit reached. Let the PC cool down before retrying.';
+
+class _SetupBenchmark extends StatefulWidget {
+  const _SetupBenchmark({
+    required this.client,
+    required this.draftFor,
+    required this.providerKey,
+    required this.provider,
+    required this.agent,
+    required this.model,
+    required this.tr,
+  });
+
+  final CoreClient client;
+  final VoidCallback? Function(String model, String goal)? draftFor;
+  final String providerKey, provider, agent, model;
+  final String Function(String) tr;
+
+  @override
+  State<_SetupBenchmark> createState() => _SetupBenchmarkState();
+}
+
+class _SetupBenchmarkState extends State<_SetupBenchmark> {
+  String _goal = 'balanced';
+  String? _task;
+  bool _running = false, _closed = false;
+  Map? _result, _readings;
+  Timer? _timer;
+  String tr(String s) => widget.tr(s);
+
+  // The dialog owns the task, including the gap between Run and the first
+  // reply. A late task handle must still be cancelled after dismissal.
+  static Future<void> _cancel(CoreClient client, String task) async {
+    try {
+      await client.tasksCancel(task: task);
+    } catch (_) {
+      // The core may have already ended the task or disconnected.
+    }
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    final task = _task;
+    _task = null;
+    if (task != null) unawaited(_cancel(widget.client, task));
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _stop();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    if (_running || _closed) return;
+    final client = widget.client;
+    setState(() {
+      _running = true;
+      _result = null;
+      _readings = null;
+    });
+    try {
+      final started = await client.modelsBenchmark(
+        key: widget.providerKey,
+        model: widget.model,
+        agent: widget.agent,
+        goal: _goal,
+      );
+      final task = started['task'] as String;
+      if (_closed) {
+        await _cancel(client, task);
+        return;
+      }
+      _task = task;
+      await _poll(task, 0);
+    } catch (_) {
+      if (!_closed) _failed();
+    }
+  }
+
+  void _failed() {
+    _stop();
+    setState(() {
+      _running = false;
+      _result = const {'refused': 'failed'};
+    });
+  }
+
+  Future<void> _poll(String task, int count) async {
+    try {
+      final status = await widget.client.tasksStatus(task: task);
+      if (_task != task) return;
+      if (status['state'] == 'running') {
+        if (count % 3 == 0) unawaited(_monitor(task));
+        _timer = Timer(
+          const Duration(milliseconds: 400),
+          () => _poll(task, count + 1),
+        );
+        return;
+      }
+      final result = status['result'];
+      setState(() {
+        _task = null;
+        _running = false;
+        _result = status['state'] == 'done' && result is Map
+            ? result
+            : const {'refused': 'failed'};
+      });
+    } catch (_) {
+      if (_task == task) _failed();
+    }
+  }
+
+  bool _requesting = false;
+  Future<void> _monitor(String task) async {
+    if (_requesting) return;
+    _requesting = true;
+    try {
+      final monitor = await widget.client.modelsMonitor(
+        key: widget.providerKey,
+      );
+      if (_task == task && monitor['current'] is Map) {
+        setState(() => _readings = {'current': monitor['current']});
+      }
+    } catch (_) {
+      // Sensors are optional. The core owns the temperature check.
+    } finally {
+      _requesting = false;
+    }
+  }
+
+  Widget _sample(String title, Map row) {
+    final text = Theme.of(context).textTheme;
+    final verdict = switch (row['correct']) {
+      _ when row['error'] == true => 'Failed',
+      true => 'Correct answer',
+      false => 'Incorrect answer',
+      _ => 'not known',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tr(title), style: text.titleSmall),
+        Text(
+          [
+            tr(verdict),
+            if (row['ms'] case final num n) '${n.round()} ms',
+            if (row['first_ms'] case final num n)
+              '${tr('First token')} ${n.round()} ms',
+            if (row['tg'] case final num n)
+              '${n.toStringAsFixed(1)} ${tr('tokens/s')}',
+            if (row['tool'] case final bool used)
+              tr(used ? 'File tool used' : 'File tool missing'),
+          ].join(' · '),
+        ),
+      ],
+    );
+  }
+
+  VoidCallback? _draftAction(Map result) {
+    if (widget.draftFor == null ||
+        result['model'] != widget.model ||
+        result['agent'] != widget.agent ||
+        result['goal'] != _goal ||
+        !_advice.containsKey(result['advice']) ||
+        result['advice'] == 'incomplete') {
+      return null;
+    }
+    for (final key in ['direct', 'agent_run', 'file_run']) {
+      final row = result[key];
+      if (row is! Map ||
+          row['error'] == true ||
+          row['correct'] != true ||
+          key == 'file_run' && row['tool'] != true) {
+        return null;
+      }
+    }
+    return widget.draftFor!(widget.model, _goal);
+  }
+
+  Widget _report(Map result) {
+    if (result.containsKey('refused')) {
+      final message = switch (result['refused']) {
+        'unavailable' =>
+          'Check the active connection and load the selected model.',
+        'busy' => 'The provider is busy. Try again when it is idle.',
+        'Another measurement is running' => 'Another measurement is running',
+        'thermal' || _thermal => _thermal,
+        _ => 'Could not verify a local result',
+      };
+      return Text(
+        tr(message),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      );
+    }
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppSpace.sm,
+        children: [
+          for (final (key, title) in const [
+            ('direct', 'Direct request'),
+            ('agent_run', 'Agent request'),
+            ('file_run', 'File test'),
+          ])
+            if (result[key] case final Map row) _sample(title, row),
+          const Divider(),
+          Text(tr(_advice[result['advice']] ?? _advice['incomplete']!)),
+          if (_draftAction(result) case final VoidCallback fill)
+            FilledButton.tonal(
+              key: const ValueKey('benchmark-draft'),
+              onPressed: () {
+                Navigator.pop(context);
+                fill();
+              },
+              child: Text(tr('Use goal in draft')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) {
+        _closed = true;
+        _stop();
+      }
+    },
+    child: AlertDialog(
+      scrollable: true,
+      title: Text(tr('Benchmark')),
+      content: SizedBox(
+        width: 500,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppSpace.md,
+          children: [
+            Text(
+              '${widget.agent} → ${widget.provider} → ${widget.model}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              tr(
+                'Compare the loaded model directly and through the Linux agent CLI. The test uses isolated settings, sample prompts and a temporary file.',
+              ),
+            ),
+            Text(
+              tr(
+                'GPU load and temperature may rise. The test stops at the temperature limit.',
+              ),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _goal,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: tr('Goal')),
+              items: [
+                for (final e in _goals.entries)
+                  DropdownMenuItem(value: e.key, child: Text(tr(e.value))),
+              ],
+              onChanged: _running
+                  ? null
+                  : (goal) {
+                      if (goal != null && goal != _goal) {
+                        setState(() {
+                          _goal = goal;
+                          _result = null;
+                        });
+                      }
+                    },
+            ),
+            if (_running) ...[
+              const LinearProgressIndicator(),
+              if (_readings case final Map current)
+                HardwareReadings(monitor: current, tr: tr),
+            ],
+            if (_result case final Map result) _report(result),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr(_running ? 'Cancel' : 'Close')),
+        ),
+        if (!_running)
+          FilledButton(
+            onPressed: _start,
+            child: Text(tr(_result == null ? 'Run benchmark' : 'Test again')),
+          ),
+      ],
+    ),
+  );
+}

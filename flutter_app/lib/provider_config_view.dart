@@ -321,11 +321,46 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
     }
   }
 
+  // The dialog may outlive a provider panel or a reload. Only the exact
+  // benchmark target can fill a clean draft, never switch to a fallback model.
+  VoidCallback? _benchmarkDraft(String name, String goal, int generation) {
+    bool ready() =>
+        mounted &&
+        generation == _generation &&
+        providerKey == widget.facts['key'] &&
+        !_working &&
+        !_checking &&
+        !_missingModel &&
+        _message.isEmpty &&
+        errors.isEmpty &&
+        writable &&
+        values.isEmpty &&
+        draft['config_proposal'] == null &&
+        schema.any(
+          (field) =>
+              field['verified'] == true &&
+              (goal != 'several_agents' || field['role'] == 'parallel'),
+        ) &&
+        (!_agentBound || _testModel == name) &&
+        configModel(
+              _facts,
+              schema.firstOrNull?['scope'] == 'global' ? '' : name,
+            )['name'] ==
+            name;
+    if (!ready()) return null;
+    return () {
+      if (!ready()) return;
+      final selected = schema.first['scope'] == 'global' ? '' : name;
+      unawaited(_load(selected, goal, fill: true, benchmarkModel: name));
+    };
+  }
+
   Future<void> _load(
     String nextModel,
     String nextProfile, {
     bool preserveDraft = false,
     bool fill = false,
+    String? benchmarkModel,
   }) async {
     final generation = ++_generation;
     _measurement = null;
@@ -344,6 +379,19 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
         generation,
       );
       if (!mounted || generation != _generation) return;
+      if (benchmarkModel != null &&
+          (facts['key'] != providerKey ||
+              facts['model'] != nextModel ||
+              facts['profile'] != nextProfile ||
+              draft['config_proposal'] != null ||
+              facts['writable'] != true ||
+              values.isNotEmpty ||
+              configModel(facts, nextModel)['name'] != benchmarkModel)) {
+        setState(
+          () => _message = tr('Read the configuration again before applying.'),
+        );
+        return;
+      }
       setState(() {
         _facts = facts;
         draft['_facts'] = facts;
@@ -1285,6 +1333,7 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
   Widget build(BuildContext context) {
     final hardware = _facts['hardware'] as Map? ?? const {};
     final configurable = schema.any((s) => s['verified'] == true);
+    final generation = _generation;
     final hasBasic = schema.any(
       (s) => s['importance'] != 'advanced' && s['role'] != 'context',
     );
@@ -1298,7 +1347,15 @@ class _ProviderConfigurationViewState extends State<ProviderConfigurationView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.facts['setup'] case final Map setup)
-              SetupPanel(setup: setup, tr: tr, compact: true),
+              SetupPanel(
+                setup: setup,
+                tr: tr,
+                compact: true,
+                client: _working ? null : widget.client,
+                draftFor: (name, goal) =>
+                    _benchmarkDraft(name, goal, generation),
+                providerKey: providerKey,
+              ),
             SectionCard(
               child: Wrap(
                 spacing: AppSpace.xl,
