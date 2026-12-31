@@ -561,6 +561,18 @@ class CoreClient {
     'provider': provider,
   });
 
+  Future<Map<String, dynamic>> modelsBenchmark({
+    required String agent,
+    required String goal,
+    required String key,
+    required String model,
+  }) => transport.call('models.benchmark', {
+    'agent': agent,
+    'goal': goal,
+    'key': key,
+    'model': model,
+  });
+
   Future<Map<String, dynamic>> modelsChooseApply({required String preview}) =>
       transport.call('models.choose_apply', {'preview': preview});
 

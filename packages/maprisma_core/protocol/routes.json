@@ -2105,6 +2105,21 @@
    },
    "source": "observed"
   },
+  "models.benchmark": {
+   "area": "models",
+   "kind": "read",
+   "note": "Explicit Linux benchmark for an active Pi, Hermes or OpenClaw connection to a loaded local model. Uses isolated agent settings. Returns a task with either refused (code) or agent, model, goal, direct, agent_run, file_run (ms, correct, optional first_ms, tg, tool, error) and advice (code). Does not apply changes.",
+   "params": {
+    "agent": "string",
+    "goal": "string",
+    "key": "string",
+    "model": "string"
+   },
+   "result": {
+    "task": "string"
+   },
+   "source": "manual"
+  },
   "models.measure": {
    "area": "models",
    "kind": "read",
@@ -2122,7 +2137,7 @@
   "models.monitor": {
    "area": "models",
    "kind": "read",
-   "note": "Passive hardware readings and last local measurement for this provider. Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w and timestamp. Unknown sensors are omitted. No model is started.",
+   "note": "Passive hardware readings and last local measurement for this provider. Current and bounded history entries may include cpu_c, gpu_c, hotspot_c, vram_c, vram_used, vram_total, power_w, gpu_busy_percent and timestamp. Unknown sensors are omitted. No model is started.",
    "params": {
     "key": "string"
    },
@@ -2139,7 +2154,7 @@
   "models.setup": {
    "area": "models",
    "kind": "read",
-   "note": "Read-only task for an installed local provider and optionally one connected agent. Returns paths with agent, model, agent_ctx, agent_min_ctx, below_minimum, provider_ctx, trained_ctx, measured_ctx, usable_ctx, limiting, endpoint and compatibility facts when known, and shared agent names. Missing information is unknown. Never performs inference or writes settings.",
+   "note": "Read-only task for an installed local provider and optionally one connected agent. Returns paths with agent, model, agent_ctx, agent_min_ctx, below_minimum, provider_ctx, trained_ctx, measured_ctx, usable_ctx, limiting, endpoint, benchmark (true when a local benchmark is offered) and compatibility facts when known, and shared agent names. Missing information is unknown. Never performs inference or writes settings.",
    "optional": [
     "agent"
    ],
