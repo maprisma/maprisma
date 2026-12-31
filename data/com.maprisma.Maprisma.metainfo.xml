@@ -18,13 +18,18 @@
       <li>Find MCP servers and skills on your computer or on the web</li>
       <li>A health check: what works, what to fix, and what the setup is good for</li>
     </ul>
-    <p>On Omarchy, the same app is the AI Agents Map plugin.</p>
+    <p>On Linux, compare local setups with a file task, check memory use and review tuning changes before applying them.</p>
   </description>
   <launchable type="desktop-id">com.maprisma.Maprisma.desktop</launchable>
-  <url type="homepage">https://github.com/uBruckhaus/Asterism</url>
-  <url type="bugtracker">https://github.com/uBruckhaus/Asterism/issues</url>
+  <url type="homepage">https://maprisma.com/apps/maprisma/</url>
+  <url type="bugtracker">https://github.com/maprisma/maprisma/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.0" date="2026-12-31">
+      <description>
+        <p>Compare local agents and models, test follow-up replies and review settings for your hardware. Start a one-off local session with a compatible command-line agent. Includes Linux shutdown fixes and stricter checks for local tuning.</p>
+      </description>
+    </release>
     <release version="2.4.5" date="2026-12-26">
       <description>
         <p>Add native in-app Permanent tray icon and Autostart as tray icon settings on Windows.</p>

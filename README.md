@@ -2,7 +2,29 @@
 
 **Website & App Suite:** [https://maprisma.com](https://maprisma.com) · **Releases:** [GitHub Releases](https://github.com/maprisma/maprisma/releases) · **Organization:** [github.com/maprisma](https://github.com/maprisma)
 
-Your AI agents, models and tools on one map: a Flutter app with its service written in Dart.
+See which tools each agent can use, connect it to a model and test how well it handles your work. Maprisma draws a map of your setup and previews changes before you save them.
+
+[**Linux 3.0.0**](https://github.com/maprisma/maprisma/releases/tag/3.0.0) · [**Windows 2.5.0**](https://github.com/maprisma/maprisma/releases/tag/v2.5.0)
+
+![Maprisma AI Map with sample agents, tools and models](docs/releases/images/map.png)
+
+## New in 3.0 for Linux
+
+Compare two to six local setups on the same task. See which ones handle files correctly, how long they take and how much GPU power they use when available. Choose a goal such as coding or long documents, review the recommended settings and test a draft before applying it.
+
+| Compare setups | Tune a local model |
+| --- | --- |
+| ![Comparison with example measurements](docs/releases/images/compare.png) | ![Current and proposed settings for llama.cpp](docs/releases/images/tuning.png) |
+
+Try a local Ollama model in a compatible Claude Code or Codex CLI session without changing your normal defaults. Check installed agents and review the destination before an installation, repair or update.
+
+## Connect tools and skills
+
+An **MCP server** gives an agent tools, such as reading and organizing files in a folder. Check who publishes the server and choose the smallest folder it needs. A **skill** gives an agent instructions for a recurring task, such as reviewing a pull request. Read the instructions and check any scripts before you enable it.
+
+![Example MCP file server with a selected project folder and agent](docs/releases/images/catalog.png)
+
+## Explore the map
 
 Maprisma was called Asterism until 2026-10-30; its settings move over by themselves at the first start.
 
@@ -29,7 +51,7 @@ Maprisma shows the AI setup on your computer as cards and a map:
   choice explained with its risk and changeable with a preview and Undo, risk management with what
   lowers each risk, and the words (sandbox, approval, allow rules, prompt injection, …) explained;
 - **Agent Client Protocol (ACP) readiness & editor detection**: read-only detection of ACP-capable
-  agents (`claude-code-acp`, `codex-acp`, `gemini --acp`, `opencode acp`) and configured ACP editor
+  agents (`claude-agent-acp` or `claude-code-acp`, `codex-acp`, `gemini --acp`, `opencode acp`) and configured ACP editor
   clients (Zed, Neovim, JetBrains IDEs, VS Code, Cursor) on the AI Map and Agent Details page;
 - **disk space** in Help: how much room agents, local LLMs and models take, where, and on which disk.
 
@@ -60,7 +82,7 @@ plan (or write your own), choose a lead, implementers and a read-only reviewer, 
 the plan, then run it. Every run is supervised: Maprisma stops what an agent started when you pause
 or close it, and a project that was interrupted is marked for review instead of being run again.
 
-**New in 2.3.0:**
+**Project controls**
 - **Isolated Git worktrees & project budgets**: run execution teams inside dedicated per-run Git
   worktrees with atomic merge/discard workflows and enforce cross-agent USD spending caps.
 - **ACP client & live permission broker foundation**: interactive ACP JSON-RPC 2.0 session
