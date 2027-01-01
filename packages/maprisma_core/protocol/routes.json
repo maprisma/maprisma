@@ -1102,11 +1102,14 @@
   "desktop.clients": {
    "area": "desktop",
    "kind": "read",
-   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. Optional shared_app identifies a combined launcher. Optional install_command identifies an enabled desktop agent add-on with a first-install recipe.",
+   "note": "Linux desktop client entries with id, name, installed and web_url. A web link is separate from an installed application. Optional shared_app identifies a combined launcher. Optional install_command identifies an enabled desktop agent add-on with a first-install recipe. companions lists installed Linux companion program IDs for explicit launch.",
    "params": {},
    "result": {
     "clients": [
      "object"
+    ],
+    "companions": [
+     "string"
     ]
    },
    "source": "manual"
@@ -1114,7 +1117,7 @@
   "desktop.launch_client": {
    "area": "desktop",
    "kind": "change",
-   "note": "Open a fixed desktop or web target for a known id only. No path, URL or arguments accepted.",
+   "note": "Open a fixed desktop or web target for a known id only. Linux target companion accepts only maprisma-playground, maprisma-ai-monitor or maprisma-llm-monitor, with no user data passed. No path, URL or arguments accepted.",
    "params": {
     "id": "string",
     "target": "string"
@@ -2026,10 +2029,14 @@
   "models.compare": {
    "area": "models",
    "kind": "read",
-   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms, combined_ms (medians, combined uses paired agent and file times), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner.",
+   "note": "Linux only. Compare two to six distinct candidates (key, agent, model, revision) using three serial rounds on loaded models. Goals are balanced, fast, coding, long_context, several_agents and quiet. Task returns refused or goal, rows and optional winner (index in rows). Rows include key, agent, model, revision, passed (0\u20133), optional direct_ms, agent_ms, file_ms, combined_ms (medians, combined uses paired agent and file times), context, parallel, power_w and reason (failed, accuracy, tools, unknown, changed). No settings applied. A tied result has no winner. Optional replay (1 to 4096 UTF-16 code units, nonblank, no C0 controls except tab, CR and LF) requires balanced and distinct provider/model pairs. It sends the reviewed text once to each loaded local model directly, without CLI, tools or history. Replay returns refused or goal and rows with key, agent, model, revision, replay_answer, direct_ms and optional power_w and truncated. No winner.",
+   "optional": [
+    "replay"
+   ],
    "params": {
     "candidates": "list",
-    "goal": "string"
+    "goal": "string",
+    "replay": "string"
    },
    "result": {
     "task": "string"

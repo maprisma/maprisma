@@ -610,9 +610,11 @@ class CoreClient {
   Future<Map<String, dynamic>> modelsCompare({
     required Object? candidates,
     required String goal,
+    String? replay,
   }) => transport.call('models.compare', {
     'candidates': candidates,
     'goal': goal,
+    'replay': ?replay,
   });
 
   Future<Map<String, dynamic>> modelsConfig({
