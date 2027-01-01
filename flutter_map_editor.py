@@ -24,7 +24,7 @@ def _color(value) -> bool:
 
 
 def valid_layout(value) -> bool:
-    if not isinstance(value, dict) or set(value) - {'cards', 'order', 'collapsed', 'pins', 'card_order', 'column_widths', 'column_defaults', 'used_only', 'priority_columns', 'line_colors', 'card_border', 'dim_lines', 'three_d'}:
+    if not isinstance(value, dict) or set(value) - {'cards', 'order', 'collapsed', 'pins', 'card_order', 'column_widths', 'column_defaults', 'used_only', 'priority_columns', 'line_colors', 'card_border', 'dim_lines', 'three_d', 'wheel_zoom'}:
         return False
     def ident(v):
         return isinstance(v, str) and 0 < len(v) <= 8192 and not any(ord(c) < 32 for c in v)
@@ -48,6 +48,8 @@ def valid_layout(value) -> bool:
     if type(value.get('dim_lines', True)) is not bool:
         return False
     if type(value.get('three_d', True)) is not bool:
+        return False
+    if type(value.get('wheel_zoom', False)) is not bool:
         return False
     lines = value.get('line_colors', {})
     if not isinstance(lines, dict) or any(

@@ -185,8 +185,11 @@ class MapEditorTest(unittest.TestCase):
         # Settings › Map › 3D map layout: a plain bool.
         self.assertTrue(api.valid_layout({'three_d':False}))
         self.assertTrue(api.valid_layout({'three_d':True}))
+        for enabled in (True, False):
+            self.assertTrue(api.valid_layout({'wheel_zoom': enabled}))
         for bad in ('no', 0, None):
             with self.subTest(three_d=bad):self.assertFalse(api.valid_layout({'three_d':bad}))
+            with self.subTest(wheel_zoom=bad):self.assertFalse(api.valid_layout({'wheel_zoom':bad}))
 
     def test_wire_v3_validates_actions_and_keeps_v1_v2_compatibility(self):
         p=self.plan();p.model_actions=[{'operation':'model.load','key':'r','model':'new','agents':[]}]

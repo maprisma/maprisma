@@ -335,10 +335,18 @@ void main() {
             'priority_columns': ['agents', 'models'],
             'dim_lines': false,
             'three_d': false,
+            'wheel_zoom': true,
           },
         },
       });
+      expect(
+        core.settings.snapshot()['flutter_map_layout']['wheel_zoom'],
+        true,
+      );
       for (final bad in [
+        {'wheel_zoom': 1},
+        {'wheel_zoom': null},
+        {'wheel_zoom': 'true'},
         {'priority_columns': null},
         {'priority_columns': 'agents'},
         {
