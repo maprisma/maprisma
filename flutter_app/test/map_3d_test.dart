@@ -193,14 +193,20 @@ void main() {
             matching: find.byType(PopupMenuButton<String>),
           );
           final pin = find.byKey(ValueKey('pin-$id'));
-          expect(
-            tester.getCenter(pin).dx,
-            closeTo(tester.getCenter(menu).dx, .01),
+          final face = tester.renderObject<RenderBox>(
+            find.ancestor(of: pin, matching: find.byType(Stack)).first,
           );
-          expect(
-            tester.getCenter(pin).dy,
-            greaterThan(tester.getCenter(menu).dy),
+          Offset iconCenter(Finder button) => face.globalToLocal(
+            tester.getCenter(
+              find.descendant(of: button, matching: find.byType(Icon)),
+            ),
           );
+          final pinCenter = iconCenter(pin);
+          final menuCenter = iconCenter(menu);
+          expect(face.size.width - pinCenter.dx, closeTo(13, .01));
+          expect(menuCenter.dx, closeTo(pinCenter.dx, .01));
+          expect(menuCenter.dy, lessThan(pinCenter.dy));
+          expect(tester.getSize(menu).width, greaterThanOrEqualTo(40));
         }
         final canvas = _RecordingCanvas();
         mapPainter().paint(canvas, const Size(1600, 900));

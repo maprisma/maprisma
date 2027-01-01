@@ -25,4 +25,5 @@ of both card switches.
 Test old layouts, persistence, invalid values and independent switches.
 Check editable and read-only views, category panels, activity lights, line
 styling and preserving preferences across master switch changes. Align the
-three-dot menu and pin vertically on both flat and 3D cards.
+three-dot menu and pin vertically at the original pin position on both flat
+and 3D cards, 13 logical pixels from the right edge.

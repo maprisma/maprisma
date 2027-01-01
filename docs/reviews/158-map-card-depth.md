@@ -26,3 +26,12 @@ with each of the four combinations of depth settings. All 98 focused tests
 passed.
 
 CLEAN
+
+## Round 4 (Antigravity, read-only, 2027-01-01, base 7417a263)
+
+Checked the requested move to the original pin position. The regression test
+measures the visible icons within the card face. It first detected an inset of
+28 logical pixels. Both icons now sit 13 logical pixels from the edge. All
+108 focused tests passed.
+
+CLEAN

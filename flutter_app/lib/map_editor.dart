@@ -905,9 +905,10 @@ class _MapEditorState extends State<MapEditor>
         : missing
         ? colors.surfaceContainerLowest
         : colors.surfaceContainer;
-    // The title menu and bottom pin share a column at the card's right edge.
-    const cardInset = 8.0;
+    // Center both icons at the original pin position, 13 px from the edge.
+    // Extend their hit targets inward without moving either icon.
     const actionWidth = 40.0;
+    const actionPadding = EdgeInsets.only(left: actionWidth - 2 * 13);
     final pins = (_saved['pins'] as List? ?? []);
     final command = id.startsWith('agent:') ? id.substring(6) : '';
     final activity = (widget.graph['activity'] as Map?)?[command] as Map?;
@@ -1056,7 +1057,7 @@ class _MapEditorState extends State<MapEditor>
                               onSecondaryTap: () =>
                                   widget.onMenu?.call(context, node),
                               child: Padding(
-                                padding: const EdgeInsets.all(cardInset),
+                                padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -1187,6 +1188,7 @@ class _MapEditorState extends State<MapEditor>
                                                 ),
                                           ),
                                         PopupMenuButton<String>(
+                                          padding: actionPadding,
                                           style: const ButtonStyle(
                                             fixedSize: WidgetStatePropertyAll(
                                               Size.fromWidth(actionWidth),
@@ -1359,14 +1361,17 @@ class _MapEditorState extends State<MapEditor>
                                         ),
                                       ],
                                     ),
-                                    Text(
-                                      _nodeSummary(layout, node),
-                                      key: ValueKey('map-summary-$id'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: missing ? colors.error : null,
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: Text(
+                                        _nodeSummary(layout, node),
+                                        key: ValueKey('map-summary-$id'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: missing ? colors.error : null,
+                                        ),
                                       ),
                                     ),
                                     if (hasSubagents ||
@@ -1507,12 +1512,12 @@ class _MapEditorState extends State<MapEditor>
                           ),
                         ),
                         Positioned(
-                          right: cardInset,
+                          right: 0,
                           width: actionWidth,
                           bottom: 4,
                           child: IconButton(
                             key: ValueKey('pin-$id'),
-                            padding: EdgeInsets.zero,
+                            padding: actionPadding,
                             visualDensity: VisualDensity.compact,
                             constraints: const BoxConstraints(
                               minWidth: 26,
