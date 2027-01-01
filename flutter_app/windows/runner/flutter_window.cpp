@@ -1,7 +1,9 @@
 #include "flutter_window.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 
+#include <charconv>
 #include <optional>
 #include <string>
 #include <variant>
@@ -9,6 +11,21 @@
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
+
+void SetWindowBorder(HWND hwnd, const std::string& hex) {
+  if (!hwnd || hex.size() != 7 || hex[0] != '#') return;
+  unsigned int rgb = 0;
+  const auto end = hex.data() + hex.size();
+  const auto parsed = std::from_chars(hex.data() + 1, end, rgb, 16);
+  if (parsed.ec != std::errc{} || parsed.ptr != end) return;
+
+  // Flutter sends #RRGGBB. DWM takes a COLORREF (0x00BBGGRR).
+  const COLORREF color = RGB(rgb >> 16, rgb >> 8, rgb);
+  // DWMWA_BORDER_COLOR is available on Windows 11. Older versions ignore
+  // the unsupported attribute and retain their system frame.
+  constexpr DWORD kBorderColor = 34;
+  DwmSetWindowAttribute(hwnd, kBorderColor, &color, sizeof(color));
+}
 
 void SetTitlebarDarkMode(HWND hwnd, bool dark) {
   if (!hwnd) return;
@@ -84,6 +101,12 @@ bool FlutterWindow::OnCreate() {
             auto it = m.find(flutter::EncodableValue("dark"));
             if (it != m.end() && std::holds_alternative<bool>(it->second)) {
               SetTitlebarDarkMode(hwnd, std::get<bool>(it->second));
+            }
+            const auto border = m.find(flutter::EncodableValue("border"));
+            if (border != m.end()) {
+              if (const auto* hex = std::get_if<std::string>(&border->second)) {
+                SetWindowBorder(hwnd, *hex);
+              }
             }
           }
           result->Success();

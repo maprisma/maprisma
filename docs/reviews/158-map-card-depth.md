@@ -87,3 +87,22 @@ Rechecked the selected chip and its regression test. The sample remains
 visible. Flutter analysis and the 116 focused widget tests passed.
 
 CLEAN
+
+## Round 11 (Antigravity, read-only, 2027-01-02, base e3f0bc22)
+
+Windows verification found that the title bar handler applied only the
+dark-mode flag. The system frame could differ from the hover circle even
+though Flutter sent the correct border colour. The runner now validates
+the RGB string and applies it with `DWMWA_BORDER_COLOR` on Windows 11.
+Older Windows versions keep the system frame.
+
+To recheck, use a restored window with the native skin. Select **Theme
+related** in Settings → Map. Compare the thin outer frame with the hover
+circle on the menu and pin, then switch between light and dark themes.
+Repeat with flat and 3D cards. A fixed colour should stay fixed.
+
+Debug and Release frame pixels at 192 DPI matched the light and dark
+hover colours in the Windows widget checks. Antigravity reviewed the
+runner change.
+
+CLEAN
