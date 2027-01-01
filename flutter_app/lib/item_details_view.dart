@@ -51,7 +51,8 @@ class _ItemDetailsViewState extends State<ItemDetailsView> {
     final checked = '${details['checked'] ?? ''}'.replaceFirst('T', ' ');
     final failed = details['cache_status'] == 'failed';
     final total = members.fold<int>(0, (sum, m) => sum + (m['bytes'] as int));
-    final partial = members.any((m) => m['partial'] == true);
+    final partial =
+        details['partial'] == true || members.any((m) => m['partial'] == true);
     final bytes = [
       ...tools,
       ...prompts,
@@ -123,13 +124,20 @@ class _ItemDetailsViewState extends State<ItemDetailsView> {
               ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
               style: text.titleMedium,
             ),
+            if ('${details['purpose'] ?? ''}'.isNotEmpty) ...[
+              Text('${details['purpose']}'),
+              Text(
+                "${tr('Example')} · ${details['example']}",
+                style: text.bodySmall,
+              ),
+            ],
             if (checked.isNotEmpty) Text('${tr('Last checked')} · $checked'),
             if (failed) Text(tr('Failed')),
             if (tools.isNotEmpty || prompts.isNotEmpty)
               Text(
                 '${tools.length} ${tr('Tools')} · ${prompts.length} ${tr('Prompts')} · ${tr('Cached descriptions')} ${_size(bytes, tr)}',
               ),
-          ] else if (members.isNotEmpty)
+          ] else if (members.isNotEmpty || partial)
             Text(
               '${members.length} ${tr('Skills')} · ${tr('Skill content')} ${_size(total, tr)}${partial ? ' · ${tr('Partial')}' : ''}',
               style: text.titleMedium,
