@@ -1883,6 +1883,8 @@ KEYS = (
     "Previous task",
     "Invalid text or length",
     "Choose 2 to 6 distinct provider and model pairs.",
+    "Zoom with mouse wheel",
+    "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.",
 )
 
 

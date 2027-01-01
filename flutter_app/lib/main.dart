@@ -4714,7 +4714,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   /// Ctrl+Plus / Ctrl+Minus / Ctrl+0: the map in view zoomed in, out, or fit
-  /// to the window (within the map's own 30–200 %).
+  /// all selected columns and cards in the viewport.
   void _zoom(double factor) => zoomMap(_aiTransform, factor);
 
   Future<void> _checkHealth() async {

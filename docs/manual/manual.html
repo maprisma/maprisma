@@ -268,13 +268,7 @@
   <p>The map shows everything that is set up. The <b>MCP servers</b>, <b>Agents</b>,
   <b>Providers</b> and <b>Models</b> filter buttons above the map (and Settings › <b>Map</b>)
   leave whole columns out of it and are remembered.</p>
-  <p>In a small window (up to 55&nbsp;% of the screen, or below 1150 pixels) the map shows
-  <b>Agents</b> and <b>Providers</b>; in a medium window (up to 80&nbsp;% of the screen, or below
-  1600 pixels) it adds <b>Models</b>; in a larger window all four columns show. A
-  column the view leaves out can still be turned on with its button above the map, and the map
-  rearranges to fit it; the filter hides columns in every view. The shown columns are centred and adjust their width
-  (266 to 560 pixels) and gap to the free space, and the map fits the window's width until you zoom
-  (<kbd>Ctrl</kbd>+<kbd>0</kbd> fits it again).</p>
+  <p>The map fits all cards in the selected columns when you open it or change the column filters. Resizing the window keeps your selection.</p>
 
   <h2 id="map">Working with the map</h2>
   <p><span class="badge">Maprisma</span> On the map, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> to open <b>Live agents</b>. Select a terminal to return to it. Expand an agent to check its plan and usage, sign in or out, or manage an API key where supported. On Linux you can also open installed companion apps such as Playground, AI Journal and LLM Monitor.</p>
@@ -323,8 +317,7 @@
     <li>Until the first line is drawn, a card above the map shows how, in three steps; <b>Watch how</b>
       plays the animation from Help. It goes for good after the first connection, or with ×.</li>
     <li>Filter the map's columns with the <b>MCP servers</b>, <b>Agents</b>, <b>Providers</b> and
-      <b>Models</b> buttons above the map. The mouse wheel scrolls the map; zoom with the
-      <b>− 100&nbsp;% +</b> and <b>Fit to window</b> buttons at the top right or
+      <b>Models</b> buttons above the map. Zoom with Ctrl and the wheel or the <b>− 100&nbsp;% +</b> and <b>Fit to window</b> buttons at the top right or
       <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd>.</li>
     <li>The boxes sit in one card per category (agents, online providers, local LLMs, a card per
       model folder, MCP servers, skills). Drag a card by its header to change the order in its column, and
@@ -341,10 +334,7 @@
       PC</a>). MCP servers reached at a web address have a card of their own, <b>Online MCP servers</b>,
       beside <b>Local MCP servers</b>; both fold like any other card.</li>
   </ul>
-  <div class="tip"><p><b>Tip</b> The map fits the window's width until you zoom (<kbd>Ctrl</kbd>+<kbd>0</kbd>
-  fits it again). Up to 55&nbsp;% of the screen (below 1150 pixels) it shows <b>Agents</b> and
-  <b>Providers</b>; up to 80&nbsp;% (below 1600 pixels) it adds <b>Models</b>; above that, all
-  four columns. The buttons above the map turn on any column in any view.</p></div>
+  <div class="tip"><p><b>Tip</b> The wheel scrolls the map. Hold Ctrl and turn the wheel to zoom around the centre. Drag the background to pan. In Settings → Map, enable <b>Zoom with mouse wheel</b> to swap the two wheel actions. After a manual zoom, resizing keeps the same area in view wherever the edges allow.</p></div>
 
   <h2 id="health">Column status</h2>
   <p>The status symbol in the header opens the health findings. Filter them by map column or use Ask AI on a finding to put it into the question field.</p>
@@ -1122,7 +1112,7 @@
 <h2 id="map-groups-expand">Expand a category</h2>
 <p>Click a column heading to open its group. The puzzle piece opens the agent or provider add-ons without activating them. Use <b>+</b> for servers, skills or models. Press Esc to return to the map.</p>
 <p>In the column’s sort menu, choose <b>Installed &amp; connected first</b> to see connected items and then other installed items within each group. Choose <b>Manual order</b> to restore your order and drag items again.</p>
-<p>Zoom keeps the centre in view. Cards show connection counts when you zoom out and can show connected names when you zoom in. Ctrl+0 fits the width.</p>
+<p>Zoom keeps the centre in view. Cards show connection counts when you zoom out and can show connected names when you zoom in. Ctrl+0 fits all selected columns and cards in the window.</p>
 <p><b>Details</b> shows saved information without starting a server or running a skill. The size of cached tool and prompt descriptions tells you how much text was saved. The amount of data the server can reach may be unknown. Expand a skill to see measured sizes for instructions, scripts, references and assets. A partial total covers only the files measured.</p>
 <p>Choose <b>More… → Manage access</b> and toggle an agent to preview the change before applying it. For MCP, <b>More… → Ask the server</b> requests a fresh list and may start a program or contact a service.</p>
 <p>An MCP servers card, a skills card and a model folder a local LLM serves end with a dashed <b>+</b> card: <b>Add MCP server</b> opens the MCP catalog (recommended servers, the registry and what is on this PC), <b>Add skills</b> the search for skills on the web, and <b>Add model</b> the download of models for the local LLM that serves that folder. Expanded, the MCP servers and skills column and the Models column show the same actions instead of add-ons, which exist only for agents and providers.</p>
@@ -1431,7 +1421,7 @@
   <table class="faq">
     <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
     <tbody>
-      <tr><td>The map is cramped or cut off.</td><td>Up to 55&nbsp;% of the screen (below 1150 pixels) the map shows <b>Agents</b> and <b>Providers</b>; up to 80&nbsp;% (below 1600 pixels) it adds <b>Models</b>; widen the window or turn on more columns with the buttons above the map, or use <b>Fit to window</b> (<kbd>Ctrl</kbd>+<kbd>0</kbd>).</td></tr>
+      <tr><td>The map is cramped or cut off.</td><td>Ctrl+0 fits all selected columns and cards in the window.</td></tr>
       <tr><td>A box I expect is not on the map.</td><td>The map shows only what is set up: check <b>Setup</b> (an add-on switched off, an MCP server no agent uses) and the column filter buttons above the map.</td></tr>
       <tr><td><b>Start here</b> is missing or does nothing.</td><td>Install VTE for GTK&nbsp;4 (<code>vte4</code>), or use <b>Start in terminal</b>.</td></tr>
       <tr><td>A line is dotted red.</td><td>Click it for hints, fix what it says, then <b>Test again</b>. See <a href="#failed">When a connection fails</a>.</td></tr>

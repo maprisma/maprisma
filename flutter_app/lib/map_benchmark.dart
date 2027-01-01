@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'map_editor.dart';
 import 'map_lights.dart';
 import 'map_snapshot.dart';
+import 'map_zoom.dart';
 
 /// Strict developer-only options. Invalid fixture flags never start the app service.
 class MapBenchmarkOptions {
@@ -95,6 +96,8 @@ class _MapBenchmarkState extends State<MapBenchmark> {
     _controller = TransformationController(
       Matrix4.diagonal3Values(widget.options.zoom, widget.options.zoom, 1),
     );
+    // Even 100% is an explicit measurement scale, independent of Fit.
+    mapUserZoomed[_controller] = true;
     _wall.start();
     SchedulerBinding.instance.addTimingsCallback(_timings);
     if (widget.options.updates != 'none') {

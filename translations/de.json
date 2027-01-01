@@ -4699,5 +4699,7 @@
   "Send only this text once to each selected local model. No agents or tools run. Servers may log requests. Remove private data first.": "Nur dieser Text wird einmal an jedes ausgewählte lokale Modell gesendet. Es laufen keine Agenten oder Werkzeuge. Server können Anfragen protokollieren. Entferne zuerst private Daten.",
   "Previous task": "Vorherige Aufgabe",
   "Invalid text or length": "Ungültiger Text oder ungültige Länge",
-  "Choose 2 to 6 distinct provider and model pairs.": "Wähle 2 bis 6 verschiedene Kombinationen aus Anbieter und Modell."
+  "Choose 2 to 6 distinct provider and model pairs.": "Wähle 2 bis 6 verschiedene Kombinationen aus Anbieter und Modell.",
+  "Zoom with mouse wheel": "Mit dem Mausrad zoomen",
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Standardmäßig scrollt das Mausrad. Halte Strg gedrückt, um zwischen Scrollen und Zoomen zu wechseln. Ziehe den Hintergrund, um die Ansicht zu verschieben."
 }

@@ -1597,6 +1597,21 @@ class SettingsView extends StatelessWidget {
         const SizedBox(height: AppSpace.md),
         _Heading('map', _t('Map')),
         SwitchListTile(
+          key: const ValueKey('map-wheel-zoom'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(_t('Zoom with mouse wheel')),
+          subtitle: Text(
+            _t(
+              'The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.',
+            ),
+          ),
+          value:
+              (settings['flutter_map_layout'] as Map?)?['wheel_zoom'] == true,
+          onChanged: busy || onMapLayout == null
+              ? null
+              : (on) => onMapLayout!((latest) => {...latest, 'wheel_zoom': on}),
+        ),
+        SwitchListTile(
           key: const ValueKey('map-3d'),
           contentPadding: EdgeInsets.zero,
           title: Text(_t('3D map layout')),

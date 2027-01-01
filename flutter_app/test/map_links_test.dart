@@ -43,6 +43,7 @@ Future<TransformationController> mount(
   String? focused,
   Map<String, int> usedIn = const {},
   int agents = 30,
+  bool zoomed = false,
   Size size = const Size(1000, 500),
   List<String>? layers,
 }) async {
@@ -50,7 +51,9 @@ Future<TransformationController> mount(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final controller = TransformationController();
+  final controller = TransformationController(
+    zoomed ? Matrix4.diagonal3Values(1.25, 1.25, 1) : null,
+  );
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
@@ -99,9 +102,15 @@ void main() {
       'nothing is saved', (tester) async {
     final calls = Calls();
     // Without the reveal the last agent is below the window.
-    await mount(tester, calls);
+    await mount(tester, calls, zoomed: true);
     expect(tester.getRect(box('Agent 29')).top, greaterThan(500));
-    await mount(tester, calls, reveal: 'agent:a29', focused: 'agent:a29');
+    await mount(
+      tester,
+      calls,
+      zoomed: true,
+      reveal: 'agent:a29',
+      focused: 'agent:a29',
+    );
     expect(calls.revealed, [true]);
     final rect = tester.getRect(box('Agent 29'));
     expect(rect.top, greaterThanOrEqualTo(0));
@@ -115,9 +124,10 @@ void main() {
 
   testWidgets('a box already in view does not move', (tester) async {
     final calls = Calls();
+    final before = (await mount(tester, calls)).value.clone();
     final controller = await mount(tester, calls, reveal: 'agent:a0');
     expect(calls.revealed, [true]);
-    expect(controller.value.getTranslation().y, 0);
+    expect(controller.value, before);
   });
 
   testWidgets('an agent that is not on the map says so; nothing moves', (

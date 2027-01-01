@@ -79,6 +79,18 @@ void main() {
     await tester.tap(map3d);
     expect(layout['three_d'], isTrue);
 
+    final wheel = find.byKey(const ValueKey('map-wheel-zoom'));
+    await tester.scrollUntilVisible(wheel, -250, scrollable: settingsList);
+    await tester.ensureVisible(wheel);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(wheel).value, isFalse);
+    await tester.tap(wheel);
+    await tester.pumpWidget(view());
+    expect(tester.widget<SwitchListTile>(wheel).value, isTrue);
+    expect(layout['three_d'], isTrue);
+    await tester.tap(wheel);
+    expect(layout['wheel_zoom'], isFalse);
+
     // A width changed elsewhere shows while Settings stays open.
     layout = {
       'card_border': {'on': true, 'width': 5},

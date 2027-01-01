@@ -3072,7 +3072,10 @@ void main() {
         controller.toScene(frame.viewport.center(Offset.zero)).dx,
         closeTo(frame.bounds.center.dx, 1),
       );
-      expect(controller.value.getTranslation().y, 0);
+      expect(
+        controller.toScene(frame.viewport.center(Offset.zero)).dy,
+        closeTo(frame.bounds.center.dy, 1),
+      );
     });
 
     testWidgets('summary changes at zoom thresholds without moving boxes', (
@@ -3117,7 +3120,51 @@ void main() {
       expect(rect(), initial);
     });
 
-    testWidgets('a zoom by the user stays until Ctrl+0', (tester) async {
+    testWidgets('manual zoom follows both viewport dimensions until Ctrl+0', (
+      tester,
+    ) async {
+      final controller = TransformationController();
+      addTearDown(controller.dispose);
+      Future<void> resize(double width, [double height = 600]) async {
+        await mount(
+          tester,
+          edits: [],
+          controller: controller,
+          size: Size(width, height),
+        );
+        await tester.pump();
+      }
+
+      await resize(800);
+      final fit = scaleOf(controller);
+      await tester.tap(find.byKey(const ValueKey('map-zoom-in')));
+      await tester.pump();
+      final chosen = scaleOf(controller);
+      expect(chosen, closeTo(fit * 1.25, .0001));
+      final height = mapFrame[controller]!.viewport.height;
+      await resize(640, 480);
+      final ratio = mapFrame[controller]!.viewport.height / height;
+      expect(scaleOf(controller), closeTo(chosen * ratio, .0001));
+      await resize(640, 700);
+      expect(scaleOf(controller), closeTo(chosen * .8, .0001));
+      await resize(240);
+      expect(scaleOf(controller), closeTo(chosen * .3, .0001));
+      await resize(2400, 1800);
+      expect(scaleOf(controller), 2);
+      await resize(800);
+      expect(scaleOf(controller), closeTo(chosen, .0001));
+
+      zoomMap(controller, 1.25);
+      await resize(640);
+      expect(scaleOf(controller), closeTo(chosen, .0001));
+      zoomMap(controller, 0);
+      await resize(800);
+      expect(scaleOf(controller), closeTo(fit, .0001));
+    });
+
+    testWidgets('a supplied benchmark scale stays fixed until Ctrl+0', (
+      tester,
+    ) async {
       final controller = TransformationController();
       addTearDown(controller.dispose);
       await mount(
@@ -3209,19 +3256,6 @@ void main() {
       expect(find.textContaining('it stops at'), findsOneWidget);
       await show(null);
       expect(find.textContaining('Not known on this PC'), findsOneWidget);
-    });
-
-    test('the display width on Linux is already logical', () {
-      const screen = Size(1920, 1080);
-      expect(displayWidthIn(screen, 2, TargetPlatform.linux), 1920);
-      expect(
-        displayWidthIn(const Size(3840, 2160), 2, TargetPlatform.macOS),
-        1920,
-      );
-      expect(
-        mapViewSizeFor(windowWidth: 941, displayWidth: 1920),
-        MapViewSize.small,
-      );
     });
 
     testWidgets('every symbol fits the narrowest card on Linux', (
@@ -3317,16 +3351,15 @@ void main() {
       );
     });
 
-    testWidgets('a narrow window shows agents and providers only', (
-      tester,
-    ) async {
+    testWidgets('a narrow window fits every selected column', (tester) async {
       await columns(tester, size: const Size(1036, 900));
       expect(find.text('agent:a'), findsWidgets);
       expect(find.text('runtime:r'), findsWidgets);
-      expect(find.text('mcp:c'), findsNothing);
-      expect(find.text('model:r:m'), findsNothing);
-      expect(chip(tester, 0).onSelected, isNotNull);
-      expect(chip(tester, 3).selected, isFalse);
+      expect(find.text('mcp:c'), findsWidgets);
+      expect(find.text('model:r:m'), findsWidgets);
+      for (var i = 0; i < 4; i++) {
+        expect(chip(tester, i).selected, isTrue);
+      }
     });
 
     testWidgets('a wide window shows every column the filter keeps', (
@@ -3352,7 +3385,7 @@ void main() {
       expect(changed.single.toSet(), {'agents', 'mcp', 'skills'});
     });
 
-    testWidgets('with agents and providers off a narrow window stays empty', (
+    testWidgets('a narrow window keeps only the two selected outer columns', (
       tester,
     ) async {
       await columns(
@@ -3360,8 +3393,10 @@ void main() {
         size: const Size(1036, 900),
         layers: const ['models', 'mcp', 'skills'],
       );
-      expect(find.text('mcp:c'), findsNothing);
-      expect(find.text('model:r:m'), findsNothing);
+      expect(find.text('mcp:c'), findsWidgets);
+      expect(find.text('model:r:m'), findsWidgets);
+      expect(find.text('agent:a'), findsNothing);
+      expect(find.text('runtime:r'), findsNothing);
     });
 
     testWidgets('a column that needs another brings it along', (tester) async {
@@ -3374,73 +3409,29 @@ void main() {
       expect(changed.single.toSet(), containsAll(['mcp', 'skills', 'agents']));
     });
 
-    testWidgets(
-      'small, medium and max views follow screen share or window width, and full screen gives max view',
-      (tester) async {
-        // Fallback window widths when display size is unknown or smaller:
-        // small (< 1150): Agents, Providers; medium (< 1600): + Models; max (>= 1600): all four.
-        expect(
-          mapViewSizeFor(windowWidth: 1149, displayWidth: 0),
-          MapViewSize.small,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1150, displayWidth: 0),
-          MapViewSize.medium,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1599, displayWidth: 0),
-          MapViewSize.medium,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1600, displayWidth: 0),
-          MapViewSize.max,
-        );
-        // Window share of display: <= 55 % small, <= 80 % medium, > 80 % max.
-        expect(
-          mapViewSizeFor(windowWidth: 1100, displayWidth: 2000),
-          MapViewSize.small,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1101, displayWidth: 2000),
-          MapViewSize.medium,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1600, displayWidth: 2000),
-          MapViewSize.medium,
-        );
-        expect(
-          mapViewSizeFor(windowWidth: 1601, displayWidth: 2000),
-          MapViewSize.max,
-        );
-
-        // Medium view (1300 px): Agents, Providers and Models shown; MCP/skills greyed with tooltip.
-        await columns(tester, size: const Size(1300, 900));
-        expect(find.text('agent:a'), findsWidgets);
-        expect(find.text('runtime:r'), findsWidgets);
-        expect(find.text('model:r:m'), findsWidgets);
-        expect(find.text('mcp:c'), findsNothing);
-        expect(chip(tester, 0).selected, isFalse);
-        expect(chip(tester, 3).selected, isTrue);
-
-        // A column the view leaves out can be turned on, and off again.
-        await columns(tester, size: const Size(1036, 900));
-        expect(find.text('model:r:m'), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('map-column-3')));
-        await tester.pump();
-        await tester.pump();
-        expect(find.text('model:r:m'), findsWidgets);
-        expect(chip(tester, 3).selected, isTrue);
-        await tester.tap(find.byKey(const ValueKey('map-column-0')));
-        await tester.pump();
-        await tester.pump();
-        expect(find.text('mcp:c'), findsWidgets);
-        await tester.tap(find.byKey(const ValueKey('map-column-3')));
-        await tester.pump();
-        await tester.pump();
-        expect(find.text('model:r:m'), findsNothing);
-        expect(find.text('mcp:c'), findsWidgets);
-      },
-    );
+    testWidgets('resizing never hides selected columns or writes filters', (
+      tester,
+    ) async {
+      final changes = await columns(tester, size: const Size(1700, 900));
+      for (final size in [
+        const Size(1300, 700),
+        const Size(500, 400),
+        const Size(1800, 950),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final view = tester.getRect(find.byType(InteractiveViewer));
+        for (final id in ['agent:a', 'runtime:r', 'model:r:m', 'mcp:c']) {
+          final rect = tester.getRect(find.byKey(ValueKey('map-node-$id')));
+          expect(view.contains(rect.topLeft), isTrue);
+          expect(view.contains(rect.bottomRight), isTrue);
+        }
+        for (var i = 0; i < 4; i++) {
+          expect(chip(tester, i).selected, isTrue);
+        }
+      }
+      expect(changes, isEmpty);
+    });
 
     testWidgets('a connection move is cancelled when its column is hidden', (
       tester,
@@ -3688,32 +3679,93 @@ void main() {
       expect(controller.value.entry(0, 0), closeTo(1, .001));
     });
 
-    testWidgets('the wheel scrolls, the buttons zoom', (tester) async {
-      final controller = TransformationController();
-      addTearDown(controller.dispose);
-      await mount(
-        tester,
-        edits: [],
-        controller: controller,
-        size: const Size(1500, 500),
-      );
-      await tester.pump();
-      expect(tester.getTopRight(find.byType(MapZoomControl)).dx, 1500 - 12);
-      final mouse = TestPointer(1, PointerDeviceKind.mouse);
-      final middle = tester.getCenter(find.byType(InteractiveViewer));
-      await tester.sendEventToBinding(mouse.hover(middle));
-      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
-      await tester.pump();
-      expect(controller.value.entry(0, 0), 1);
-      expect(controller.value.getTranslation().y, -120); // it scrolled
-      await tester.tap(find.byKey(const ValueKey('map-zoom-in')));
-      await tester.pump();
-      expect(controller.value.entry(0, 0), 1.25);
-      await tester.tap(find.byKey(const ValueKey('map-zoom-fit')));
-      await tester.pump();
-      await tester.pump();
-      expect(controller.value.entry(0, 0), 1);
-    });
+    testWidgets(
+      'wheel zoom and resize retain the panned centre, Fit shows all cards',
+      (tester) async {
+        final controller = TransformationController();
+        addTearDown(controller.dispose);
+        await mount(
+          tester,
+          edits: [],
+          controller: controller,
+          size: const Size(850, 480),
+        );
+        await tester.pump();
+        final viewer = find.byType(InteractiveViewer);
+        final mouse = TestPointer(1, PointerDeviceKind.mouse);
+        await tester.sendEventToBinding(
+          mouse.hover(tester.getTopLeft(viewer) + const Offset(64, 75)),
+        );
+        double scale() => controller.value.entry(0, 0);
+        Offset centre() =>
+            controller.toScene(tester.getSize(viewer).center(Offset.zero));
+        Future<void> wheel(double dy) async {
+          await tester.sendEventToBinding(mouse.scroll(Offset(0, dy)));
+          await tester.pump();
+        }
+
+        final fit = scale();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await wheel(-100);
+        expect(scale(), closeTo(fit * 1.25, .0001));
+        await wheel(100);
+        expect(scale(), closeTo(fit, .0001));
+        zoomMap(controller, 1.5 / scale());
+        scrollMap(controller, const Offset(25, 36));
+        final point = centre();
+        await wheel(-100);
+        expect(scale(), closeTo(1.875, .0001));
+        expect((centre() - point).distance, lessThan(.01));
+        await wheel(100);
+        expect((centre() - point).distance, lessThan(.01));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await wheel(24);
+        expect(scale(), closeTo(1.5, .001));
+        expect(centre().dy, closeTo(point.dy + 16, .01));
+        await wheel(-24);
+        tester.view.physicalSize = const Size(680, 400);
+        await tester.pumpAndSettle();
+        expect(scale(), closeTo(1.2, .001));
+        expect((centre() - point).distance, lessThan(.01));
+        await tester.tap(find.byKey(const ValueKey('map-zoom-fit')));
+        await tester.pumpAndSettle();
+        final frame = mapFrame[controller]!;
+        expect(centre(), within(distance: .01, from: frame.bounds.center));
+        expect(scale() * frame.bounds.width, lessThan(frame.viewport.width));
+        expect(scale() * frame.bounds.height, lessThan(frame.viewport.height));
+      },
+    );
+
+    testWidgets(
+      'wheel zoom preference swaps Ctrl and plain wheel on long maps',
+      (tester) async {
+        final controller = TransformationController();
+        addTearDown(controller.dispose);
+        await mount(
+          tester,
+          edits: [],
+          controller: controller,
+          saved: const {'wheel_zoom': true},
+          size: const Size(850, 400),
+        );
+        await tester.pump();
+        zoomMap(controller, 1.25 / controller.value.entry(0, 0));
+        final mouse = TestPointer(3, PointerDeviceKind.mouse);
+        await tester.sendEventToBinding(
+          mouse.hover(tester.getCenter(find.byType(InteractiveViewer))),
+        );
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, -100)));
+        await tester.pump();
+        expect(controller.value.entry(0, 0), closeTo(1.5625, .001));
+        final y = controller.value.getTranslation().y;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 40)));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(controller.value.entry(0, 0), closeTo(1.5625, .001));
+        expect(controller.value.getTranslation().y, closeTo(y - 40, .01));
+      },
+    );
 
     testWidgets(
       'column cards align at 266 px with 12 px vertical gaps, and narrow bar neither overflows nor jumps the board',
@@ -3799,7 +3851,7 @@ void main() {
           }
         }
 
-        // Scroll is preserved when a column change refits without manual zoom,
+        // A column change restores Fit,
         // and user zoom survives remounting (e.g. opening Settings and back)
         // while re-clamping when zoomed out or when content shrinks.
         final controller = TransformationController();
@@ -3842,20 +3894,18 @@ void main() {
         await tester.sendEventToBinding(
           mouse.hover(tester.getCenter(find.byType(InteractiveViewer))),
         );
-        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+        zoomMap(controller, 1.5 / controller.value.entry(0, 0));
         await tester.pump();
-        expect(controller.value.getTranslation().y, -120);
         rebuild(
           () => layers = const ['agents', 'online', 'local', 'mcp', 'skills'],
         );
-        await tester.pump();
-        await tester.pump();
-        expect(controller.value.getTranslation().y, -120);
+        await tester.pumpAndSettle();
+        final fitted = controller.value.entry(0, 0);
+        expect(fitted, lessThan(1));
+        expect(mapUserZoomed[controller], isFalse);
 
-        // User zooms to 125 %, opens another view (unmounts MapEditor), and
-        // returns: the 125 % zoom stays until Fit / Ctrl+0 (including when
-        // zoomMap is called while unmounted).
-        zoomMap(controller, 1.25);
+        // Manual zoom survives a remount. Ctrl+0 also works while away.
+        zoomMap(controller, 1.25 / fitted);
         await tester.pump();
         expect(controller.value.entry(0, 0), 1.25);
         rebuild(() => showMap = false);
@@ -3864,18 +3914,30 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(controller.value.entry(0, 0), 1.25);
+        rebuild(() => showMap = false);
+        await tester.pump();
+        // Changing filters in Settings while the map is away also refits.
+        final previousLayers = layers;
+        layers = [...layers, 'models'];
+        rebuild(() => showMap = true);
+        await tester.pumpAndSettle();
+        expect(mapUserZoomed[controller], isFalse);
+        expect(controller.value.entry(0, 0), lessThan(1));
+        rebuild(() => layers = previousLayers);
+        await tester.pumpAndSettle();
+        zoomMap(controller, 1.25 / fitted);
         rebuild(() => showMap = false);
         await tester.pump();
         zoomMap(controller, 0);
         rebuild(() => showMap = true);
         await tester.pump();
         await tester.pump();
-        expect(controller.value.entry(0, 0), 1);
-        zoomMap(controller, 1.25);
+        expect(controller.value.entry(0, 0), fitted);
+        zoomMap(controller, 1.25 / fitted);
         await tester.pump();
 
         // When scrolled far down at high zoom, zooming out re-clamps y.
-        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 2000)));
+        scrollMap(controller, const Offset(0, 2000));
         await tester.pump();
         final deepY = controller.value.getTranslation().y;
         zoomMap(controller, .5);
@@ -3953,7 +4015,7 @@ void main() {
         await tester.pump();
         expect(controller.value, beforeScroll);
 
-        // Narrowing hides the Models smart card without closing or disposing it.
+        // Narrowing keeps the selected Models smart card and its draft.
         var smartLayers = const [
           'agents',
           'online',
@@ -3993,22 +4055,6 @@ void main() {
         await tester.pump();
         tester.view.physicalSize = const Size(1000, 700);
         await tester.pump();
-        expect(find.byKey(const ValueKey('smart-card-models')), findsNothing);
-        final hiddenModelsCard = find.byKey(
-          const ValueKey('smart-card-models'),
-          skipOffstage: false,
-        );
-        expect(tester.widget<MapSmartCard>(hiddenModelsCard).open, isTrue);
-        expect(
-          Focus.maybeOf(tester.element(hiddenModelsCard))?.canRequestFocus,
-          isFalse,
-        );
-        // Moving to Models turns its column on in any window and opens it.
-        tester
-            .widget<MapSmartCard>(
-              find.byKey(const ValueKey('smart-card-agents')),
-            )
-            .onMoveToColumn!('models', 'moved request');
         await tester.pumpAndSettle();
         expect(
           tester
@@ -4018,6 +4064,7 @@ void main() {
               .open,
           isTrue,
         );
+        expect(find.text('keep this prompt'), findsOneWidget);
         tester.view.physicalSize = const Size(1500, 700);
         await tester.pump();
         await tester.tap(find.byKey(const ValueKey('smart-back')));

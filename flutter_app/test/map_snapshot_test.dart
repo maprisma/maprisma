@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:maprisma/map_benchmark.dart';
 import 'package:maprisma/map_editor.dart';
 import 'package:maprisma/map_layout.dart';
@@ -118,6 +119,72 @@ void main() {
       }
     },
   );
+  testWidgets('Fit keeps all 39 cards visible across live updates and resize', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1400, 960);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      const MapBenchmark(
+        options: MapBenchmarkOptions(lights: true, zoom: 1, updates: 'mixed'),
+      ),
+    );
+    await tester.pump();
+    MapEditor editor() => tester.widget<MapEditor>(find.byType(MapEditor));
+    final controller = editor().controller!;
+    expect(controller.value.entry(0, 0), 1);
+    await tester.tap(find.byKey(const ValueKey('map-zoom-fit')));
+    await tester.pump();
+    void checkCards() {
+      final viewport = tester.getRect(find.byType(InteractiveViewer));
+      final nodes = editor().graph['nodes'] as List;
+      expect(nodes, hasLength(39));
+      for (final node in nodes) {
+        final key = ValueKey('map-node-${node['id']}');
+        final box = tester.getRect(find.byKey(key));
+        expect(viewport.contains(box.topLeft), isTrue, reason: '$key');
+        expect(viewport.contains(box.bottomRight), isTrue, reason: '$key');
+      }
+    }
+
+    checkCards();
+    final small = controller.value.entry(0, 0);
+    expect(small, lessThan(.3));
+    final viewer = find.byType(InteractiveViewer);
+    Future<void> dragBackground() async {
+      await tester.dragFrom(
+        tester.getTopLeft(viewer) + const Offset(45, 205),
+        const Offset(0, -85),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+    }
+
+    await dragBackground();
+    expect(controller.value.entry(0, 0), small);
+    checkCards();
+    await tester.tap(find.byKey(const ValueKey('map-zoom-in')));
+    await tester.pump();
+    final y = controller.value.getTranslation().y;
+    await dragBackground();
+    expect(controller.value.entry(0, 0), closeTo(small * 1.25, .0001));
+    expect(controller.value.getTranslation().y, lessThan(y));
+    await tester.tap(find.byKey(const ValueKey('map-zoom-fit')));
+    await tester.pump();
+    checkCards();
+    tester.view.physicalSize = const Size(1400, 1680);
+    await tester.pump();
+    await tester.pump();
+    expect(controller.value.entry(0, 0), greaterThan(small));
+    checkCards();
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pump();
+    expect(editor().graph['nodes'][0]['detail'], 'Benchmark update 2');
+    checkCards();
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets(
     'activity updates retain layout, tiles, sprite and static cache; visible changes thaw',
     (tester) async {

@@ -1,56 +1,16 @@
-import 'package:flutter/foundation.dart';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
-
-/// The three map views by screen share (or fallback window width).
-enum MapViewSize {
-  small,
-  medium,
-  max;
-
-  bool allows(int column) => switch (this) {
-    MapViewSize.small => column == 1 || column == 2,
-    MapViewSize.medium => column == 1 || column == 2 || column == 3,
-    MapViewSize.max => true,
-  };
-}
-
-MapViewSize mapViewSizeFor({
-  required double windowWidth,
-  required double displayWidth,
-}) {
-  if (displayWidth <= 0 || displayWidth < windowWidth) {
-    if (windowWidth < 1150) return MapViewSize.small;
-    if (windowWidth < 1600) return MapViewSize.medium;
-    return MapViewSize.max;
-  }
-  final share = windowWidth / displayWidth;
-  if (share <= 0.55) return MapViewSize.small;
-  if (share <= 0.80) return MapViewSize.medium;
-  return MapViewSize.max;
-}
-
-/// The display's width in the window's logical pixels. The Linux embedder
-/// reports Display.size already logical (a 3840 px screen at scale 2 gives
-/// 1920 and ratio 2), other platforms physical.
-double displayWidthIn(Size size, double ratio, TargetPlatform platform) =>
-    platform == TargetPlatform.linux || ratio <= 0
-    ? size.width
-    : size.width / ratio;
-
-double mapDisplayWidthOf(BuildContext context) {
-  final platform = defaultTargetPlatform;
-  if (platform != TargetPlatform.linux && platform != TargetPlatform.macOS) {
-    return 0; // desktop only; the widths decide
-  }
-  final display = View.of(context).display;
-  return displayWidthIn(display.size, display.devicePixelRatio, platform);
-}
 
 /// A map that fits its window registers here how to fit again.
 final mapFit = Expando<VoidCallback>('mapFit');
 
 /// Whether the user has zoomed a controller away from its fitted scale.
 final mapUserZoomed = Expando<bool>('mapUserZoomed');
+
+// Keep the area chosen with the zoom controls in scene units. Repeated
+// resizes through either scale limit must not change this reference.
+final _visibleArea = Expando<Size>('mapVisibleArea');
 
 /// A map without its own fit state registers here to clamp and save after zoom.
 final mapClamp = Expando<VoidCallback>('mapClamp');
@@ -89,23 +49,45 @@ void _placeMap(
   if (matrix != controller.value) controller.value = matrix;
 }
 
-/// Reframe on entry, fit or resize. Keep the scrolled position on ordinary
-/// refreshes; a deliberate fit starts a tall map at its top.
+/// AI Map fits the selected cards in both directions. The read-only
+/// System Map keeps its width fit and vertical scrolling.
+double _fitScale(MapFrame frame) => math
+    .min(
+      frame.viewport.width / (frame.bounds.width + 32),
+      frame.viewport.height / (frame.bounds.height + 16),
+    )
+    .clamp(0.0, 1.0);
+
+/// Reframe after layout, keeping the previous centre during manual zoom.
 void frameMap(
   TransformationController controller,
   MapFrame frame, {
   bool reset = false,
+  bool fitHeight = false,
 }) {
+  if (frame.viewport.isEmpty) return;
   final old = mapFrame[controller];
   if (!reset && old == frame) return;
   mapFrame[controller] = frame;
   // A supplied controller can already carry a requested scale (e.g. the
   // benchmark). Once auto-fitting, keep fitting across remounts.
+  if (reset) {
+    mapUserZoomed[controller] = false;
+    _visibleArea[controller] = null;
+  }
   mapUserZoomed[controller] ??= controller.value.entry(0, 0) != 1;
-  final zoomed = mapUserZoomed[controller] == true && !reset;
-  final scale = zoomed
-      ? controller.value.entry(0, 0)
-      : (frame.viewport.width / (frame.bounds.width + 32)).clamp(.3, 1.0);
+  final zoomed = mapUserZoomed[controller] == true;
+  final width = frame.viewport.width;
+  final double scale = switch ((zoomed, _visibleArea[controller])) {
+    (false, _) when fitHeight => _fitScale(frame),
+    (false, _) => (width / (frame.bounds.width + 32)).clamp(.3, 1.0),
+    (true, final area?) =>
+      math
+          .min(width / area.width, frame.viewport.height / area.height)
+          .clamp(math.min(.3, _fitScale(frame)), 2.0)
+          .toDouble(),
+    (true, null) => controller.value.entry(0, 0),
+  };
   final now = controller.value.getTranslation();
   var offset = reset ? Offset.zero : Offset(now.x, now.y);
   if (!reset && old != null && old.viewport != frame.viewport) {
@@ -125,20 +107,28 @@ void scrollMap(TransformationController controller, Offset delta) {
   );
 }
 
-/// Zoom on the map itself: the mouse wheel scrolls it, these buttons and
-/// Ctrl+Plus / Ctrl+Minus / Ctrl+0 zoom it (within 30–200 %).
+/// Small touchpad deltas give small steps. Opposite ticks cancel each other.
+void zoomMapByWheel(TransformationController controller, double dy) {
+  zoomMap(controller, math.pow(1.25, (-dy / 100).clamp(-1, 1)).toDouble());
+}
+
+/// Toolbar, mouse and keyboard zoom around the same viewport centre.
 void zoomMap(TransformationController controller, double factor) {
   if (factor == 0) {
     mapUserZoomed[controller] = false;
+    _visibleArea[controller] = null;
     final fit = mapFit[controller];
     fit == null ? controller.value = Matrix4.identity() : fit();
     mapClamp[controller]?.call();
     return;
   }
-  mapUserZoomed[controller] = true;
   final scale = controller.value.entry(0, 0); // x scale (no rotation)
-  final next = (scale * factor).clamp(0.3, 2.0);
   final frame = mapFrame[controller];
+  final minimum = frame == null ? .3 : math.min(.3, _fitScale(frame));
+  final next = (scale * factor).clamp(minimum, 2.0);
+  if (next == scale) return;
+  mapUserZoomed[controller] = true;
+  _visibleArea[controller] = frame == null ? null : frame.viewport / next;
   final center = frame?.viewport.center(Offset.zero) ?? Offset.zero;
   final point = controller.toScene(center);
   _placeMap(controller, next, center - point * next);

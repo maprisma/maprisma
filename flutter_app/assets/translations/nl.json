@@ -1862,5 +1862,7 @@
   "Send only this text once to each selected local model. No agents or tools run. Servers may log requests. Remove private data first.": "Alleen deze tekst wordt één keer naar elk geselecteerd lokaal model gestuurd. Er worden geen agents of tools gestart. Servers kunnen verzoeken opslaan. Verwijder eerst privégegevens.",
   "Previous task": "Vorige taak",
   "Invalid text or length": "Ongeldige tekst of lengte",
-  "Choose 2 to 6 distinct provider and model pairs.": "Kies 2 tot 6 verschillende combinaties van aanbieder en model."
+  "Choose 2 to 6 distinct provider and model pairs.": "Kies 2 tot 6 verschillende combinaties van aanbieder en model.",
+  "Zoom with mouse wheel": "Zoomen met het muiswiel",
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Standaard scrol je met het muiswiel. Houd Ctrl ingedrukt om te wisselen tussen scrollen en zoomen. Sleep de achtergrond om de kaart te verschuiven."
 }

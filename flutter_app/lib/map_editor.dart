@@ -111,8 +111,7 @@ class MapEditor extends StatefulWidget {
   final String animate;
   final int lightFps;
 
-  /// The map_layers setting and its change: the filter above the map, and
-  /// the three map views. Null: no filter.
+  /// The column filters above the map. A null selection shows all columns.
   final List<String>? layers;
   final FutureOr<void> Function(List<String>)? onLayers;
 
@@ -132,8 +131,10 @@ class MapEditor extends StatefulWidget {
 }
 
 class _FitState {
-  /// Columns the user turned on although the window's view leaves them out.
-  final forced = <int>{};
+  _FitState(this.layers);
+
+  // Settings can change the selection while the editor is unmounted.
+  List<String>? layers;
   double? scale;
 
   int handledStatusToken = 0;
@@ -147,17 +148,16 @@ class _MapEditorState extends State<MapEditor>
   final _ownTransform = TransformationController();
   TransformationController get _transform => widget.controller ?? _ownTransform;
 
-  /// The map fits the window's width (window resized by hand or by tiling)
-  /// until the user zooms; Ctrl+0 fits it to the window again.
+  /// Resizing preserves the user's chosen span. Ctrl+0 fits all shown columns.
   /// Stored on the controller so opening another view and coming back keeps
   /// the user's zoom.
-  _FitState get _fitState => _fitStates[_transform] ??= _FitState();
+  _FitState get _fitState =>
+      _fitStates[_transform] ??= _FitState(widget.layers);
   bool get _userZoomed => mapUserZoomed[_transform] == true;
   set _userZoomed(bool value) => mapUserZoomed[_transform] = value;
   bool _fitting = false;
 
   List<int> _shownColumns = const [0, 1, 2, 3];
-  MapViewSize _view = MapViewSize.max;
 
   /// The map's width on screen and in scene coordinates: the shown columns
   /// grow to fill the free space and are centred in it. Only with the column
@@ -185,16 +185,12 @@ class _MapEditorState extends State<MapEditor>
     if (next != _detailLevel) _renderChange(() => _detailLevel = next);
   }
 
-  bool _allowed(MapViewSize view, int col) =>
-      view.allows(col) || _fitState.forced.contains(col);
-
-  List<int> _columnsFor(MapViewSize view) {
+  List<int> _columnsForSelection() {
     final layers = widget.layers;
     if (layers == null) return const [0, 1, 2, 3];
     return [
       for (var col = 0; col < mapColumnLayers.length; col++)
-        if (_allowed(view, col) && mapColumnLayers[col].any(layers.contains))
-          col,
+        if (mapColumnLayers[col].any(layers.contains)) col,
     ];
   }
 
@@ -221,17 +217,7 @@ class _MapEditorState extends State<MapEditor>
     // The core shows MCP servers and skills only with agents, and models
     // only with a provider: those columns go and come with them.
     const needs = {0: 1, 3: 2}, needed = {1: 0, 2: 3};
-    final forced = _fitState.forced;
     final next = {...?(_pendingLayers ?? widget.layers)};
-    if (on && !_view.allows(col)) forced.add(col);
-    if (!on && forced.remove(col) && !_view.allows(col)) {
-      // Back to what the window's view shows; the filter stays as it was.
-      setState(() {
-        _pendingSmartMove = null;
-        if (_openSmartColumn == col) _openSmartColumn = null;
-      });
-      return;
-    }
     if (on) {
       next.addAll(mapColumnLayers[col]);
       if (needs[col] case final other?) next.addAll(mapColumnLayers[other]);
@@ -239,7 +225,6 @@ class _MapEditorState extends State<MapEditor>
       next.removeAll(mapColumnLayers[col]);
       if (needed[col] case final other?) {
         next.removeAll(mapColumnLayers[other]);
-        forced.remove(other);
       }
       _pendingSmartMove = null;
       if (_openSmartColumn == col ||
@@ -268,12 +253,17 @@ class _MapEditorState extends State<MapEditor>
     final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
     final layout = _layout;
     if (!mounted || box == null || !box.hasSize || layout == null) return;
+    final state = _fitState;
+    final selectionChanged = !listEquals(state.layers, widget.layers);
+    state.layers = widget.layers;
     _fitting = true;
-    frameMap(_transform, (
-      viewport: box.size,
-      bounds: layout.contentBounds,
-    ), reset: reset);
-    if (!_userZoomed) _fitState.scale = _transform.value.entry(0, 0);
+    frameMap(
+      _transform,
+      (viewport: box.size, bounds: layout.contentBounds),
+      reset: reset || selectionChanged,
+      fitHeight: true,
+    );
+    if (!_userZoomed) state.scale = _transform.value.entry(0, 0);
     _fitting = false;
     _updateDetailLevel();
     if (_pendingSmartPan case final col?) {
@@ -858,7 +848,7 @@ class _MapEditorState extends State<MapEditor>
       key: ValueKey('map-column-$col'),
       visualDensity: VisualDensity.compact,
       label: Text(widget.tr(mapColumnNames[col])),
-      selected: on && _allowed(_view, col),
+      selected: on,
       onSelected: (value) => _toggleColumn(col, value),
     );
   }
@@ -1561,13 +1551,6 @@ class _MapEditorState extends State<MapEditor>
       _layout = null;
       _staticRevision++;
     }
-    // A new window size: fit again, and show the columns that fit.
-    _view = widget.layers == null
-        ? MapViewSize.max
-        : mapViewSizeFor(
-            windowWidth: MediaQuery.sizeOf(context).width,
-            displayWidth: mapDisplayWidthOf(context),
-          );
     if (widget.smartStatusTarget case (
       final token,
       final targetCol,
@@ -1576,11 +1559,7 @@ class _MapEditorState extends State<MapEditor>
       final index = mapSmartColumns.indexWhere((c) => c.$1 == targetCol);
       if (index >= 0) {
         _smartStatusTokens[targetCol] = token;
-        if (!_view.allows(index)) {
-          _fitState.forced.add(index);
-        }
-        final shownAfterForce = _columnsFor(_view);
-        if (!shownAfterForce.contains(index)) {
+        if (!_columnsForSelection().contains(index)) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _toggleColumn(index, true);
           });
@@ -1589,7 +1568,7 @@ class _MapEditorState extends State<MapEditor>
         _pendingSmartPan = index;
       }
     }
-    final shown = _columnsFor(_view);
+    final shown = _columnsForSelection();
     if (!listEquals(shown, _shownColumns)) {
       _shownColumns = shown;
       _layout = null;
@@ -1604,12 +1583,6 @@ class _MapEditorState extends State<MapEditor>
       _smartPrompts[targetCol] = request;
       _openSmartColumn = col;
       _pendingSmartPan = col;
-    } else if (_pendingSmartMove case (
-      final col,
-      _,
-      _,
-    ) when !_allowed(_view, col)) {
-      _pendingSmartMove = null;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fit();
@@ -1760,10 +1733,18 @@ class _MapEditorState extends State<MapEditor>
                       if (event is PointerScrollEvent) {
                         GestureBinding.instance.pointerSignalResolver.register(
                           event,
-                          (e) => scrollMap(
-                            _transform,
-                            (e as PointerScrollEvent).scrollDelta,
-                          ),
+                          (_) {
+                            final delta = event.scrollDelta;
+                            final keys = HardwareKeyboard.instance;
+                            final zoom =
+                                (_saved['wheel_zoom'] == true) !=
+                                keys.isControlPressed;
+                            if (delta.dy != 0 && zoom && !keys.isShiftPressed) {
+                              zoomMapByWheel(_transform, delta.dy);
+                            } else {
+                              scrollMap(_transform, delta);
+                            }
+                          },
                         );
                       }
                     },
@@ -1771,8 +1752,7 @@ class _MapEditorState extends State<MapEditor>
                       key: _viewport,
                       transformationController: _transform,
                       constrained: false,
-                      scaleEnabled:
-                          false, // the wheel scrolls; zoom has its control
+                      scaleEnabled: false, // the listener owns wheel zoom
                       minScale: .3,
                       maxScale: 2,
                       boundaryMargin: const EdgeInsets.all(double.infinity),
@@ -2336,9 +2316,6 @@ class _MapEditorState extends State<MapEditor>
                                               (c) => c.$1 == targetCol,
                                             );
                                         if (index < 0) return;
-                                        if (!_view.allows(index)) {
-                                          _fitState.forced.add(index);
-                                        }
                                         if (!_shownColumns.contains(index)) {
                                           _pendingSmartMove = (
                                             index,
