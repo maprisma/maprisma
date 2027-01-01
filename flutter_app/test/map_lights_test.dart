@@ -213,6 +213,64 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('oversized high-DPI maps cache only the viewport until pan', (
+    tester,
+  ) async {
+    final controller = TransformationController(
+      Matrix4.diagonal3Values(1.25, 1.25, 1)..setTranslationRaw(-200, -250, 0),
+    );
+    const board = Size(1600, 2110);
+    const child = ValueKey('board');
+    Future<void> mount(Size viewport) => tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 2),
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: board.width,
+            maxWidth: board.width,
+            minHeight: board.height,
+            maxHeight: board.height,
+            child: MapStaticCache(
+              enabled: true,
+              viewport: viewport,
+              contentKey: 1,
+              controller: controller,
+              child: const ColoredBox(key: child, color: Colors.blue),
+            ),
+          ),
+        ),
+      ),
+    );
+    await mount(const Size(800, 600));
+    final snapshot = find.byType(SnapshotWidget);
+    final cache = tester.widget<SnapshotWidget>(snapshot).controller;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache.allowSnapshotting, true);
+    expect(tester.getRect(snapshot), const Rect.fromLTWH(160, 200, 640, 480));
+    expect(MediaQuery.devicePixelRatioOf(tester.element(snapshot)), 2.5);
+    expect(tester.getRect(find.byKey(child)), Offset.zero & board);
+    final gesture = await tester.startGesture(const Offset(250, 300));
+    expect(cache.allowSnapshotting, false);
+    controller.value = Matrix4.diagonal3Values(1.25, 1.25, 1)
+      ..setTranslationRaw(-500, -250, 0);
+    await tester.pump();
+    expect(tester.getSize(snapshot), board);
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache.allowSnapshotting, true);
+    expect(tester.getRect(snapshot), const Rect.fromLTWH(400, 200, 640, 480));
+    expect(tester.getRect(find.byKey(child)), Offset.zero & board);
+    // 2796.2 × 3000 pixels fits until the texture width rounds up.
+    await mount(const Size(1398.1, 1500));
+    expect(cache.allowSnapshotting, false);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache.allowSnapshotting, false);
+    expect(tester.getSize(snapshot), board);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
   testWidgets('hover motion retains cache; entering another control thaws it', (
     tester,
   ) async {

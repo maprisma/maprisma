@@ -17,8 +17,12 @@ class MapStaticCache extends StatefulWidget {
     required this.controller,
     required this.child,
     this.contentKey,
+    this.viewport,
   });
   final Object? contentKey;
+
+  /// Clipped viewer size in logical pixels, before undoing the camera zoom.
+  final Size? viewport;
   final bool enabled;
   final TransformationController controller;
   final Widget child;
@@ -31,11 +35,12 @@ class _MapStaticCacheState extends State<MapStaticCache> {
   final _pointers = <int>{};
   Timer? _settle;
   bool _settled = false;
+  bool _cropped = false;
   RenderMouseRegion? _hoverRegion;
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_live);
+    widget.controller.addListener(_cameraChanged);
     _live();
   }
 
@@ -43,6 +48,13 @@ class _MapStaticCacheState extends State<MapStaticCache> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _live();
+  }
+
+  void _cameraChanged() {
+    _live();
+    // Restore full-board hit testing immediately, even during a drag that
+    // already disabled the snapshot before the camera started moving.
+    if (_cropped) setState(() => _cropped = false);
   }
 
   void _live() {
@@ -80,11 +92,12 @@ class _MapStaticCacheState extends State<MapStaticCache> {
   void didUpdateWidget(covariant MapStaticCache old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_live);
-      widget.controller.addListener(_live);
+      old.controller.removeListener(_cameraChanged);
+      widget.controller.addListener(_cameraChanged);
     }
     if (old.controller != widget.controller ||
         old.enabled != widget.enabled ||
+        old.viewport != widget.viewport ||
         widget.contentKey == null ||
         old.contentKey != widget.contentKey) {
       _live();
@@ -93,7 +106,7 @@ class _MapStaticCacheState extends State<MapStaticCache> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_live);
+    widget.controller.removeListener(_cameraChanged);
     _settle?.cancel();
     _snapshot.dispose();
     super.dispose();
@@ -112,15 +125,39 @@ class _MapStaticCacheState extends State<MapStaticCache> {
       );
       // Use full resolution even for close zoom when the texture still fits.
       final ratio = media.devicePixelRatio * zoom;
-      final fits =
-          constraints.maxWidth * ratio <= 8192 &&
-          constraints.maxHeight * ratio <= 8192 &&
-          constraints.maxWidth * constraints.maxHeight * ratio * ratio <=
-              8 * 1024 * 1024;
+      final board = Offset.zero & constraints.biggest;
+
+      bool fits(Rect rect) {
+        final width = rect.width * ratio;
+        final height = rect.height * ratio;
+        return !rect.isEmpty &&
+            width <= 8192 &&
+            height <= 8192 &&
+            width.ceil() * height.ceil() <= 8 * 1024 * 1024;
+      }
+
+      // Large maps can exceed the texture limit while the visible slice
+      // still fits at native resolution. The editor only pans and zooms.
+      var capture = board;
+      final viewport = widget.viewport;
+      if (_settled &&
+          viewport != null &&
+          !fits(board) &&
+          zoom > 0 &&
+          m[0] == zoom &&
+          m[5] == zoom &&
+          m[1] == 0 &&
+          m[4] == 0) {
+        final topLeft = widget.controller.toScene(Offset.zero);
+        final visible = board.intersect(topLeft & (viewport / zoom));
+        if (fits(visible)) capture = visible;
+      }
+      _cropped = capture != board;
+
       // This controller only invalidates RenderSnapshotWidget paint; it never
       // schedules a widget build. LayoutBuilder is where the pixel budget is known.
       _snapshot.allowSnapshotting =
-          _settled && widget.enabled && fits && _pointers.isEmpty;
+          _settled && widget.enabled && fits(capture) && _pointers.isEmpty;
       return MouseRegion(
         onExit: (_) {
           _hoverRegion = null;
@@ -150,15 +187,38 @@ class _MapStaticCacheState extends State<MapStaticCache> {
               return KeyEventResult.ignored;
             },
             child: RepaintBoundary(
-              child: MediaQuery(
-                data: media.copyWith(devicePixelRatio: ratio),
-                child: SnapshotWidget(
-                  controller: _snapshot,
-                  autoresize: true,
-                  mode: SnapshotMode.permissive,
-                  // Child layout still sees the real display metrics.
-                  child: MediaQuery(data: media, child: widget.child),
-                ),
+              // Keep the widget tree and child constraints stable when the
+              // capture changes. Opposite offsets preserve scene coordinates.
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fromRect(
+                    rect: capture,
+                    child: MediaQuery(
+                      data: media.copyWith(devicePixelRatio: ratio),
+                      child: SnapshotWidget(
+                        controller: _snapshot,
+                        autoresize: true,
+                        mode: SnapshotMode.permissive,
+                        child: MediaQuery(
+                          data: media,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                left: -capture.left,
+                                top: -capture.top,
+                                width: board.width,
+                                height: board.height,
+                                child: widget.child,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

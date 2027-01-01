@@ -1688,6 +1688,12 @@ class _MapEditorState extends State<MapEditor>
     // A selection grays out what is not part of it; pins stay, as they do not
     // count as a selection and are lit themselves.
     final dimming = _selected.any(layout.boxes.containsKey);
+    const toolbarHeight = 48.0;
+    const toolbarGap = 8.0;
+    final viewport = Size(
+      vw,
+      constraints.maxHeight - toolbarHeight - toolbarGap,
+    );
     return Focus(
       autofocus: true,
       onKeyEvent: (_, event) {
@@ -1702,7 +1708,7 @@ class _MapEditorState extends State<MapEditor>
       child: Column(
         children: [
           SizedBox(
-            height: 48,
+            height: toolbarHeight,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
@@ -1744,7 +1750,7 @@ class _MapEditorState extends State<MapEditor>
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: toolbarGap),
           Expanded(
             child: Stack(
               children: [
@@ -1779,6 +1785,7 @@ class _MapEditorState extends State<MapEditor>
                             Positioned.fill(
                               child: MapStaticCache(
                                 enabled: flowing,
+                                viewport: viewport,
                                 contentKey: _staticRevision,
                                 controller: _transform,
                                 child: Stack(
