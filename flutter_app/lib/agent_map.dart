@@ -255,6 +255,8 @@ class AgentMap extends StatelessWidget {
         .toDouble();
     final colors = Theme.of(context).colorScheme;
     final threeD = map3dEnabled(savedLayout);
+    final cards3d = map3dCardsEnabled(savedLayout);
+    final groups3d = map3dGroupCardsEnabled(savedLayout);
 
     Widget buildCanvas({
       required double colWidth,
@@ -315,7 +317,7 @@ class AgentMap extends StatelessWidget {
                         group: groups[col],
                         onAdd: onAdd,
                         tr: tr,
-                        threeD: threeD,
+                        threeD: groups3d,
                         onExpand: () => onExpandGroup?.call(col),
                       ),
               ),
@@ -329,7 +331,7 @@ class AgentMap extends StatelessWidget {
                   button: onNode != null || node['kind'] == 'agent',
                   label: node['label'] as String,
                   child: Map3dBlock(
-                    enabled: threeD,
+                    enabled: cards3d,
                     radius: corners(context),
                     inset: 4.0,
                     faceColor: node['dim'] == true

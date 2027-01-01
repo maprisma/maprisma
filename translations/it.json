@@ -4701,5 +4701,8 @@
   "Invalid text or length": "Testo o lunghezza non validi",
   "Choose 2 to 6 distinct provider and model pairs.": "Scegli da 2 a 6 combinazioni diverse di fornitore e modello.",
   "Zoom with mouse wheel": "Zoom con la rotellina del mouse",
-  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Di solito la rotellina scorre la mappa. Tieni premuto Ctrl per passare dallo scorrimento allo zoom e viceversa. Trascina lo sfondo per spostare la mappa."
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Di solito la rotellina scorre la mappa. Tieni premuto Ctrl per passare dallo scorrimento allo zoom e viceversa. Trascina lo sfondo per spostare la mappa.",
+  "3D cards": "Schede 3D",
+  "3D group cards": "Schede di gruppo 3D",
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Sui PC più lenti o senza accelerazione GPU, disattiva entrambi gli effetti 3D delle schede per spostare la mappa in modo più fluido. Le luci di attività sulle linee restano invariate."
 }

@@ -1864,5 +1864,8 @@
   "Invalid text or length": "Ungültiger Text oder ungültige Länge",
   "Choose 2 to 6 distinct provider and model pairs.": "Wähle 2 bis 6 verschiedene Kombinationen aus Anbieter und Modell.",
   "Zoom with mouse wheel": "Mit dem Mausrad zoomen",
-  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Standardmäßig scrollt das Mausrad. Halte Strg gedrückt, um zwischen Scrollen und Zoomen zu wechseln. Ziehe den Hintergrund, um die Ansicht zu verschieben."
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Standardmäßig scrollt das Mausrad. Halte Strg gedrückt, um zwischen Scrollen und Zoomen zu wechseln. Ziehe den Hintergrund, um die Ansicht zu verschieben.",
+  "3D cards": "3D-Karten",
+  "3D group cards": "3D-Gruppenkarten",
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Auf langsameren PCs oder ohne GPU-Beschleunigung kannst du beide 3D-Karteneffekte ausschalten, damit sich die Karte flüssiger verschieben lässt. Die Aktivitätslichter auf den Linien bleiben unverändert."
 }

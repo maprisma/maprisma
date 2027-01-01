@@ -1864,5 +1864,8 @@
   "Invalid text or length": "Texto ou tamanho inválido",
   "Choose 2 to 6 distinct provider and model pairs.": "Escolha de 2 a 6 combinações diferentes de fornecedor e modelo.",
   "Zoom with mouse wheel": "Zoom com a roda do rato",
-  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Por predefinição, a roda desloca o mapa. Mantenha Ctrl premido para alternar entre deslocamento e zoom. Arraste o fundo para mover o mapa."
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Por predefinição, a roda desloca o mapa. Mantenha Ctrl premido para alternar entre deslocamento e zoom. Arraste o fundo para mover o mapa.",
+  "3D cards": "Cartões 3D",
+  "3D group cards": "Cartões de grupo 3D",
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Em computadores mais lentos ou sem aceleração por GPU, desative ambos os efeitos 3D dos cartões para deslocar o mapa com mais fluidez. As luzes de atividade nas linhas mantêm-se inalteradas."
 }

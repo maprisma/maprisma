@@ -905,6 +905,9 @@ class _MapEditorState extends State<MapEditor>
         : missing
         ? colors.surfaceContainerLowest
         : colors.surfaceContainer;
+    // The title menu and bottom pin share a column at the card's right edge.
+    const cardInset = 8.0;
+    const actionWidth = 40.0;
     final pins = (_saved['pins'] as List? ?? []);
     final command = id.startsWith('agent:') ? id.substring(6) : '';
     final activity = (widget.graph['activity'] as Map?)?[command] as Map?;
@@ -1053,7 +1056,7 @@ class _MapEditorState extends State<MapEditor>
                               onSecondaryTap: () =>
                                   widget.onMenu?.call(context, node),
                               child: Padding(
-                                padding: const EdgeInsets.all(8),
+                                padding: const EdgeInsets.all(cardInset),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -1184,6 +1187,13 @@ class _MapEditorState extends State<MapEditor>
                                                 ),
                                           ),
                                         PopupMenuButton<String>(
+                                          style: const ButtonStyle(
+                                            fixedSize: WidgetStatePropertyAll(
+                                              Size.fromWidth(actionWidth),
+                                            ),
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
                                           tooltip: widget.tr('Actions'),
                                           onOpened: () => _menuOpen = true,
                                           onCanceled: () =>
@@ -1497,7 +1507,8 @@ class _MapEditorState extends State<MapEditor>
                           ),
                         ),
                         Positioned(
-                          right: 4,
+                          right: cardInset,
+                          width: actionWidth,
                           bottom: 4,
                           child: IconButton(
                             key: ValueKey('pin-$id'),
@@ -1540,6 +1551,8 @@ class _MapEditorState extends State<MapEditor>
 
   Widget _buildEditor(BuildContext context, BoxConstraints constraints) {
     final threeD = map3dEnabled(_saved);
+    final cards3d = map3dCardsEnabled(_saved);
+    final groups3d = map3dGroupCardsEnabled(_saved);
     final usedOnly = {...(_saved['used_only'] as List? ?? []).cast<String>()};
     final vw = constraints.maxWidth.isFinite && constraints.maxWidth > 0
         ? constraints.maxWidth
@@ -1830,6 +1843,7 @@ class _MapEditorState extends State<MapEditor>
                                                     _saved['dim_lines'] !=
                                                     false,
                                                 threeD: threeD,
+                                                groups3d: groups3d,
                                               ),
                                             ),
                                           ),
@@ -1857,7 +1871,7 @@ class _MapEditorState extends State<MapEditor>
                                                   _setPriority(i, enabled),
                                               onAdd: widget.onAdd,
                                               tr: widget.tr,
-                                              threeD: threeD,
+                                              threeD: groups3d,
                                               onExpand: () =>
                                                   widget.onExpandGroup?.call(i),
                                             ),
@@ -2096,7 +2110,7 @@ class _MapEditorState extends State<MapEditor>
                                         id,
                                         layout,
                                         lit,
-                                        threeD: threeD,
+                                        threeD: cards3d,
                                         dimmed:
                                             !lit.contains(id) &&
                                             (dimming ||
@@ -2486,7 +2500,8 @@ class _MapPaint extends CustomPainter {
     this.radius,
     this.lineColors, {
     this.fadedLines = true,
-    this.threeD = true,
+    required this.threeD,
+    required this.groups3d,
   });
   final MapLayout layout;
 
@@ -2510,8 +2525,9 @@ class _MapPaint extends CustomPainter {
   /// selection are not drawn at all.
   final bool fadedLines;
 
-  /// Settings › Map › 3D map layout: extruded cards, cables and stage grid.
+  /// The stage and cables keep their styling when group cards are flat.
   final bool threeD;
+  final bool groups3d;
   final Set<String> pinned;
   @override
   void paint(Canvas canvas, Size size) {
@@ -2530,7 +2546,7 @@ class _MapPaint extends CustomPainter {
     for (final card in layout.cards.values) {
       final shape = RRect.fromRectAndRadius(card.rect, Radius.circular(radius));
       inside.addRRect(shape);
-      if (threeD) {
+      if (groups3d) {
         paintMap3dCard(
           canvas,
           card.rect,

@@ -1885,6 +1885,9 @@ KEYS = (
     "Choose 2 to 6 distinct provider and model pairs.",
     "Zoom with mouse wheel",
     "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.",
+    "3D cards",
+    "3D group cards",
+    "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.",
 )
 
 

@@ -5,6 +5,12 @@ import 'package:material_ui/material_ui.dart';
 /// Whether Settings › Map › 3D map layout is active (on by default).
 bool map3dEnabled(Map? saved) => saved?['three_d'] != false;
 
+bool map3dCardsEnabled(Map? saved) =>
+    map3dEnabled(saved) && saved?['three_d_cards'] != false;
+
+bool map3dGroupCardsEnabled(Map? saved) =>
+    map3dEnabled(saved) && saved?['three_d_group_cards'] != false;
+
 /// Column-tiered 3D extrusion depth: Agents stand proudest in the middle,
 /// flanked by Providers and the outer tool/model columns.
 Offset map3dColumnDepth(int column) => switch (column) {

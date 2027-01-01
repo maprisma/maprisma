@@ -79,6 +79,35 @@ void main() {
     await tester.tap(map3d);
     expect(layout['three_d'], isTrue);
 
+    await tester.pumpWidget(view());
+    final cards = find.byKey(const ValueKey('map-3d-cards'));
+    final groups = find.byKey(const ValueKey('map-3d-group-cards'));
+    SwitchListTile tile(Finder f) => tester.widget<SwitchListTile>(f);
+    Future<void> toggleDepth(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpWidget(view());
+    }
+
+    expect(tile(cards).value, isTrue);
+    expect(tile(groups).value, isTrue);
+    expect(find.textContaining('without GPU acceleration'), findsOneWidget);
+    await toggleDepth(cards);
+    expect(layout['three_d_cards'], isFalse);
+    expect(tile(groups).value, isTrue);
+    await toggleDepth(map3d);
+    expect(tile(cards).onChanged, isNull);
+    expect(tile(groups).onChanged, isNull);
+    await toggleDepth(map3d);
+    expect(tile(cards).value, isFalse);
+    expect(tile(groups).value, isTrue);
+    await toggleDepth(groups);
+    expect(layout['three_d_group_cards'], isFalse);
+    expect(layout['three_d_cards'], isFalse);
+    expect(layout['three_d'], isTrue);
+    expect(layout['dim_lines'], isFalse);
+
     final wheel = find.byKey(const ValueKey('map-wheel-zoom'));
     await tester.scrollUntilVisible(wheel, -250, scrollable: settingsList);
     await tester.ensureVisible(wheel);

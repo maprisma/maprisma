@@ -11,6 +11,7 @@ import 'topic_summaries_switch.dart';
 import 'window_popup.dart';
 import 'app_theme.dart';
 import 'skin.dart';
+import 'map_3d.dart';
 import 'map_layout.dart'
     show
         mapColor,
@@ -905,6 +906,8 @@ class SettingsView extends StatelessWidget {
       'skills': 'Skills',
     };
     final enabled = (settings['map_layers'] as List).cast<String>();
+    final mapLayout = settings['flutter_map_layout'] as Map?;
+    final threeD = map3dEnabled(mapLayout);
     _log = [];
     final List<Widget> items;
     final List<Object> log;
@@ -1605,8 +1608,7 @@ class SettingsView extends StatelessWidget {
               'The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.',
             ),
           ),
-          value:
-              (settings['flutter_map_layout'] as Map?)?['wheel_zoom'] == true,
+          value: mapLayout?['wheel_zoom'] == true,
           onChanged: busy || onMapLayout == null
               ? null
               : (on) => onMapLayout!((latest) => {...latest, 'wheel_zoom': on}),
@@ -1620,12 +1622,44 @@ class SettingsView extends StatelessWidget {
               'Raised cards, layered boxes, shadowed lines and a depth grid. Off: flat map.',
             ),
           ),
-          value:
-              (settings['flutter_map_layout'] as Map? ?? const {})['three_d'] !=
-              false,
+          value: threeD,
           onChanged: busy || onMapLayout == null
               ? null
               : (on) => onMapLayout!((latest) => {...latest, 'three_d': on}),
+        ),
+        for (final (key, field, title, active) in [
+          (
+            'map-3d-cards',
+            'three_d_cards',
+            _t('3D cards'),
+            map3dCardsEnabled(mapLayout),
+          ),
+          (
+            'map-3d-group-cards',
+            'three_d_group_cards',
+            _t('3D group cards'),
+            map3dGroupCardsEnabled(mapLayout),
+          ),
+        ])
+          SwitchListTile(
+            key: ValueKey(key),
+            contentPadding: const EdgeInsetsDirectional.only(
+              start: AppSpace.md,
+            ),
+            title: Text(title),
+            value: active,
+            onChanged: !threeD || busy || onMapLayout == null
+                ? null
+                : (on) => onMapLayout!((latest) => {...latest, field: on}),
+          ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: AppSpace.md),
+          child: Text(
+            _t(
+              'On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ),
         const SizedBox(height: 8),
         ..._columnWidthRows(),

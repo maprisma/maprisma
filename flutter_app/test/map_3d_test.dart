@@ -25,6 +25,22 @@ class _RecordingCanvas implements Canvas {
   }
 }
 
+void checkBlocks(WidgetTester tester, bool cards, bool groups) {
+  final headers = find.descendant(
+    of: find.byType(MapGroupCard),
+    matching: find.byType(Map3dBlock),
+  );
+  final groupBlocks = tester.widgetList<Map3dBlock>(headers).toSet();
+  final nodes = tester
+      .widgetList<Map3dBlock>(find.byType(Map3dBlock))
+      .toSet()
+      .difference(groupBlocks);
+  expect(groupBlocks, isNotEmpty);
+  expect(nodes, isNotEmpty);
+  expect(groupBlocks.map((b) => b.enabled), everyElement(groups));
+  expect(nodes.map((b) => b.enabled), everyElement(cards));
+}
+
 void main() {
   test('map3dEnabled defaults to true and respects three_d: false', () {
     expect(map3dEnabled(null), isTrue);
@@ -158,6 +174,52 @@ void main() {
         isNotEmpty,
       );
 
+      // Changing either type of card leaves the cables and moving lights intact.
+      for (final (cards, groups) in [
+        (false, true),
+        (true, false),
+        (false, false),
+        (true, true),
+      ]) {
+        await tester.pumpWidget(
+          buildEditor({'three_d_cards': cards, 'three_d_group_cards': groups}),
+        );
+        await tester.pump();
+        checkBlocks(tester, cards, groups);
+        for (final id in ['agent:b', 'runtime:s']) {
+          final node = find.byKey(ValueKey('map-node-$id'));
+          final menu = find.descendant(
+            of: node,
+            matching: find.byType(PopupMenuButton<String>),
+          );
+          final pin = find.byKey(ValueKey('pin-$id'));
+          expect(
+            tester.getCenter(pin).dx,
+            closeTo(tester.getCenter(menu).dx, .01),
+          );
+          expect(
+            tester.getCenter(pin).dy,
+            greaterThan(tester.getCenter(menu).dy),
+          );
+        }
+        final canvas = _RecordingCanvas();
+        mapPainter().paint(canvas, const Size(1600, 900));
+        expect(canvas.circles, canvas3d.circles);
+        expect(
+          canvas.lines,
+          groups ? equals(canvas3d.lines) : lessThan(canvas3d.lines),
+        );
+        expect(canvas.lines, greaterThan(10));
+        final lights = tester.widget<MapLightLayer>(
+          find.byType(MapLightLayer).first,
+        );
+        expect(lights.threeD, isTrue);
+        expect(lightSprite()?.width, 48);
+        final phase = lights.clock.value;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(lights.clock.value, isNot(phase));
+      }
+
       // Box selection and connection gestures stay pixel-accurate in 3D mode.
       await tester.tap(find.text('agent:b'));
       await tester.pump();
@@ -207,6 +269,12 @@ void main() {
         body: AgentMap(
           graph: graph,
           savedLayout: saved,
+          groups: MapGroup.fromGraph(graph, const [
+            'Tools',
+            'Agents',
+            'Providers',
+            'Models',
+          ]),
           onAgent: (_) {},
           tr: (s) => s,
         ),
@@ -224,7 +292,19 @@ void main() {
       findsWidgets,
     );
 
-    await tester.pumpWidget(board(const {'three_d': false}));
+    await tester.pumpWidget(board(const {'three_d_cards': false}));
+    await tester.pump();
+    checkBlocks(tester, false, true);
+    await tester.pumpWidget(board(const {'three_d_group_cards': false}));
+    await tester.pump();
+    checkBlocks(tester, true, false);
+    await tester.pumpWidget(
+      board(const {
+        'three_d': false,
+        'three_d_group_cards': true,
+        'three_d_cards': true,
+      }),
+    );
     await tester.pump();
     expect(
       find.byWidgetPredicate(

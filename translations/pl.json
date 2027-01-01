@@ -4782,5 +4782,8 @@
   "Invalid text or length": "Nieprawidłowy tekst lub długość",
   "Choose 2 to 6 distinct provider and model pairs.": "Wybierz od 2 do 6 różnych par dostawcy i modelu.",
   "Zoom with mouse wheel": "Powiększanie kółkiem myszy",
-  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Domyślnie kółko przewija mapę. Przytrzymaj Ctrl, aby przełączyć między przewijaniem a zmianą skali. Przeciągnij tło, aby przesunąć mapę."
+  "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Domyślnie kółko przewija mapę. Przytrzymaj Ctrl, aby przełączyć między przewijaniem a zmianą skali. Przeciągnij tło, aby przesunąć mapę.",
+  "3D cards": "Karty 3D",
+  "3D group cards": "Karty grup 3D",
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Na wolniejszych komputerach lub bez akceleracji GPU wyłącz oba efekty 3D kart, aby płynniej przesuwać mapę. Wskaźniki aktywności na liniach pozostaną bez zmian."
 }
