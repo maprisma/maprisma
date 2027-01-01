@@ -122,7 +122,9 @@ def files_of(tree: dict, skill_id: str) -> tuple[str, list]:
         folders = [""]                       # a repository that is one skill
     if not folders:
         raise ValueError(f"no folder {skill_id} with a SKILL.md")
-    folder = min(folders, key=len)
+    if len(folders) != 1:
+        raise ValueError("Ambiguous skill folder")
+    folder = folders[0]
     prefix = folder + "/" if folder else ""
     files, total = [], 0
     for entry in entries:
@@ -136,6 +138,8 @@ def files_of(tree: dict, skill_id: str) -> tuple[str, list]:
         if any(p in ("", ".", "..") or not _PART.fullmatch(p) for p in parts) or len(parts) > 8:
             continue
         size = v if isinstance(v := entry.get("size"), int) and not isinstance(v, bool) else MAX_FILE + 1
+        if size < 0:
+            raise ValueError(f"{inner} has an invalid size")
         if size > MAX_FILE:
             raise ValueError(f"{inner} is too large")
         blob = entry.get("sha")
@@ -175,7 +179,7 @@ def fetch(skill: Skill) -> list:
     for inner, path, size, executable, blob in files:
         url = RAW.format(repo=skill.repo, ref=commit, path=urllib.parse.quote(path))
         data = _get(url, max(size, 1) + 1024, "*/*")
-        if blob_id(data) != blob:
+        if len(data) != size or blob_id(data) != blob:
             raise ValueError(f"{inner} is not the file of commit {commit[:12]}; nothing was added")
         result.append((inner, data, executable))
     skill.commit = commit

@@ -469,47 +469,56 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
-  testWidgets(
-    'Discover opens from the map and returns to the search before leaving',
-    (tester) async {
-      final dir = await mountApp(tester);
-      await settleService(tester);
-      await tester.tap(find.byKey(const ValueKey('discover-open')));
-      await settleService(tester);
-      await tester.enterText(
-        find.byKey(const ValueKey('discover-search')),
-        'invoices',
-      );
-      await settleService(tester);
-      await tester.tap(find.text('Filesystem'));
-      await settleService(tester);
-      expect(find.text('Check setup online'), findsOneWidget);
-      expect(
-        requests(dir).where(
-          (q) => [
-            'mcp.search',
-            'mcp.catalog',
-            'skills.web_search',
-          ].contains(q['method']),
-        ),
-        isEmpty,
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await settleService(tester);
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('discover-search')))
-            .controller!
-            .text,
-        'invoices',
-      );
-      expect(find.text('Check setup online'), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await settleService(tester);
-      expect(find.byKey(const ValueKey('discover-search')), findsNothing);
-      await unmountApp(tester);
-    },
-  );
+  for (final narrow in [false, true]) {
+    testWidgets(
+      'Discover opens from the map and returns to the search before leaving (${narrow ? 'narrow' : 'wide'})',
+      (tester) async {
+        final dir = await mountApp(tester);
+        if (narrow) {
+          tester.view.physicalSize = const Size(600, 820);
+          await settleService(tester);
+          await tester.tap(find.byKey(const ValueKey('header-more')));
+          await settleService(tester);
+          await tester.tap(find.text('Discover'));
+        } else {
+          await tester.tap(find.byKey(const ValueKey('discover-open')));
+        }
+        await settleService(tester);
+        await tester.enterText(
+          find.byKey(const ValueKey('discover-search')),
+          'invoices',
+        );
+        await settleService(tester);
+        await tester.tap(find.text('Filesystem'));
+        await settleService(tester);
+        expect(find.text('Check setup online'), findsOneWidget);
+        expect(
+          requests(dir).where(
+            (q) => [
+              'mcp.search',
+              'mcp.catalog',
+              'skills.web_search',
+            ].contains(q['method']),
+          ),
+          isEmpty,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settleService(tester);
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const ValueKey('discover-search')))
+              .controller!
+              .text,
+          'invoices',
+        );
+        expect(find.text('Check setup online'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settleService(tester);
+        expect(find.byKey(const ValueKey('discover-search')), findsNothing);
+        await unmountApp(tester);
+      },
+    );
+  }
 
   setUp(() {
     tuneDelay = const Duration(milliseconds: 10);

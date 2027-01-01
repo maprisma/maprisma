@@ -19,14 +19,14 @@ final _tree = {
       'path': 'skills/pdf/SKILL.md',
       'type': 'blob',
       'mode': '100644',
-      'size': 40,
+      'size': _skillMd.length,
       'sha': gitBlobId(_skillMd),
     },
     {
       'path': 'skills/pdf/scripts/run.sh',
       'type': 'blob',
       'mode': '100755',
-      'size': 10,
+      'size': _runSh.length,
       'sha': gitBlobId(_runSh),
     },
     {'path': 'skills/pdf/link', 'type': 'blob', 'mode': '120000', 'size': 4},
@@ -86,6 +86,90 @@ void main() {
       result,
     );
   }
+
+  Map<String, Object> blob(String path, int size) => {
+    'path': path,
+    'type': 'blob',
+    'mode': '100644',
+    'size': size,
+    'sha': gitBlobId(_skillMd),
+  };
+
+  Future<Map<String, dynamic>> snapshot(List<Map<String, Object>> entries) =>
+      fetchSkill(
+        'someone/skills',
+        'pdf',
+        staging,
+        posix,
+        get: (url, limit, accept) async {
+          if (url.contains('/git/trees/')) {
+            return utf8.encode(jsonEncode({'tree': entries}));
+          }
+          return _get(url, limit, accept);
+        },
+      );
+
+  test(
+    'duplicate skill slugs fail before downloading in either order',
+    () async {
+      for (final second in ['other', 'nested/other']) {
+        final entries = [
+          blob('first/pdf/SKILL.md', 1),
+          blob('$second/pdf/SKILL.md', 1),
+        ];
+        for (final order in [entries, entries.reversed.toList()]) {
+          await expectLater(snapshot(order), throwsFormatException);
+        }
+      }
+      expect(_urls, everyElement(commitUrl('someone/skills')));
+    },
+  );
+
+  test('rejects negative and oversized files and enforces the total limit', () {
+    for (final size in [-1, maxFile + 1]) {
+      expect(
+        () => skillFiles({
+          'tree': [blob('pdf/SKILL.md', size)],
+        }, 'pdf'),
+        throwsFormatException,
+      );
+    }
+    final entries = [
+      blob('pdf/SKILL.md', maxFile),
+      for (var i = 1; i < maxTotal ~/ maxFile; i++) blob('pdf/$i', maxFile),
+    ];
+    expect(skillFiles({'tree': entries}, 'pdf').$2, hasLength(entries.length));
+    entries.add(blob('pdf/extra', 1));
+    expect(() => skillFiles({'tree': entries}, 'pdf'), throwsFormatException);
+  });
+
+  test(
+    'checks exact size even for a correct blob, staging nothing on failure',
+    () async {
+      for (final delta in [-1, 1]) {
+        await expectLater(
+          snapshot([
+            blob('skills/pdf/SKILL.md', _skillMd.length),
+            {
+              ...blob('skills/pdf/scripts/run.sh', _runSh.length + delta),
+              'sha': gitBlobId(_runSh),
+            },
+          ]),
+          throwsFormatException,
+        );
+        expect(Directory(staging).existsSync(), isFalse);
+      }
+      _servedRunSh = [];
+      final fetched = await snapshot([
+        blob('skills/pdf/SKILL.md', _skillMd.length),
+        {...blob('skills/pdf/scripts/run.sh', 0), 'sha': gitBlobId([])},
+      ]);
+      expect(
+        File((fetched['files'] as List).last[1] as String).lengthSync(),
+        0,
+      );
+    },
+  );
 
   test('fetched into staging, written by the worker, undone', () async {
     final (plan, result) = await fetched();
@@ -397,7 +481,7 @@ void main() {
   });
 
   test('a file of another version is refused', () async {
-    _servedRunSh = utf8.encode('echo changed\n'); // the branch moved meanwhile
+    _servedRunSh = utf8.encode('echo no\n'); // the branch moved meanwhile
     await expectLater(
       fetchSkill('someone/skills', 'pdf', staging, posix, get: _get),
       throwsA(isA<FormatException>()),

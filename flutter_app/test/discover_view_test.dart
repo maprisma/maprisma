@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/discover_view.dart';
@@ -15,6 +17,7 @@ void main() {
     DiscoverPreview? preview,
     Set<String> editorAgents = const {},
     double width = 1180,
+    Map<String, dynamic> strings = const {},
     double scale = 1,
     Map<String, dynamic> data = const {},
   }) async {
@@ -29,7 +32,7 @@ void main() {
             child: DiscoverView(
               data: data,
               editorAgents: editorAgents,
-              tr: (s) => s,
+              tr: (s) => strings[s] as String? ?? s,
               busy: false,
               call: (method, params) async {
                 calls.add((method, params));
@@ -64,6 +67,80 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  for (final code in ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt']) {
+    testWidgets('the invoice example finds only Filesystem in $code', (
+      tester,
+    ) async {
+      final strings =
+          jsonDecode(File('assets/translations/$code.json').readAsStringSync())
+              as Map<String, dynamic>;
+      await mount(tester, strings: strings);
+      final example = (strings['invoices'] as String).toLowerCase();
+      await tester.enterText(find.byKey(field), example);
+      await tester.pumpAndSettle();
+      expect(find.text('Filesystem'), findsOneWidget);
+      expect(find.text('Time'), findsNothing);
+      expect(find.byType(Card), findsOneWidget);
+      expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
+    });
+  }
+
+  testWidgets('partial names and saved paths still match, saved items first', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      data: {
+        'mcp': [
+          {
+            'name': 'Accounts',
+            'id': 'accounts',
+            'target': '/records/myinvoices',
+            'agents': [],
+          },
+        ],
+      },
+    );
+    await tester.enterText(find.byKey(field), 'invoi');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Accounts')).dy,
+      lessThan(tester.getTopLeft(find.text('Filesystem')).dy),
+    );
+  });
+
+  testWidgets('same skill in two repositories can be selected independently', (
+    tester,
+  ) async {
+    const repos = ['demo/first', 'demo/second'];
+    await mount(
+      tester,
+      width: 600,
+      run: (method, params) async => method == 'skills.web_search'
+          ? {
+              'skills': [
+                for (final repo in repos)
+                  {'name': 'PDF', 'repo': repo, 'skill_id': 'pdf'},
+              ],
+            }
+          : {'servers': []},
+    );
+    await tester.enterText(find.byKey(field), 'pdf');
+    await tester.pump();
+    await tester.tap(find.byKey(online));
+    await tester.pumpAndSettle();
+    for (final repo in repos) {
+      final item = find.byKey(ValueKey('result-online/skills/$repo/pdf'));
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(find.text('github.com/$repo · pdf'), findsOneWidget);
+      await tester.tap(find.text('Results'));
+      await tester.pumpAndSettle();
+    }
+  });
 
   testWidgets('a task finds a bundled tool offline, online setup is explicit', (
     tester,

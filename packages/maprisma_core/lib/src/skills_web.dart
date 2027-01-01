@@ -220,10 +220,10 @@ String _secondLast(String path) {
   if (folders.isEmpty) {
     throw FormatException('no folder $skillId with a SKILL.md');
   }
-  var folder = folders.first;
-  for (final f in folders) {
-    if (f.length < folder.length) folder = f;
+  if (folders.length != 1) {
+    throw const FormatException('Ambiguous skill folder');
   }
+  final folder = folders.single;
   final prefix = folder.isEmpty ? '' : '$folder/';
   final files = <(String, String, int, bool, String)>[];
   var total = 0;
@@ -244,6 +244,7 @@ String _secondLast(String path) {
       continue;
     }
     final size = entry['size'] is int ? entry['size'] as int : maxFile + 1;
+    if (size < 0) throw FormatException('$inner has an invalid size');
     if (size > maxFile) throw FormatException('$inner is too large');
     final blob = entry['sha'];
     if (blob is! String || !_sha.hasMatch(blob)) {
@@ -336,17 +337,22 @@ Future<Map<String, dynamic>> fetchSkill(
   final staged = <List<dynamic>>[];
   var instructions = '';
   var truncated = false;
-  for (final (index, (inner, path, size, executable, blob)) in files.indexed) {
+  // Validate the entire bounded snapshot before staging any part of it.
+  final verified = <(String, List<int>, bool)>[];
+  for (final (inner, path, size, executable, blob) in files) {
     final data = await fetch(
       rawUrl(repo, path, commit),
       max(size, 1) + 1024,
       '*/*',
     );
-    if (gitBlobId(data) != blob) {
+    if (data.length != size || gitBlobId(data) != blob) {
       throw FormatException(
         '$inner is not the file of commit ${commit.substring(0, 12)}; nothing was added',
       );
     }
+    verified.add((inner, data, executable));
+  }
+  for (final (index, (inner, data, executable)) in verified.indexed) {
     final file = p.join(folder, '$index');
     if (Platform.isWindows) {
       if (index == 0) createWindowsConfig(folder);

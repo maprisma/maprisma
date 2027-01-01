@@ -35,14 +35,14 @@ class WebTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             skills_web.files_of(big, "a")
 
-    def snapshot(self, served: dict, commit: str = "c" * 40):
+    def snapshot(self, served: dict, commit: str = "c" * 40, *, size_delta: int = 0):
         """skills_web._get answered from `served` (by URL); the HEAD commit is `commit`."""
         import json as json_module
         skill_md, script = b"---\nname: pdf\n---\n", b"print(1)\n"
         tree = {"tree": [
             {"path": "pdf/SKILL.md", "type": "blob", "mode": "100644", "size": len(skill_md),
              "sha": skills_web.blob_id(skill_md)},
-            {"path": "pdf/run.py", "type": "blob", "mode": "100755", "size": len(script),
+            {"path": "pdf/run.py", "type": "blob", "mode": "100755", "size": len(script) + size_delta,
              "sha": skills_web.blob_id(script)}]}
         urls = []
 
@@ -72,6 +72,14 @@ class WebTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 skills_web.fetch(skill)
         self.assertEqual(skill.commit, "")
+
+    def test_wrong_size_with_correct_blob_is_refused(self):
+        for delta in (-1, 1):
+            get, _urls = self.snapshot({}, size_delta=delta)
+            skill = skills_web.Skill("pdf", "pdf", "o/r")
+            with mock.patch.object(skills_web, "_get", get), self.assertRaises(ValueError):
+                skills_web.fetch(skill)
+            self.assertEqual(skill.commit, "")
 
     def test_search_results(self):
         found = skills_web.parse_search({"skills": [

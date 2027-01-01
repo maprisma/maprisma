@@ -296,6 +296,12 @@ class DiscoverViewState extends State<DiscoverView> {
 
   Iterable<_Match> _results() sync* {
     final words = _term.toLowerCase().split(RegExp(r'\s+'));
+    // In recommendation text, match word prefixes (Rechnungen should
+    // not find Umrechnungen). Keep substring search for saved paths and IDs.
+    final prefixes = [
+      for (final word in words)
+        RegExp(r'(?:^|[^\p{L}\p{N}])' + RegExp.escape(word), unicode: true),
+    ];
     for (final item in _inventory()) {
       if (_kind != 'All' && _kind != item.kind) continue;
       if (_where == 'Connected' && !item.connected) continue;
@@ -308,7 +314,11 @@ class DiscoverViewState extends State<DiscoverView> {
         final haystack =
             '${item.title} ${item.about} ${item.keywords} ${_kindLabel(item.kind)}'
                 .toLowerCase();
-        if (!words.every(haystack.contains)) continue;
+        if (item.source == _Source.pick) {
+          if (!prefixes.every((prefix) => prefix.hasMatch(haystack))) continue;
+        } else if (!words.every(haystack.contains)) {
+          continue;
+        }
       }
       yield item;
     }

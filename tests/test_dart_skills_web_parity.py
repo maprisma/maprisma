@@ -33,7 +33,7 @@ def blob(path, size=10, mode='100644'):
 TREES = [
     ({'tree': [blob('skills/pdf/SKILL.md'), blob('skills/pdf/scripts/run.py', mode='100755'),
                blob('skills/pdf/link', mode='120000'), {'path': 'skills/pdf/sub', 'type': 'commit', 'mode': '160000'},
-               blob('skills/pdf/a/b/c/d/e/f/g/h/i.md'), blob('skills/pdf/bad\nname.md'), blob('skills/pdf/ok name.md'), blob('others/pdf/SKILL.md'), blob('nested/x/pdf/SKILL.md'),
+               blob('skills/pdf/a/b/c/d/e/f/g/h/i.md'), blob('skills/pdf/bad\nname.md'), blob('skills/pdf/ok name.md'),
                blob('skills/docx/SKILL.md'), {'path': 'skills/pdf', 'type': 'tree'}]}, 'pdf'),
     ({'tree': [blob('SKILL.md'), blob('README.md'), blob('src/tool.sh', mode='100755')]}, 'anything'),
     ({'tree': [blob('a/SKILL.md'), blob('a/huge.bin', size=6 * 1024 * 1024)]}, 'a'),
@@ -43,6 +43,10 @@ TREES = [
     ({'tree': [blob('a/README.md')]}, 'a'),
     ({'tree': 'nope'}, 'a'),
     ({'tree': [blob('a/b/SKILL.md'), blob('a/b/x.md', mode='100644')]}, 'b'),
+    ({'tree': [blob('first/pdf/SKILL.md'), blob('other/pdf/SKILL.md')]}, 'pdf'),
+    ({'tree': [blob('nested/x/pdf/SKILL.md'), blob('pdf/SKILL.md')]}, 'pdf'),
+    ({'tree': [blob('a/SKILL.md', size=-1)]}, 'a'),
+    ({'tree': [blob('a/SKILL.md', size=0)]}, 'a'),
 ]
 TEXTS = ['---\nname: pdf\ndescription: Reads and writes PDFs.\n---\nbody',
          '---\nname: x\ndescription: >\n  Folded over\n  two lines\n\nother: 1\n---\n',
