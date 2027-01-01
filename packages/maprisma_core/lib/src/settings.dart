@@ -116,6 +116,7 @@ bool validLayout(dynamic v) {
           'three_d',
           'three_d_cards',
           'three_d_group_cards',
+          'hover_icons',
           'wheel_zoom',
         ].contains(k),
       )) {
@@ -154,7 +155,12 @@ bool validLayout(dynamic v) {
     return false;
   }
   if (v.containsKey('dim_lines') && v['dim_lines'] is! bool) return false;
-  for (final key in const ['three_d', 'three_d_cards', 'three_d_group_cards']) {
+  for (final key in const [
+    'three_d',
+    'three_d_cards',
+    'three_d_group_cards',
+    'hover_icons',
+  ]) {
     if (v.containsKey(key) && v[key] is! bool) return false;
   }
   if (v.containsKey('wheel_zoom') && v['wheel_zoom'] is! bool) return false;

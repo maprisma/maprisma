@@ -9,8 +9,8 @@ Keep the current appearance and line activity by default.
 
 ## Routes
 
-Use existing settings routes. Validate optional boolean `three_d_cards` and
-`three_d_group_cards` in `flutter_map_layout` in Dart and the Python reference.
+Use existing settings routes. Validate optional booleans `three_d_cards`,
+`three_d_group_cards` and `hover_icons` in `flutter_map_layout` in Dart and the Python reference.
 
 ## UI
 
@@ -27,3 +27,8 @@ Check editable and read-only views, category panels, activity lights, line
 styling and preserving preferences across master switch changes. Align the
 three-dot menu and pin vertically at the original pin position on both flat
 and 3D cards, 13 logical pixels from the right edge.
+
+Highlight the hovered card symbol with a small, borderless darker circle.
+Keep the highlight inside the card and preserve icon geometry and actions.
+Give it a separate Settings → Map switch that defaults on in both flat and
+3D modes. Check pointer movement, exit, light and dark themes, and persistence.

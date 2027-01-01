@@ -182,8 +182,8 @@ class MapEditorTest(unittest.TestCase):
                 self.assertFalse(api.valid_layout({'priority_columns': bad}))
         for bad in ('no', 0, None):
             with self.subTest(dim_lines=bad):self.assertFalse(api.valid_layout({'dim_lines':bad}))
-        # Settings › Map › 3D map layout: a plain bool.
-        for key in ('three_d', 'three_d_cards', 'three_d_group_cards'):
+        # 3D and icon hover preferences are plain booleans.
+        for key in ('three_d', 'three_d_cards', 'three_d_group_cards', 'hover_icons'):
             for enabled in (True, False):
                 self.assertTrue(api.valid_layout({key: enabled}))
             for bad in ('no', 0, None):
