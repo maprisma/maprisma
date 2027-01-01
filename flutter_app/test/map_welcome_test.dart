@@ -1,6 +1,6 @@
 // Task 073 (O2): in a short window the welcome text scrolls in a capped box, so the add-ons card
 // below keeps room for its list (a fresh COSMIC placed the window at about 855×465).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/map_welcome.dart';
 

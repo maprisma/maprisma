@@ -182,7 +182,8 @@ apps, Jan): they are unpacked closed in, and without it not at all.
 
 <a id="from-source-preview"></a>
 
-**From source:** `tools/flutter-dev build` makes a development bundle in `.flutter-previews/` (not
+**From source:** Use Flutter 3.47 or newer with Dart 3.13 or newer.
+`tools/flutter-dev build` makes a development bundle in `.flutter-previews/` (not
 installed, not started); `tools/build-release.py` the release archive (needs the signed add-ons);
 `tools/check-bundle.py` checks that it has no Python in it and needs at most glibc 2.34.
 

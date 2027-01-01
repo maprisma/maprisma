@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Version of the shell's native feature contribution API. Backend plugins
 /// negotiate their process protocol separately; native widget code is compiled

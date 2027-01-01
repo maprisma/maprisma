@@ -2,7 +2,7 @@ import 'setup_view.dart';
 import 'app_look.dart';
 import 'core_client.g.dart';
 import 'provider_config_view.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'task_card.dart';
 
 const _buildNames = {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Topic summaries of the activity log by the chosen local helper: on only
 /// for the helper the user approved here, by its consent id (agent, provider,

@@ -4,7 +4,7 @@ import 'package:maprisma_core/maprisma_core.dart' show openWebPage, smartSource;
 import 'package:maprisma_ui/voice.dart';
 
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'app_look.dart' show AppSpace, WindowFooter, WindowHeader, StatusColors;
 import 'app_theme.dart' show controlBorder, corners;

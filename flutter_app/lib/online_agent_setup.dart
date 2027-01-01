@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'app_look.dart';
 
 const effortLabels = {'quick': 'Quick', 'normal': 'Normal', 'deep': 'Deep'};

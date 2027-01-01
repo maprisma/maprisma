@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/map_3d.dart' show Map3dBlock;
 import 'package:maprisma/map_editor.dart';
+import 'support/map_finders.dart';
 
 /// The map's side of the links between the tabs (task 091): Show on map
 /// and "Used in N projects".
@@ -145,10 +146,10 @@ void main() {
     await mount(tester, calls, agents: 3, usedIn: {'a0': 3, 'a1': 1});
     final badges = find.byKey(const ValueKey('used-in-badge'));
     expect(badges, findsNWidgets(2));
-    expect(find.byTooltip('Used in 3 projects'), findsOneWidget);
-    expect(find.byTooltip('Used in 1 project'), findsOneWidget);
+    expect(visualTooltip('Used in 3 projects'), findsOneWidget);
+    expect(visualTooltip('Used in 1 project'), findsOneWidget);
     expect(find.bySemanticsLabel('Used in 3 projects'), findsOneWidget);
-    await tester.tap(find.byTooltip('Used in 3 projects'));
+    await tester.tap(visualTooltip('Used in 3 projects'));
     await tester.pump();
     expect(calls.usedIn, ['a0']);
     // No badge for an agent in no project.

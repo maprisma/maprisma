@@ -2,7 +2,7 @@ import 'package:maprisma/agent_terminal.dart';
 import 'package:maprisma/backend.dart';
 import 'package:maprisma/settings_view.dart';
 import 'package:maprisma/terminal_tabs.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'providers_view.dart' show modelSize;
 
 /// What Find existing AI found on this PC: a model folder to reuse, a local

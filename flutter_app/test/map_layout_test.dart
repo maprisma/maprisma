@@ -1,7 +1,7 @@
 import 'dart:ui';
 
 import 'package:maprisma/map_layout.dart';
-import 'package:flutter/material.dart' show ColorScheme, HSLColor;
+import 'package:material_ui/material_ui.dart' show ColorScheme, HSLColor;
 import 'package:flutter_test/flutter_test.dart';
 
 Map<String, dynamic> fixtureGraph({bool active = false}) => {

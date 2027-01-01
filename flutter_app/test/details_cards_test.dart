@@ -1,7 +1,7 @@
 import 'package:maprisma/item_details_view.dart';
 import 'package:maprisma/projects_card.dart';
 import 'package:maprisma/runtime_details_card.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _app(Widget child) => MaterialApp(

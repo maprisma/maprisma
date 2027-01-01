@@ -1,11 +1,12 @@
 import 'package:maprisma/map_lights.dart';
 import 'package:maprisma/map_layout.dart';
 import 'package:maprisma/map_static_cache.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'map_layout_test.dart' show fixtureGraph;
+import 'support/map_finders.dart';
 
 void main() {
   for (final fps in [20, 30, 60]) {
@@ -189,7 +190,7 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));
-      final snapshot = find.byType(SnapshotWidget);
+      final snapshot = mapSnapshot();
       expect(
         tester.widget<SnapshotWidget>(snapshot).controller.allowSnapshotting,
         true,
@@ -243,7 +244,7 @@ void main() {
       ),
     );
     await mount(const Size(800, 600));
-    final snapshot = find.byType(SnapshotWidget);
+    final snapshot = mapSnapshot();
     final cache = tester.widget<SnapshotWidget>(snapshot).controller;
     await tester.pump(const Duration(milliseconds: 500));
     expect(cache.allowSnapshotting, true);
@@ -302,7 +303,7 @@ void main() {
     await mouse.moveTo(first);
     await tester.pump(const Duration(milliseconds: 500));
     SnapshotController cache() =>
-        tester.widget<SnapshotWidget>(find.byType(SnapshotWidget)).controller;
+        tester.widget<SnapshotWidget>(mapSnapshot()).controller;
     expect(cache().allowSnapshotting, true);
     for (var i = 0; i < 12; i++) {
       await mouse.moveTo(first + Offset(1 + (i % 2).toDouble(), 0));
@@ -344,7 +345,7 @@ void main() {
     await mount('Old');
     await tester.pump(const Duration(milliseconds: 500));
     SnapshotController cache() =>
-        tester.widget<SnapshotWidget>(find.byType(SnapshotWidget)).controller;
+        tester.widget<SnapshotWidget>(mapSnapshot()).controller;
     expect(cache().allowSnapshotting, true);
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('Old')),
@@ -365,9 +366,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(cache().allowSnapshotting, true);
     expect(
-      MediaQuery.devicePixelRatioOf(
-        tester.element(find.byType(SnapshotWidget)),
-      ),
+      MediaQuery.devicePixelRatioOf(tester.element(mapSnapshot())),
       2 * tester.view.devicePixelRatio,
     );
     expect(find.text('New'), findsOneWidget);

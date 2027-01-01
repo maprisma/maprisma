@@ -1,5 +1,5 @@
 import 'task_card.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class AddonDetails extends StatelessWidget {
   const AddonDetails({super.key, required this.item, required this.tr});

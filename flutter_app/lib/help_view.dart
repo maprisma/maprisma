@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'task_card.dart';
 
 /// Help (F1; settings_pages.open_help): the user manual of this version in

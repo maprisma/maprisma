@@ -16,7 +16,7 @@ import 'package:maprisma/map_smart_card.dart';
 import 'package:maprisma/task_card.dart' show TaskReview;
 import 'package:maprisma/window_popup.dart' show popupSize;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'map_layout_test.dart' show fixtureGraph;

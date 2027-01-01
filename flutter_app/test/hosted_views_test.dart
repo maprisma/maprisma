@@ -3,7 +3,7 @@ import 'package:maprisma/first_agent_view.dart';
 import 'package:maprisma/map_addons_focus.dart';
 import 'package:maprisma/providers_view.dart';
 import 'package:maprisma/task_card.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

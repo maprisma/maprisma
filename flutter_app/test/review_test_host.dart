@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:maprisma/task_card.dart';
 import 'package:maprisma/addon_details.dart';
 import 'package:maprisma/connections_view.dart';

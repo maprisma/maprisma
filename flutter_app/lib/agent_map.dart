@@ -2,7 +2,7 @@ import 'dart:async' show FutureOr;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'core_client.g.dart';
 import 'map_3d.dart';
 import 'map_groups.dart';

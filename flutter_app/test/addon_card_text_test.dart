@@ -1,7 +1,7 @@
 // An add-on card says why it is not used: made for Asterism (remove it),
 // not verified, or not available in this version.
 import 'package:maprisma/map_addons_focus.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

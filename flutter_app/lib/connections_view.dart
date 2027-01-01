@@ -5,7 +5,7 @@ import 'mcp_catalog_view.dart';
 import 'mcp_tools_view.dart';
 import 'skills_web_view.dart';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'backend.dart' show failureText;
 
 import 'provider_connections.dart';

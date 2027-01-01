@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/ai_project_center.dart';
 import 'package:maprisma/main_tabs.dart';
 import 'package:maprisma/window_popup.dart';
+import 'support/map_finders.dart';
 
 Map<String, dynamic> project({String status = 'draft'}) => {
   'id': 'project-1',
@@ -144,7 +145,7 @@ void main() {
       'error': 'store unreadable',
     });
     expect(
-      find.byTooltip(
+      visualTooltip(
         'Projects · 3 running · 1 need you · 3 need attention · '
         'The project list has a problem',
       ),
@@ -165,7 +166,7 @@ void main() {
     // An older backend: waiting stands for needs you, attention as it is.
     await show(const {'running': 0, 'waiting': 2, 'attention': 1});
     expect(
-      find.byTooltip('Projects · 2 need you · 1 need attention'),
+      visualTooltip('Projects · 2 need you · 1 need attention'),
       findsOneWidget,
     );
     // Narrow: one dot.
@@ -174,7 +175,7 @@ void main() {
     expect(find.byKey(const ValueKey('tab-projects-running')), findsNothing);
     // Disconnected: status unavailable, never zero or old counts.
     await show(const {'running': 2, 'connected': false});
-    expect(find.byTooltip('Projects · status unavailable'), findsOneWidget);
+    expect(visualTooltip('Projects · status unavailable'), findsOneWidget);
     expect(find.text('2'), findsNothing);
   });
 

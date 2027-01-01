@@ -2,7 +2,7 @@ import 'dart:async';
 import 'folder_picker.dart';
 import 'dart:math' show min;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:maprisma_core/maprisma_core.dart' show ServiceError;
 
 import 'app_look.dart';

@@ -1,7 +1,7 @@
 import 'backend.dart' show failureText;
 import 'folder_picker.dart';
 import 'window_popup.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ConnectionAuthoring extends StatefulWidget {
   const ConnectionAuthoring({

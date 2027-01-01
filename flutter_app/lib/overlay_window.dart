@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The centred window over the dimmed map: terminal, Ask AI and every action.
 /// Its edges and corners drag its size; a double click restores it. The size

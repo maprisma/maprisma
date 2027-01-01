@@ -1,7 +1,7 @@
 import 'dart:math' show min;
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 Color? desktopThemeColor(Map theme, String key) {
   final value = theme[key];

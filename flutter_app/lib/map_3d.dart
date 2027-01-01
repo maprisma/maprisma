@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Whether Settings › Map › 3D map layout is active (on by default).
 bool map3dEnabled(Map? saved) => saved?['three_d'] != false;

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The directory listing, the downloaded snapshot and the installation
 /// preview are separate decisions. Reading a listing never fetches its files.

@@ -4,9 +4,10 @@ import 'package:maprisma/map_editor.dart';
 import 'package:maprisma/map_layout.dart';
 import 'package:maprisma/map_lights.dart';
 import 'package:maprisma/map_snapshot.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'map_layout_test.dart' show fixtureGraph;
+import 'support/map_finders.dart';
 
 Map<String, dynamic> copy(Map<String, dynamic> graph) =>
     jsonDecode(jsonEncode(graph)) as Map<String, dynamic>;
@@ -152,7 +153,7 @@ void main() {
           )
           .painter;
       SnapshotController cache() =>
-          tester.widget<SnapshotWidget>(find.byType(SnapshotWidget)).controller;
+          tester.widget<SnapshotWidget>(mapSnapshot()).controller;
       final layout = lights().layout,
           tile = painter().tile,
           sprite = painter().sprite;

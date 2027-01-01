@@ -2,7 +2,7 @@ import 'support/python_transport.dart';
 import 'dart:io';
 import 'package:maprisma/backend.dart';
 import 'package:maprisma/provider_task_dialog.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

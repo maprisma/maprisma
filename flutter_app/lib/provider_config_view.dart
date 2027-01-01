@@ -2,7 +2,7 @@ import 'setup_view.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show mapEquals;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:maprisma_core/maprisma_core.dart'
     show configModel, configInt, openWebPage, smartSource;

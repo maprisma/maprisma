@@ -1,7 +1,7 @@
 import 'task_card.dart';
 import 'online_agent_setup.dart' show effortLabels, effortWarning;
 import 'install_folder.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'app_theme.dart' show monoFont;
 
