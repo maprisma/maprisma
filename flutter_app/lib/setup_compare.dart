@@ -5,12 +5,13 @@ part of 'setup_view.dart';
 Future<Map<String, dynamic>?> compareSetups(
   BuildContext context,
   CoreClient client,
-  String Function(String) tr,
-) async {
+  String Function(String) tr, {
+  String? initialPrompt,
+}) async {
   if (!Platform.isLinux) return null;
   return showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (_) => _SetupCompare(client, tr),
+    builder: (_) => _SetupCompare(client, tr, initialPrompt),
   );
 }
 
@@ -32,7 +33,8 @@ _PathId? _pathId(Map row) {
 }
 
 class _SetupCompare extends StatefulWidget {
-  const _SetupCompare(this.client, this.tr);
+  const _SetupCompare(this.client, this.tr, this.initialPrompt);
+  final String? initialPrompt;
   final CoreClient client;
   final String Function(String) tr;
 
@@ -43,7 +45,20 @@ class _SetupCompare extends StatefulWidget {
 class _SetupCompareState extends State<_SetupCompare> {
   final _candidates = <_PathId, String?>{};
   final _selected = <_PathId>{};
-  String _goal = 'balanced';
+  static const _choices = {..._goals, 'replay': 'Replay a task'};
+  late String _goal = widget.initialPrompt == null ? 'balanced' : 'replay';
+  late final _prompt = TextEditingController(text: widget.initialPrompt);
+  bool get _replay => _goal == 'replay';
+  String get _wireGoal => _replay ? 'balanced' : _goal;
+  bool get _promptValid =>
+      _prompt.text.length <= 4096 &&
+      _prompt.text.trim().isNotEmpty &&
+      !RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]').hasMatch(_prompt.text);
+  bool get _duplicateModels =>
+      {for (final id in _selected) (id.key, id.model)}.length !=
+      _selected.length;
+  int? _preferred;
+  double? _price;
   bool _closed = false, _discovering = false, _running = false;
   bool _monitoring = false;
   String? _task, _failure;
@@ -55,7 +70,10 @@ class _SetupCompareState extends State<_SetupCompare> {
 
   String tr(String s) => widget.tr(s);
   bool get _busy => _running || _discovering;
-  bool get _valid => _selected.length >= 2 && _selected.length <= 6;
+  bool get _valid =>
+      _selected.length >= 2 &&
+      _selected.length <= 6 &&
+      (!_replay || _promptValid && !_duplicateModels);
 
   String _label(_PathId id) => '${id.agent} → ${id.key} → ${id.model}';
   Map<String, dynamic> _wire(_PathId id) => {
@@ -84,6 +102,7 @@ class _SetupCompareState extends State<_SetupCompare> {
   void dispose() {
     _closed = true;
     _stop();
+    _prompt.dispose();
     super.dispose();
   }
 
@@ -97,6 +116,8 @@ class _SetupCompareState extends State<_SetupCompare> {
       _progress = null;
       _monitor = null;
       _winner = null;
+      _preferred = null;
+      _price = null;
       _rows = null;
       if (discover) {
         _selected.clear();
@@ -108,7 +129,8 @@ class _SetupCompareState extends State<_SetupCompare> {
           ? await client.modelsCandidates()
           : await client.modelsCompare(
               candidates: _selected.map(_wire).toList(),
-              goal: _goal,
+              goal: _wireGoal,
+              replay: _replay ? _prompt.text : null,
             );
       final task = reply['task'] as String;
       if (_closed) {
@@ -212,28 +234,110 @@ class _SetupCompareState extends State<_SetupCompare> {
   void _accept(Map result) {
     final rows = (result['rows'] as List).cast<Map>();
     final remaining = {..._selected};
-    if (result['goal'] != _goal || rows.length != remaining.length) {
+    if (result['goal'] != _wireGoal || rows.length != remaining.length) {
       throw const FormatException();
     }
     for (final row in rows) {
       final id = _pathId(row);
-      final passed = row['passed'];
       if (id == null ||
           !remaining.remove(id) ||
-          row['revision'] != _candidates[id] ||
-          passed is! int ||
-          passed < 0 ||
-          passed > 3) {
+          row['revision'] != _candidates[id]) {
         throw const FormatException();
+      }
+      if (_replay) {
+        final answer = row['replay_answer'],
+            ms = row['direct_ms'],
+            power = row['power_w'];
+        if (result.containsKey('winner') ||
+            answer is! String ||
+            answer.trim().isEmpty ||
+            answer.length > 8192 ||
+            ms is! int ||
+            ms < 0 ||
+            row.containsKey('truncated') && row['truncated'] is! bool ||
+            power != null && (power is! num || !power.isFinite || power <= 0)) {
+          throw const FormatException();
+        }
+      } else {
+        final passed = row['passed'];
+        if (passed is! int || passed < 0 || passed > 3) {
+          throw const FormatException();
+        }
       }
     }
     _rows = rows;
+    if (_replay) return;
     final index = result['winner'];
     if (index is! int || index < 0 || index >= rows.length) return;
     final best = rows[index];
     if (best['passed'] == 3 && best['reason'] == null) {
       _winner = index;
     }
+  }
+
+  Widget _answer(Map row, int i) {
+    final path = _pathId(row)!;
+    final ms = row['direct_ms'] as int;
+    final w = row['power_w'] as num?;
+    final wh = w == null ? null : w * ms / 3600000;
+    final preferred = _preferred == i;
+    return SectionCard(
+      title: '${path.key} · ${path.model}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppSpace.sm,
+        children: [
+          _metric(row, 'direct_ms', 'Direct request', ' ms'),
+          Text(
+            "${tr('Estimated GPU energy')} ${wh == null ? '—' : '${wh.toStringAsFixed(3)} Wh'}",
+          ),
+          if (wh != null && _price != null)
+            Text("≈ ${(wh * _price! / 1000).toStringAsFixed(6)} USD"),
+          if (row['truncated'] == true) Text(tr('Reply cut short')),
+          SelectableText(row['replay_answer'] as String),
+          FilterChip(
+            label: Text(tr('Preferred answer')),
+            selected: preferred,
+            onSelected: (yes) => setState(() => _preferred = yes ? i : null),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _answers(List<Map> rows) {
+    final media = MediaQuery.of(context);
+    final pair = media.size.width >= 760 && media.textScaler.scale(14) <= 18;
+    return [
+      if (rows.any((row) => row['power_w'] != null))
+        TextField(
+          key: const ValueKey('replay-price'),
+          decoration: InputDecoration(
+            labelText: tr('Electricity price (USD/kWh, optional)'),
+          ),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (s) {
+            final n = double.tryParse(s.trim().replaceAll(',', '.'));
+            setState(
+              () => _price = n != null && n.isFinite && n >= 0 && n < 1000
+                  ? n
+                  : null,
+            );
+          },
+        ),
+      for (var i = 0; i < rows.length; i += pair ? 2 : 1)
+        if (pair && i + 1 < rows.length)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _answer(rows[i], i)),
+              const SizedBox(width: AppSpace.sm),
+              Expanded(child: _answer(rows[i + 1], i + 1)),
+            ],
+          )
+        else
+          _answer(rows[i], i),
+    ];
   }
 
   Widget _metric(Map row, String k, String label, String unit) {
@@ -354,7 +458,7 @@ class _SetupCompareState extends State<_SetupCompare> {
                     isExpanded: true,
                     decoration: InputDecoration(labelText: tr('Goal')),
                     items: [
-                      for (final e in _goals.entries)
+                      for (final e in _choices.entries)
                         DropdownMenuItem(
                           value: e.key,
                           child: Text(tr(e.value)),
@@ -366,11 +470,13 @@ class _SetupCompareState extends State<_SetupCompare> {
                   )
                 else
                   Text(
-                    tr(_goals[_goal]!),
+                    tr(_choices[_goal]!),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                Text(tr(explanation)),
-                if (rows != null) ...[
+                if (!_replay) Text(tr(explanation)),
+                if (_replay && rows != null)
+                  ..._answers(rows)
+                else if (rows != null) ...[
                   Text(
                     tr(
                       'Agent and file medians include CLI startup. Time or power differences within 5% count as a tie.',
@@ -383,11 +489,42 @@ class _SetupCompareState extends State<_SetupCompare> {
                     ),
                   for (final (i, row) in rows.indexed) _score(row, i),
                 ] else if (!_running) ...[
-                  Text(
-                    tr(
-                      'Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.',
+                  if (_replay) ...[
+                    Text(
+                      tr(
+                        'Send only this text once to each selected local model. No agents or tools run. Servers may log requests. Remove private data first.',
+                      ),
                     ),
-                  ),
+                    TextField(
+                      key: const ValueKey('replay-prompt'),
+                      controller: _prompt,
+                      minLines: 3,
+                      maxLines: 6,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: tr('Previous task'),
+                        counterText: '${_prompt.text.length}/4096',
+                        errorText: !_promptValid && _prompt.text.isNotEmpty
+                            ? tr('Invalid text or length')
+                            : null,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    Text(
+                      tr('Choose 2 to 6 distinct provider and model pairs.'),
+                      style: _duplicateModels
+                          ? TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            )
+                          : null,
+                    ),
+                  ] else
+                    Text(
+                      tr(
+                        'Choose 2 to 6 setups. Each runs three rounds in sequence using isolated test data.',
+                      ),
+                    ),
                   Text(
                     tr(
                       'GPU load and temperature may rise. The test stops at the temperature limit.',

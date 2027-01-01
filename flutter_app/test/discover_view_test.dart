@@ -14,6 +14,8 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     DiscoverRequest? run,
+    VoidCallback? onSetup,
+    DiscoverData? hardware,
     DiscoverPreview? preview,
     Set<String> editorAgents = const {},
     double width = 1180,
@@ -36,6 +38,9 @@ void main() {
               busy: false,
               call: (method, params) async {
                 calls.add((method, params));
+                if (method == 'models.hardware' && hardware != null) {
+                  return {'hardware': hardware};
+                }
                 if (method == 'found.list') return {'items': []};
                 if (method == 'details.mcp') {
                   return {
@@ -55,6 +60,7 @@ void main() {
                 return run(method, params);
               },
               onAgent: (_) {},
+              onSetup: onSetup,
               onFound: () {},
               onPreview: preview ?? reject,
               onAuthorPreview: reject,
@@ -82,6 +88,28 @@ void main() {
       expect(find.text('Filesystem'), findsOneWidget);
       expect(find.text('Time'), findsNothing);
       expect(find.byType(Card), findsOneWidget);
+      expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
+    });
+
+    testWidgets('guided task examples resolve in $code', (tester) async {
+      final strings =
+          jsonDecode(File('assets/translations/$code.json').readAsStringSync())
+              as Map<String, dynamic>;
+      await mount(tester, strings: strings);
+      for (final (label, key) in [
+        ('Organize my documents', 'filesystem'),
+        ('Review commits', 'git'),
+        ('Remember my preferences', 'memory'),
+      ]) {
+        final phrase = strings[label] as String;
+        await tester.enterText(find.byKey(field), phrase);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('result-pick/mcp/$key')),
+          findsOneWidget,
+          reason: phrase,
+        );
+      }
       expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
     });
   }
@@ -320,6 +348,104 @@ void main() {
       expect(find.text('Available'), findsNothing);
       expect(find.text('Filesystem'), findsNothing);
       expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
+    },
+  );
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    final button = find.byKey(ValueKey(key));
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('natural tasks use local noun and verb matches only', (
+    tester,
+  ) async {
+    await mount(tester);
+    for (final (phrase, key) in [
+      ('I want an AI that organizes my documents.', 'filesystem'),
+      ('Could you review my last two commits?', 'git'),
+      ('I need to remember my preferences', 'memory'),
+    ]) {
+      await tester.enterText(find.byKey(field), phrase);
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('result-pick/mcp/$key')), findsOneWidget);
+    }
+    for (final phrase in [
+      'organize my meeting',
+      'I want to save someone’s notebook',
+      'find files and review commits',
+      'find the subfolders in the archive',
+    ]) {
+      await tester.enterText(find.byKey(field), phrase);
+      await tester.pumpAndSettle();
+      expect(find.byType(Card), findsNothing, reason: phrase);
+    }
+    expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
+  });
+
+  testWidgets(
+    'practice is inert and the exact built-in tool opens for review',
+    (tester) async {
+      await mount(
+        tester,
+        data: {
+          'agents': [
+            {'name': 'No local', 'mcp': true, 'provider': false},
+            {'name': 'Local tools', 'mcp': true, 'provider': true},
+          ],
+        },
+        hardware: {'vram_total': 8 << 30},
+      );
+      expect(calls.map((c) => c.$1), ['found.list', 'found.list']);
+      await tapKey(tester, 'discover-quick-start');
+      expect(find.textContaining('7B'), findsOneWidget);
+      expect(find.text('Agent · Local tools'), findsOneWidget);
+      await tapKey(tester, 'guide-demo-preview');
+      expect(
+        find.textContaining('will be able to use Filesystem'),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'guide-demo-connect');
+      expect(find.text('Connected · Filesystem'), findsOneWidget);
+      await tapKey(tester, 'guide-demo-undo');
+      expect(find.text('Connected · Filesystem'), findsNothing);
+      await tapKey(tester, 'guide-git');
+      await tapKey(tester, 'guide-local');
+      expect(find.textContaining('free plan'), findsOneWidget);
+      await tapKey(tester, 'guide-paid');
+      expect(find.textContaining('Check the price'), findsOneWidget);
+      await tapKey(tester, 'guide-search');
+      expect(find.textContaining('last week?'), findsOneWidget);
+      expect(find.text('Check setup online'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byKey(field)).controller!.text,
+        'Git',
+      );
+      expect(calls.map((c) => c.$1), [
+        'found.list',
+        'found.list',
+        'models.hardware',
+      ]);
+    },
+  );
+
+  testWidgets(
+    'narrow practice survives unavailable hardware and defers setup',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.55;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      var setups = 0;
+      await mount(tester, width: 332, scale: 1.55, onSetup: () => setups++);
+      await tapKey(tester, 'discover-quick-start');
+      expect(find.textContaining('Check available memory'), findsOneWidget);
+      await tapKey(tester, 'guide-memory');
+      await tapKey(tester, 'guide-demo-preview');
+      expect(setups, 0);
+      await tapKey(tester, 'guide-setup');
+      expect(setups, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 }

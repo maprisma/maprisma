@@ -191,6 +191,7 @@ for line in sys.stdin:
    if Path('legacy_preview').exists():tasks['ipreview'].pop('maintenance',None)
   r={'task':'ipreview'}
  elif m=='installers.install':installed_runtime=True;tasks['iinstall']={'ok':True,'kind':'runtime','key':'llamacpp','version':'b9000'};r={'task':'iinstall'}
+ elif m=='desktop.clients' and Path('companions').exists():r={'clients':[],'companions':['maprisma-playground','unrelated']}
  elif m=='desktop.clients' and desktop_addons:
   r={'clients':[{'id':'chatgpt' if a['id']=='agent-chatgpt' else 'claude','name':a['name'],'installed':desktop_installed,'web_url':'https://example.test/','install_command':a['provides'][0] if a['enabled'] else None} for a in desktop_addons]}
  elif m=='desktop.clients':r={'clients':[{'id':i,'name':n,'installed':i!='chatgpt','shared_app':'ChatGPT' if i=='codex' else None,'web_url':'https://example.test/'+i} for i,n in [('codex','Codex'),('chatgpt','ChatGPT'),('claude','Claude')]]}
@@ -471,6 +472,115 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
+  testWidgets(
+    'live accounts load on expansion and context uses cached details',
+    (tester) async {
+      final dir = await mountApp(
+        tester,
+        beforeStart: (dir) {
+          for (final name in [
+            'trial_details',
+            'skill_fixture',
+            'agent_running',
+          ]) {
+            File('${dir.path}/$name').createSync();
+          }
+        },
+      );
+      final before = requests(dir).length;
+      await tester.tap(find.byKey(const ValueKey('live-open')));
+      await settleService(tester);
+      expect(find.text('Live agents'), findsOneWidget);
+      expect(
+        requests(dir).skip(before).any((q) => q['method'] == 'agents.details'),
+        isFalse,
+      );
+      await tester.tap(find.byKey(const ValueKey('live-agent-test')));
+      await settleService(tester);
+      expect(find.textContaining('Subscription plan'), findsOneWidget);
+      expect(find.text('Cloud'), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-logout-test')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('live-context-')));
+      await settleService(tester);
+      expect(find.byKey(const ValueKey('context-agent')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('context-agent')));
+      await settleService(tester);
+      await tester.tap(find.text('Test agent').last);
+      await settleService(tester);
+      expect(
+        find.byKey(const ValueKey('context-inspect-mcp:known-server')),
+        findsOneWidget,
+      );
+      expect(
+        requests(dir)
+            .skip(before)
+            .any(
+              (q) => [
+                'mcp.tools',
+                'connections.apply',
+                'agents.action_apply',
+              ].contains(q['method']),
+            ),
+        isFalse,
+      );
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets(
+    'live shortcut returns to the running session without starting another',
+    (tester) async {
+      final dir = await mountApp(tester);
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('start-agent-test')))
+          .onPressed!();
+      await settleService(tester);
+      await tester.tap(find.byKey(const ValueKey('terminal-back')));
+      await settleService(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleService(tester);
+      final session = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key as ValueKey<String>).value.startsWith('live-terminal-'),
+      );
+      await tester.tap(session);
+      await settleService(tester);
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(
+        requests(dir).where((q) => q['method'] == 'sessions.start'),
+        hasLength(1),
+      );
+      await unmountApp(tester);
+    },
+  );
+
+  testWidgets('live panel opens only selected installed companion', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/companions').createSync(),
+    );
+    await tester.tap(find.byKey(const ValueKey('live-open')));
+    await settleService(tester);
+    expect(find.text('unrelated'), findsNothing);
+    expect(find.text('AI Journal'), findsNothing);
+    await tester.tap(find.text('Playground'));
+    await settleService(tester);
+    expect(
+      requests(
+        dir,
+      ).where((q) => q['method'] == 'desktop.launch_client').single['params'],
+      {'id': 'maprisma-playground', 'target': 'companion'},
+    );
+    await unmountApp(tester);
+  }, skip: !Platform.isLinux);
+
   testWidgets('agent details can still inspect a connected MCP server', (
     tester,
   ) async {

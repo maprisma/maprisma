@@ -86,11 +86,14 @@ import 'providers_view.dart';
 import 'provider_task_dialog.dart';
 import 'connections_view.dart';
 import 'discover_view.dart';
+import 'context_review.dart';
 import 'model_removal_dialog.dart';
 import 'subagents_dialog.dart';
 import 'package:maprisma_ui/window_style.dart';
 import 'window_size.dart';
 import 'skin.dart';
+
+part 'live_agents.dart';
 
 /// When the background tuning (task 029) first looks after the start, and
 /// how often it tries again while the core is busy with other tasks; tests
@@ -612,6 +615,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       final summary = await _client.featuresSummary();
       if (mounted && !sameMapJson(summary, _projectSummary)) {
         setState(() => _projectSummary = summary);
+        _notifyLive();
       }
     } catch (_) {
       // Keep the last counts: closing still asks before stopping agents
@@ -1882,6 +1886,131 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     }
   }
 
+  ValueNotifier<int>? _liveTick;
+
+  void _notifyLive() {
+    final tick = _liveTick;
+    if (tick != null) tick.value++;
+  }
+
+  Future<void> _openLive() async {
+    if (!_mapOnScreen ||
+        _shortcutBlocked ||
+        _snapshot == null ||
+        _liveTick != null) {
+      return;
+    }
+    final tick = _liveTick = ValueNotifier(0);
+    _LiveChoice? selection;
+    try {
+      selection = await _review(
+        () => showDialog<_LiveChoice>(
+          context: _navigator.currentContext!,
+          builder: (_) => _LiveAgents(this, tick),
+        ),
+      );
+    } finally {
+      _liveTick = null;
+    }
+    if (!mounted ||
+        _closing ||
+        !_mapOnScreen ||
+        _keysBlocked ||
+        selection == null) {
+      return;
+    }
+    final (:action, :id) = selection;
+    switch (action) {
+      case 'terminal':
+        final terminal = _terminals
+            .where((t) => t.id == id && !t.ended)
+            .firstOrNull;
+        if (terminal != null) _showTerminal(terminal);
+      case 'projects':
+        await _selectTab(MainTab.projects);
+      case 'discover':
+        _openDiscover();
+      case 'setup':
+        await _openGuide();
+      case 'context':
+        await _openContext();
+      case 'replay':
+        await _replay('');
+      case 'companion':
+        await _launchClient(id, 'companion');
+      case 'details':
+        _selectAgent(id);
+      case 'usage':
+        await _openAgentUsage(
+          id,
+          _catalog.where((a) => a['command'] == id).firstOrNull?['name']
+                  as String? ??
+              id,
+        );
+      case 'login' || 'logout' || 'key':
+        await _agentAction(id, action);
+    }
+  }
+
+  Future<void> _openContext() async {
+    final item = await _review(
+      () => showDialog<String>(
+        context: _navigator.currentContext!,
+        builder: (context) => Dialog(
+          insetPadding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: 700,
+            height: 720,
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text(
+                    tr('Context usage'),
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  trailing: IconButton(
+                    tooltip: tr('Close'),
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+                Expanded(
+                  child: ContextReview(
+                    client: _client,
+                    tr: tr,
+                    onInspect: (id) => Navigator.pop(context, id),
+                    onDiscover: () => Navigator.pop(context, 'discover'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || item == null || !_mapOnScreen || _keysBlocked || _closing) {
+      return;
+    }
+    if (item == 'discover') {
+      _openDiscover();
+    } else if (item.startsWith('mcp:') || item.startsWith('skills:')) {
+      await _itemDetails({'id': item, 'kind': item.split(':').first});
+    }
+  }
+
+  Future<void> _replay(String prompt) async {
+    if (!Platform.isLinux || _shortcutBlocked || _closing) return;
+    final winner = await _review(
+      () => compareSetups(
+        _navigator.currentContext!,
+        _client,
+        tr,
+        initialPrompt: prompt,
+      ),
+    );
+    if (mounted && !_closing && winner != null) await _reviewComparison(winner);
+  }
+
   Future<void> _refreshLive() async {
     if (_busy || _livePending || !(_backend?.isConnected ?? false)) return;
     _livePending = true;
@@ -1890,7 +2019,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           _mainTab == MainTab.projects ||
           _showReports ||
           _taskActive ||
-          _reviewDepth > 0 ||
+          _reviewDepth > (_liveTick == null ? 0 : 1) ||
           _card?.closable == false) {
         return;
       }
@@ -1923,6 +2052,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           _graph = next;
           _failed = false;
         });
+        _notifyLive();
       }
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -3507,6 +3637,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         setState(
           () => _gpuBadges = found['badges'] as Map<String, dynamic>? ?? {},
         );
+        _notifyLive();
       }
     } catch (_) {
       // The core is often busy right after the start: once more soon, not
@@ -3545,6 +3676,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       final badges = found['badges'] as Map<String, dynamic>;
       if (!sameMapJson(_agentBadges, badges)) {
         setState(() => _agentBadges = badges);
+        _notifyLive();
       }
       if (found['rate_due'] == true && !_rateAsked) {
         _rateAsked = true;
@@ -3591,6 +3723,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     'Discover',
     DiscoverView(
       key: _discoverKey,
+      onSetup: _openGuide,
       editorAgents: {
         for (final n in _graph?['nodes'] as List? ?? const [])
           if (n['acp_supported'] == true) n['id'] as String,
@@ -8112,6 +8245,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         },
       ),
       if (_mapOnScreen && !narrow)
+        IconButton(
+          key: const ValueKey('live-open'),
+          tooltip: "${tr('Live agents')} · Ctrl+Shift+L",
+          onPressed: pagesOff ? null : _openLive,
+          icon: const Icon(Icons.monitor_heart_outlined, size: 20),
+        ),
+      if (_mapOnScreen && !narrow)
         Builder(
           builder: (context) {
             final open =
@@ -8155,6 +8295,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           enabled: !_keysBlocked,
           onSelected: (choice) {
             switch (choice) {
+              case 'live':
+                _openLive();
               case 'discover':
                 _openDiscover();
               case 'desktop-clients':
@@ -8170,6 +8312,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             }
           },
           itemBuilder: (context) => [
+            if (_mapOnScreen)
+              PopupMenuItem(
+                value: 'live',
+                enabled: !pagesOff,
+                child: Text(tr('Live agents')),
+              ),
             if (_mapOnScreen)
               PopupMenuItem(
                 value: 'discover',
@@ -8257,6 +8405,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       // F1 opens Help, as in the GTK app.
       shortcuts: {
         ...WidgetsApp.defaultShortcuts,
+        const SingleActivator(
+          LogicalKeyboardKey.keyL,
+          control: true,
+          shift: true,
+        ): const _LiveIntent(),
         const SingleActivator(LogicalKeyboardKey.f1): const _HelpIntent(),
         const SingleActivator(LogicalKeyboardKey.comma, control: true):
             const _SettingsIntent(),
@@ -8280,6 +8433,12 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       },
       actions: {
         ...WidgetsApp.defaultActions,
+        _LiveIntent: CallbackAction<_LiveIntent>(
+          onInvoke: (_) {
+            if (!_shortcutBlocked && _mapOnScreen) unawaited(_openLive());
+            return null;
+          },
+        ),
         _HelpIntent: CallbackAction<_HelpIntent>(
           onInvoke: (_) {
             if (_showReports && !_shortcutBlocked) {
@@ -8536,6 +8695,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                   },
                                   tr: tr,
                                   onBoard: _backToBoard,
+                                  onReplay: Platform.isLinux ? _replay : null,
                                   agent: _projectAgent,
                                   onClearAgent: () =>
                                       setState(() => _projectAgent = null),
@@ -9114,6 +9274,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
         : null,
     onCall: (method, params) => _backend!.call(method, params),
   );
+}
+
+class _LiveIntent extends Intent {
+  const _LiveIntent();
 }
 
 class _HelpIntent extends Intent {

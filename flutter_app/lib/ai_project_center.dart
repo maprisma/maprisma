@@ -39,10 +39,14 @@ class AiProjectCenterPage extends StatefulWidget {
     this.onClearAgent,
     this.onShowOnMap,
     this.onFixOnMap,
+    this.onReplay,
   });
 
   /// Fix on map (task 092), by the AI Map box id an issue names.
   final ValueChanged<String>? onFixOnMap;
+
+  /// Hand off the saved goal for editing, never project files or output.
+  final ValueChanged<String>? onReplay;
 
   /// The agent chip from the map's "Used in N projects" (task 091): the
   /// board shows only projects whose planning or execution names it.
@@ -3162,6 +3166,20 @@ class AiProjectCenterPageState extends State<AiProjectCenterPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _messagesPane(),
+        if (_project?['status'] == 'completed' &&
+            widget.onReplay != null &&
+            '${_project?['brief'] ?? ''}'.trim().isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('replay-project'),
+              icon: const Icon(Icons.compare_arrows),
+              label: Text(tr('Replay a task')),
+              onPressed: _busy || !widget.active
+                  ? null
+                  : () => widget.onReplay!('${_project!['brief']}'),
+            ),
+          ),
         if (spentUsd > 0 || totalTokens > 0)
           Padding(
             key: const ValueKey('project-usage-summary'),

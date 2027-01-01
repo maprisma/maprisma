@@ -28,6 +28,7 @@ Future<void> mount(
   GlobalKey<AiProjectCenterPageState>? key,
   VoidCallback? onBack,
   bool embedded = false,
+  ValueChanged<String>? onReplay,
 }) async {
   await tester.binding.setSurfaceSize(const Size(1100, 850));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -36,6 +37,7 @@ Future<void> mount(
       home: Scaffold(
         body: AiProjectCenterPage(
           key: key,
+          onReplay: onReplay,
           onCall: call,
           tr: (s) => s,
           onBack: embedded ? null : onBack ?? () {},
@@ -531,6 +533,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(buttonFor(tester, 'Approve plan').onPressed, isNotNull);
     expect(buttonFor(tester, 'Run project').onPressed, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('replay offers only the saved brief of a completed project', (
+    tester,
+  ) async {
+    final saved = project(status: 'completed');
+    final briefs = <String>[];
+    await mount(tester, serve(() => saved), onReplay: briefs.add);
+    await tester.tap(find.text('Saved project'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(briefs, isEmpty);
+    final button = find.byKey(const ValueKey('replay-project'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(briefs, [saved['brief']]);
     await tester.pumpWidget(const SizedBox());
   });
 

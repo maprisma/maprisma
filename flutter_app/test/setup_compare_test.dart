@@ -47,7 +47,7 @@ void main() {
     running = false;
   });
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {String? initialPrompt}) async {
     final client = CoreClient.fromCall((method, params) async {
       calls.add((method, params));
       switch (method) {
@@ -81,7 +81,12 @@ void main() {
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
-                review = await compareSetups(context, client, (s) => s);
+                review = await compareSetups(
+                  context,
+                  client,
+                  (s) => s,
+                  initialPrompt: initialPrompt,
+                );
               },
               child: const Text('open'),
             ),
@@ -98,6 +103,134 @@ void main() {
     await t.tap(find.text(label).last);
     await t.pumpAndSettle();
   }
+
+  bool canRun(WidgetTester tester) =>
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Run comparison'),
+          )
+          .onPressed !=
+      null;
+
+  testWidgets(
+    'review replay text, compare answers, estimate GPU cost and keep preference local',
+    (t) async {
+      result = {
+        'goal': 'balanced',
+        'rows': [
+          {
+            ...first,
+            'replay_answer': 'Answer A',
+            'direct_ms': 3600,
+            'power_w': 100,
+          },
+          {
+            ...second,
+            'replay_answer': 'Answer B',
+            'direct_ms': 2400,
+            'truncated': true,
+          },
+        ],
+      };
+      await open(t);
+      await click(t, 'Everyday use');
+      await click(t, 'Replay a task');
+      expect(canRun(t), isFalse);
+      final prompt = find.byKey(const ValueKey('replay-prompt'));
+      await t.enterText(prompt, 'a' * 4097);
+      await t.pumpAndSettle();
+      expect(canRun(t), isFalse);
+      await t.enterText(prompt, 'My reviewed task');
+      await t.pumpAndSettle();
+      expect(canRun(t), isTrue);
+      expect(calls.where((e) => e.$1 == 'models.compare'), isEmpty);
+      await click(t, 'Run comparison');
+      expect(calls.singleWhere((e) => e.$1 == 'models.compare').$2, {
+        'goal': 'balanced',
+        'candidates': [first, second],
+        'replay': 'My reviewed task',
+      });
+      expect(find.text('Answer A'), findsOneWidget);
+      expect(find.text('Answer B'), findsOneWidget);
+      expect(find.text('Reply cut short'), findsOneWidget);
+      expect(find.text('Estimated GPU energy 0.100 Wh'), findsOneWidget);
+      expect(find.text('Estimated GPU energy —'), findsOneWidget);
+      expect(find.text('Review in Tuning'), findsNothing);
+      await t.enterText(find.byKey(const ValueKey('replay-price')), '0,35');
+      await t.pumpAndSettle();
+      expect(find.text('≈ 0.000035 USD'), findsOneWidget);
+      await click(t, 'Preferred answer');
+      expect(
+        t.widget<FilterChip>(find.byType(FilterChip).last).selected,
+        isTrue,
+      );
+      await click(t, 'Back');
+      expect(t.widget<TextField>(prompt).controller!.text, 'My reviewed task');
+      await click(t, 'Close');
+      expect(review, isNull);
+      expect(calls, hasLength(4));
+    },
+  );
+
+  testWidgets(
+    'a previous task stays editable on a narrow screen and stale replies are discarded',
+    (t) async {
+      t.view.physicalSize = const Size(600, 820);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetPhysicalSize);
+      await open(t, initialPrompt: 'Original');
+      expect(find.text('Original'), findsOneWidget);
+      expect(calls, hasLength(2));
+      await t.enterText(
+        find.byKey(const ValueKey('replay-prompt')),
+        'New task',
+      );
+      await t.pumpAndSettle();
+      result = {
+        'goal': 'balanced',
+        'rows': [
+          {...first, 'replay_answer': 'Answer A', 'direct_ms': 25},
+          {
+            ...second,
+            'replay_answer': 'Answer B',
+            'direct_ms': 25,
+            'revision': 'changed',
+          },
+        ],
+      };
+      await click(t, 'Run comparison');
+      expect(
+        calls.singleWhere((e) => e.$1 == 'models.compare').$2['replay'],
+        'New task',
+      );
+      expect(find.text('Answer A'), findsNothing);
+      expect(find.text('Could not verify a local result'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('two agents using the same model cannot repeat a replay', (
+    t,
+  ) async {
+    candidates = [
+      first,
+      {...first, 'agent': 'hermes'},
+    ];
+    await open(t, initialPrompt: 'Original');
+    expect(canRun(t), isFalse);
+    await click(t, 'Replay a task');
+    await click(t, 'Everyday use');
+    expect(canRun(t), isTrue);
+    await click(t, 'Run comparison');
+    expect(
+      calls
+          .singleWhere((e) => e.$1 == 'models.compare')
+          .$2
+          .containsKey('replay'),
+      isFalse,
+    );
+  });
 
   testWidgets(
     'discovery deduplicates paths, then compares explicitly and returns only a verified review',

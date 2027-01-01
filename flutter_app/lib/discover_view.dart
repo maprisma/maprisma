@@ -7,6 +7,8 @@ import 'item_details_view.dart';
 import 'mcp_catalog_view.dart';
 import 'skills_web_view.dart';
 
+part 'guided_setup.dart';
+
 typedef DiscoverData = Map<String, dynamic>;
 typedef DiscoverRequest = Future<DiscoverData> Function(String, DiscoverData);
 typedef DiscoverPreview = Future<bool> Function(DiscoverData);
@@ -60,6 +62,7 @@ class DiscoverView extends StatefulWidget {
     required this.onFound,
     required this.onAgent,
     this.onUndo,
+    this.onSetup,
     this.editorAgents = const {},
   });
 
@@ -73,7 +76,7 @@ class DiscoverView extends StatefulWidget {
       onCatalogPreview;
   final VoidCallback onFound;
   final ValueChanged<String> onAgent;
-  final VoidCallback? onUndo;
+  final VoidCallback? onUndo, onSetup;
   final Set<String> editorAgents;
 
   @override
@@ -294,7 +297,30 @@ class DiscoverViewState extends State<DiscoverView> {
     yield* _online;
   }
 
+  Future<void> _quickStart() async {
+    final goal = await showDialog<_GuideGoal?>(
+      context: context,
+      builder: (context) => _GuidedSetup(
+        tr: tr,
+        agents: _agents,
+        hardware: CoreClient.fromCall(widget.call).modelsHardware,
+        canSetUp: widget.onSetup != null,
+      ),
+    );
+    if (!mounted || widget.busy || goal == null) return;
+    if (goal == _GuideGoal.setup) {
+      widget.onSetup?.call();
+      return;
+    }
+    final pick = recommendedTools.singleWhere((p) => p.key == goal.name);
+    _edit(clear: true, where: 'All', kind: 'mcp');
+    _query.text = pick.title;
+    setState(() => _selected = 'pick/mcp/${pick.key}');
+    _resultsButton.requestFocus();
+  }
+
   Iterable<_Match> _results() sync* {
+    final goal = _goalFor(_term, tr);
     final words = _term.toLowerCase().split(RegExp(r'\s+'));
     // In recommendation text, match word prefixes (Rechnungen should
     // not find Umrechnungen). Keep substring search for saved paths and IDs.
@@ -315,7 +341,10 @@ class DiscoverViewState extends State<DiscoverView> {
             '${item.title} ${item.about} ${item.keywords} ${_kindLabel(item.kind)}'
                 .toLowerCase();
         if (item.source == _Source.pick) {
-          if (!prefixes.every((prefix) => prefix.hasMatch(haystack))) continue;
+          if (goal?.name != item.row['key'] &&
+              !prefixes.every((prefix) => prefix.hasMatch(haystack))) {
+            continue;
+          }
         } else if (!words.every(haystack.contains)) {
           continue;
         }
@@ -442,6 +471,16 @@ class DiscoverViewState extends State<DiscoverView> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('discover-quick-start'),
+                  onPressed: widget.busy ? null : _quickStart,
+                  icon: const Icon(Icons.route_outlined),
+                  label: Text(tr('Quick start')),
+                ),
+              ),
+              const SizedBox(height: 10),
               if (!wide && _term.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
