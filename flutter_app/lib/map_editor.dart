@@ -1803,6 +1803,7 @@ class _MapEditorState extends State<MapEditor>
                                 contentKey: _staticRevision,
                                 controller: _transform,
                                 child: MapCardLayer(
+                                  hoverColor: _saved['hover_color'] as String?,
                                   highlightIcons:
                                       _saved['hover_icons'] != false,
                                   children: [

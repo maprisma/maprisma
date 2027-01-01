@@ -8115,7 +8115,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       'dark': theme.brightness == Brightness.dark,
       'background': hex(colors.surface),
       'foreground': hex(colors.onSurface),
-      'border': hex(colors.outlineVariant),
+      'border': hex(windowBorderColor(colors)),
     };
     if (sameMapJson(_titleBarLook, look)) return;
     _titleBarLook = look;

@@ -11,6 +11,8 @@ Keep the current appearance and line activity by default.
 
 Use existing settings routes. Validate optional booleans `three_d_cards`,
 `three_d_group_cards` and `hover_icons` in `flutter_map_layout` in Dart and the Python reference.
+Accept an optional `hover_color` of `theme:window` or six lowercase hex
+digits preceded by `#`.
 
 ## UI
 
@@ -28,7 +30,12 @@ styling and preserving preferences across master switch changes. Align the
 three-dot menu and pin vertically at the original pin position on both flat
 and 3D cards, 13 logical pixels from the right edge.
 
-Highlight the hovered card symbol with a small, borderless darker circle.
+Highlight the hovered card symbol with a small, borderless circle, light gray by default.
 Keep the highlight inside the card and preserve icon geometry and actions.
 Give it a separate Settings → Map switch that defaults on in both flat and
 3D modes. Check pointer movement, exit, light and dark themes, and persistence.
+
+Offer fixed colours, custom RGB input and “Theme related”. Show the window
+border colour and use the same opaque RGB as the title bar on theme changes.
+Check input validation, cancelling edits, restoring light gray and retaining
+the choice across restarts and when highlighting is turned off.

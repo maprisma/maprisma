@@ -4705,5 +4705,10 @@
   "3D cards": "Schede 3D",
   "3D group cards": "Schede di gruppo 3D",
   "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Sui PC più lenti o senza accelerazione GPU, disattiva entrambi gli effetti 3D delle schede per spostare la mappa in modo più fluido. Le luci di attività sulle linee restano invariate.",
-  "Highlight card icons on hover": "Evidenzia le icone delle schede al passaggio del mouse"
+  "Highlight card icons on hover": "Evidenzia le icone delle schede al passaggio del mouse",
+  "Hover circle colour": "Colore del cerchio al passaggio del mouse",
+  "Theme related": "In base al tema",
+  "Uses the window border colour and follows theme changes.": "Usa il colore del bordo della finestra e segue i cambiamenti del tema.",
+  "Custom colour": "Colore personalizzato",
+  "Light grey": "Grigio chiaro"
 }

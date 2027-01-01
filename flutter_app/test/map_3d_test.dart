@@ -275,10 +275,14 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final graph = fixtureGraph(active: true);
-      Widget editor({bool? hover}) => MaterialApp(
+      Widget editor({bool? hover, String? color, Color? border}) => MaterialApp(
+        themeAnimationDuration: Duration.zero,
         theme: ThemeData(
           platform: TargetPlatform.windows,
-          brightness: dark ? Brightness.dark : Brightness.light,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: Colors.blue,
+            brightness: dark ? Brightness.dark : Brightness.light,
+          ).copyWith(outlineVariant: border),
         ),
         home: Scaffold(
           body: MapEditor(
@@ -287,6 +291,7 @@ void main() {
               'three_d_cards': !dark,
               'three_d_group_cards': !dark,
               'hover_icons': ?hover,
+              'hover_color': ?color,
             },
             groups: MapGroup.fromGraph(graph, const [
               'Tools',
@@ -319,14 +324,14 @@ void main() {
       final pin = find.byKey(const ValueKey('pin-agent:a'));
       final face = find.ancestor(of: pin, matching: find.byType(Stack)).first;
       final bounds = tester.getRect(face);
-      final circle = find.byWidgetPredicate(
+      Finder disc(int rgb) => find.byWidgetPredicate(
         (w) =>
             w is DecoratedBox &&
             w.decoration is BoxDecoration &&
             (w.decoration as BoxDecoration).shape == BoxShape.circle &&
-            (w.decoration as BoxDecoration).color?.toARGB32() ==
-                (dark ? 0x70000000 : 0x24000000),
+            (w.decoration as BoxDecoration).color?.toARGB32() == rgb,
       );
+      final circle = disc(0xffbdbdbd);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
@@ -354,6 +359,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 450));
         expect(circle, findsOneWidget, reason: icon.toString());
         expect(tester.getCenter(circle), center);
+        expect(
+          find.ancestor(of: icon, matching: find.byType(ColorFiltered)),
+          dark ? findsOneWidget : findsNothing,
+        );
         expect(tester.getCenter(icon), center);
         // A popup can otherwise paint a second fill across the entire button.
         final button = find.ancestor(
@@ -400,6 +409,20 @@ void main() {
       await tester.pumpWidget(editor(hover: true));
       await tester.pump();
       expect(circle, findsOneWidget);
+      // The stationary pointer should see the same opaque RGB as the window.
+      for (final border in [0x44345678, 0xffe6e2d9]) {
+        await tester.pumpWidget(
+          editor(color: 'theme:window', border: Color(border)),
+        );
+        await tester.pump();
+        expect(disc(0xff000000 | border), findsOneWidget);
+        expect(circle, findsNothing);
+        await tester.pumpWidget(
+          editor(color: '#3912bc', border: Color(border)),
+        );
+        await tester.pump();
+        expect(disc(0xff3912bc), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox());
     });
   }

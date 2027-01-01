@@ -4,6 +4,81 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('hover colour accepts presets, the window theme and custom RGB', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(920, 1800);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    var layout = <String, dynamic>{};
+    Widget view() => MaterialApp(
+      home: Scaffold(
+        body: SettingsView(
+          section: 'map',
+          settings: {
+            'language': 'auto',
+            'look': 'adwaita',
+            'map_layers': const ['agents'],
+            'flutter_map_layout': layout,
+          },
+          busy: false,
+          tr: (key) => key,
+          onBack: () {},
+          onUpdate: (values) async {},
+          onMapLayout: (change) => layout = change(layout),
+        ),
+      ),
+    );
+    await tester.pumpWidget(view());
+
+    Finder option(String key) => find.byKey(ValueKey('map-hover-$key'));
+    Future<void> tap(String key) async {
+      await tester.ensureVisible(option(key));
+      await tester.pumpAndSettle();
+      await tester.tap(option(key));
+      await tester.pumpWidget(view());
+      await tester.pumpAndSettle();
+    }
+
+    await tester.scrollUntilVisible(
+      option('theme'),
+      200,
+      scrollable: settingsList,
+    );
+    await tap('color-#ef5350');
+    expect(layout['hover_color'], '#ef5350');
+    await tap('theme');
+    expect(layout['hover_color'], 'theme:window');
+    expect(tester.widget<ChoiceChip>(option('theme')).selected, isTrue);
+    expect(tester.widget<ChoiceChip>(option('theme')).showCheckmark, isFalse);
+    expect(find.textContaining('window border colour'), findsOneWidget);
+    await tap('custom');
+    await tester.enterText(option('hex'), '#12');
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(layout['hover_color'], 'theme:window');
+    await tap('custom');
+    await tester.enterText(option('hex'), 'aB01F2');
+    await tester.pump();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(view());
+    expect(layout['hover_color'], '#ab01f2');
+    await tap('icons');
+    expect(option('theme'), findsNothing);
+    await tap('icons');
+    expect(find.text('#ab01f2'), findsOneWidget);
+    await tap('color-#bdbdbd');
+    expect(layout, {'hover_color': '#bdbdbd', 'hover_icons': true});
+  });
+
   testWidgets('the border of the category cards: on, thickness, color', (
     tester,
   ) async {

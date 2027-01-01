@@ -12,6 +12,8 @@ import 'window_popup.dart';
 import 'app_theme.dart';
 import 'skin.dart';
 import 'map_3d.dart';
+import 'map_icon_hover.dart'
+    show defaultHoverColor, windowHoverColor, mapHoverColor;
 import 'map_layout.dart'
     show
         mapColor,
@@ -213,6 +215,123 @@ class SettingsView extends StatelessWidget {
     ];
   }
 
+  List<Widget> _hoverColorRows(BuildContext context, String chosen) {
+    final colors = Theme.of(context).colorScheme;
+    final disabled = busy || onMapLayout == null;
+    const swatches = [defaultHoverColor, '#212121', ..._borderColors];
+    final custom = chosen != windowHoverColor && !swatches.contains(chosen);
+    void pick(String value) =>
+        onMapLayout?.call((latest) => {...latest, 'hover_color': value});
+    Widget sample(String value) => Container(
+      width: 18,
+      height: 18,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: mapHoverColor(value, colors),
+        border: Border.all(color: colors.onSurface),
+      ),
+    );
+    return [
+      Text(_t('Hover circle colour')),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          ChoiceChip(
+            key: const ValueKey('map-hover-theme'),
+            avatar: sample(windowHoverColor),
+            showCheckmark: false,
+            label: Text(_t('Theme related')),
+            tooltip: _t(
+              'Uses the window border colour and follows theme changes.',
+            ),
+            selected: chosen == windowHoverColor,
+            onSelected: disabled ? null : (_) => pick(windowHoverColor),
+          ),
+          ActionChip(
+            key: const ValueKey('map-hover-custom'),
+            avatar: custom
+                ? sample(chosen)
+                : const Icon(Icons.colorize, size: 18),
+            label: Text(custom ? chosen : _t('Custom colour')),
+            onPressed: disabled
+                ? null
+                : () async {
+                    final initial =
+                        mapHoverColor(chosen, colors).toARGB32() & 0xffffff;
+                    var value = '#${initial.toRadixString(16).padLeft(6, '0')}';
+                    final result = await showDialog<String>(
+                      context: context,
+                      builder: (context) => StatefulBuilder(
+                        builder: (context, update) {
+                          final valid = RegExp(
+                            r'^#[a-f0-9]{6}$',
+                          ).hasMatch(value);
+                          return AlertDialog(
+                            title: Text(_t('Hover circle colour')),
+                            content: TextFormField(
+                              key: const ValueKey('map-hover-hex'),
+                              initialValue: value,
+                              autofocus: true,
+                              decoration: InputDecoration(
+                                labelText: '#RRGGBB',
+                                suffixIcon: valid
+                                    ? Center(
+                                        widthFactor: 1,
+                                        child: sample(value),
+                                      )
+                                    : null,
+                              ),
+                              onChanged: (text) => update(() {
+                                value = text.trim().toLowerCase();
+                                if (!value.startsWith('#')) value = '#$value';
+                              }),
+                              onFieldSubmitted: (_) {
+                                if (valid) Navigator.pop(context, value);
+                              },
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: Text(_t('Cancel')),
+                              ),
+                              FilledButton(
+                                onPressed: valid
+                                    ? () => Navigator.pop(context, value)
+                                    : null,
+                                child: Text(_t('Apply')),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    );
+                    if (result != null && context.mounted) pick(result);
+                  },
+          ),
+        ],
+      ),
+      if (chosen == windowHoverColor)
+        Text(
+          _t('Uses the window border colour and follows theme changes.'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: _colorChoices(
+          context,
+          'map-hover-color',
+          chosen,
+          disabled ? null : pick,
+          values: swatches,
+        ),
+      ),
+    ];
+  }
+
   /// The border around the map's category cards.
   List<Widget> _cardBorderRows(BuildContext context) {
     final layout = settings['flutter_map_layout'] as Map? ?? const {};
@@ -283,28 +402,29 @@ class SettingsView extends StatelessWidget {
     BuildContext context,
     String key,
     String? chosen,
-    ValueChanged<String> pick,
-  ) {
+    ValueChanged<String>? pick, {
+    List<String>? values,
+  }) {
     final colors = Theme.of(context).colorScheme;
+    String label(String value) => value == defaultHoverColor
+        ? _t('Light grey')
+        : value.startsWith('theme:')
+        ? _t(_themeNames[value.substring(6)]!)
+        : value;
     return [
-      for (final value in [
-        for (final t in mapThemeColors) 'theme:$t',
-        ..._borderColors,
-      ])
+      for (final value
+          in values ??
+              [for (final t in mapThemeColors) 'theme:$t', ..._borderColors])
         Tooltip(
-          message: value.startsWith('theme:')
-              ? _t(_themeNames[value.substring(6)]!)
-              : value,
+          message: label(value),
           child: Semantics(
             button: true,
             selected: chosen == value,
-            label: value.startsWith('theme:')
-                ? _t(_themeNames[value.substring(6)]!)
-                : value,
+            label: label(value),
             child: InkWell(
               key: ValueKey('$key-$value'),
               customBorder: const CircleBorder(),
-              onTap: busy ? null : () => pick(value),
+              onTap: busy || pick == null ? null : () => pick(value),
               child: Container(
                 width: 32,
                 height: 32,
@@ -1671,6 +1791,11 @@ class SettingsView extends StatelessWidget {
               : (on) =>
                     onMapLayout!((latest) => {...latest, 'hover_icons': on}),
         ),
+        if (mapLayout?['hover_icons'] != false)
+          ..._hoverColorRows(
+            context,
+            mapLayout?['hover_color'] as String? ?? defaultHoverColor,
+          ),
         const SizedBox(height: 8),
         ..._columnWidthRows(),
         ..._cardBorderRows(context),

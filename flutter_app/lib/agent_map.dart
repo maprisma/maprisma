@@ -290,6 +290,7 @@ class AgentMap extends StatelessWidget {
         width: canvasSize.width,
         height: canvasSize.height,
         child: MapCardLayer(
+          hoverColor: savedLayout['hover_color'] as String?,
           highlightIcons: savedLayout['hover_icons'] != false,
           children: [
             Positioned.fill(

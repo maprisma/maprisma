@@ -3,6 +3,10 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
+/// The title bar receives RGB only, even when a skin uses translucent outlines.
+Color windowBorderColor(ColorScheme colors) =>
+    colors.outlineVariant.withValues(alpha: 1);
+
 Color? desktopThemeColor(Map theme, String key) {
   final value = theme[key];
   if (value is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {

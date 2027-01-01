@@ -4705,5 +4705,10 @@
   "3D cards": "3D-kaarten",
   "3D group cards": "3D-groepskaarten",
   "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Schakel op tragere pc’s of zonder GPU-versnelling beide 3D-effecten voor kaarten uit om de kaart soepeler te verschuiven. De activiteitslichtjes op de lijnen blijven hetzelfde.",
-  "Highlight card icons on hover": "Kaartpictogrammen markeren bij aanwijzen"
+  "Highlight card icons on hover": "Kaartpictogrammen markeren bij aanwijzen",
+  "Hover circle colour": "Cirkelkleur bij aanwijzen",
+  "Theme related": "Volgens thema",
+  "Uses the window border colour and follows theme changes.": "Gebruikt de kleur van de vensterrand en volgt wijzigingen van het thema.",
+  "Custom colour": "Eigen kleur",
+  "Light grey": "Lichtgrijs"
 }

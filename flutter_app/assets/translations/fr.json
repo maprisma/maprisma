@@ -1868,5 +1868,10 @@
   "3D cards": "Cartes en 3D",
   "3D group cards": "Cartes de groupe en 3D",
   "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Sur un PC lent ou sans accélération graphique, désactivez les deux effets 3D des cartes pour déplacer la vue plus facilement. Les témoins d’activité sur les lignes restent inchangés.",
-  "Highlight card icons on hover": "Mettre en évidence les icônes des cartes au survol"
+  "Highlight card icons on hover": "Mettre en évidence les icônes des cartes au survol",
+  "Hover circle colour": "Couleur du cercle au survol",
+  "Theme related": "Selon le thème",
+  "Uses the window border colour and follows theme changes.": "Reprend la couleur de la bordure de la fenêtre et suit les changements de thème.",
+  "Custom colour": "Couleur personnalisée",
+  "Light grey": "Gris clair"
 }

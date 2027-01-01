@@ -62,3 +62,28 @@ includes the two new paragraphs in the map editor chapter. Page counts and
 contents pages are unchanged.
 
 CLEAN
+
+## Round 8 (Antigravity, read-only, 2027-01-02, base 64e8f5e6)
+
+Checked the light gray default, contrast on dark cards, hover placement,
+the regression tests and the eight updated Help translations.
+
+CLEAN
+
+## Round 9 (Antigravity, read-only, 2027-01-02, base 64e8f5e6)
+
+1. Minor, `flutter_app/lib/settings_view.dart:241`. Selecting “Theme related”
+   let Material draw its checkmark and scrim over the border colour sample,
+   obscuring the colour the circle would use.
+
+   Fixed by disabling the checkmark on this chip. Its background and selected
+   state still show the choice. The settings test checks both properties.
+   No further findings on the saved layout, theme tracking, custom RGB dialog,
+   hover rendering or localisation.
+
+## Round 10 (Antigravity, read-only, 2027-01-02)
+
+Rechecked the selected chip and its regression test. The sample remains
+visible. Flutter analysis and the 116 focused widget tests passed.
+
+CLEAN

@@ -1,14 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_theme.dart' show windowBorderColor;
+import 'map_layout.dart' show mapColor;
+
+const defaultHoverColor = '#bdbdbd';
+const windowHoverColor = 'theme:window';
+
+Color mapHoverColor(String? value, ColorScheme colors) =>
+    value == windowHoverColor
+    ? windowBorderColor(colors)
+    : mapColor(value ?? defaultHoverColor, colors) ?? const Color(0xffbdbdbd);
+
 /// Scope hover feedback to map cards, including their injected action buttons.
 /// Smart cards, connection handles and the rest of the app keep their own theme.
 class MapCardLayer extends StatelessWidget {
   const MapCardLayer({
     super.key,
     required this.highlightIcons,
+    this.hoverColor,
     required this.children,
   });
   final bool highlightIcons;
+  final String? hoverColor;
   final List<Widget> children;
 
   @override
@@ -19,7 +32,9 @@ class MapCardLayer extends StatelessWidget {
           ? IconButtonThemeData(style: mapIconButtonStyle.merge(theme.style))
           : theme,
       child: _HoverPreference(
-        enabled: highlightIcons,
+        color: highlightIcons
+            ? mapHoverColor(hoverColor, Theme.of(context).colorScheme)
+            : null,
         child: Stack(children: children),
       ),
     );
@@ -27,38 +42,51 @@ class MapCardLayer extends StatelessWidget {
 }
 
 class _HoverPreference extends InheritedWidget {
-  const _HoverPreference({required this.enabled, required super.child});
-  final bool enabled;
+  const _HoverPreference({required this.color, required super.child});
+  final Color? color;
+
+  static Color? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_HoverPreference>()?.color;
 
   @override
   bool updateShouldNotify(_HoverPreference oldWidget) =>
-      enabled != oldWidget.enabled;
+      color != oldWidget.color;
 }
 
-/// Use the icon's center, even when its button has asymmetric padding. The
-/// circle is paint only and never changes the layout or the hit target.
-Widget _highlight(BuildContext context, Widget icon, double diameter) => Stack(
-  alignment: Alignment.center,
-  fit: StackFit.passthrough,
-  clipBehavior: Clip.none,
-  children: [
-    Positioned(
-      width: diameter,
-      height: diameter,
-      child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0x70000000)
-                : const Color(0x24000000),
+/// Keep the disc centred on the glyph without changing its hit area.
+Widget _highlight(BuildContext context, Widget icon, double diameter) {
+  final color = _HoverPreference.of(context);
+  if (color == null) return icon;
+  final light = color.computeLuminance() > .179;
+  // Preserve the usual icon when the disc matches the surface brightness.
+  // On the opposite background, keep explicit icon and badge colours legible.
+  final invert = light == (Theme.of(context).brightness == Brightness.dark);
+  return Stack(
+    alignment: Alignment.center,
+    fit: StackFit.passthrough,
+    clipBehavior: Clip.none,
+    children: [
+      Positioned(
+        width: diameter,
+        height: diameter,
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(shape: BoxShape.circle, color: color),
           ),
         ),
       ),
-    ),
-    icon,
-  ],
-);
+      if (invert)
+        ColorFiltered(
+          colorFilter: light
+              ? const ColorFilter.mode(Color(0xff444444), BlendMode.modulate)
+              : const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          child: icon,
+        )
+      else
+        icon,
+    ],
+  );
+}
 
 /// Keep Material's keyboard and press feedback. Only replace its hover fill.
 const mapIconButtonStyle = ButtonStyle(
@@ -98,15 +126,10 @@ class _MapIconHoverState extends State<MapIconHover> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled =
-        context
-            .dependOnInheritedWidgetOfExactType<_HoverPreference>()
-            ?.enabled ??
-        false;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: enabled && _hovered
+      child: _hovered
           ? _highlight(context, widget.child, widget.diameter)
           : widget.child,
     );
