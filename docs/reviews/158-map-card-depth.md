@@ -53,3 +53,12 @@ hover fill. The new assertions verify that only the custom circle remains
 when enabled. All 110 focused tests passed.
 
 CLEAN
+
+## Round 7 (Antigravity, read-only, 2027-01-01, base 697cab58)
+
+Checked the regenerated core translation table and all eight Help PDFs.
+The table adds only the four new strings per translated language. Each PDF
+includes the two new paragraphs in the map editor chapter. Page counts and
+contents pages are unchanged.
+
+CLEAN
