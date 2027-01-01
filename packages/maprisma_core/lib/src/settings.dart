@@ -117,6 +117,7 @@ bool validLayout(dynamic v) {
           'three_d_cards',
           'three_d_group_cards',
           'hover_icons',
+          'hover_color',
           'wheel_zoom',
         ].contains(k),
       )) {
@@ -162,6 +163,13 @@ bool validLayout(dynamic v) {
     'hover_icons',
   ]) {
     if (v.containsKey(key) && v[key] is! bool) return false;
+  }
+  if (v.containsKey('hover_color')) {
+    final color = v['hover_color'];
+    if (color != 'theme:window' &&
+        (color is! String || !RegExp(r'^#[0-9a-f]{6}$').hasMatch(color))) {
+      return false;
+    }
   }
   if (v.containsKey('wheel_zoom') && v['wheel_zoom'] is! bool) return false;
   final lines = v.containsKey('line_colors')

@@ -182,6 +182,11 @@ class MapEditorTest(unittest.TestCase):
                 self.assertFalse(api.valid_layout({'priority_columns': bad}))
         for bad in ('no', 0, None):
             with self.subTest(dim_lines=bad):self.assertFalse(api.valid_layout({'dim_lines':bad}))
+        for color in ('theme:window', '#012abc', '#bdbdbd'):
+            self.assertTrue(api.valid_layout({'hover_color': color}))
+        for invalid in (None, False, [], 'theme:outline', '#123', '#12345z', '#FFFFFF', '#abcdef00'):
+            self.assertFalse(api.valid_layout({'hover_color': invalid}))
+        self.assertFalse(api.valid_layout({'card_border': {'color': 'theme:window'}}))
         # 3D and icon hover preferences are plain booleans.
         for key in ('three_d', 'three_d_cards', 'three_d_group_cards', 'hover_icons'):
             for enabled in (True, False):

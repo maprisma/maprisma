@@ -338,6 +338,7 @@ void main() {
             'three_d_cards': true,
             'three_d_group_cards': false,
             'hover_icons': false,
+            'hover_color': 'theme:window',
             'wheel_zoom': true,
           },
         },
@@ -350,6 +351,16 @@ void main() {
       expect(layout['three_d_cards'], true);
       expect(layout['three_d_group_cards'], false);
       expect(layout['hover_icons'], false);
+      expect(layout['hover_color'], 'theme:window');
+      core.dispatch('settings.update', {
+        'values': {
+          'flutter_map_layout': {...layout, 'hover_color': '#012abc'},
+        },
+      });
+      expect(
+        core.settings.snapshot()['flutter_map_layout']['hover_color'],
+        '#012abc',
+      );
       for (final bad in [
         for (final key in [
           'three_d_cards',
@@ -357,6 +368,20 @@ void main() {
           'hover_icons',
         ])
           for (final value in [1, null, 'false']) {key: value},
+        for (final value in [
+          null,
+          false,
+          [],
+          'theme:outline',
+          '#123',
+          '#12345z',
+          '#FFFFFF',
+          '#abcdef00',
+        ])
+          {'hover_color': value},
+        {
+          'card_border': {'color': 'theme:window'},
+        },
         {'wheel_zoom': 1},
         {'wheel_zoom': null},
         {'wheel_zoom': 'true'},
