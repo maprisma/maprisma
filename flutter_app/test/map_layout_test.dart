@@ -37,6 +37,77 @@ Map<String, dynamic> fixtureGraph({bool active = false}) => {
   ],
 };
 void main() {
+  test('priority is stable within a card, independent of pins and offers', () {
+    final graph = {
+      ...fixtureGraph(),
+      'fresh': ['agent:b'],
+      'provider_models': {'runtime:s': 'model:r:n'},
+      'nodes': [
+        ...fixtureGraph()['nodes'] as List,
+        for (final id in ['agent:c', 'agent:d', 'agent:e'])
+          {'id': id, 'column': 1, 'kind': 'agent'},
+        {'id': 'agent:f', 'column': 1, 'kind': 'agent', 'group': 'local'},
+        {'id': 'model:cloud:x:m', 'column': 3, 'kind': 'model'},
+        {'id': 'model:folder:y:n', 'column': 3, 'kind': 'model'},
+        {
+          'id': 'model:runtime:r:z',
+          'column': 3,
+          'kind': 'model',
+          'status': 'missing',
+        },
+      ],
+      'edges': [
+        ...fixtureGraph()['edges'] as List,
+        {'source': 'agent:c', 'target': 'runtime:s', 'kind': 'offer'},
+        {'source': 'agent:d', 'target': 'runtime:s', 'kind': 'uses'},
+        {
+          'source': 'agent:b',
+          'target': 'agent:a',
+          'kind': agentLink,
+          'active': true,
+        },
+        {'source': 'agent:b', 'target': 'runtime:s', 'kind': 'available'},
+        {'source': 'runtime:s', 'target': 'model:r:n', 'kind': 'serves'},
+        {'source': 'runtime:r', 'target': 'model:folder:y:n', 'kind': 'serves'},
+        {'source': 'agent:a', 'target': 'model:runtime:r:z', 'kind': 'default'},
+      ],
+    };
+    final manual = {
+      'pins': ['agent:c'],
+      'order': {
+        '1:agent:': ['agent:c', 'agent:d', 'agent:b', 'agent:a'],
+      },
+    };
+    final saved = {
+      ...manual,
+      'priority_columns': ['agents', 'models'],
+    };
+    final layout = MapLayout(graph, saved);
+    expect(layout.cards['1:agent:']!.nodes, [
+      'agent:d',
+      'agent:a',
+      'agent:c',
+      'agent:b',
+      'agent:e',
+    ]);
+    expect(layout.cards['1:agent:local']!.nodes, ['agent:f']);
+    expect(layout.cards['3:model:']!.nodes, [
+      'model:r:m',
+      'model:r:n',
+      'model:folder:y:n',
+      'model:cloud:x:m',
+      'model:runtime:r:z',
+    ]);
+    expect(reorderMapBox(saved, layout, 'agent:a', 4), same(saved));
+    expect(MapLayout(graph, manual).cards['1:agent:']!.nodes, [
+      'agent:c',
+      'agent:d',
+      'agent:b',
+      'agent:a',
+      'agent:e',
+    ]);
+  });
+
   test('a card set to used only leaves out boxes without a line or a pin', () {
     final graph = {
       ...fixtureGraph(),
@@ -477,7 +548,7 @@ void main() {
     expect(next['card_order'], containsAll(['3:model:', '0:mcp:', id]));
   });
 
-  test('a wide window: the same gap left, between and right', () {
+  test('a wide window caps the gap and centers the remaining columns', () {
     for (final columns in const [
       [0, 1],
       [1, 2, 3],
@@ -492,10 +563,9 @@ void main() {
       final left = l.columnX(columns.first),
           right = 1896 - (l.columnX(columns.last) + l.columnWidth),
           between = l.columnX(columns[1]) - (left + l.columnWidth);
-      expect(left, closeTo(l.columnGap, 2));
-      expect(right, closeTo(l.columnGap, 2));
-      expect(between, l.columnGap);
-      expect(l.columnGap, greaterThan(200));
+      expect(left, closeTo(right, 1));
+      expect(between, 144);
+      expect(left, greaterThan(between));
     }
   });
 

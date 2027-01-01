@@ -120,6 +120,11 @@ void main() {
   testWidgets(
     'activity updates retain layout, tiles, sprite and static cache; visible changes thaw',
     (tester) async {
+      // Keep the detail row visible at normal zoom for the text update below.
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       // The agent's line to its model stays lit: a provider's "serves" line
       // is not drawn, so it cannot keep the lights on.
       final start = copy(fixtureGraph(active: true));

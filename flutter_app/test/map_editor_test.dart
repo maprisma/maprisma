@@ -112,6 +112,8 @@ Future<void> mount(
       ),
     ),
   );
+  // The initial fit is applied once the viewport has been laid out.
+  await tester.pump();
 }
 
 void main() {
@@ -1576,6 +1578,76 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'priority keeps manual positions and defers refresh under the mouse',
+    (tester) async {
+      final saved = <Map<String, dynamic>>[];
+      const manual = {
+        'order': {
+          '1:agent:': ['agent:b', 'agent:a'],
+        },
+      };
+      await mount(
+        tester,
+        edits: [],
+        saved: manual,
+        onLayout: saved.add,
+        smartCards: true,
+      );
+      double top(String id) =>
+          tester.getTopLeft(find.byKey(ValueKey('map-node-$id'))).dy;
+      expect(top('agent:b'), lessThan(top('agent:a')));
+      await tester.tap(find.byKey(const ValueKey('group-sort-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<bool>,
+          'Installed & connected first',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(saved.single['order'], manual['order']);
+      expect(saved.single['priority_columns'], ['agents']);
+      expect(top('agent:a'), lessThan(top('agent:b')));
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(
+        location: tester.getCenter(find.text('agent:a')),
+      );
+      await pointer.moveTo(tester.getCenter(find.text('agent:a')));
+      await tester.pumpAndSettle();
+      final refreshed = {
+        ...fixtureGraph(),
+        'edges': [
+          {'source': 'agent:b', 'target': 'runtime:s', 'kind': 'uses'},
+        ],
+      };
+      await mount(
+        tester,
+        edits: [],
+        saved: manual,
+        graph: refreshed,
+        onLayout: saved.add,
+        smartCards: true,
+      );
+      expect(top('agent:a'), lessThan(top('agent:b')));
+      await pointer.moveTo(const Offset(2, 2));
+      await pointer.removePointer();
+      await tester.pumpAndSettle();
+      expect(top('agent:b'), lessThan(top('agent:a')));
+      await tester.drag(
+        find.byKey(const ValueKey('reorder-agent:b')),
+        const Offset(0, 220),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Switch to manual order to rearrange'), findsOneWidget);
+      expect(saved, hasLength(1));
+      await tester.tap(find.text('Manual order'));
+      await tester.pumpAndSettle();
+      expect(saved.last['priority_columns'], isEmpty);
+      expect(saved.last['order'], manual['order']);
+    },
+  );
+
   testWidgets('a box dragged by its grip stays in its own card', (
     tester,
   ) async {
@@ -1807,10 +1879,8 @@ void main() {
       expect(agentsRect.right, lessThanOrEqualTo(popup.width));
       expect(agentsRect.bottom, lessThanOrEqualTo(popup.height));
 
-      // At scale 0.8 in the 1100 × 760 Omarchy popup, the 4 columns are centred
-      // in 1100 / 0.8 = 1375 px (Models column board left 1007) and already fully
-      // in view: opening it keeps board left at 1007 and does not touch the
-      // transform or any node position.
+      // Zoom no longer moves column coordinates. At 80% all columns fit,
+      // so opening the Smart Card should preserve the transform.
       controller.value = Matrix4.diagonal3Values(0.8, 0.8, 1);
       await tester.pump();
       final scaledNodes = nodeRects();
@@ -1850,7 +1920,7 @@ void main() {
                   .first,
             )
             .left,
-        1007,
+        922,
       );
       expect(nodeRects(), scaledNodes);
       expect(controller.value, scaledMatrix);
@@ -2959,6 +3029,94 @@ void main() {
       expect(scaleOf(controller), greaterThan(small));
     });
 
+    testWidgets('center remains stable after panning, zoom and resize', (
+      tester,
+    ) async {
+      final controller = TransformationController();
+      addTearDown(controller.dispose);
+      await mount(
+        tester,
+        edits: [],
+        controller: controller,
+        size: const Size(1000, 400),
+      );
+      final viewer = find.byType(InteractiveViewer);
+      expect(tester.getTopLeft(viewer).dy, 56);
+      final center = tester.getSize(viewer).center(Offset.zero);
+      zoomMap(controller, 1.65);
+      scrollMap(controller, const Offset(19, 40));
+      final before = controller.toScene(center);
+      for (var i = 0; i < 10; i++) {
+        zoomMap(controller, 1.25);
+        expect((controller.toScene(center) - before).distance, lessThan(1));
+        zoomMap(controller, .8);
+      }
+      await tester.pump();
+      expect((controller.toScene(center) - before).distance, lessThan(1));
+      await mount(
+        tester,
+        edits: [],
+        controller: controller,
+        size: const Size(900, 380),
+      );
+      expect(
+        (controller.toScene(tester.getSize(viewer).center(Offset.zero)) -
+                before)
+            .distance,
+        lessThan(1),
+      );
+      zoomMap(controller, 0);
+      await tester.pump();
+      final frame = mapFrame[controller]!;
+      expect(
+        controller.toScene(frame.viewport.center(Offset.zero)).dx,
+        closeTo(frame.bounds.center.dx, 1),
+      );
+      expect(controller.value.getTranslation().y, 0);
+    });
+
+    testWidgets('summary changes at zoom thresholds without moving boxes', (
+      tester,
+    ) async {
+      final controller = TransformationController();
+      addTearDown(controller.dispose);
+      await mount(
+        tester,
+        edits: [],
+        controller: controller,
+        smartCards: true,
+        saved: {
+          'column_widths': {'agents': 310},
+        },
+      );
+      String summary() => tester
+          .widget<Text>(find.byKey(const ValueKey('map-summary-agent:a')))
+          .data!;
+      final box = find.byKey(const ValueKey('map-node-agent:a'));
+      Rect rect() {
+        final w = tester.widget<Positioned>(box);
+        return Rect.fromLTWH(w.left!, w.top!, w.width!, w.height!);
+      }
+
+      final initial = rect();
+      final original = summary();
+      zoomMap(controller, 1.35);
+      await tester.pump();
+      expect(summary(), contains('runtime:r'));
+      expect(rect(), initial);
+      zoomMap(controller, .45);
+      await tester.pump();
+      expect(summary(), original);
+      final frame = mapFrame[controller]!;
+      expect(
+        (controller.toScene(frame.viewport.center(Offset.zero)) -
+                frame.bounds.center)
+            .distance,
+        lessThan(1),
+      );
+      expect(rect(), initial);
+    });
+
     testWidgets('a zoom by the user stays until Ctrl+0', (tester) async {
       final controller = TransformationController();
       addTearDown(controller.dispose);
@@ -3656,7 +3814,7 @@ void main() {
           'skills',
         ];
         late StateSetter rebuild;
-        tester.view.physicalSize = const Size(1500, 500);
+        tester.view.physicalSize = const Size(1500, 400);
         tester.view.devicePixelRatio = 1;
         await tester.pumpWidget(
           MaterialApp(
@@ -3904,6 +4062,9 @@ void main() {
           ),
         );
         await tester.pump();
+        // Zoom in from the initial width fit before panning.
+        zoomMap(sysController, 2.5);
+        await tester.pump();
         await tester.sendEventToBinding(
           mouse.hover(tester.getCenter(find.byType(InteractiveViewer))),
         );
@@ -3914,7 +4075,11 @@ void main() {
         savedMatrices.clear();
         zoomMap(sysController, .3);
         await tester.pump();
-        expect(sysController.value.getTranslation().x, 0);
+        final frame = mapFrame[sysController]!;
+        expect(
+          sysController.toScene(frame.viewport.center(Offset.zero)),
+          within(distance: .01, from: frame.bounds.center),
+        );
         expect(savedMatrices.last, sysController.value);
       },
     );

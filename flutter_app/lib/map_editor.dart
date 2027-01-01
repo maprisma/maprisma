@@ -135,8 +135,7 @@ class _FitState {
   /// Columns the user turned on although the window's view leaves them out.
   final forced = <int>{};
   double? scale;
-  Size? fittedTo;
-  (Size, Size)? clampedTo;
+
   int handledStatusToken = 0;
 }
 
@@ -164,7 +163,27 @@ class _MapEditorState extends State<MapEditor>
   /// grow to fill the free space and are centred in it. Only with the column
   /// filter (the app's own map).
   double _viewportWidth = 0;
-  double _centerIn = 0;
+  int _detailLevel = 1;
+  bool _menuOpen = false;
+  final _focusedBoxes = <String>{};
+  Map<String, MapCardLayout>? _deferredOrder;
+  bool get _interaction =>
+      _hover != null ||
+      _source != null ||
+      _draggingBox != null ||
+      _draggingCard != null ||
+      _menuOpen ||
+      _focusedBoxes.isNotEmpty;
+
+  void _updateDetailLevel() {
+    final scale = _transform.value.entry(0, 0);
+    final next = scale < (_detailLevel == 0 ? .78 : .72)
+        ? 0
+        : scale >= (_detailLevel == 2 ? 1.17 : 1.23)
+        ? 2
+        : 1;
+    if (next != _detailLevel) _renderChange(() => _detailLevel = next);
+  }
 
   bool _allowed(MapViewSize view, int col) =>
       view.allows(col) || _fitState.forced.contains(col);
@@ -245,45 +264,18 @@ class _MapEditorState extends State<MapEditor>
     }
   }
 
-  void _fit(Size content) {
+  void _fit({bool reset = false}) {
     final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
-    if (!mounted || box == null || !box.hasSize || content.width <= 0) return;
-    final currentScale = _transform.value.entry(0, 0);
-    final vw = box.size.width;
-    final centerWidth = _userZoomed && currentScale > 0
-        ? vw / currentScale
-        : vw;
-    if ((vw - _viewportWidth).abs() > .5 ||
-        (centerWidth - _centerIn).abs() > .5) {
-      setState(() {
-        _viewportWidth = vw;
-        _centerIn = centerWidth;
-        _layout = null;
-        _staticRevision++;
-      });
-      return; // the next frame fits the new layout
-    }
-    final state = _fitState;
-    if (!_userZoomed) {
-      final target = Size(box.size.width, content.width);
-      if (target != state.fittedTo) {
-        state.fittedTo = target;
-        final scale = (box.size.width / content.width).clamp(.3, 1.0);
-        state.scale = scale;
-        _fitting = true;
-        final now = _transform.value.getTranslation();
-        _transform.value = Matrix4.diagonal3Values(scale, scale, 1)
-          ..setTranslationRaw(now.x, now.y, now.z);
-        _fitting = false;
-      }
-    }
-    final clampTarget = (box.size, content);
-    if (state.clampedTo != clampTarget) {
-      state.clampedTo = clampTarget;
-      _fitting = true;
-      scrollMap(_transform, Offset.zero, viewport: box.size, content: content);
-      _fitting = false;
-    }
+    final layout = _layout;
+    if (!mounted || box == null || !box.hasSize || layout == null) return;
+    _fitting = true;
+    frameMap(_transform, (
+      viewport: box.size,
+      bounds: layout.contentBounds,
+    ), reset: reset);
+    if (!_userZoomed) _fitState.scale = _transform.value.entry(0, 0);
+    _fitting = false;
+    _updateDetailLevel();
     if (_pendingSmartPan case final col?) {
       _pendingSmartPan = null;
       if (_openSmartColumn == col) _panSmartCardIntoView(col);
@@ -295,69 +287,21 @@ class _MapEditorState extends State<MapEditor>
   }
 
   void _fitAgain() {
-    final state = _fitState;
     _userZoomed = false;
-    state.fittedTo = null;
-    state.clampedTo = null;
-    _fitting = true;
-    _transform.value = Matrix4.identity();
-    _fitting = false;
-    final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null &&
-        box.hasSize &&
-        ((box.size.width - _viewportWidth).abs() > .5 ||
-            (box.size.width - _centerIn).abs() > .5)) {
-      setState(() {
-        _viewportWidth = box.size.width;
-        _centerIn = box.size.width;
-        _layout = null;
-        _staticRevision++;
-      });
-    }
-    final layout = _layout ??= MapLayout(
-      _shownGraph,
-      _saved,
-      smartCards: widget.smartCards,
-      columns: _shownColumns,
-      viewportWidth: _viewportWidth,
-      centerWidth: _centerIn,
-    );
-    _fit(layout.size);
+    _fit(reset: true);
   }
 
   void _zoomChanged() {
-    final state = _fitState;
-    final fitted = state.scale;
-    if (_fitting || fitted == null) return;
-    final scale = _transform.value.entry(0, 0);
-    if ((scale - fitted).abs() > .001) {
+    if (_fitting) return;
+    final fitted = _fitState.scale;
+    if (fitted != null &&
+        (_transform.value.entry(0, 0) - fitted).abs() > .001) {
       _userZoomed = true;
     }
-    final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null && box.hasSize) {
-      final vw = box.size.width;
-      final centerWidth = _userZoomed && scale > 0 ? vw / scale : vw;
-      if ((vw - _viewportWidth).abs() > .5 ||
-          (centerWidth - _centerIn).abs() > .5) {
-        setState(() {
-          _viewportWidth = vw;
-          _centerIn = centerWidth;
-          _layout = null;
-          _staticRevision++;
-        });
-      }
-      final content = (_layout ??= MapLayout(
-        _shownGraph,
-        _saved,
-        smartCards: widget.smartCards,
-        columns: _shownColumns,
-        viewportWidth: _viewportWidth,
-        centerWidth: _centerIn,
-      )).size;
-      _fitting = true;
-      scrollMap(_transform, Offset.zero, viewport: box.size, content: content);
-      _fitting = false;
-    }
+    _fitting = true;
+    scrollMap(_transform, Offset.zero);
+    _fitting = false;
+    _updateDetailLevel();
   }
 
   late final MapLightClock _phase;
@@ -390,9 +334,7 @@ class _MapEditorState extends State<MapEditor>
     super.initState();
     _saved = widget.saved;
     _phase = MapLightClock(this);
-    _fitState
-      ..fittedTo = null
-      ..clampedTo = null;
+    mapFrame[_transform] = null;
     _transform.addListener(_zoomChanged);
     mapFit[_transform] = _fitAgain;
     _askReveal();
@@ -420,7 +362,8 @@ class _MapEditorState extends State<MapEditor>
       smartCards: widget.smartCards,
       columns: _shownColumns,
       viewportWidth: _viewportWidth,
-      centerWidth: _centerIn,
+      fullGraph: widget.graph,
+      deferredOrder: _deferredOrder,
     );
     final rect = layout.boxes[id];
     if (rect == null) return false;
@@ -437,12 +380,7 @@ class _MapEditorState extends State<MapEditor>
     _fitting = true;
     _transform.value = _transform.value.clone()
       ..translateByDouble(d.dx, d.dy, 0, 1);
-    scrollMap(
-      _transform,
-      Offset.zero,
-      viewport: box.size,
-      content: layout.size,
-    );
+    scrollMap(_transform, Offset.zero);
     _fitting = false;
     return true;
   }
@@ -463,9 +401,7 @@ class _MapEditorState extends State<MapEditor>
       final prev = old.controller ?? _ownTransform;
       prev.removeListener(_zoomChanged);
       if (mapFit[prev] == _fitAgain) mapFit[prev] = null;
-      _fitState
-        ..fittedTo = null
-        ..clampedTo = null;
+      mapFrame[_transform] = null;
       _transform.addListener(_zoomChanged);
       mapFit[_transform] = _fitAgain;
     }
@@ -476,11 +412,18 @@ class _MapEditorState extends State<MapEditor>
     final graphChanged = !sameMapJson(old.graph, widget.graph);
     final smartChanged = old.smartCards != widget.smartCards;
     if (savedChanged || smartChanged) {
+      if (savedChanged) _deferredOrder = null;
       _saved = widget.saved;
       _layout = null;
       if (!widget.smartCards) _openSmartColumn = null;
     }
-    if (graphChanged && _layout != null && !_layout!.updateGraph(_shownGraph)) {
+    if (graphChanged &&
+        _layout != null &&
+        !_layout!.updateGraph(_shownGraph, fullGraph: widget.graph)) {
+      if (_interaction &&
+          (_saved['priority_columns'] as List? ?? const []).isNotEmpty) {
+        _deferredOrder ??= _layout!.cards;
+      }
       _layout = null;
     }
     if (savedChanged ||
@@ -577,8 +520,74 @@ class _MapEditorState extends State<MapEditor>
     const SingleActivator(LogicalKeyboardKey.arrowDown, control: true): down,
   };
 
+  void _setPriority(int column, bool enabled) {
+    final keys = {
+      ...(_saved['priority_columns'] as List? ?? const []).cast<String>(),
+    };
+    if (enabled) {
+      keys.add(mapColumnKeys[column]);
+    } else {
+      keys.remove(mapColumnKeys[column]);
+    }
+    _deferredOrder = null;
+    _save({..._saved, 'priority_columns': keys.toList()});
+  }
+
+  /// Keep the middle row at one line at every zoom. The preview only uses
+  /// information already in the graph and never starts a server or tool.
+  String _nodeSummary(MapLayout layout, Map<String, dynamic> node) {
+    final id = node['id'] as String;
+    final detail = node['detail'] as String? ?? '';
+    if (node['status'] == 'missing' || node['kind'] == 'more') return detail;
+    final peers = layout.connections[id] ?? const <String>{};
+    final count = peers.isEmpty
+        ? widget.tr('Not connected')
+        : '${widget.tr('Connections')} · ${peers.length}';
+    if (_detailLevel == 0) return count;
+    final status = switch (node['kind']) {
+      'mcp' => widget.tr(node['group'] == 'online' ? 'Online' : 'Local'),
+      'model' when detail.isEmpty => widget.tr(
+        id.startsWith('model:cloud:') ? 'Online' : 'Local',
+      ),
+      'cloud' => widget.tr('Online'),
+      _ => detail,
+    };
+    if (_detailLevel == 2 && peers.isNotEmpty) {
+      final names = peers
+          .map((peer) => layout.nodes[peer]?['label'])
+          .whereType<String>()
+          .take(2)
+          .join(', ');
+      if (names.isNotEmpty) {
+        return '${status.isEmpty ? count : status} · $names';
+      }
+    }
+    if (status.isNotEmpty &&
+        const {'mcp', 'skills', 'model', 'cloud'}.contains(node['kind'])) {
+      return '$status · $count';
+    }
+    return status.isEmpty ? count : status;
+  }
+
+  bool _canReorder(MapLayout layout, int column) {
+    if (!layout.priorityColumn(column)) return true;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(widget.tr('Switch to manual order to rearrange')),
+          action: SnackBarAction(
+            label: widget.tr('Manual order'),
+            onPressed: () => _setPriority(column, false),
+          ),
+        ),
+      );
+    return false;
+  }
+
   /// A box one place earlier or later among the boxes of its own card.
   void _moveBox(MapLayout layout, String id, int step) {
+    if (!_canReorder(layout, layout.nodes[id]!['column'] as int)) return;
     final nodes = layout.cards[layout.cardOf[id]]!.nodes;
     final to = nodes.indexOf(id) + step;
     if (to < 0 || to >= nodes.length) return;
@@ -600,6 +609,7 @@ class _MapEditorState extends State<MapEditor>
 
   /// A card one place earlier or later in its own column.
   void _moveCard(MapLayout layout, MapCardLayout card, int step) {
+    if (!_canReorder(layout, card.column)) return;
     final column = [
       for (final c in layout.cards.values)
         if (c.column == card.column) c.id,
@@ -801,7 +811,8 @@ class _MapEditorState extends State<MapEditor>
       smartCards: widget.smartCards,
       columns: _shownColumns,
       viewportWidth: _viewportWidth,
-      centerWidth: _centerIn,
+      fullGraph: widget.graph,
+      deferredOrder: _deferredOrder,
     );
     final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -953,6 +964,9 @@ class _MapEditorState extends State<MapEditor>
                 _draggingBoxY = null;
               });
               _cancel();
+              if (!_canReorder(layout, layout.nodes[id]!['column'] as int)) {
+                return;
+              }
               if (layout.boxDrop(id, y) case final drop?) {
                 _save(reorderMapBox(_saved, layout, id, drop.$1));
               }
@@ -1036,6 +1050,16 @@ class _MapEditorState extends State<MapEditor>
                             ),
                             child: InkWell(
                               onTap: () => _choose(id),
+                              onFocusChange: (focused) {
+                                if (focused) {
+                                  _focusedBoxes.add(id);
+                                } else {
+                                  _focusedBoxes.remove(id);
+                                  if (mounted && _deferredOrder != null) {
+                                    setState(() {});
+                                  }
+                                }
+                              },
                               onSecondaryTap: () =>
                                   widget.onMenu?.call(context, node),
                               child: Padding(
@@ -1075,7 +1099,14 @@ class _MapEditorState extends State<MapEditor>
                                                     layout.boxes[id] == null
                                                 ? null
                                                 : layout.boxDrop(id, y);
-                                            if (drop == null) return;
+                                            if (drop == null ||
+                                                !_canReorder(
+                                                  layout,
+                                                  layout.nodes[id]!['column']
+                                                      as int,
+                                                )) {
+                                              return;
+                                            }
                                             _save(
                                               reorderMapBox(
                                                 _saved,
@@ -1164,7 +1195,11 @@ class _MapEditorState extends State<MapEditor>
                                           ),
                                         PopupMenuButton<String>(
                                           tooltip: widget.tr('Actions'),
+                                          onOpened: () => _menuOpen = true,
+                                          onCanceled: () =>
+                                              setState(() => _menuOpen = false),
                                           onSelected: (action) {
+                                            setState(() => _menuOpen = false);
                                             switch (action) {
                                               case 'connect':
                                                 _begin(id);
@@ -1325,7 +1360,8 @@ class _MapEditorState extends State<MapEditor>
                                       ],
                                     ),
                                     Text(
-                                      node['detail'] as String? ?? '',
+                                      _nodeSummary(layout, node),
+                                      key: ValueKey('map-summary-$id'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1518,14 +1554,10 @@ class _MapEditorState extends State<MapEditor>
     final vw = constraints.maxWidth.isFinite && constraints.maxWidth > 0
         ? constraints.maxWidth
         : MediaQuery.sizeOf(context).width;
-    final currentScale = _transform.value.entry(0, 0);
-    final centerWidth = _userZoomed && currentScale > 0
-        ? vw / currentScale
-        : vw;
     if ((vw - _viewportWidth).abs() > .5 ||
-        (centerWidth - _centerIn).abs() > .5) {
+        (!_interaction && _deferredOrder != null)) {
+      if (!_interaction) _deferredOrder = null;
       _viewportWidth = vw;
-      _centerIn = centerWidth;
       _layout = null;
       _staticRevision++;
     }
@@ -1580,7 +1612,7 @@ class _MapEditorState extends State<MapEditor>
       _pendingSmartMove = null;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fit(_layout?.size ?? Size.zero);
+      if (mounted) _fit();
     });
     final layout = _layout ??= MapLayout(
       _shownGraph,
@@ -1588,7 +1620,8 @@ class _MapEditorState extends State<MapEditor>
       smartCards: widget.smartCards,
       columns: _shownColumns,
       viewportWidth: _viewportWidth,
-      centerWidth: _centerIn,
+      fullGraph: widget.graph,
+      deferredOrder: _deferredOrder,
     );
     if (_source != null &&
         (!layout.boxes.containsKey(_source) ||
@@ -1701,21 +1734,19 @@ class _MapEditorState extends State<MapEditor>
               ),
             ),
           ),
+          const SizedBox(height: 8),
           Expanded(
             child: Stack(
               children: [
                 Positioned.fill(
                   child: Listener(
                     onPointerSignal: (event) {
-                      final box = _viewport.currentContext?.findRenderObject();
-                      if (event is PointerScrollEvent && box is RenderBox) {
+                      if (event is PointerScrollEvent) {
                         GestureBinding.instance.pointerSignalResolver.register(
                           event,
                           (e) => scrollMap(
                             _transform,
                             (e as PointerScrollEvent).scrollDelta,
-                            viewport: box.size,
-                            content: layout.size,
                           ),
                         );
                       }
@@ -1728,7 +1759,7 @@ class _MapEditorState extends State<MapEditor>
                           false, // the wheel scrolls; zoom has its control
                       minScale: .3,
                       maxScale: 2,
-                      boundaryMargin: const EdgeInsets.fromLTRB(0, 0, 120, 120),
+                      boundaryMargin: const EdgeInsets.all(double.infinity),
                       child: SizedBox(
                         key: _board,
                         width: layout.size.width,
@@ -1822,6 +1853,12 @@ class _MapEditorState extends State<MapEditor>
                                             height: 86,
                                             child: MapGroupCard(
                                               group: widget.groups![i],
+                                              priority: layout.priorityColumn(
+                                                i,
+                                              ),
+                                              onPriority: (enabled) =>
+                                                  _setPriority(i, enabled),
+                                              onAdd: widget.onAdd,
                                               tr: widget.tr,
                                               threeD: threeD,
                                               onExpand: () =>
@@ -1853,7 +1890,14 @@ class _MapEditorState extends State<MapEditor>
                                             final y = _draggingCardY;
                                             _draggingCard = null;
                                             _draggingCardY = null;
-                                            if (y == null) return;
+                                            if (y == null ||
+                                                !_canReorder(
+                                                  layout,
+                                                  card.column,
+                                                )) {
+                                              _renderChange(() {});
+                                              return;
+                                            }
                                             _save(
                                               reorderMapCard(
                                                 _saved,

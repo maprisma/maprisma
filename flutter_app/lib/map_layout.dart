@@ -227,6 +227,56 @@ class MapCurve {
   }
 }
 
+/// Only configured links and a provider's actual model selection count.
+/// Exclude availability, offers, and transient activity between agents.
+Map<String, Set<String>> mapConnections(Map<String, dynamic> graph) {
+  final chosen = graph['provider_models'] as Map? ?? const {};
+  final connections = <String, Set<String>>{};
+  for (final edge in (graph['edges'] as List? ?? const []).cast<Map>()) {
+    final source = edge['source'] as String;
+    final target = edge['target'] as String;
+    if (!const {
+          'uses',
+          'mcp',
+          'skills',
+          'default',
+          'live',
+        }.contains(edge['kind']) &&
+        !(edge['kind'] == 'serves' && chosen[source] == target)) {
+      continue;
+    }
+    (connections[source] ??= {}).add(target);
+    (connections[target] ??= {}).add(source);
+  }
+  return connections;
+}
+
+Map<String, int> mapPriorities(
+  Map<String, dynamic> graph, {
+  Map<String, Set<String>>? connections,
+}) {
+  final links = connections ?? mapConnections(graph);
+  int priority(Map node) {
+    final id = node['id'] as String;
+    if (node['kind'] == 'more') return 3;
+    if (node['status'] == 'missing' || node['status'] == 'not_installed') {
+      return 2;
+    }
+    if (links.containsKey(id)) return 0;
+    if (node['kind'] == 'cloud' ||
+        id.startsWith('model:cloud:') ||
+        node['kind'] == 'offer') {
+      return 2;
+    }
+    return 1;
+  }
+
+  return {
+    for (final node in (graph['nodes'] as List? ?? const []).cast<Map>())
+      node['id'] as String: priority(node),
+  };
+}
+
 class MapLayout {
   MapLayout(
     Map<String, dynamic> graph,
@@ -235,17 +285,24 @@ class MapLayout {
     bool smartCards = false,
     List<int>? columns,
     double viewportWidth = 0,
-    double? centerWidth,
+    Map<String, dynamic>? fullGraph,
+    Map<String, MapCardLayout>? deferredOrder,
   }) {
     _columns = columns;
+    connections = mapConnections(fullGraph ?? graph);
+    _priority = (saved['priority_columns'] as List? ?? const [])
+        .cast<String>()
+        .toSet();
+    if (_priority.isNotEmpty) {
+      _ranks = mapPriorities(fullGraph ?? graph, connections: connections);
+    }
     _edgesOf = (graph['edges'] as List? ?? const []).cast<Map>();
     _providerModelsRaw = graph['provider_models'] as Map?;
     bordered = (saved['card_border'] as Map?)?['on'] == true;
 
     // The shown columns sit in the middle of a wider window and grow to fill
-    // the free space (column width 266..360). What the columns leave is shared
-    // out evenly: the same gap left of the first column, between the columns
-    // and right of the last one.
+    // the free space (column width 266..360). Cap the space between
+    // columns and distribute excess equally at the outer edges.
     final count = columns?.length ?? 4;
     final shownColumns = columns ?? const [0, 1, 2, 3];
     final minNatural = 32.0 + count * 266.0 + math.max(0, count - 1) * 36.0;
@@ -289,11 +346,14 @@ class MapLayout {
     columnGap = wide
         ? math.max(
             least,
-            ((viewportWidth - widths) / (count + 1)).floorToDouble(),
+            ((viewportWidth - widths) / (count + 1)).floorToDouble().clamp(
+              36.0,
+              144.0,
+            ),
           )
         : 36.0;
     final natural = 32.0 + widths + math.max(0, count - 1) * columnGap;
-    final span = centerWidth ?? viewportWidth;
+    final span = viewportWidth;
     _inset = count == 0 || span <= natural
         ? 0
         : ((span - natural) / 2).floorToDouble();
@@ -318,6 +378,11 @@ class MapLayout {
           nodes[grouped[b]!.first]!['column'] as int,
         );
         if (col != 0) return col;
+        if (priorityColumn(nodes[grouped[a]!.first]!['column'] as int)) {
+          final aMore = nodes[grouped[a]!.first]!['kind'] == 'more';
+          final bMore = nodes[grouped[b]!.first]!['kind'] == 'more';
+          if (aMore != bMore) return aMore ? 1 : -1;
+        }
         final ai = cardOrder.indexOf(a), bi = cardOrder.indexOf(b);
         final saved = (ai < 0 ? 10000 : ai).compareTo(bi < 0 ? 10000 : bi);
         if (saved != 0) return saved;
@@ -362,13 +427,31 @@ class MapLayout {
     for (final id in keys) {
       final order = ((saved['order'] as Map?)?[id] as List? ?? [])
           .cast<String>();
-      final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
-      final full = [...grouped[id]!]
-        ..sort((a, b) => (rank[a] ?? 10000).compareTo(rank[b] ?? 10000));
+      final members = grouped[id]!;
+      final column = nodes[members.first]!['column'] as int;
+      final available = members.toSet();
+      // Keep newly discovered items in source order, even for large groups.
+      final manual = [
+        for (final item in order)
+          if (available.remove(item)) item,
+        ...available,
+      ];
+      final previous = deferredOrder?[id]?.all.toSet();
+      final full = priorityColumn(column) && previous != null
+          ? [
+              ...previous.where(manual.contains),
+              ...manual.where((item) => !previous.contains(item)),
+            ]
+          : priorityColumn(column)
+          ? [
+              for (var rank = 0; rank <= 3; rank++)
+                for (final item in manual)
+                  if (_ranks[item] == rank) item,
+            ]
+          : manual;
       final ids = usedOnly.contains(id)
           ? full.where(linked.contains).toList()
           : full;
-      final column = nodes[grouped[id]!.first]!['column'] as int;
       final folded = (saved['collapsed'] as List? ?? []).contains(id);
       final origin = Offset(columnX(column), heights[column] ?? startTop);
       final first = nodes[grouped[id]!.first]!;
@@ -553,6 +636,27 @@ class MapLayout {
     }
   }
   late final Object _geometry;
+  late Map<String, Set<String>> connections;
+  late final Set<String> _priority;
+  late final Map<String, int> _ranks;
+
+  bool priorityColumn(int column) => _priority.contains(mapColumnKeys[column]);
+
+  /// Visible card edges, independent of the canvas's minimum size, blank
+  /// scroll padding, and the window width used to lay out columns.
+  Rect get contentBounds {
+    final shown = _columns ?? const [0, 1, 2, 3];
+    if (shown.isEmpty) return Rect.zero;
+    return Rect.fromLTRB(
+      columnX(shown.first),
+      8,
+      columnX(shown.last) + columnWidthOf(shown.last),
+      cards.values.fold<double>(
+        94,
+        (bottom, c) => math.max(bottom, c.rect.bottom),
+      ),
+    );
+  }
 
   /// What a card's add card(s) add: MCP servers and skills always; models
   /// for each local LLM serving this folder (online models are not downloaded).
@@ -574,8 +678,20 @@ class MapLayout {
   }
 
   /// Refresh metadata without losing boxes, curves or their cached paths.
-  bool updateGraph(Map<String, dynamic> graph) {
+  bool updateGraph(
+    Map<String, dynamic> graph, {
+    Map<String, dynamic>? fullGraph,
+  }) {
     if (!sameMapJson(_geometry, mapGeometry(graph))) return false;
+    final links = mapConnections(fullGraph ?? graph);
+    if (_priority.isNotEmpty &&
+        !sameMapJson(
+          _ranks,
+          mapPriorities(fullGraph ?? graph, connections: links),
+        )) {
+      return false;
+    }
+    connections = links;
     nodes
       ..clear()
       ..addEntries(
@@ -892,6 +1008,7 @@ Map<String, dynamic> reorderMapBox(
   int index,
 ) {
   final card = layout.cardOf[id]!;
+  if (layout.priorityColumn(layout.cards[card]!.column)) return saved;
   final shown = layout.cards[card]!.nodes;
   final ids = [...shown]..remove(id);
   ids.insert(index.clamp(0, ids.length), id);
@@ -914,6 +1031,7 @@ Map<String, dynamic> reorderMapCard(
   int index,
 ) {
   final card = layout.cards[id]!;
+  if (layout.priorityColumn(card.column)) return saved;
   final colCards = [
     for (final c in layout.cards.values)
       if (c.column == card.column && c.id != id) c.id,

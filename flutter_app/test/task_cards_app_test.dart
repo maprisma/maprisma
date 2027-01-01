@@ -134,8 +134,10 @@ for line in sys.stdin:
   r={'addons':[addon],'switched_on':['fixture-addon'] if on else []}
  elif m=='models.hardware':r={'hardware':{'ram_total':17179869184,'vram_total':8589934592}}
  elif m=='providers.snapshot':r={'local':[runtime]+([{**runtime,'key':'llamacpp','name':'llama.cpp','models':['Big'],'focus':['runtime:llamacpp']}] if Path('llama').exists() else []),'online':[],'folders':[]}
- elif m=='connections.snapshot':r={'agents':[{'command':'test','name':'Test agent','mcp':True,'skills':False}],
-  'providers':[],'skills':[],'mcp':[{'id':'known-server','name':'Known server','target':'example.test','agents':['test'] if connected else []}], 'focus':['agent:test']}
+ elif m=='details.mcp':r={'title':'Known server','server':p['name'],'intro':'Server','sections':[],'agents':['Test agent'],'tools':[['read_notes','Reads saved notes']],'parameters':[['page']],'checked':'2027-01-01','cache_status':'ok'}
+ elif m=='details.skills':r={'title':p['path'],'intro':'Local','sections':[],'members':[{'path':'nested/pdf','description':'Read PDFs','instructions':1024,'bytes':2048,'partial':True,'scripts':1,'references':0,'assets':0,'files':2}]}
+ elif m=='connections.snapshot':r={'agents':[{'command':'test','name':'Test agent','mcp':True,'skills':Path('skill_fixture').exists()}],
+  'providers':[],'skills':[{'id':'~/example','name':'Example','agents':[],'skills':['pdf']}] if Path('skill_fixture').exists() else [],'mcp':[{'id':'known-server','name':'Known server','target':'example.test','agents':['test'] if connected or Path('skill_fixture').exists() else []}], 'focus':['agent:test']}
  elif m=='connections.author_preview':r={'plan':'opaque','empty':False,'files':[],'links_add':[],'links_remove':[],'kind':p['kind'],'agents':['Test agent'],'focus':['agent:test']}
  elif m=='connections.preview':r={'plan':'opaque','empty':False,'files':[],'links_add':[],'links_remove':[],
   'command':'test','item':'known-server','remove':False,'focus':['agent:test','mcp:known-server']}
@@ -469,6 +471,57 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
+  for (final mcp in [true, false]) {
+    testWidgets(
+      'map distinguishes inspection and access for ${mcp ? 'server' : 'skills'}',
+      (tester) async {
+        final dir = await mountApp(tester);
+        File('${dir.path}/skill_fixture').createSync();
+        final kind = mcp ? 'mcp' : 'skills';
+        final id = mcp ? 'known-server' : '~/example';
+        final node = <String, dynamic>{'kind': kind, 'id': '$kind:$id'};
+        final map = find.byKey(const ValueKey('ai-map'));
+        final original = tester.element(map);
+        tester.widget<AgentMap>(map).onNode!(node);
+        await settleService(tester);
+        expect(tester.element(map), same(original));
+        expect(requests(dir).where((q) => q['method'] == 'mcp.tools'), isEmpty);
+        if (mcp) {
+          expect(find.textContaining('Reads saved notes'), findsOneWidget);
+          expect(find.textContaining('Parameters · page'), findsOneWidget);
+        } else {
+          await tester.tap(find.text('nested/pdf'));
+          await settleService(tester);
+          expect(find.text('1.0 KiB'), findsOneWidget);
+          expect(find.textContaining('2.0 KiB · Partial'), findsWidgets);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settleService(tester);
+        expect(find.textContaining('Reads saved notes'), findsNothing);
+        expect(find.text('nested/pdf'), findsNothing);
+        tester.widget<AgentMap>(map).onNodeMenu!(tester.element(map), node);
+        await settleService(tester);
+        expect(find.textContaining('Manage access'), findsWidgets);
+        expect(
+          find.byKey(const ValueKey('mcp-ask-known-server')),
+          mcp ? findsOneWidget : findsNothing,
+        );
+        expect(
+          requests(dir).where((q) => q['method'] == 'details.$kind'),
+          hasLength(1),
+        );
+        expect(requests(dir).where((q) => q['method'] == 'mcp.tools'), isEmpty);
+        await tester.tap(find.byType(SwitchListTile).first);
+        await settleService(tester);
+        final req = requests(
+          dir,
+        ).lastWhere((q) => q['method'] == 'connections.preview');
+        expect(req['params']['item'], id);
+        expect(req['params']['remove'], mcp);
+        await unmountApp(tester);
+      },
+    );
+  }
   for (final narrow in [false, true]) {
     testWidgets(
       'Discover opens from the map and returns to the search before leaving (${narrow ? 'narrow' : 'wide'})',

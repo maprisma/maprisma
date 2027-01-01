@@ -179,7 +179,7 @@
     <li><b>Projects</b> and <b>AI Map</b> — the two tabs (<kbd>Ctrl</kbd>+<kbd>1</kbd>, <kbd>Ctrl</kbd>+<kbd>2</kbd>). Projects holds your AI projects (see <a href="#ai-project-center">AI Project Center</a>); its symbols count the projects that run, need you or need attention. The AI Map shows your AI setup.</li>
     <li>The header's actions: the warning symbol for the overall state (a click goes to what needs fixing), <b>Ask AI</b>, <b>ⓘ</b> the legend (what every dot, line and mark on the map means), <b>Reports</b>, <b>?</b> Help (<kbd>F1</kbd>), the gear for Settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>) and <b>⟳</b> refresh (<kbd>F5</kbd>). In a narrow window some of them move into <b>More</b>.</li>
     <li><b>Column filters and zoom</b> — show or hide the map's columns (<b>MCP servers</b>, <b>Agents</b>, <b>Providers</b>, <b>Models</b>), zoom (− 100 % +) and fit the map to the window.</li>
-    <li><b>A group card per column</b> — how many are on and how many more are available; <b>⤢</b> expands it to manage its add-ons (see <a href="#map-groups">Group cards and add-ons on the map</a>).</li>
+    <li><b>A group card per column</b> — how many are on and how many more are available (see <a href="#map-groups">Group cards and add-ons on the map</a>).</li>
     <li><b>An agent's box</b> — its name, version and state, the battery of its plan limits, a folder symbol with the number of projects that use it, and below its symbols: <b>ⓘ</b> details, usage, <b>▶</b> starts it in a terminal in the window. <b>⋮</b> opens its menu; drag its handle to reorder.</li>
     <li><b>The lines</b> — which provider each agent uses, and which models a local LLM serves.</li>
   </ol>
@@ -203,7 +203,7 @@
     <li><b>Column group cards and add-ons</b> — each column on the map (<b>MCP servers and
       skills</b>, <b>Agents</b>, <b>Providers</b>, <b>Models</b>) starts with a group card showing
       how many items are on and how many more are available, or a dashed card (<b>None yet · Expand
-      to add one</b>, or how many were found on this PC). Click the card or <b>⤢</b> (<b>Expand</b>)
+      to add one</b>, or how many were found on this PC). Click the card
       to open that column's page (see <a href="#map-groups">Group cards and add-ons on the map</a>):
       <b>Agents</b> and <b>Providers</b> list add-ons under <b>On</b>, <b>Off</b>, <b>Found on this
       PC</b> and <b>Not installed</b>, with <b>Look for add-ons online</b>, <b>Install from
@@ -1116,7 +1116,11 @@
 <section class="chapter" id="map-groups">
 <h1>Group cards and add-ons on the map</h1>
 <h2 id="map-groups-expand">Expand a category</h2>
-<p>In the Flutter preview, every AI Map column has one group card. A dashed card means nothing is set up; its found count reports local detection. These placeholders are display elements, never connected nodes or AI input. Click Expand, double-click the card or press Enter while it has focus. The group appears alone in the centre. Back, Esc, Backspace or the surrounding background restores the map’s zoom and selection.</p>
+<p>Click a column heading to open its group. The puzzle piece opens the agent or provider add-ons without activating them. Use <b>+</b> for servers, skills or models. Press Esc to return to the map.</p>
+<p>In the column’s sort menu, choose <b>Installed &amp; connected first</b> to see connected items and then other installed items within each group. Choose <b>Manual order</b> to restore your order and drag items again.</p>
+<p>Zoom keeps the centre in view. Cards show connection counts when you zoom out and can show connected names when you zoom in. Ctrl+0 fits the width.</p>
+<p><b>Details</b> shows saved information without starting a server or running a skill. The size of cached tool and prompt descriptions tells you how much text was saved. The amount of data the server can reach may be unknown. Expand a skill to see measured sizes for instructions, scripts, references and assets. A partial total covers only the files measured.</p>
+<p>Choose <b>More… → Manage access</b> and toggle an agent to preview the change before applying it. For MCP, <b>More… → Ask the server</b> requests a fresh list and may start a program or contact a service.</p>
 <p>An MCP servers card, a skills card and a model folder a local LLM serves end with a dashed <b>+</b> card: <b>Add MCP server</b> opens the MCP catalog (recommended servers, the registry and what is on this PC), <b>Add skills</b> the search for skills on the web, and <b>Add model</b> the download of models for the local LLM that serves that folder. Expanded, the MCP servers and skills column and the Models column show the same actions instead of add-ons, which exist only for agents and providers.</p>
 <p>An agent whose add-on is on but whose program is not on this PC yet (for example Codex after you switched its add-on on) gets a dashed card at the end of the Agents card on the map, with its name and <b>Not installed</b>. A click on it, or <b>Install …</b> in its <b>⋯</b> menu, opens the normal install review; the install runs in a terminal you can watch. The menu also has <b>Add-on…</b> and <b>Switch off</b>. Once the program is installed, the card turns into the agent's normal box. A folded card leaves these cards out. Help › Agents and Ask AI still install agents too.</p>
 <p>The map shows agents in two cards: <b>Online agents</b> and, below it, <b>Local agents</b> for agents made for a local LLM (such as Pi). Programs to install end the online agents card. A local LLM whose add-on is on but which is not installed yet (for example vLLM) gets the same dashed card at the end of the local providers card; a click opens the install review of the local LLM. A box whose add-on you have just switched on shows right away, even in a card set to show only what is connected or pinned.</p>

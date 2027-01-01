@@ -1,3 +1,4 @@
+import 'mcp_tools_view.dart';
 import 'setup_view.dart';
 import 'online_agent_setup.dart';
 import 'comparison_review.dart';
@@ -660,6 +661,8 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       _visibleTerminal = null;
       _askOpen = false;
       _mainTab = tab;
+      _inspected = null;
+      _inspection++;
       if (tab == MainTab.map) _projectAgent = null;
       if (tab == MainTab.projects) _forgetMapMark();
     });
@@ -2250,6 +2253,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       hosted: true,
       key: ValueKey('focus-$category'),
       category: category,
+      priorities: focusPriorities(
+        _mapGraph,
+        category,
+        _mapLayoutOverride ?? _snapshot?['settings']?['flutter_map_layout'],
+      ),
       items: _addons,
       detected: _setupDetected,
       nodes: (_mapGraph['nodes'] as List? ?? [])
@@ -2409,6 +2417,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
 
   void _nodeMenu(BuildContext context, Map<String, dynamic> node) {
     final id = (node['id'] as String).split(':').skip(1).join(':');
+    final kind = node['kind'];
+    if (kind == 'mcp' || kind == 'skills') {
+      unawaited(_itemActions(kind as String, id));
+      return;
+    }
     final item = _addons
         .where((a) => (a['provides'] as List? ?? []).contains(id))
         .firstOrNull;
@@ -4423,7 +4436,10 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
           _card == null &&
           _browser == null &&
           _visibleTerminal == null &&
-          (_pageOpen || _focusCategory != null || !_showMap);
+          (_pageOpen ||
+              _focusCategory != null ||
+              !_showMap ||
+              (_mapOnScreen && _inspected != null));
 
   bool get _pageOpen =>
       _showReports ||
@@ -4528,6 +4544,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// A page back to what lay under it; an agent's details or the list back
   /// to the map, the main page.
   void _goBack() {
+    if (_mapOnScreen && _inspected != null) return _dismissInspector();
     if (_showConnections && _connectionsOpen == 'discover') {
       return _leaveDiscover();
     }
@@ -5303,25 +5320,160 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     if (node['kind'] != 'cloud') _healthAction(const ['runtime']);
   }
 
-  /// An MCP server's or a skill set's box: its details (details.mcp /
-  /// details.skills).
+  Map<String, dynamic>? _inspected;
+  int _inspection = 0;
+
+  void _dismissInspector() {
+    _inspection++;
+    if (_inspected != null) setState(() => _inspected = null);
+  }
+
+  /// Keep the map mounted while the side panel opens or changes selection.
+  Widget _withInspector(Widget map) => LayoutBuilder(
+    builder: (context, box) {
+      final item = _inspected;
+      final wide = box.maxWidth >= 1120;
+      final panel = item == null
+          ? null
+          : Material(
+              color: Theme.of(context).colorScheme.surface,
+              child: Column(
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: tr('Close'),
+                      onPressed: _dismissInspector,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                  Expanded(
+                    child: ItemDetailsView(
+                      key: ObjectKey(item),
+                      details: item,
+                      tr: tr,
+                      onClose: _dismissInspector,
+                    ),
+                  ),
+                ],
+              ),
+            );
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: Row(
+              children: [
+                Expanded(child: map),
+                if (panel != null && wide) SizedBox(width: 380, child: panel),
+              ],
+            ),
+          ),
+          if (panel != null && !wide) Positioned.fill(child: panel),
+        ],
+      );
+    },
+  );
+
+  bool _currentItemRequest(int request, int? category) =>
+      mounted &&
+      request == _inspection &&
+      category == _focusCategory &&
+      _mainTab == MainTab.map &&
+      _showMap &&
+      !_pageOpen &&
+      !_keysBlocked;
+
   Future<void> _itemDetails(Map<String, dynamic> node) async {
     final id = node['id'] as String;
-    final mcp = id.startsWith('mcp:');
+    final request = ++_inspection;
+    final category = _focusCategory;
     Map<String, dynamic> details;
     try {
-      details = mcp
+      details = id.startsWith('mcp:')
           ? await _client.detailsMcp(name: id.substring(4))
           : await _client.detailsSkills(path: id.substring(7));
     } catch (_) {
+      if (_currentItemRequest(request, category)) {
+        _dismissInspector();
+        _mapNote(tr('Could not load this item. Try again.'));
+      }
       return;
     }
-    // Answered after another card opened: never over it (Codex recheck).
-    if (!mounted || _card != null) return;
-    await _cardReview(
-      '${details['title']}',
-      (yes, no) => ItemDetailsView(details: details, tr: tr, onClose: no),
+    if (!_currentItemRequest(request, category)) return;
+    if (category == null) {
+      setState(() => _inspected = details);
+    } else {
+      await _cardReview(
+        '${details['title']}',
+        (yes, no) => ItemDetailsView(details: details, tr: tr, onClose: no),
+      );
+    }
+  }
+
+  Future<void> _itemActions(String kind, String id) async {
+    if (_keysBlocked) return;
+    _dismissInspector();
+    final request = ++_inspection;
+    final category = _focusCategory;
+    Map<String, dynamic> data;
+    try {
+      data = await _client.connectionsSnapshot();
+    } catch (_) {
+      if (_currentItemRequest(request, category)) {
+        _mapNote(tr('Could not load this item. Try again.'));
+      }
+      return;
+    }
+    if (!_currentItemRequest(request, category)) return;
+    final item = (data[kind] as List)
+        .cast<Map>()
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (item == null) {
+      _mapNote(tr('Could not load this item. Try again.'));
+      return;
+    }
+    final agents = (data['agents'] as List).cast<Map>().where(
+      (a) => a[kind] == true,
     );
+    Map<String, dynamic>? preview;
+    await _cardReview(
+      '${tr('Manage access')} · $id',
+      (yes, no) => TaskReview(
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (agents.isEmpty) Text(tr('No matching agents are installed.')),
+            for (final a in agents)
+              SwitchListTile(
+                title: Text('${a['name']}'),
+                value: (item['agents'] as List).contains(a['command']),
+                onChanged: (on) {
+                  preview = {
+                    'kind': kind,
+                    'command': a['command'],
+                    'item': id,
+                    'remove': !on,
+                  };
+                  no();
+                },
+              ),
+            if (kind == 'mcp')
+              McpServerTools(
+                name: id,
+                busy: false,
+                tr: tr,
+                call: (method, params) => _backend!.call(method, params),
+                run: _quietTask,
+              ),
+          ],
+        ),
+        actions: [TextButton(onPressed: no, child: Text(tr('Close')))],
+      ),
+    );
+    if (preview case final change? when mounted) {
+      await _connectionPreview(change);
+    }
   }
 
   Future<void> _loadAddonCatalog() async {
@@ -5626,6 +5778,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   /// that serves a folder.
   Future<void> _openAdd(String kind, [String runtime = '']) async {
     if (_busy) return;
+    _dismissInspector();
     if (kind == 'discover' || kind == 'mcp' || kind == 'skills') {
       if (kind == 'discover' && !_showConnections) {
         _discoverFromConnections = false;
@@ -8665,102 +8818,107 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
                                         milliseconds: 200,
                                       ),
                                       child: _focusCategory == null
-                                          ? AgentMap(
-                                              key: const ValueKey('ai-map'),
-                                              graph: _mapGraph,
-                                              onEdit: _mapEdit,
-                                              lightFps:
-                                                  _snapshot!['settings']['map_light_fps']
-                                                      as int? ??
-                                                  20,
-                                              selection: _mapSelection,
-                                              controls: _mapControls,
-                                              staticState: (
-                                                _snapshot,
-                                                _busy,
-                                                _strings,
-                                                _terminals
-                                                    .map(
-                                                      (t) =>
-                                                          '${t.id}:${t.ended}',
-                                                    )
-                                                    .join(','),
-                                              ),
-                                              savedLayout:
-                                                  _mapLayoutOverride ??
-                                                  (_snapshot!['settings']['flutter_map_layout']
-                                                          as Map<
-                                                            String,
-                                                            dynamic
-                                                          >? ??
-                                                      {}),
-                                              onLayout: _saveMapLayout,
-                                              animate: effectiveMapAnimate(
-                                                _snapshot!['settings'] as Map,
-                                                focused: _windowFocused,
-                                              ),
-                                              controller: _aiTransform,
-                                              layers:
-                                                  (_snapshot!['settings']['map_layers']
-                                                          as List?)
-                                                      ?.cast<String>(),
-                                              onLayers: (layers) =>
-                                                  _updateSettings({
-                                                    'map_layers': layers,
-                                                  }),
-                                              focusedNode: _aiFocus,
-                                              // Only on the AI Map shown.
-                                              reveal: _mainTab == MainTab.map
-                                                  ? _mapReveal
-                                                  : null,
-                                              onRevealed: _mapRevealed,
-                                              usedIn: {
-                                                for (final e
-                                                    in ((_projectSummary['by_agent']
-                                                                as Map?) ??
-                                                            const {})
-                                                        .entries)
-                                                  if (e.value is int)
-                                                    '${e.key}': e.value as int,
-                                              },
-                                              onUsedIn: _projectsForAgent,
-                                              onNode: _aiNode,
-                                              tr: tr,
-                                              onAgent: _selectAgent,
-                                              onSubagents: _openSubagents,
-                                              onNodeMenu: _nodeMenu,
-                                              onNodeAsk: (node) => _openAskAi(
-                                                null,
-                                                tr(
-                                                  'Tell me about {0}',
-                                                ).replaceAll(
-                                                  '{0}',
-                                                  "${node['label']}",
+                                          ? _withInspector(
+                                              AgentMap(
+                                                key: const ValueKey('ai-map'),
+                                                graph: _mapGraph,
+                                                onEdit: _mapEdit,
+                                                lightFps:
+                                                    _snapshot!['settings']['map_light_fps']
+                                                        as int? ??
+                                                    20,
+                                                selection: _mapSelection,
+                                                controls: _mapControls,
+                                                staticState: (
+                                                  _snapshot,
+                                                  _busy,
+                                                  _strings,
+                                                  _terminals
+                                                      .map(
+                                                        (t) =>
+                                                            '${t.id}:${t.ended}',
+                                                      )
+                                                      .join(','),
                                                 ),
+                                                savedLayout:
+                                                    _mapLayoutOverride ??
+                                                    (_snapshot!['settings']['flutter_map_layout']
+                                                            as Map<
+                                                              String,
+                                                              dynamic
+                                                            >? ??
+                                                        {}),
+                                                onLayout: _saveMapLayout,
+                                                animate: effectiveMapAnimate(
+                                                  _snapshot!['settings'] as Map,
+                                                  focused: _windowFocused,
+                                                ),
+                                                controller: _aiTransform,
+                                                layers:
+                                                    (_snapshot!['settings']['map_layers']
+                                                            as List?)
+                                                        ?.cast<String>(),
+                                                onLayers: (layers) =>
+                                                    _updateSettings({
+                                                      'map_layers': layers,
+                                                    }),
+                                                focusedNode: _aiFocus,
+                                                // Only on the AI Map shown.
+                                                reveal: _mainTab == MainTab.map
+                                                    ? _mapReveal
+                                                    : null,
+                                                onRevealed: _mapRevealed,
+                                                usedIn: {
+                                                  for (final e
+                                                      in ((_projectSummary['by_agent']
+                                                                  as Map?) ??
+                                                              const {})
+                                                          .entries)
+                                                    if (e.value is int)
+                                                      '${e.key}':
+                                                          e.value as int,
+                                                },
+                                                onUsedIn: _projectsForAgent,
+                                                onNode: _aiNode,
+                                                tr: tr,
+                                                onAgent: _selectAgent,
+                                                onSubagents: _openSubagents,
+                                                onNodeMenu: _nodeMenu,
+                                                onNodeAsk: (node) => _openAskAi(
+                                                  null,
+                                                  tr(
+                                                    'Tell me about {0}',
+                                                  ).replaceAll(
+                                                    '{0}',
+                                                    "${node['label']}",
+                                                  ),
+                                                ),
+                                                onNodeUpdate: _mapUpdate,
+                                                groups: MapGroup.fromGraph(
+                                                  _mapGraph,
+                                                  const [
+                                                    'MCP servers and skills',
+                                                    'Agents',
+                                                    'Providers',
+                                                    'Models',
+                                                  ],
+                                                  found: _groupFound,
+                                                  available: _groupAvailable,
+                                                ),
+                                                onExpandGroup: (col) =>
+                                                    setState(() {
+                                                      // Opened from the map, not
+                                                      // by the guide.
+                                                      _guideReturn = false;
+                                                      _inspected = null;
+                                                      _inspection++;
+                                                      _focusCategory = col;
+                                                    }),
+                                                onMissing: _missingAction,
+                                                onAdd: (kind, target) =>
+                                                    _openAdd(kind, target),
+                                                client: _maybeClient,
                                               ),
-                                              onNodeUpdate: _mapUpdate,
-                                              groups: MapGroup.fromGraph(
-                                                _mapGraph,
-                                                const [
-                                                  'MCP servers and skills',
-                                                  'Agents',
-                                                  'Providers',
-                                                  'Models',
-                                                ],
-                                                found: _groupFound,
-                                                available: _groupAvailable,
-                                              ),
-                                              onExpandGroup: (col) =>
-                                                  setState(() {
-                                                    // Opened from the map, not
-                                                    // by the guide.
-                                                    _guideReturn = false;
-                                                    _focusCategory = col;
-                                                  }),
-                                              onMissing: _missingAction,
-                                              onAdd: (kind, target) =>
-                                                  _openAdd(kind, target),
-                                              client: _maybeClient,
                                             )
                                           : _viewHost(
                                               const [

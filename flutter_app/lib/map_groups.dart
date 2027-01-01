@@ -48,12 +48,17 @@ class MapGroupCard extends StatelessWidget {
     required this.group,
     required this.tr,
     required this.onExpand,
+    this.priority = false,
+    this.onPriority,
+    this.onAdd,
     this.threeD = false,
   });
   final MapGroup group;
   final String Function(String) tr;
   final VoidCallback onExpand;
-  final bool threeD;
+  final bool priority, threeD;
+  final ValueChanged<bool>? onPriority;
+  final void Function(String kind, String target)? onAdd;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -61,39 +66,50 @@ class MapGroupCard extends StatelessWidget {
     final face = group.dummy
         ? colors.surfaceContainerLowest
         : colors.surfaceContainerHigh;
-    return Tooltip(
-      message: tr(
-        group.dummy ? 'Nothing set up yet. Expand to add one' : 'Expand',
-      ),
-      child: Map3dBlock(
-        enabled: threeD,
-        radius: radius,
-        faceColor: face,
-        depth: map3dColumnDepth(group.category),
-        dimmed: group.dummy,
-        child: CustomPaint(
-          foregroundPainter: group.dummy
-              ? _DashedBorder(colors.outline, radius)
+    final category = group.category;
+    final addons = category == 1 || category == 2;
+    final action = switch (category) {
+      0 => tr('Add an MCP server or skill'),
+      1 => tr('Activate or manage agent add-ons'),
+      2 => tr('Activate or manage provider add-ons'),
+      _ => tr('Add a model'),
+    };
+    final manual = tr('Manual order');
+    final installed = tr('Installed & connected first');
+    return Map3dBlock(
+      enabled: threeD,
+      radius: radius,
+      faceColor: face,
+      depth: map3dColumnDepth(group.category),
+      dimmed: group.dummy,
+      child: CustomPaint(
+        foregroundPainter: group.dummy
+            ? _DashedBorder(colors.outline, radius)
+            : null,
+        child: Card(
+          margin: EdgeInsets.zero,
+          color: face,
+          elevation: threeD ? 0 : null,
+          // The empty card has only its dashed border.
+          shape: group.dummy
+              ? RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(radius),
+                )
               : null,
-          child: Card(
-            margin: EdgeInsets.zero,
-            color: face,
-            elevation: threeD ? 0 : null,
-            // The empty card has only its dashed border.
-            shape: group.dummy
-                ? RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(radius),
-                  )
-                : null,
-            child: InkWell(
-              onTap: onExpand,
-              borderRadius: BorderRadius.circular(radius),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    if (group.dummy) const Icon(Icons.add, size: 18),
-                    Expanded(
+          child: InkWell(
+            onTap: onExpand,
+            borderRadius: BorderRadius.circular(radius),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Tooltip(
+                      message: tr(
+                        group.dummy
+                            ? 'Nothing set up yet. Expand to add one'
+                            : 'Expand',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -104,29 +120,82 @@ class MapGroupCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
-                          Text(
-                            group.dummy
-                                ? group.found > 0
-                                      ? tr(
-                                          '{0} found on this PC · Expand',
-                                        ).replaceAll('{0}', '${group.found}')
-                                      : tr('None yet · Expand to add one')
-                                : tr('{0} on · {1} more available')
-                                      .replaceAll('{0}', '${group.count}')
-                                      .replaceAll('{1}', '${group.available}'),
-                            maxLines: 2,
-                            style: const TextStyle(fontSize: 11),
+                          Flexible(
+                            child: Text(
+                              group.dummy
+                                  ? group.found > 0
+                                        ? tr(
+                                            '{0} found on this PC · Expand',
+                                          ).replaceAll('{0}', '${group.found}')
+                                        : tr('None yet · Expand to add one')
+                                  : tr('{0} on · {1} more available')
+                                        .replaceAll('{0}', '${group.count}')
+                                        .replaceAll(
+                                          '{1}',
+                                          '${group.available}',
+                                        ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: tr('Expand'),
-                      onPressed: onExpand,
-                      icon: const Icon(Icons.open_in_full, size: 18),
+                  ),
+                  if (onPriority != null)
+                    _HeaderAction(
+                      message: tr('Sort {0} · {1}')
+                          .replaceAll('{0}', tr(group.label))
+                          .replaceAll('{1}', priority ? installed : manual),
+                      child: PopupMenuButton<bool>(
+                        key: ValueKey('group-sort-$category'),
+                        tooltip: '',
+                        onSelected: onPriority,
+                        itemBuilder: (_) => [
+                          CheckedPopupMenuItem(
+                            value: false,
+                            checked: !priority,
+                            child: Text(manual),
+                          ),
+                          CheckedPopupMenuItem(
+                            value: true,
+                            checked: priority,
+                            child: Text(installed),
+                          ),
+                        ],
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            const Icon(Icons.sort, size: 20),
+                            if (priority)
+                              Positioned(
+                                right: 1,
+                                bottom: 4,
+                                child: Icon(
+                                  Icons.check,
+                                  color: colors.primary,
+                                  size: 16,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ],
-                ),
+                  _HeaderAction(
+                    message: action,
+                    child: IconButton(
+                      key: ValueKey('group-manage-$category'),
+                      onPressed: category == 0 && onAdd != null
+                          ? () => onAdd!('discover', '')
+                          : onExpand,
+                      icon: Icon(
+                        addons ? Icons.extension_outlined : Icons.add,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -134,6 +203,38 @@ class MapGroupCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Keep each button focusable separately, with the same hint on Tab and hover.
+class _HeaderAction extends StatefulWidget {
+  const _HeaderAction({required this.message, required this.child});
+  final String message;
+  final Widget child;
+  @override
+  State<_HeaderAction> createState() => _HeaderActionState();
+}
+
+class _HeaderActionState extends State<_HeaderAction> {
+  final _tip = GlobalKey<TooltipState>();
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    onFocusChange: (focused) {
+      if (focused &&
+          FocusManager.instance.highlightMode ==
+              FocusHighlightMode.traditional) {
+        _tip.currentState?.ensureTooltipVisible();
+      } else if (!focused) {
+        Tooltip.dismissAllToolTips();
+      }
+    },
+    child: Tooltip(
+      key: _tip,
+      message: widget.message,
+      child: SizedBox.square(dimension: 40, child: widget.child),
+    ),
+  );
 }
 
 /// A dashed "+" card: the last entry of an MCP, skills or model folder card on

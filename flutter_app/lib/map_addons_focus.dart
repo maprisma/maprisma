@@ -2,6 +2,19 @@ import 'package:flutter/material.dart';
 import 'addon_details.dart';
 import 'app_look.dart';
 import 'map_groups.dart';
+import 'map_layout.dart' show mapColumnKeys, mapPriorities;
+
+/// Rank only the active category. Preserve the existing manual list by default.
+Map<String, int> focusPriorities(
+  Map<String, dynamic> graph,
+  int category,
+  Object? layout,
+) {
+  final columns = layout is Map ? layout['priority_columns'] : null;
+  return columns is List && columns.contains(mapColumnKeys[category])
+      ? mapPriorities(graph)
+      : const {};
+}
 
 /// Why an agent's own add-on cannot be switched off, updated or removed
 /// now: the agents running in the app's terminals, by name (task 028).
@@ -19,6 +32,7 @@ class MapAddonsFocus extends StatefulWidget {
   const MapAddonsFocus({
     super.key,
     this.hosted = false,
+    this.priorities = const {},
     required this.category,
     required this.items,
     required this.detected,
@@ -52,6 +66,7 @@ class MapAddonsFocus extends StatefulWidget {
     this.runtimes = const [],
   });
   final bool hosted;
+  final Map<String, int> priorities;
   final int category;
   final List<Map<String, dynamic>> items, nodes;
   final List<Map<String, dynamic>>? entries;
@@ -343,7 +358,37 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
   @override
   Widget build(BuildContext context) {
     final tr = widget.tr;
-    final items = widget.items.where(matches).toList();
+    var items = widget.items.where(matches).toList();
+    var nodes = widget.nodes;
+    if (widget.priorities.isNotEmpty && !widget.welcome) {
+      // Rank in source order. Multi-agent add-ons take the highest priority
+      // among their agents and stay in the original On/Off section.
+      nodes = [
+        for (var rank = 0; rank <= 3; rank++)
+          for (final node in nodes)
+            if ((widget.priorities[node['id']] ?? 2) == rank) node,
+      ];
+      final provided = <String, int>{};
+      for (final node in nodes) {
+        final id = node['id'] as String;
+        provided[id.substring(id.indexOf(':') + 1)] ??=
+            widget.priorities[id] ?? 2;
+      }
+      int addonRank(Map item) {
+        var rank = 2;
+        for (final name in item['provides'] as List? ?? const []) {
+          final match = provided[name];
+          if (match != null && match < rank) rank = match;
+        }
+        return rank;
+      }
+
+      items = [
+        for (var rank = 0; rank <= 2; rank++)
+          for (final item in items)
+            if (addonRank(item) == rank) item,
+      ];
+    }
     final catalog = (widget.entries ?? [])
         .where(matches)
         .where((i) => i['action'] == 'install')
@@ -454,42 +499,6 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
             ),
             for (final item in found) addon(item),
           ],
-          for (final node in widget.nodes)
-            if (!items.any(
-              (i) => (i['provides'] as List? ?? []).contains(
-                (node['id'] as String? ?? '').split(':').skip(1).join(':'),
-              ),
-            ))
-              Card(
-                child: ListTile(
-                  leading: node['status'] == 'missing'
-                      ? Icon(
-                          Icons.warning_amber_rounded,
-                          color: Theme.of(context).colorScheme.error,
-                        )
-                      : null,
-                  title: Text(node['label'] as String),
-                  subtitle: Text(
-                    node['detail'] as String? ?? '',
-                    style: node['status'] == 'missing'
-                        ? TextStyle(color: Theme.of(context).colorScheme.error)
-                        : null,
-                  ),
-                  onTap: () => widget.onNode(node),
-                  trailing: IconButton(
-                    tooltip: tr('Actions'),
-                    onPressed: () {
-                      final menu = widget.onNodeMenu;
-                      if (menu != null) {
-                        menu(context, node);
-                      } else {
-                        widget.onNode(node);
-                      }
-                    },
-                    icon: const Icon(Icons.more_horiz),
-                  ),
-                ),
-              ),
           if (!addons && widget.onAdd != null) ...[
             const SizedBox(height: AppSpace.md),
             for (final (kind, target, label, hint) in [
@@ -531,6 +540,42 @@ class _MapAddonsFocusState extends State<MapAddonsFocus> {
                 ),
               ),
           ],
+          for (final node in nodes)
+            if (!items.any(
+              (i) => (i['provides'] as List? ?? []).contains(
+                (node['id'] as String? ?? '').split(':').skip(1).join(':'),
+              ),
+            ))
+              Card(
+                child: ListTile(
+                  leading: node['status'] == 'missing'
+                      ? Icon(
+                          Icons.warning_amber_rounded,
+                          color: Theme.of(context).colorScheme.error,
+                        )
+                      : null,
+                  title: Text(node['label'] as String),
+                  subtitle: Text(
+                    node['detail'] as String? ?? '',
+                    style: node['status'] == 'missing'
+                        ? TextStyle(color: Theme.of(context).colorScheme.error)
+                        : null,
+                  ),
+                  onTap: () => widget.onNode(node),
+                  trailing: IconButton(
+                    tooltip: tr('Actions'),
+                    onPressed: () {
+                      final menu = widget.onNodeMenu;
+                      if (menu != null) {
+                        menu(context, node);
+                      } else {
+                        widget.onNode(node);
+                      }
+                    },
+                    icon: const Icon(Icons.more_horiz),
+                  ),
+                ),
+              ),
           if (addons) ...[
             const Divider(),
             Text(

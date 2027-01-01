@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -57,31 +55,74 @@ final mapUserZoomed = Expando<bool>('mapUserZoomed');
 /// A map without its own fit state registers here to clamp and save after zoom.
 final mapClamp = Expando<VoidCallback>('mapClamp');
 
-/// The mouse wheel: scrolls within the map plus a margin (InteractiveViewer
-/// would zoom, or with scaleEnabled false do nothing). Zoom stays with the
-/// control.
-void scrollMap(
-  TransformationController controller,
-  Offset delta, {
-  required Size viewport,
-  required Size content,
-  double margin = 120,
-}) {
-  final scale = controller.value.entry(0, 0);
-  final edge = margin * scale;
-  double clamped(double value, double view, double size) {
-    final lowest = math.min(0.0, view - size * scale - edge);
-    return value.clamp(lowest, 0.0); // nothing above or left of the map
+/// Layout and zoom share the same bounds. The inspector and toolbar live
+/// outside the viewer and therefore never enter this coordinate system.
+typedef MapFrame = ({Size viewport, Rect bounds});
+final mapFrame = Expando<MapFrame>('mapFrame');
+
+/// Center a fitting axis. A larger axis can be dragged to either edge,
+/// including a little space for reaching controls at the bottom and right.
+Offset _clampMap(MapFrame frame, double scale, Offset offset) {
+  final (:viewport, :bounds) = frame;
+  double axis(double value, double view, double start, double end, double pad) {
+    if ((end - start) * scale <= view) {
+      return (view - (start + end) * scale) / 2;
+    }
+    return value.clamp(view - (end + 120) * scale, (pad - start) * scale);
   }
 
-  final now = controller.value.getTranslation();
-  final next = controller.value.clone();
-  next.setTranslationRaw(
-    clamped(now.x - delta.dx, viewport.width, content.width),
-    clamped(now.y - delta.dy, viewport.height, content.height),
-    now.z,
+  return Offset(
+    axis(offset.dx, viewport.width, bounds.left, bounds.right, 16),
+    axis(offset.dy, viewport.height, bounds.top, bounds.bottom, 8),
   );
-  controller.value = next;
+}
+
+void _placeMap(
+  TransformationController controller,
+  double scale,
+  Offset offset,
+) {
+  final frame = mapFrame[controller];
+  if (frame != null) offset = _clampMap(frame, scale, offset);
+  final matrix = Matrix4.diagonal3Values(scale, scale, 1)
+    ..setTranslationRaw(offset.dx, offset.dy, 0);
+  if (matrix != controller.value) controller.value = matrix;
+}
+
+/// Reframe on entry, fit or resize. Keep the scrolled position on ordinary
+/// refreshes; a deliberate fit starts a tall map at its top.
+void frameMap(
+  TransformationController controller,
+  MapFrame frame, {
+  bool reset = false,
+}) {
+  final old = mapFrame[controller];
+  if (!reset && old == frame) return;
+  mapFrame[controller] = frame;
+  // A supplied controller can already carry a requested scale (e.g. the
+  // benchmark). Once auto-fitting, keep fitting across remounts.
+  mapUserZoomed[controller] ??= controller.value.entry(0, 0) != 1;
+  final zoomed = mapUserZoomed[controller] == true && !reset;
+  final scale = zoomed
+      ? controller.value.entry(0, 0)
+      : (frame.viewport.width / (frame.bounds.width + 32)).clamp(.3, 1.0);
+  final now = controller.value.getTranslation();
+  var offset = reset ? Offset.zero : Offset(now.x, now.y);
+  if (!reset && old != null && old.viewport != frame.viewport) {
+    final point = controller.toScene(old.viewport.center(Offset.zero));
+    offset = frame.viewport.center(Offset.zero) - point * scale;
+    if (!zoomed && now.y >= 0) offset = Offset(offset.dx, 0);
+  }
+  _placeMap(controller, scale, offset);
+}
+
+void scrollMap(TransformationController controller, Offset delta) {
+  final now = controller.value.getTranslation();
+  _placeMap(
+    controller,
+    controller.value.entry(0, 0),
+    Offset(now.x, now.y) - delta,
+  );
 }
 
 /// Zoom on the map itself: the mouse wheel scrolls it, these buttons and
@@ -97,8 +138,10 @@ void zoomMap(TransformationController controller, double factor) {
   mapUserZoomed[controller] = true;
   final scale = controller.value.entry(0, 0); // x scale (no rotation)
   final next = (scale * factor).clamp(0.3, 2.0);
-  controller.value = controller.value.clone()
-    ..scaleByDouble(next / scale, next / scale, 1, 1);
+  final frame = mapFrame[controller];
+  final center = frame?.viewport.center(Offset.zero) ?? Offset.zero;
+  final point = controller.toScene(center);
+  _placeMap(controller, next, center - point * next);
   mapClamp[controller]?.call();
 }
 

@@ -313,6 +313,7 @@ class AgentMap extends StatelessWidget {
                       )
                     : MapGroupCard(
                         group: groups[col],
+                        onAdd: onAdd,
                         tr: tr,
                         threeD: threeD,
                         onExpand: () => onExpandGroup?.call(col),
@@ -439,6 +440,11 @@ class AgentMap extends StatelessWidget {
     return _InteractiveBoard(
       shownCols: shownCols,
       height: height,
+      contentTop: groups == null ? 16 : 8,
+      contentBottom: math.max(
+        groups == null ? 56.0 : 94.0,
+        startTop + counts.values.fold<int>(0, math.max) * 106 - 18,
+      ),
       controller: controller,
       onViewChanged: onViewChanged,
       buildCanvas: buildCanvas,
@@ -450,12 +456,14 @@ class _InteractiveBoard extends StatefulWidget {
   const _InteractiveBoard({
     required this.shownCols,
     required this.height,
+    required this.contentTop,
+    required this.contentBottom,
     required this.controller,
     required this.onViewChanged,
     required this.buildCanvas,
   });
   final List<int> shownCols;
-  final double height;
+  final double height, contentTop, contentBottom;
   final TransformationController? controller;
   final VoidCallback? onViewChanged;
   final Widget Function({
@@ -472,6 +480,29 @@ class _InteractiveBoard extends StatefulWidget {
 }
 
 class _InteractiveBoardState extends State<_InteractiveBoard> {
+  final _ownTransform = TransformationController();
+
+  void _detach(TransformationController controller) {
+    mapClamp[controller] = null;
+    mapFit[controller] = null;
+    mapFrame[controller] = null;
+  }
+
+  @override
+  void didUpdateWidget(_InteractiveBoard old) {
+    super.didUpdateWidget(old);
+    if (widget.controller != old.controller) {
+      _detach(old.controller ?? _ownTransform);
+    }
+  }
+
+  @override
+  void dispose() {
+    _detach(widget.controller ?? _ownTransform);
+    _ownTransform.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
@@ -505,45 +536,36 @@ class _InteractiveBoardState extends State<_InteractiveBoard> {
         inset: inset,
         canvasSize: canvasSize,
       );
-      final controller = widget.controller;
+      final controller = widget.controller ?? _ownTransform;
       final onViewChanged = widget.onViewChanged;
+      final frame = (
+        viewport: box.biggest,
+        bounds: Rect.fromLTRB(
+          inset + 24,
+          widget.contentTop,
+          naturalWidth - inset - 24,
+          widget.contentBottom,
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            (widget.controller ?? _ownTransform) == controller) {
+          frameMap(controller, frame);
+        }
+      });
       final viewer = InteractiveViewer(
         transformationController: controller,
+        onInteractionUpdate: (_) => scrollMap(controller, Offset.zero),
         onInteractionEnd: (_) => onViewChanged?.call(),
         constrained: false,
         scaleEnabled: false, // the wheel scrolls; zoom has its control
         minScale: 0.3,
         maxScale: 2,
-        boundaryMargin: const EdgeInsets.fromLTRB(0, 0, 120, 120),
+        boundaryMargin: const EdgeInsets.all(double.infinity),
         child: canvas,
       );
-      final zoom = controller;
-      if (zoom == null) {
-        return viewer;
-      }
-      void clampAndSave() {
-        if (!context.mounted) return; // the map was closed
-        scrollMap(
-          zoom,
-          Offset.zero,
-          viewport: box.biggest,
-          content: canvasSize,
-        );
-        onViewChanged?.call();
-      }
-
-      void fitToWindow() {
-        if (!context.mounted) return;
-        final w = box.biggest.width;
-        final scale = w > 0 && canvasSize.width > 0
-            ? (w / canvasSize.width).clamp(0.3, 1.0)
-            : 1.0;
-        zoom.value = Matrix4.diagonal3Values(scale, scale, 1);
-        clampAndSave();
-      }
-
-      mapClamp[zoom] = clampAndSave;
-      mapFit[zoom] = fitToWindow;
+      mapClamp[controller] = onViewChanged;
+      mapFit[controller] = () => frameMap(controller, frame, reset: true);
       return Stack(
         children: [
           Positioned.fill(
@@ -554,10 +576,8 @@ class _InteractiveBoardState extends State<_InteractiveBoard> {
                     event,
                     (e) {
                       scrollMap(
-                        zoom,
+                        controller,
                         (e as PointerScrollEvent).scrollDelta,
-                        viewport: box.biggest,
-                        content: canvasSize,
                       );
                       onViewChanged?.call();
                     },

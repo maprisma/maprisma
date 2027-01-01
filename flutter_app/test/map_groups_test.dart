@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:maprisma/agent_map.dart';
 import 'package:maprisma/map_groups.dart';
+import 'package:maprisma/map_zoom.dart';
 import 'package:maprisma/map_welcome.dart';
 import 'package:maprisma/map_addons_focus.dart';
-import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
+import 'package:flutter/gestures.dart'
+    show kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,7 @@ Map<String, dynamic> adapter(
 };
 Widget focus({
   void Function(BuildContext, Map<String, dynamic>)? onNodeMenu,
+  Map<String, int> priorities = const {},
   bool welcome = false,
   bool detecting = false,
   Map<String, List<String>> locked = const {},
@@ -42,6 +45,7 @@ Widget focus({
   home: Scaffold(
     body: MapAddonsFocus(
       onNodeMenu: onNodeMenu,
+      priorities: priorities,
       category: 1,
       items: items,
       nodes: nodes,
@@ -71,6 +75,133 @@ Widget focus({
   ),
 );
 void main() {
+  testWidgets('group actions and sort are independent at minimum width', (
+    tester,
+  ) async {
+    final opened = <int>[];
+    final adds = <String>[];
+    var priority = false;
+    Widget header(int category) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 200,
+          height: 86,
+          child: StatefulBuilder(
+            builder: (context, update) => MapGroupCard(
+              group: MapGroup(category, columns[category], 4, 0, 3),
+              tr: (text) => text,
+              onExpand: () => opened.add(category),
+              onAdd: (kind, target) => adds.add(kind),
+              priority: priority,
+              onPriority: (enabled) => update(() => priority = enabled),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(header(1));
+    expect(find.byTooltip('Sort Agents · Manual order'), findsOneWidget);
+    for (final choice in ['Installed & connected first', 'Manual order']) {
+      await tester.tap(find.byIcon(Icons.sort));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<bool>, choice));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Sort Agents · $choice'), findsOneWidget);
+      expect(opened, isEmpty);
+      expect(adds, isEmpty);
+    }
+    await tester.tap(find.byTooltip('Activate or manage agent add-ons'));
+    await tester.tap(find.text('Agents'));
+    expect(opened, [1, 1]);
+    await tester.pumpWidget(header(2));
+    await tester.tap(find.byTooltip('Activate or manage provider add-ons'));
+    await tester.pumpWidget(header(3));
+    await tester.tap(find.byTooltip('Add a model'));
+    await tester.pumpWidget(header(0));
+    await tester.tap(find.byTooltip('Add an MCP server or skill'));
+    expect(opened, [1, 1, 2, 3]);
+    expect(adds, ['discover']);
+  });
+
+  testWidgets(
+    'group management hint opens on hover and keyboard focus, closes with Escape',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 266,
+              height: 86,
+              child: MapGroupCard(
+                group: const MapGroup(1, 'Agents', 2, 0),
+                tr: (text) => text,
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      const label = 'Activate or manage agent add-ons';
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(380, 180));
+      await mouse.moveTo(
+        tester.getCenter(find.byIcon(Icons.extension_outlined)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      await mouse.removePointer();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+    },
+  );
+
+  testWidgets('focused list follows group priority and preserves ties', (
+    tester,
+  ) async {
+    final nodes = [
+      for (final key in ['one', 'two', 'three'])
+        {'id': 'agent:$key', 'kind': 'agent', 'label': key},
+    ];
+    final graph = <String, dynamic>{
+      'nodes': nodes,
+      'edges': [
+        {'source': 'agent:two', 'target': 'cloud:x', 'kind': 'uses'},
+        {'source': 'agent:three', 'target': 'cloud:x', 'kind': 'uses'},
+      ],
+    };
+    final layout = {
+      'priority_columns': ['agents'],
+    };
+    expect(focusPriorities(graph, 3, layout), isEmpty);
+    await tester.pumpWidget(
+      focus(
+        nodes: nodes,
+        priorities: focusPriorities(graph, 1, layout),
+        items: [
+          for (final key in ['one', 'two', 'three'])
+            {
+              ...adapter(key, enabled: true),
+              'provides': [key],
+            },
+        ],
+      ),
+    );
+    double y(String name) => tester.getTopLeft(find.text('$name · 1.0')).dy;
+    expect(y('two'), lessThan(y('three')));
+    expect(y('three'), lessThan(y('one')));
+    expect(nodes.first['id'], 'agent:one');
+  });
+
   testWidgets(
     'the agent list keeps add-on management without setup shortcuts',
     (tester) async {
@@ -132,11 +263,8 @@ void main() {
         'nodes': <dynamic>[],
         'edges': <dynamic>[],
       };
-      final controller = TransformationController()
-        ..value = Matrix4.identity()
-        ..value.translateByDouble(12, 34, 0, 1);
+      final controller = TransformationController();
       addTearDown(controller.dispose);
-      final before = controller.value.clone();
       int? expanded;
       await tester.pumpWidget(
         MaterialApp(
@@ -169,14 +297,18 @@ void main() {
         ),
         findsNothing,
       );
-      await tester.tap(find.byTooltip('Expand').at(1));
+      zoomMap(controller, 1.5);
+      scrollMap(controller, const Offset(30, 0));
+      await tester.pumpAndSettle();
+      final before = controller.value.clone();
+      await tester.tap(find.byTooltip('Activate or manage agent add-ons'));
       await tester.pumpAndSettle();
       expect(find.text('focused'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(MapGroupCard), findsNWidgets(4));
       expect(controller.value, before);
-      await tester.tap(find.byTooltip('Expand').at(1));
+      await tester.tap(find.byTooltip('Activate or manage agent add-ons'));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await tester.pumpAndSettle();
