@@ -262,15 +262,80 @@ void main() {
     expect(cache.allowSnapshotting, true);
     expect(tester.getRect(snapshot), const Rect.fromLTWH(400, 200, 640, 480));
     expect(tester.getRect(find.byKey(child)), Offset.zero & board);
-    // 2796.2 × 3000 pixels fits until the texture width rounds up.
-    await mount(const Size(1398.1, 1500));
+    // At 125% zoom the visible area can exceed the old 32 MiB cap.
+    await mount(const Size(1500, 1500));
     expect(cache.allowSnapshotting, false);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(cache.allowSnapshotting, false);
-    expect(tester.getSize(snapshot), board);
+    expect(cache.allowSnapshotting, true);
+    expect(tester.getRect(snapshot), const Rect.fromLTWH(400, 200, 1200, 1200));
+    expect(MediaQuery.devicePixelRatioOf(tester.element(snapshot)), 2.5);
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
+
+  for (final zoom in [1.25, 2.0]) {
+    testWidgets('large viewports keep a bounded snapshot at zoom $zoom', (
+      tester,
+    ) async {
+      final controller = TransformationController(
+        Matrix4.diagonal3Values(zoom, zoom, 1),
+      );
+      const child = ValueKey('map');
+      Future<void> check(Size pixels, {bool native = true}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(devicePixelRatio: 2),
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: 4000,
+                maxWidth: 4000,
+                minHeight: 3000,
+                maxHeight: 3000,
+                child: MapStaticCache(
+                  enabled: true,
+                  viewport: pixels / 2,
+                  contentKey: 1,
+                  controller: controller,
+                  child: const SizedBox.expand(key: child),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        final snapshot = mapSnapshot();
+        final cache = tester.widget<SnapshotWidget>(snapshot).controller;
+        expect(cache.allowSnapshotting, isTrue, reason: '$pixels');
+        final size = tester.getSize(snapshot);
+        expect(size, pixels / (2 * zoom));
+        final ratio = MediaQuery.devicePixelRatioOf(tester.element(snapshot));
+        expect(ratio, native ? equals(2 * zoom) : lessThan(2 * zoom));
+        final w = (size.width * ratio).ceil(), h = (size.height * ratio).ceil();
+        expect(w, inInclusiveRange(1, 8192));
+        expect(h, inInclusiveRange(1, 8192));
+        expect(w * h, lessThanOrEqualTo(9 * 1024 * 1024));
+        expect(
+          MediaQuery.devicePixelRatioOf(tester.element(find.byKey(child))),
+          2,
+        );
+      }
+
+      // Physical windows minus the 112 px toolbar and gap at 2×.
+      await check(const Size(3200, 2620));
+      await check(const Size(3200, 2622));
+      await check(const Size(3200, 2688));
+      await check(const Size(3840, 2048));
+      await check(const Size(4096, 2304));
+      // Flutter rounds both texture dimensions up independently.
+      await check(const Size(4095.1, 2304.1), native: false);
+      await check(const Size(4096, 3072), native: false);
+      await check(const Size(8200, 560), native: false);
+      await check(const Size(3200, 2688));
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    });
+  }
 
   testWidgets('hover motion retains cache; entering another control thaws it', (
     tester,

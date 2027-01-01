@@ -6,6 +6,34 @@ import 'package:flutter/gestures.dart' show PointerHoverEvent;
 import 'package:flutter/rendering.dart'
     show RenderMouseRegion, RendererBinding, BoxHitTestResult;
 
+// One 4096 × 2304 viewport at native resolution, at most 36 MiB of RGBA8.
+// OffsetLayer.toImageSync rounds each dimension up independently.
+bool _fitsSnapshot(Rect rect, double ratio) {
+  final width = rect.width * ratio;
+  final height = rect.height * ratio;
+  return width > 0 &&
+      height > 0 &&
+      width <= 8192 &&
+      height <= 8192 &&
+      width.ceil() * height.ceil() <= 9 * 1024 * 1024;
+}
+
+double _viewportRatio(Rect visible, double native) {
+  if (_fitsSnapshot(visible, native)) return native;
+  // Keep the entire visible slice cached as it grows. Search only when
+  // settling an oversized viewport, using the same rounding as the engine.
+  var low = 0.0, high = native;
+  for (var i = 0; i < 16; i++) {
+    final mid = (low + high) / 2;
+    if (_fitsSnapshot(visible, mid)) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
+}
+
 /// Flatten the idle map into one texture as well as retaining its display list.
 /// A RepaintBoundary alone does not guarantee raster caching of Material layers.
 /// Keep real widgets for hit testing, focus and semantics; thaw immediately for
@@ -123,26 +151,16 @@ class _MapStaticCacheState extends State<MapStaticCache> {
       final zoom = math.sqrt(
         math.max(m[0] * m[0] + m[1] * m[1], m[4] * m[4] + m[5] * m[5]),
       );
-      // Use full resolution even for close zoom when the texture still fits.
-      final ratio = media.devicePixelRatio * zoom;
+      var ratio = media.devicePixelRatio * zoom;
       final board = Offset.zero & constraints.biggest;
 
-      bool fits(Rect rect) {
-        final width = rect.width * ratio;
-        final height = rect.height * ratio;
-        return !rect.isEmpty &&
-            width <= 8192 &&
-            height <= 8192 &&
-            width.ceil() * height.ceil() <= 8 * 1024 * 1024;
-      }
-
-      // Large maps can exceed the texture limit while the visible slice
-      // still fits at native resolution. The editor only pans and zooms.
+      // Crop before considering a lower resolution. Only the snapshot sees
+      // the adjusted ratio. The live board retains its original metrics.
       var capture = board;
       final viewport = widget.viewport;
       if (_settled &&
           viewport != null &&
-          !fits(board) &&
+          !_fitsSnapshot(board, ratio) &&
           zoom > 0 &&
           m[0] == zoom &&
           m[5] == zoom &&
@@ -150,14 +168,23 @@ class _MapStaticCacheState extends State<MapStaticCache> {
           m[4] == 0) {
         final topLeft = widget.controller.toScene(Offset.zero);
         final visible = board.intersect(topLeft & (viewport / zoom));
-        if (fits(visible)) capture = visible;
+        if (!visible.isEmpty) {
+          final bounded = _viewportRatio(visible, ratio);
+          if (bounded > 0) {
+            capture = visible;
+            ratio = bounded;
+          }
+        }
       }
       _cropped = capture != board;
 
       // This controller only invalidates RenderSnapshotWidget paint; it never
       // schedules a widget build. LayoutBuilder is where the pixel budget is known.
       _snapshot.allowSnapshotting =
-          _settled && widget.enabled && fits(capture) && _pointers.isEmpty;
+          _settled &&
+          widget.enabled &&
+          _fitsSnapshot(capture, ratio) &&
+          _pointers.isEmpty;
       return MouseRegion(
         onExit: (_) {
           _hoverRegion = null;
