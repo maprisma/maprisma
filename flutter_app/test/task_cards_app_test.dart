@@ -97,6 +97,8 @@ for line in sys.stdin:
  elif m=='map.snapshot' and Path('switch').exists():r={'nodes':nodes+[{'id':'model:runtime:fixture:other-model','kind':'model','column':3,'label':'other-model','detail':''}],'edges':[{'source':'agent:test','target':'runtime:fixture','kind':'uses'},{'source':'agent:test','target':'model:runtime:fixture:example-model','kind':'default'}]+[{'source':'runtime:fixture','target':'model:runtime:fixture:'+n,'kind':'serves'} for n in ('example-model','other-model')],'activity':{},'pending':False}
  elif m=='models.switch_preview':r={'plan':'opaque-switch','empty':False,'files':[],'links_add':[],'links_remove':[],'agents':['Test agent'],'notes':[],'model_actions':[],'focus':[]}
  elif m=='map.snapshot':r={'nodes':[({**n,'status':'running'} if n['id']=='agent:test' and Path('agent_running').exists() else n) for n in nodes]+([{'id':'cloud:anthropic','kind':'cloud','column':2,'label':'Anthropic','detail':''}] if Path('foreign_cloud').exists() else [])+([{'id':'agent:later','kind':'agent','column':1,'label':'Later agent','detail':''}] if Path('agent_later').exists() else []),'edges':([{'source':'agent:test','target':'cloud:anthropic','kind':'uses'}] if Path('foreign_cloud').exists() else [])+([{'source':'agent:test','target':'mcp:known-server','kind':'mcp'}] if connected else [])+([{'source':'runtime:fixture','target':'model:runtime:fixture:example-model','kind':'serves'}] if Path('serves').exists() else []),'activity':{},'pending':Path('pending').exists()}
+ elif m=='agents.action_preview' and Path('login').exists():
+  r={**p,'name':'Test agent','logins':['Personal account','Work account'],'commands':[],'data':[],'runnable':True,'note':'','url':''}
  elif m=='agents.action_preview' and desktop_addons:
   chosen=next(a for a in desktop_addons if a['provides']==[p['command']] and a['enabled'])
   r={**p,'name':chosen['name'],'commands':['review '+p['command']],'data':[],'runnable':True,'external':True,'preview':'agent-handle','url':'','note':''}
@@ -197,6 +199,8 @@ for line in sys.stdin:
  elif m=='desktop.clients':r={'clients':[{'id':i,'name':n,'installed':i!='chatgpt','shared_app':'ChatGPT' if i=='codex' else None,'web_url':'https://example.test/'+i} for i,n in [('codex','Codex'),('chatgpt','ChatGPT'),('claude','Claude')]]}
  elif m=='desktop.launch_client':r={'opened':True}
  elif m=='agents.ollama_models':r={'running':not Path('stopped').exists(),'models':[] if Path('empty_models').exists() else ['small:1b','test:2b']}
+ elif m=='agents.details' and Path('login').exists():
+  r={'command':p['command'],'plan':'Basic','actions':{'login':True,'key':True}}
  elif m=='agents.details' and desktop_addons:
   r={'command':p['command'],'actions':{'install':not desktop_installed,'repair':False,'update':False}}
  elif m=='agents.details' and Path('trial_details').exists():
@@ -558,6 +562,42 @@ void main() {
       await unmountApp(tester);
     },
   );
+
+  testWidgets('narrow live panel reviews sign-in options before acting', (
+    tester,
+  ) async {
+    final dir = await mountApp(
+      tester,
+      beforeStart: (dir) => File('${dir.path}/login').createSync(),
+    );
+    tester.view.physicalSize = const Size(540, 730);
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('header-more')));
+    await settleService(tester);
+    await tester.tap(find.text('Live agents'));
+    await settleService(tester);
+    await tester.tap(find.byKey(const ValueKey('live-agent-test')));
+    await settleService(tester);
+    expect(find.textContaining('Basic'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-key-test')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('live-login-test')));
+    await settleService(tester);
+    expect(find.text('Personal account'), findsOneWidget);
+    expect(find.text('Work account'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settleService(tester);
+    expect(
+      requests(
+        dir,
+      ).where((q) => q['method'] == 'agents.action_preview').single['params'],
+      {'command': 'test', 'action': 'login'},
+    );
+    expect(
+      requests(dir).where((q) => q['method'] == 'agents.action_apply'),
+      isEmpty,
+    );
+    await unmountApp(tester);
+  });
 
   testWidgets('live panel opens only selected installed companion', (
     tester,
