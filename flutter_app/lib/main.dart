@@ -1953,6 +1953,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   void _selectAgent(String command) {
+    _dismissInspector();
     setState(() {
       _selected = command;
       _agentInfo = null;
@@ -5374,33 +5375,32 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     },
   );
 
-  bool _currentItemRequest(int request, int? category) =>
+  bool _currentItemRequest(int request, Object origin) =>
       mounted &&
       request == _inspection &&
-      category == _focusCategory &&
+      origin == (_screen, _selected) &&
       _mainTab == MainTab.map &&
-      _showMap &&
       !_pageOpen &&
       !_keysBlocked;
 
   Future<void> _itemDetails(Map<String, dynamic> node) async {
     final id = node['id'] as String;
     final request = ++_inspection;
-    final category = _focusCategory;
+    final origin = (_screen, _selected);
     Map<String, dynamic> details;
     try {
       details = id.startsWith('mcp:')
           ? await _client.detailsMcp(name: id.substring(4))
           : await _client.detailsSkills(path: id.substring(7));
     } catch (_) {
-      if (_currentItemRequest(request, category)) {
+      if (_currentItemRequest(request, origin)) {
         _dismissInspector();
         _mapNote(tr('Could not load this item. Try again.'));
       }
       return;
     }
-    if (!_currentItemRequest(request, category)) return;
-    if (category == null) {
+    if (!_currentItemRequest(request, origin)) return;
+    if (_mapOnScreen) {
       setState(() => _inspected = details);
     } else {
       await _cardReview(
@@ -5411,20 +5411,22 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   Future<void> _itemActions(String kind, String id) async {
+    // _keysBlocked includes _navigationBlocked and therefore _busy.
+    // The review itself sets _busy while its own controls remain usable.
     if (_keysBlocked) return;
     _dismissInspector();
     final request = ++_inspection;
-    final category = _focusCategory;
+    final origin = (_screen, _selected);
     Map<String, dynamic> data;
     try {
       data = await _client.connectionsSnapshot();
     } catch (_) {
-      if (_currentItemRequest(request, category)) {
+      if (_currentItemRequest(request, origin)) {
         _mapNote(tr('Could not load this item. Try again.'));
       }
       return;
     }
-    if (!_currentItemRequest(request, category)) return;
+    if (!_currentItemRequest(request, origin)) return;
     final item = (data[kind] as List)
         .cast<Map>()
         .where((row) => row['id'] == id)

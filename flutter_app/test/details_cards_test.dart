@@ -125,9 +125,13 @@ void main() {
         ),
       ),
     );
+    expect(find.text('NOTES_TOKEN = •••'), findsNothing);
+    expect(find.text('lookup'), findsOneWidget);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
     expect(find.text('NOTES_TOKEN = •••'), findsOneWidget);
     expect(find.text('lookup'), findsOneWidget);
-    expect(find.text('Codex · draw a line'), findsOneWidget);
+    expect(find.textContaining('Codex · draw a line'), findsOneWidget);
     // Back in the window's header leads out; no second way at the bottom.
     expect(find.text('Close'), findsNothing);
     expect(closed, isFalse);
@@ -163,6 +167,8 @@ void main() {
     );
     expect(find.textContaining('No saved tools.'), findsOneWidget);
     expect(find.textContaining('SKILL.md'), findsNothing);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
     expect(find.text('cannot be read'), findsOneWidget);
   });
 
@@ -206,6 +212,11 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
+    for (final section in ['Help', 'Settings']) {
+      await tester.ensureVisible(find.text(section));
+      await tester.tap(find.text(section));
+      await tester.pumpAndSettle();
+    }
     expect(find.textContaining('SKILL.md'), findsOneWidget);
     expect(find.textContaining('No saved tools.'), findsNothing);
     expect(

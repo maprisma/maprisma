@@ -471,6 +471,20 @@ Future<void> askAi(WidgetTester tester, String request) async {
 }
 
 void main() {
+  testWidgets('agent details can still inspect a connected MCP server', (
+    tester,
+  ) async {
+    await mountApp(tester);
+    tester.widget<AgentMap>(find.byType(AgentMap)).onAgent('test');
+    await settleService(tester);
+    tester.widget<AgentDetailsView>(find.byType(AgentDetailsView)).onItem!({
+      'id': 'mcp:known-server',
+      'kind': 'mcp',
+    });
+    await settleService(tester);
+    expect(find.textContaining('Reads saved notes'), findsOneWidget);
+    await unmountApp(tester);
+  });
   for (final mcp in [true, false]) {
     testWidgets(
       'map distinguishes inspection and access for ${mcp ? 'server' : 'skills'}',

@@ -1632,6 +1632,16 @@ class _MapEditorState extends State<MapEditor>
       _moving = null;
       _cursor = null;
     }
+    // Removed or filtered boxes may never receive focus-loss or pointer-exit.
+    _focusedBoxes.removeWhere((id) => !layout.boxes.containsKey(id));
+    if (_hover != null && !layout.boxes.containsKey(_hover)) _hover = null;
+    if (_deferredOrder != null && !_interaction) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_interaction && _deferredOrder != null) {
+          setState(() => _layout = null);
+        }
+      });
+    }
     final colors = Theme.of(context).colorScheme;
     final working = <String, Rect>{
       if (widget.animate != 'off')
