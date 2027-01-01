@@ -130,7 +130,13 @@ void main() {
         final event = {
           'choices': [
             {
-              'delta': {'content': mode == 'too big' ? 'a' * 8193 : '260'},
+              'delta': {
+                'content': switch (mode) {
+                  'too big' => 'a' * 8193,
+                  'limit' => 'b' * 8192,
+                  _ => '260',
+                },
+              },
               'finish_reason': mode == 'short' ? 'length' : 'stop',
             },
           ],
@@ -148,11 +154,17 @@ void main() {
       expect((await run())['replay_answer'], '260');
       mode = 'short';
       expect((await run())['truncated'], isTrue);
-      for (final bad in ['too big', 'incomplete', 'stale']) {
+      mode = 'limit';
+      expect((await run())['replay_answer'], 'b' * 8192);
+      // A server ignoring the response limit is a protocol failure. Only a
+      // complete, bounded reply ending in finish_reason=length is truncated.
+      mode = 'too big';
+      await expectLater(run(), throwsA(isA<HttpException>()));
+      for (final bad in ['incomplete', 'stale']) {
         mode = bad;
         await expectLater(run(), throwsA(anything));
       }
-      expect(calls, 4);
+      expect(calls, 5);
     },
     skip: !Platform.isLinux,
   );
