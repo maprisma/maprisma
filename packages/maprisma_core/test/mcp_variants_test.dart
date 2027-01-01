@@ -99,6 +99,36 @@ void main() {
       },
     );
   });
+  test('an exact catalog package gives a purpose without a server call', () {
+    write(
+      '.claude.json',
+      jsonEncode({
+        'mcpServers': {
+          'notes': {
+            'command': 'npx',
+            'args': [
+              '-y',
+              '@modelcontextprotocol/server-filesystem@1.2.3',
+              'private-folder',
+            ],
+          },
+          'filesystem': {
+            'command': 'npx',
+            'args': ['@modelcontextprotocol/server-filesystem-other'],
+          },
+        },
+      }),
+    );
+    final details = core.dispatch('details.mcp', {'name': 'notes'});
+    expect(details['purpose'], contains('read files'));
+    expect(details['example'], isNotEmpty);
+    expect(details['cache_status'], 'unchecked');
+    expect(jsonEncode(details), isNot(contains('private-folder')));
+    expect(
+      core.dispatch('details.mcp', {'name': 'filesystem'})['purpose'],
+      isEmpty,
+    );
+  });
   tearDown(() => home.deleteSync(recursive: true));
   test(
     'skill members keep separate nested paths and bounded content sizes',

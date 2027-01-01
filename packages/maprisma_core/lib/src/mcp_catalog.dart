@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'desktop.dart' show whichIn;
 import 'keyring.dart';
 import 'model_hub.dart' show netFetch, FetchError;
@@ -1145,6 +1146,43 @@ final catalogPicks = [
     },
   ),
 ];
+
+/// Only match a configured package or endpoint. A server nickname alone
+/// tells us nothing about the program, its capabilities or permissions.
+Map<String, dynamic>? configuredPick(Map<String, dynamic>? entry) {
+  if (entry == null) return null;
+  final command = p
+      .basename('${entry['command'] ?? ''}')
+      .toLowerCase()
+      .replaceFirst(RegExp(r'\.(exe|cmd)$'), '');
+  final args = (entry['args'] as List? ?? const []).skipWhile(
+    (arg) => const ['-y', '--yes', '--quiet'].contains(arg),
+  );
+  final package = args.firstOrNull;
+  for (final pick in catalogPicks) {
+    final spec = pick['spec'] as Map;
+    if (entry['transport'] != 'stdio') {
+      for (final remote in spec['remotes'] as List? ?? const []) {
+        if (remote['url'] == entry['url']) return pick;
+      }
+    } else if (package is String) {
+      for (final pkg in spec['packages'] as List? ?? const []) {
+        final npm = pkg['registryType'] == 'npm';
+        if (npm
+            ? !const ['npx', 'bunx', 'pnpx'].contains(command)
+            : command != 'uvx') {
+          continue;
+        }
+        final name = RegExp.escape(pkg['identifier'] as String);
+        final version = npm
+            ? r'(?:@(?:latest|[0-9][0-9a-zA-Z.+-]*))?'
+            : r'(?:==[0-9][0-9a-zA-Z.+-]*)?';
+        if (RegExp('^$name$version\$').hasMatch(package)) return pick;
+      }
+    }
+  }
+  return null;
+}
 
 /// mcp_catalog.latest_version: the newest version on npm or PyPI, '' when
 /// it cannot be asked.

@@ -954,6 +954,7 @@ final class CoreService {
                 .toList()
           : const [];
       final tools = items('tools');
+      final pick = configuredPick(entry);
       return {
         'title': tr('MCP server {0}').replaceAll('{0}', name),
         'intro': tr('An MCP server gives agents tools.'),
@@ -972,6 +973,10 @@ final class CoreService {
           for (final t in tools) ['${t['name']}', '${t['description'] ?? ''}'],
         ],
         'agents': [for (final a in users) names[a] ?? a],
+        'purpose': pick == null ? '' : tr(pick['about'] as String),
+        'example': pick == null
+            ? ''
+            : tr((pick['tries'] as List).first as String),
         'cache_status': '${cached?['status'] ?? 'unchecked'}',
         'checked': '${cached?['checked'] ?? ''}',
         'implementation': '${cached?['server'] ?? ''}',
@@ -1039,6 +1044,8 @@ final class CoreService {
       });
     }
     return {
+      'partial':
+          list.length < paths.length || list.any((m) => m['partial'] == true),
       'members': list,
       'title': tr('Skills in {0}').replaceAll('{0}', path),
       'intro': tr('Skills teach your agents how to do a task.'),
