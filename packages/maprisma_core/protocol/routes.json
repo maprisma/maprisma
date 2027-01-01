@@ -1138,12 +1138,14 @@
   "details.mcp": {
    "area": "details",
    "kind": "read",
-   "note": "name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name. Identity-matched cache only. Tools and prompts are [name, description] rows. Parameters parallel tools. A missing cache gives unchecked, empty strings and arrays.",
+   "note": "name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name. Identity-matched cache only. Tools and prompts are [name, description] rows. Parameters parallel tools. Purpose and example come from a matching catalog package or endpoint. A missing cache gives unchecked, empty strings and arrays.",
    "params": {
     "name": "string"
    },
    "result": {
     "agents": ["string"],
+    "purpose": "string",
+    "example": "string",
     "cache_status": "string",
     "checked": "string",
     "implementation": "string",
@@ -1177,6 +1179,7 @@
     "path": "string"
    },
    "result": {
+    "partial": "bool",
     "members": [
      {
       "path": "string",

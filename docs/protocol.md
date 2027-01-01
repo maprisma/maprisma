@@ -114,8 +114,8 @@ A parameter written `name?` may be left out.
 
 | Route | Kind | Params | Result |
 |---|---|---|---|
-| `details.mcp` | read | `name`: string | `agents`, `cache_status`, `checked`, `implementation`, `intro`, `missing`, `missing_title`, `parameters`, `prompts`, `sections`, `server`, `text`, `title`, `tools` name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name. Identity-matched cache only. Tools and prompts are [name, description] rows. Parameters parallel tools. A missing cache gives unchecked, empty strings and arrays. |
-| `details.skills` | read | `path`: string | `intro`, `members`, `missing`, `missing_title`, `sections`, `text`, `title`, `tools` Members use set-relative paths. instructions is the SKILL.md byte count or null. bytes includes instructions. Partial counts are lower bounds for the measured regular files only. |
+| `details.mcp` | read | `name`: string | `agents`, `cache_status`, `checked`, `example`, `implementation`, `intro`, `missing`, `missing_title`, `parameters`, `prompts`, `purpose`, `sections`, `server`, `text`, `title`, `tools` name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name. Identity-matched cache only. Tools and prompts are [name, description] rows. Parameters parallel tools. Purpose and example come from a matching catalog package or endpoint. A missing cache gives unchecked, empty strings and arrays. |
+| `details.skills` | read | `path`: string | `intro`, `members`, `missing`, `missing_title`, `partial`, `sections`, `text`, `title`, `tools` Members use set-relative paths. instructions is the SKILL.md byte count or null. bytes includes instructions. Partial counts are lower bounds for the measured regular files only. |
 
 ## dictation
 
