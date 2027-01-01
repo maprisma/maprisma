@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'core_client.g.dart';
 import 'map_3d.dart';
 import 'map_groups.dart';
+import 'map_icon_hover.dart';
 import 'map_layout.dart';
 import 'map_zoom.dart';
 import 'map_lights.dart';
@@ -1118,12 +1119,15 @@ class _MapEditorState extends State<MapEditor>
                                               }),
                                           child: Tooltip(
                                             message: widget.tr('Reorder'),
-                                            child: const Icon(
-                                              Icons.drag_handle,
-                                              size: 16,
+                                            child: const MapIconHover(
+                                              child: Icon(
+                                                Icons.drag_handle,
+                                                size: 16,
+                                              ),
                                             ),
                                           ),
                                         ),
+                                        const SizedBox(width: 4),
                                         // The name, the usage text centred
                                         // after it; the battery and the menu
                                         // stay at the right edge.
@@ -1189,13 +1193,22 @@ class _MapEditorState extends State<MapEditor>
                                           ),
                                         PopupMenuButton<String>(
                                           padding: actionPadding,
-                                          style: const ButtonStyle(
-                                            fixedSize: WidgetStatePropertyAll(
-                                              Size.fromWidth(actionWidth),
-                                            ),
-                                            tapTargetSize: MaterialTapTargetSize
-                                                .shrinkWrap,
-                                          ),
+                                          style:
+                                              const ButtonStyle(
+                                                fixedSize:
+                                                    WidgetStatePropertyAll(
+                                                      Size.fromWidth(
+                                                        actionWidth,
+                                                      ),
+                                                    ),
+                                                tapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ).merge(
+                                                _saved['hover_icons'] != false
+                                                    ? mapIconButtonStyle
+                                                    : null,
+                                              ),
                                           tooltip: widget.tr('Actions'),
                                           onOpened: () => _menuOpen = true,
                                           onCanceled: () =>
@@ -1410,20 +1423,23 @@ class _MapEditorState extends State<MapEditor>
                                                       mainAxisSize:
                                                           MainAxisSize.min,
                                                       children: [
-                                                        Icon(
-                                                          Icons
-                                                              .account_tree_outlined,
-                                                          size: 14,
-                                                          color:
-                                                              activeSubagents >
-                                                                  0
-                                                              ? mapCollaborationColor(
-                                                                  colors,
-                                                                )
-                                                              : colors.outline,
+                                                        MapIconHover(
+                                                          child: Icon(
+                                                            Icons
+                                                                .account_tree_outlined,
+                                                            size: 14,
+                                                            color:
+                                                                activeSubagents >
+                                                                    0
+                                                                ? mapCollaborationColor(
+                                                                    colors,
+                                                                  )
+                                                                : colors
+                                                                      .outline,
+                                                          ),
                                                         ),
                                                         const SizedBox(
-                                                          width: 2,
+                                                          width: 4,
                                                         ),
                                                         Text(
                                                           '${children.length}',
@@ -1786,7 +1802,9 @@ class _MapEditorState extends State<MapEditor>
                                 viewport: viewport,
                                 contentKey: _staticRevision,
                                 controller: _transform,
-                                child: Stack(
+                                child: MapCardLayer(
+                                  highlightIcons:
+                                      _saved['hover_icons'] != false,
                                   children: [
                                     Positioned.fill(
                                       child: GestureDetector(
@@ -1993,13 +2011,15 @@ class _MapEditorState extends State<MapEditor>
                                                     message: widget.tr(
                                                       'Move card',
                                                     ),
-                                                    child: const Padding(
-                                                      padding: EdgeInsets.all(
-                                                        8,
-                                                      ),
-                                                      child: Icon(
-                                                        Icons.drag_indicator,
-                                                        size: 18,
+                                                    child: const MapIconHover(
+                                                      child: Padding(
+                                                        padding: EdgeInsets.all(
+                                                          8,
+                                                        ),
+                                                        child: Icon(
+                                                          Icons.drag_indicator,
+                                                          size: 18,
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
@@ -2765,8 +2785,10 @@ class _UsedIn extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.folder_copy_outlined, size: 14),
-                  const SizedBox(width: 2),
+                  const MapIconHover(
+                    child: Icon(Icons.folder_copy_outlined, size: 14),
+                  ),
+                  const SizedBox(width: 4),
                   Text('$count', style: const TextStyle(fontSize: 11)),
                 ],
               ),

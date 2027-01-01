@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma/agent_map.dart';
@@ -265,6 +266,143 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final dark in [false, true]) {
+    testWidgets('card hover follows one icon without moving it (dark=$dark)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final graph = fixtureGraph(active: true);
+      Widget editor({bool? hover}) => MaterialApp(
+        theme: ThemeData(
+          platform: TargetPlatform.windows,
+          brightness: dark ? Brightness.dark : Brightness.light,
+        ),
+        home: Scaffold(
+          body: MapEditor(
+            graph: graph,
+            saved: {
+              'three_d_cards': !dark,
+              'three_d_group_cards': !dark,
+              'hover_icons': ?hover,
+            },
+            groups: MapGroup.fromGraph(graph, const [
+              'Tools',
+              'Agents',
+              'Providers',
+              'Models',
+            ]),
+            tr: (s) => s,
+            controls: (_) => Row(
+              children: [
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 24,
+                  ),
+                  onPressed: () {},
+                  icon: const Icon(Icons.play_arrow, size: 16),
+                ),
+              ],
+            ),
+            onEdit: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(editor());
+      await tester.pump();
+      final node = find.byKey(const ValueKey('map-node-agent:a'));
+      final pin = find.byKey(const ValueKey('pin-agent:a'));
+      final face = find.ancestor(of: pin, matching: find.byType(Stack)).first;
+      final bounds = tester.getRect(face);
+      final circle = find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).shape == BoxShape.circle &&
+            (w.decoration as BoxDecoration).color?.toARGB32() ==
+                (dark ? 0x70000000 : 0x24000000),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      expect(circle, findsNothing);
+      Finder inside(Finder parent, Finder target) =>
+          find.descendant(of: parent, matching: target);
+      for (final icon in [
+        inside(node, find.byIcon(Icons.drag_handle)),
+        inside(node, find.byIcon(Icons.info_outline)),
+        inside(
+          inside(node, find.byType(PopupMenuButton<String>)),
+          find.byType(Icon),
+        ),
+        inside(pin, find.byType(Icon)),
+        inside(node, find.byIcon(Icons.play_arrow)),
+        find.byIcon(Icons.expand_more).first,
+        find.byIcon(Icons.filter_alt_off_outlined).first,
+        find.byIcon(Icons.drag_indicator).first,
+        find.byIcon(Icons.sort).first,
+        find.byIcon(Icons.extension_outlined).first,
+      ]) {
+        final center = tester.getCenter(icon);
+        await mouse.moveTo(center);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(circle, findsOneWidget, reason: icon.toString());
+        expect(tester.getCenter(circle), center);
+        expect(tester.getCenter(icon), center);
+        // A popup can otherwise paint a second fill across the entire button.
+        final button = find.ancestor(
+          of: icon,
+          matching: find.byType(IconButton),
+        );
+        if (button.evaluate().isNotEmpty) {
+          final ink = tester.widget<InkWell>(
+            inside(button, find.byType(InkWell)),
+          );
+          expect(
+            ink.overlayColor?.resolve({WidgetState.hovered}),
+            Colors.transparent,
+          );
+        }
+        expect(
+          (tester.widget<DecoratedBox>(circle).decoration as BoxDecoration)
+              .border,
+          isNull,
+        );
+        if (bounds.contains(center)) {
+          final rect = tester.getRect(circle);
+          expect(
+            bounds.contains(rect.topLeft) && bounds.contains(rect.bottomRight),
+            isTrue,
+          );
+        }
+      }
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(circle, findsNothing);
+
+      // Old layouts default on. Disabling restores normal button feedback,
+      // and the grips lose their circles too.
+      await tester.pumpWidget(editor(hover: false));
+      for (final target in [
+        inside(node, find.byIcon(Icons.drag_handle)),
+        inside(pin, find.byType(Icon)),
+      ]) {
+        await mouse.moveTo(tester.getCenter(target));
+        await tester.pump();
+        expect(circle, findsNothing);
+      }
+      await tester.pumpWidget(editor(hover: true));
+      await tester.pump();
+      expect(circle, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('AgentMap read-only board honors savedLayout three_d setting', (
     tester,

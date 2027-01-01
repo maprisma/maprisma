@@ -4704,5 +4704,6 @@
   "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Standaard scrol je met het muiswiel. Houd Ctrl ingedrukt om te wisselen tussen scrollen en zoomen. Sleep de achtergrond om de kaart te verschuiven.",
   "3D cards": "3D-kaarten",
   "3D group cards": "3D-groepskaarten",
-  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Schakel op tragere pc’s of zonder GPU-versnelling beide 3D-effecten voor kaarten uit om de kaart soepeler te verschuiven. De activiteitslichtjes op de lijnen blijven hetzelfde."
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Schakel op tragere pc’s of zonder GPU-versnelling beide 3D-effecten voor kaarten uit om de kaart soepeler te verschuiven. De activiteitslichtjes op de lijnen blijven hetzelfde.",
+  "Highlight card icons on hover": "Kaartpictogrammen markeren bij aanwijzen"
 }

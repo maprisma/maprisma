@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'app_look.dart' show StatusColors;
 import 'app_theme.dart' show cornerSizes, corners;
 import 'map_3d.dart';
+import 'map_icon_hover.dart';
 
 /// UI-only metadata. Never inserted into the graph or serialized.
 class MapGroup {
@@ -76,6 +77,9 @@ class MapGroupCard extends StatelessWidget {
     };
     final manual = tr('Manual order');
     final installed = tr('Installed & connected first');
+    final sortLabel = tr('Sort {0} · {1}')
+        .replaceAll('{0}', tr(group.label))
+        .replaceAll('{1}', priority ? installed : manual);
     return Map3dBlock(
       enabled: threeD,
       radius: radius,
@@ -145,12 +149,12 @@ class MapGroupCard extends StatelessWidget {
                   ),
                   if (onPriority != null)
                     _HeaderAction(
-                      message: tr('Sort {0} · {1}')
-                          .replaceAll('{0}', tr(group.label))
-                          .replaceAll('{1}', priority ? installed : manual),
+                      message: sortLabel,
                       child: PopupMenuButton<bool>(
                         key: ValueKey('group-sort-$category'),
                         tooltip: '',
+                        // Popup menus otherwise derive a second hover fill from the icon color.
+                        style: IconButtonTheme.of(context).style,
                         onSelected: onPriority,
                         itemBuilder: (_) => [
                           CheckedPopupMenuItem(
@@ -164,10 +168,17 @@ class MapGroupCard extends StatelessWidget {
                             child: Text(installed),
                           ),
                         ],
-                        child: Stack(
+                        padding: EdgeInsets.zero,
+                        icon: Stack(
                           alignment: Alignment.center,
                           children: [
-                            const Icon(Icons.sort, size: 20),
+                            Center(
+                              child: Icon(
+                                Icons.sort,
+                                size: 20,
+                                semanticLabel: sortLabel,
+                              ),
+                            ),
                             if (priority)
                               Positioned(
                                 right: 1,
@@ -273,7 +284,9 @@ class MapAddCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
                   children: [
-                    Icon(icon, size: 18, color: colors.primary),
+                    MapIconHover(
+                      child: Icon(icon, size: 18, color: colors.primary),
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -330,7 +343,13 @@ class MapMissingCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 10),
                 child: Row(
                   children: [
-                    Icon(Icons.download, size: 18, color: colors.primary),
+                    MapIconHover(
+                      child: Icon(
+                        Icons.download,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -342,6 +361,7 @@ class MapMissingCard extends StatelessWidget {
                     ),
                     PopupMenuButton<String>(
                       tooltip: tr('Actions'),
+                      style: IconButtonTheme.of(context).style,
                       iconSize: 18,
                       icon: const Icon(Icons.more_vert),
                       onSelected: (action) => onAction(context, action),
@@ -515,13 +535,16 @@ class AgentBadge extends StatelessWidget {
         ],
       );
       // Numbers that may be out of date (map.badges' stale): faded.
-      return badge['stale'] == true
-          ? Opacity(
-              key: const ValueKey('agent-battery-stale'),
-              opacity: .4,
-              child: cell,
-            )
-          : cell;
+      return MapIconHover(
+        diameter: 28,
+        child: badge['stale'] == true
+            ? Opacity(
+                key: const ValueKey('agent-battery-stale'),
+                opacity: .4,
+                child: cell,
+              )
+            : cell,
+      );
     }
 
     final Widget child;
@@ -533,7 +556,11 @@ class AgentBadge extends StatelessWidget {
         size: 18,
         color: colour,
       );
-      child = badge['stale'] == true ? Opacity(opacity: .4, child: chip) : chip;
+      child = MapIconHover(
+        child: badge['stale'] == true
+            ? Opacity(opacity: .4, child: chip)
+            : chip,
+      );
     } else if (badge['kind'] == 'battery') {
       child = battery(badge['left'] as num? ?? 0);
     } else {
@@ -579,10 +606,12 @@ class NoBatteryHint extends StatelessWidget {
       child: SizedBox(
         key: const ValueKey('agent-no-battery'),
         width: 24,
-        child: Icon(
-          Icons.info_outline,
-          size: 16,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        child: MapIconHover(
+          child: Icon(
+            Icons.info_outline,
+            size: 16,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
     ),
@@ -637,7 +666,14 @@ class UpdateBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.upgrade, size: 14, color: StatusColors.warnFor(context)),
+            MapIconHover(
+              child: Icon(
+                Icons.upgrade,
+                size: 14,
+                color: StatusColors.warnFor(context),
+              ),
+            ),
+            const SizedBox(width: 4),
             Flexible(
               child: Text(
                 version,

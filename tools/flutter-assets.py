@@ -1888,6 +1888,7 @@ KEYS = (
     "3D cards",
     "3D group cards",
     "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.",
+    "Highlight card icons on hover",
 )
 
 

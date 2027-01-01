@@ -1661,6 +1661,16 @@ class SettingsView extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
+        SwitchListTile(
+          key: const ValueKey('map-hover-icons'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(_t('Highlight card icons on hover')),
+          value: mapLayout?['hover_icons'] != false,
+          onChanged: busy || onMapLayout == null
+              ? null
+              : (on) =>
+                    onMapLayout!((latest) => {...latest, 'hover_icons': on}),
+        ),
         const SizedBox(height: 8),
         ..._columnWidthRows(),
         ..._cardBorderRows(context),

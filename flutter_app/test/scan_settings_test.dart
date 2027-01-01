@@ -83,7 +83,7 @@ void main() {
     final cards = find.byKey(const ValueKey('map-3d-cards'));
     final groups = find.byKey(const ValueKey('map-3d-group-cards'));
     SwitchListTile tile(Finder f) => tester.widget<SwitchListTile>(f);
-    Future<void> toggleDepth(Finder f) async {
+    Future<void> toggleMapOption(Finder f) async {
       await tester.ensureVisible(f);
       await tester.pumpAndSettle();
       await tester.tap(f);
@@ -93,16 +93,24 @@ void main() {
     expect(tile(cards).value, isTrue);
     expect(tile(groups).value, isTrue);
     expect(find.textContaining('without GPU acceleration'), findsOneWidget);
-    await toggleDepth(cards);
+    await toggleMapOption(cards);
     expect(layout['three_d_cards'], isFalse);
     expect(tile(groups).value, isTrue);
-    await toggleDepth(map3d);
+    await toggleMapOption(map3d);
     expect(tile(cards).onChanged, isNull);
     expect(tile(groups).onChanged, isNull);
-    await toggleDepth(map3d);
+    final hover = find.byKey(const ValueKey('map-hover-icons'));
+    expect(tile(hover).value, isTrue);
+    await toggleMapOption(hover);
+    expect(layout['hover_icons'], isFalse);
+    expect(layout['three_d'], isFalse);
+    await toggleMapOption(map3d);
+    expect(tile(hover).value, isFalse);
+    await toggleMapOption(hover);
+    expect(layout['hover_icons'], isTrue);
     expect(tile(cards).value, isFalse);
     expect(tile(groups).value, isTrue);
-    await toggleDepth(groups);
+    await toggleMapOption(groups);
     expect(layout['three_d_group_cards'], isFalse);
     expect(layout['three_d_cards'], isFalse);
     expect(layout['three_d'], isTrue);

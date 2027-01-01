@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core_client.g.dart';
 import 'map_3d.dart';
 import 'map_groups.dart';
+import 'map_icon_hover.dart';
 import 'app_theme.dart' show corners;
 import 'map_editor.dart';
 import 'map_smart_card.dart';
@@ -163,7 +164,10 @@ class AgentMap extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.account_tree_outlined, size: 14),
+                  const MapIconHover(
+                    child: Icon(Icons.account_tree_outlined, size: 14),
+                  ),
+                  const SizedBox(width: 4),
                   Text(
                     '${children.length}',
                     style: const TextStyle(fontSize: 11),
@@ -285,7 +289,8 @@ class AgentMap extends StatelessWidget {
       return SizedBox(
         width: canvasSize.width,
         height: canvasSize.height,
-        child: Stack(
+        child: MapCardLayer(
+          highlightIcons: savedLayout['hover_icons'] != false,
           children: [
             Positioned.fill(
               child: CustomPaint(

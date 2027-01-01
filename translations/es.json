@@ -4704,5 +4704,6 @@
   "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Por defecto, la rueda desplaza el mapa. Mantén pulsada la tecla Ctrl para alternar entre desplazamiento y zoom. Arrastra el fondo para mover el mapa.",
   "3D cards": "Tarjetas 3D",
   "3D group cards": "Tarjetas de grupo 3D",
-  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "En equipos lentos o sin aceleración por GPU, desactiva ambos efectos 3D de las tarjetas para mover el mapa con mayor fluidez. Las luces de actividad de las líneas no cambian."
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "En equipos lentos o sin aceleración por GPU, desactiva ambos efectos 3D de las tarjetas para mover el mapa con mayor fluidez. Las luces de actividad de las líneas no cambian.",
+  "Highlight card icons on hover": "Resaltar los iconos de las tarjetas al pasar el puntero"
 }

@@ -4785,5 +4785,6 @@
   "The wheel scrolls by default. Hold Ctrl to switch between scrolling and zooming. Drag the background to pan.": "Domyślnie kółko przewija mapę. Przytrzymaj Ctrl, aby przełączyć między przewijaniem a zmianą skali. Przeciągnij tło, aby przesunąć mapę.",
   "3D cards": "Karty 3D",
   "3D group cards": "Karty grup 3D",
-  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Na wolniejszych komputerach lub bez akceleracji GPU wyłącz oba efekty 3D kart, aby płynniej przesuwać mapę. Wskaźniki aktywności na liniach pozostaną bez zmian."
+  "On slower PCs or without GPU acceleration, turn off both 3D card effects for smoother panning. Activity lights on lines stay unchanged.": "Na wolniejszych komputerach lub bez akceleracji GPU wyłącz oba efekty 3D kart, aby płynniej przesuwać mapę. Wskaźniki aktywności na liniach pozostaną bez zmian.",
+  "Highlight card icons on hover": "Wyróżniaj ikony na kartach po najechaniu kursorem"
 }

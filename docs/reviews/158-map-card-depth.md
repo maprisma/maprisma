@@ -35,3 +35,21 @@ measures the visible icons within the card face. It first detected an inset of
 108 focused tests passed.
 
 CLEAN
+
+## Round 5 (Antigravity, read-only, 2027-01-01, base 7eeaf0f1)
+
+Reviewed the optional icon highlights, settings validation, tests and map
+integration. The app accessibility test caught an unlabeled group sort button
+during development. It passed after restoring the localized semantic label.
+Light and dark pointer tests and all eight narrow localized Settings checks
+passed.
+
+CLEAN
+
+## Round 6 (Antigravity, read-only, 2027-01-01, base 7eeaf0f1)
+
+Rechecked the popup buttons after the visual check found an extra Material
+hover fill. The new assertions verify that only the custom circle remains
+when enabled. All 110 focused tests passed.
+
+CLEAN
