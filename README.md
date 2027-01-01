@@ -2,11 +2,22 @@
 
 **Website & App Suite:** [https://maprisma.com](https://maprisma.com) · **Releases:** [GitHub Releases](https://github.com/maprisma/maprisma/releases) · **Organization:** [github.com/maprisma](https://github.com/maprisma)
 
-See which tools each agent can use, connect it to a model and test how well it handles your work. Maprisma draws a map of your setup and previews changes before you save them.
+**Your AI tools. One interactive map.**
+
+Follow a connection from an agent to its model, tools and skills. Check what it can access, preview a change and undo it if you change your mind.
 
 [**Download Maprisma 3.1.0 for Windows and Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.1.0)
 
 ![Maprisma AI Map with sample agents, tools and models](docs/releases/images/map.png)
+
+## Try the development preview
+
+These examples use the [source build](#from-source-preview). The 3.1.0 download above predates these controls.
+
+1. Open **AI Map → Discover → Quick start**. Choose **Organize my documents**, check the hardware suggestion and practice with **Preview → Connect → Undo**. The sample never touches your files.
+2. In **Discover**, try “Organize my documents”, “Review commits” or “Remember my preferences”. Maprisma recognizes these tasks locally in eight languages. Check the suggested tool and its permissions before going online.
+3. Press **Ctrl+Shift+L** on the map. Jump to an open terminal, check a subscription or choose **Context usage**. Select an agent to estimate how much space its tool and skill descriptions take and spot possible overlaps.
+4. On Linux, choose **Replay a task**. Edit a completed project’s brief or paste a task. Remove private details before sending it to two to six loaded local models. Servers may log the text. Compare the answers and response times, plus estimated GPU energy and electricity cost when available. You choose the preferred answer.
 
 ## New in 3.1 for Windows and Linux
 
@@ -168,6 +179,8 @@ an AppImage (after its first start).
 into agent terminals), `ss` (the traffic view), `pw-record`, `arecord` or `ffmpeg` (dictation), a
 terminal (agent terminals). Optional: `bubblewrap` (`bwrap`) for unpacking AppImages (MCP server
 apps, Jan): they are unpacked closed in, and without it not at all.
+
+<a id="from-source-preview"></a>
 
 **From source:** `tools/flutter-dev build` makes a development bundle in `.flutter-previews/` (not
 installed, not started); `tools/build-release.py` the release archive (needs the signed add-ons);
