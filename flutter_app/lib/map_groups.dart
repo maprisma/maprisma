@@ -191,6 +191,7 @@ class MapGroupCard extends StatelessWidget {
                           : onExpand,
                       icon: Icon(
                         addons ? Icons.extension_outlined : Icons.add,
+                        semanticLabel: action,
                         size: 20,
                       ),
                     ),

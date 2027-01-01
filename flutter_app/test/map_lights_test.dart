@@ -202,6 +202,12 @@ void main() {
         MediaQuery.devicePixelRatioOf(tester.element(find.byKey(childKey))),
         2,
       );
+      controller.value = Matrix4.diagonal3Values(1.25, 1.25, 1);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        tester.widget<SnapshotWidget>(snapshot).controller.allowSnapshotting,
+        false,
+      );
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
       expect(tester.takeException(), isNull);
@@ -297,8 +303,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(cache().allowSnapshotting, true);
     controller.value = Matrix4.diagonal3Values(2, 2, 1);
-    await tester.pump(const Duration(milliseconds: 500));
     expect(cache().allowSnapshotting, false);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache().allowSnapshotting, true);
+    expect(
+      MediaQuery.devicePixelRatioOf(
+        tester.element(find.byType(SnapshotWidget)),
+      ),
+      2 * tester.view.devicePixelRatio,
+    );
     expect(find.text('New'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

@@ -110,14 +110,17 @@ class _MapStaticCacheState extends State<MapStaticCache> {
       final zoom = math.sqrt(
         math.max(m[0] * m[0] + m[1] * m[1], m[4] * m[4] + m[5] * m[5]),
       );
-      final ratio = media.devicePixelRatio * math.min(1.0, zoom);
+      // Use full resolution even for close zoom when the texture still fits.
+      final ratio = media.devicePixelRatio * zoom;
       final fits =
+          constraints.maxWidth * ratio <= 8192 &&
+          constraints.maxHeight * ratio <= 8192 &&
           constraints.maxWidth * constraints.maxHeight * ratio * ratio <=
-          8 * 1024 * 1024;
+              8 * 1024 * 1024;
       // This controller only invalidates RenderSnapshotWidget paint; it never
       // schedules a widget build. LayoutBuilder is where the pixel budget is known.
       _snapshot.allowSnapshotting =
-          _settled && widget.enabled && fits && zoom <= 1 && _pointers.isEmpty;
+          _settled && widget.enabled && fits && _pointers.isEmpty;
       return MouseRegion(
         onExit: (_) {
           _hoverRegion = null;
