@@ -21,3 +21,9 @@ CLEAN. The reviewer verified the deadline wrapper, rethrow, response boundary an
 - The first Python run ended without a summary. Five non-overlapping groups passed all 1,465 tests in discovery. Type checking passed. All eight HTML manuals and Help PDFs cover the new workflows. The translation checker still identifies the same eight earlier sections in each translated manual. Both edited sections are current.
 - The 39-card Xvfb fixture used six software raster threads, mixed updates, hover and 2× scale. In the second ten-second samples the old and new rates were 3.60 and 7.91 fps at 90% zoom, 3.59 and 8.41 at 100%, and 3.02 and 3.50 at 125%. At 125% the visible area still exceeded the texture budget. These are software-renderer samples under varying load.
 - The one-minute 1080p tour uses Flutter widget captures with simulated data. The Linux tests used fixtures and a loopback server. Actual GPU energy, local model answers and account mutations were outside those checks. Windows and the independent Omarchy plugin still need verification on their respective systems.
+
+## Windows follow-up (Antigravity, 2027-01-01, a688533f and the packaging fix)
+
+CLEAN. Four read-only diff checks covered guided discovery, Live agents, context review, Windows exclusions for companions and replay, map caching and the Windows manual installation rules.
+
+The initial Windows debug bundle contained no manuals. The Windows build now installs the English PDF and all seven translations beside the Flutter assets. Debug and release copies matched the source files byte for byte. The compiled service found each language in isolation, fell back to English and reported no manual for an empty directory. The German manual opened in the desktop viewer.

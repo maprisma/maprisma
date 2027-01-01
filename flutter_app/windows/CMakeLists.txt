@@ -87,6 +87,15 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
+# CoreService.manualPath looks in data/ next to the executable.
+set(MANUAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../data")
+install(FILES "${MANUAL_DIR}/user-manual.pdf"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+foreach(lang IN ITEMS de es fr it nl pl pt)
+  install(FILES "${MANUAL_DIR}/user-manual.${lang}.pdf"
+    DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+endforeach()
+
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
