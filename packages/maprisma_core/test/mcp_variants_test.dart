@@ -100,6 +100,35 @@ void main() {
     );
   });
   tearDown(() => home.deleteSync(recursive: true));
+  test(
+    'skill members keep separate nested paths and bounded content sizes',
+    () {
+      const body = '---\ndescription: Read PDFs\n---\n';
+      for (final source in ['a', 'b']) {
+        write('.claude/skills/$source/pdf/SKILL.md', body);
+      }
+      write('.claude/skills/a/pdf/scripts/sample', '123');
+      write('.claude/skills/b/pdf/references/guide', '4567');
+      if (!Platform.isWindows) {
+        Link('${home.path}/.claude/skills/b/pdf/outside').createSync(home.path);
+      }
+      final set = core.reads.inventory
+          .collect(core.reads.catalog.scan(), remember: false)
+          .skillSets
+          .singleWhere((s) => (s['skills'] as List).contains('pdf'));
+      final details = core.dispatch('details.skills', {'path': set['path']});
+      final members = (details['members'] as List).cast<Map>();
+      expect(members, hasLength(2));
+      expect(members.map((m) => m['path']).toSet(), hasLength(2));
+      expect(members.first['instructions'], body.length);
+      expect(members.first['description'], 'Read PDFs');
+      expect(members.first['bytes'], body.length + 3);
+      expect(members.first['scripts'], 1);
+      expect(members.last['references'], 1);
+      expect(members.last['bytes'], body.length + 4);
+      if (!Platform.isWindows) expect(members.last['partial'], isTrue);
+    },
+  );
 
   group('#1: rules see the configuration name', () {
     test('a deny for filesystem refuses connecting filesystem~2', () {
@@ -249,6 +278,9 @@ void main() {
     expect(cached.containsKey('identity'), isFalse);
     final details = core.dispatch('details.mcp', {'name': 'filesystem~2'});
     expect(details['server'], 'filesystem~2');
+    expect(details['cache_status'], 'ok');
+    expect(details['agents'], ['Codex']);
+    expect(details['parameters'], [<String>[]]);
     expect(details['tools'], [
       ['read-b', ''],
     ]);

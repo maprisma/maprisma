@@ -332,12 +332,21 @@ void main() {
             'card_border': {'on': true, 'width': 3, 'color': 'theme:primary'},
             'line_colors': {'mcp': '#ef5350', 'model': 'theme:tertiary'},
             'used_only': ['0:mcp:'],
+            'priority_columns': ['agents', 'models'],
             'dim_lines': false,
             'three_d': false,
           },
         },
       });
       for (final bad in [
+        {'priority_columns': null},
+        {'priority_columns': 'agents'},
+        {
+          'priority_columns': ['models', 'models'],
+        },
+        {
+          'priority_columns': ['other'],
+        },
         {'dim_lines': 'no'},
         {'dim_lines': 0},
         {'three_d': 'no'},

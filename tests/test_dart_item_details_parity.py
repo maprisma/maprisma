@@ -103,7 +103,7 @@ class DartItemDetailsParityTest(unittest.TestCase):
         self.assertEqual({r[0]: r[1] for r in skills[1]['rows']}, python['skills']['descriptions'])
         notes = python['mcp']['notes']['claude']
         self.assertIn(['Environment', 'NOTES_TOKEN = •••', 'Values are not shown: they may be keys or tokens.'], notes)
-        self.assertIn(['Address', 'https://mcp.example.test/v1/mcp ?…',
+        self.assertIn(['Address', 'https://mcp.example.test/…',
                        'Query parameters are not shown: they may hold a token.'], python['mcp']['remote']['claude'])
         self.assertNotIn('secret', json.dumps(dart))
 

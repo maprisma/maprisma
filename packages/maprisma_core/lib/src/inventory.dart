@@ -20,6 +20,9 @@ final class InventorySnapshot {
           // {path, models}, drawn as a model folder of its own.
           modelFolders =
           <Map<String, dynamic>>[];
+  // Retain distinct paths even when two nested skills share a basename.
+  // Never serialize local paths into map snapshots.
+  final skillMembers = <String, Set<String>>{};
   final agentMcp = <String, List<String>>{},
       agentSkills = <String, List<String>>{},
       agentTools = <String, List<String>>{};
@@ -306,6 +309,17 @@ final class InventoryReader {
                 key,
                 () => {'path': key, 'skills': <String>[], 'agents': <String>[]},
               );
+          String resolved = skill;
+          if (!p.isWithin(root, skill)) {
+            try {
+              resolved = Directory(skill).resolveSymbolicLinksSync();
+            } on FileSystemException {
+              continue;
+            }
+          }
+          if (p.isWithin(root, resolved)) {
+            inv.skillMembers.putIfAbsent(key, () => <String>{}).add(resolved);
+          }
           if (!(set['skills'] as List).contains(p.basename(skill))) {
             (set['skills'] as List).add(p.basename(skill));
           }

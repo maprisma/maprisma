@@ -176,6 +176,10 @@ class MapEditorTest(unittest.TestCase):
         self.assertFalse(api.valid_layout({'line_colors':{'serves':'theme:pink'}}))
         # Settings › Map › Show faded lines: a plain bool.
         self.assertTrue(api.valid_layout({'dim_lines':False}))
+        self.assertTrue(api.valid_layout({'priority_columns': ['agents', 'models']}))
+        for bad in (None, 'agents', ['models', 'models'], ['other']):
+            with self.subTest(priority=bad):
+                self.assertFalse(api.valid_layout({'priority_columns': bad}))
         for bad in ('no', 0, None):
             with self.subTest(dim_lines=bad):self.assertFalse(api.valid_layout({'dim_lines':bad}))
         # Settings › Map › 3D map layout: a plain bool.

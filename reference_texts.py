@@ -40,17 +40,15 @@ def mcp_rows(command: str, entry) -> list:
     if entry is None:
         return rows + [(_("Type"), _("cannot be read"), "")]
     if entry["transport"] == "stdio":
-        import shlex
         rows += [(_("Type"), _("runs a program (stdio)"), ""),
-                 (_("Command"), entry["command"], ""),
-                 (_("Arguments"), " ".join(shlex.quote(a) for a in entry["args"]), "")]
+                 (_("Command"), entry["command"], "")]
         hidden = entry["env"]
         rows.append((_("Environment"), ", ".join(f"{k} = •••" for k in hidden),
                      _("Values are not shown: they may be keys or tokens.")))
     else:
         from urllib.parse import urlsplit
         parts = urlsplit(entry["url"])
-        address = f"{parts.scheme}://{parts.netloc}{parts.path}" + (" ?…" if parts.query else "")
+        address = f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}/…"
         rows += [(_("Type"), _("remote server (HTTP)") if entry["transport"] == "http"
                   else _("remote server (SSE)"), ""),
                  (_("Address"), address, _("Query parameters are not shown: they may hold a token.")),

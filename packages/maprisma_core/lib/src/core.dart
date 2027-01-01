@@ -1,3 +1,4 @@
+import 'skill_content.dart';
 import 'scenario_history.dart';
 import 'provider_config.dart';
 import 'draft_validation.dart' show draftRevision, validDraftRequest;
@@ -898,11 +899,6 @@ final class CoreService {
             [tr('Type'), tr('runs a program (stdio)'), ''],
             [tr('Command'), '${entry['command']}', ''],
             [
-              tr('Arguments'),
-              shellJoin([for (final a in entry['args'] as List) '$a']),
-              '',
-            ],
-            [
               tr('Environment'),
               [
                 for (final k in (entry['env'] as Map).keys) '$k = •••',
@@ -912,9 +908,9 @@ final class CoreService {
           ];
         }
         final url = Uri.tryParse('${entry['url']}');
-        final address = url == null
+        final address = url == null || url.host.isEmpty
             ? ''
-            : '${url.scheme}://${url.authority}${url.path}${url.hasQuery ? ' ?…' : ''}';
+            : '${url.scheme}://${url.replace(userInfo: '').authority}/…';
         return [
           ...out,
           [
@@ -948,7 +944,16 @@ final class CoreService {
               mcp.supported(a.command))
             a.name,
       ];
-      final cached = _variantTools(id, mcpServerEntry(server, inventory));
+      final entry = mcpServerEntry(server, inventory);
+      final cached = entry == null ? null : _variantTools(id, entry);
+      List<Map> items(String key) =>
+          cached?['status'] == 'ok' && cached?[key] is List
+          ? (cached![key] as List)
+                .whereType<Map>()
+                .where((t) => t['name'] is String)
+                .toList()
+          : const [];
+      final tools = items('tools');
       return {
         'title': tr('MCP server {0}').replaceAll('{0}', name),
         'intro': tr('An MCP server gives agents tools.'),
@@ -964,7 +969,20 @@ final class CoreService {
         'missing': missing.isEmpty ? '' : notSet(missing),
         'missing_title': tr('Not set up'),
         'tools': [
-          for (final t in (cached?['tools'] as List? ?? const []).cast<Map>())
+          for (final t in tools) ['${t['name']}', '${t['description'] ?? ''}'],
+        ],
+        'agents': [for (final a in users) names[a] ?? a],
+        'cache_status': '${cached?['status'] ?? 'unchecked'}',
+        'checked': '${cached?['checked'] ?? ''}',
+        'implementation': '${cached?['server'] ?? ''}',
+        'parameters': [
+          for (final t in tools)
+            t['params'] is List
+                ? (t['params'] as List).whereType<String>().toList()
+                : <String>[],
+        ],
+        'prompts': [
+          for (final t in items('prompts'))
             ['${t['name']}', '${t['description'] ?? ''}'],
         ],
         'server': id,
@@ -999,23 +1017,29 @@ final class CoreService {
             skills.ownDir(a.command) != null)
           a.name,
     ];
-    final located = {for (final s in skills.skillsOf(folder)) p.basename(s): s};
-    final list = [for (final s in set['skills'] as List? ?? const []) '$s'];
-    String describe(String name) {
-      final at = located[name];
-      if (at == null) return '—';
+    final scan = SkillContent(reads.files);
+    final paths = inventory.skillMembers[path]?.toList() ?? <String>[];
+    paths.sort();
+    final list = <Map<String, dynamic>>[];
+    final base = skills.real(folder);
+    for (final at in paths.take(200)) {
+      final resolved = skills.real(at);
+      if (!p.isWithin(base, resolved)) continue;
       final text = reads.files.text(
-        p.join(at, 'SKILL.md'),
+        p.join(resolved, 'SKILL.md'),
         limit: 16 * 1024,
         portion: 'head',
-        follow: true,
         allowRootOwned: true,
       );
       final found = text == null ? '' : skillDescription(text);
-      return found.isEmpty ? '—' : found;
+      list.add({
+        'path': p.relative(at, from: folder),
+        'description': found.isEmpty ? '—' : found,
+        ...scan.measure(resolved),
+      });
     }
-
     return {
+      'members': list,
       'title': tr('Skills in {0}').replaceAll('{0}', path),
       'intro': tr('Skills teach your agents how to do a task.'),
       'text': tr(
@@ -1028,7 +1052,7 @@ final class CoreService {
               .plural('1 skill', '{0} skills', list.length)
               .replaceAll('{0}', '${list.length}'),
           'rows': [
-            for (final s in list) [s, describe(s), ''],
+            for (final s in list) [s['path'], s['description'], ''],
           ],
         },
       ],

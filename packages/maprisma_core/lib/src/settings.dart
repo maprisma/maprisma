@@ -110,6 +110,7 @@ bool validLayout(dynamic v) {
           'column_defaults',
           'card_border',
           'used_only',
+          'priority_columns',
           'line_colors',
           'dim_lines',
           'three_d',
@@ -129,6 +130,12 @@ bool validLayout(dynamic v) {
       a.toSet().length == a.length;
   for (final key in ['collapsed', 'pins', 'card_order', 'used_only']) {
     if (v.containsKey(key) && !ids(v[key], 100)) return false;
+  }
+  const columns = ['mcp', 'agents', 'providers', 'models'];
+  if (v.containsKey('priority_columns') &&
+      (!ids(v['priority_columns'], columns.length) ||
+          !subset(v['priority_columns'], columns))) {
+    return false;
   }
   final border = v.containsKey('card_border')
       ? v['card_border']
@@ -161,7 +168,7 @@ bool validLayout(dynamic v) {
     if (widths is! Map ||
         widths.entries.any(
           (e) =>
-              !['mcp', 'agents', 'providers', 'models'].contains(e.key) ||
+              !columns.contains(e.key) ||
               e.value is! num ||
               !(e.value as num).isFinite ||
               e.value < 200 ||
