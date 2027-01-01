@@ -347,15 +347,17 @@ final class BenchmarkRun {
     _client?.close(force: true);
   }
 
-  Future<Map<String, dynamic>> runDirect() async {
+  /// An optional replay is supplied only by the comparison worker. It never
+  /// enters the CLI environment, project, file test or tool relay.
+  Future<Map<String, dynamic>> runDirect({String? replay}) async {
     try {
       await complete({
         'model': model,
         'stream': true,
         'messages': [
-          {'role': 'user', 'content': document?.prompt ?? _question},
+          {'role': 'user', 'content': replay ?? document?.prompt ?? _question},
         ],
-      });
+      }, replay: replay);
     } on Object {
       // Keep completed pairs if the next document exceeds a provider limit.
       // The caller independently rejects stale bindings after the trial.
@@ -363,6 +365,14 @@ final class BenchmarkRun {
       failed = true;
     } finally {
       close();
+    }
+    if (replay != null) {
+      if (answer.trim().isEmpty) throw const FormatException();
+      return {
+        'direct_ms': _watch.elapsedMilliseconds,
+        'replay_answer': answer,
+        if (failed) 'truncated': true,
+      };
     }
     return score(answer);
   }
@@ -430,7 +440,11 @@ final class BenchmarkRun {
     }
   }
 
-  Future<void> complete(Map input, {HttpResponse? response}) async {
+  Future<void> complete(
+    Map input, {
+    HttpResponse? response,
+    String? replay,
+  }) async {
     if (_closed ||
         _active ||
         failed ||
@@ -449,7 +463,17 @@ final class BenchmarkRun {
             : sessionMatches)(messages, sessionMessages!)) {
       throw const FormatException();
     }
-    final question = document?.prompt ?? (marker.isEmpty ? _question : _file);
+    if (replay != null &&
+        (response != null ||
+            marker.isNotEmpty ||
+            document != null ||
+            sessionMessages != null ||
+            messages.length != 1 ||
+            messages.single['content'] != replay)) {
+      throw const FormatException();
+    }
+    final question =
+        replay ?? document?.prompt ?? (marker.isEmpty ? _question : _file);
     bool containsQuestion(Object? content) =>
         content is String && content.contains(question) ||
         content is List &&
@@ -498,7 +522,11 @@ final class BenchmarkRun {
         'messages': messages,
         if (tools.isNotEmpty) 'tools': tools,
         'temperature': 0,
-        'max_tokens': marker.isEmpty ? 32 : 128,
+        'max_tokens': replay != null
+            ? 512
+            : marker.isEmpty
+            ? 32
+            : 128,
         'stream': stream,
         // Ollama can otherwise spend the entire short response budget
         // on reasoning, leaving no visible answer to check.
@@ -571,6 +599,11 @@ final class BenchmarkRun {
                 break;
               }
               _observe(jsonDecode(json) as Map, true);
+              // Leave ample room for six escaped JSON answers in a single
+              // worker frame, even if a server ignores the requested limit.
+              if (replay != null && answer.length > 8192) {
+                throw const FormatException();
+              }
             }
             response?.writeln(line);
             if (line.isEmpty) await response?.flush();
@@ -580,7 +613,8 @@ final class BenchmarkRun {
           _observe(jsonDecode(json) as Map, false);
           response?.write(json);
         }
-        return count > 0 && (document == null || !stream || done);
+        return count > 0 &&
+            (document == null && replay == null || !stream || done);
       });
       if (ok != true) throw const HttpException('Local benchmark failed');
     } finally {

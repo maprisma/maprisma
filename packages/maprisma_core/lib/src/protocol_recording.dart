@@ -71,6 +71,7 @@ final class _Redactor {
   }
 
   Object? _field(String name, Object? value) {
+    if (name == 'replay' || name == 'replay_answer') return secret(value);
     if (name == 'note' &&
         const {
           'models.scenario_note',

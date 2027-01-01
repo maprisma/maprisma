@@ -70,7 +70,37 @@ final class DesktopClients {
         });
       }
     }
-    return {'clients': rows};
+    return {
+      'clients': rows,
+      'companions': [
+        if (Platform.isLinux)
+          for (final id in _companions)
+            if (_program(id) != null) id,
+      ],
+    };
+  }
+
+  // Launch the installed program directly. No project, prompt, credentials
+  // or user-selected arguments are forwarded by the UI.
+  static const _companions = {
+    'maprisma-playground',
+    'maprisma-ai-monitor',
+    'maprisma-llm-monitor',
+  };
+
+  String? _program(String id) {
+    for (final dir in [
+      '${identity.home}/.local/lib/$id',
+      '${identity.home}/.local/opt/$id',
+      '${identity.home}/.local/bin',
+      ..._bin,
+      '/opt/$id',
+      '/usr/lib/$id',
+    ]) {
+      final file = '$dir/$id';
+      if (_trusted(file, executable: true)) return file;
+    }
+    return null;
   }
 
   Map<String, dynamic> launch(
@@ -79,6 +109,14 @@ final class DesktopClients {
   }) {
     final id = params['id'];
     final target = params['target'];
+    if (target == 'companion' &&
+        params.length == 2 &&
+        id is String &&
+        _companions.contains(id)) {
+      final file = Platform.isLinux ? _program(id) : null;
+      if (file == null) return {'opened': false};
+      return _dispatch([file, if (id == 'maprisma-llm-monitor') '--window']);
+    }
     final client = _clients[id];
     if (params.length != 2 ||
         id is! String ||
@@ -99,14 +137,17 @@ final class DesktopClients {
         authorizeApp('chatgpt');
       }
     }
-    final args = [_gio, web ? 'open' : 'launch', value];
+    return _dispatch([_gio, web ? 'open' : 'launch', value]);
+  }
+
+  Map<String, dynamic> _dispatch(List<String> args) {
     if (opener != null) return {'opened': opener!(args)};
-    if (!_trusted(_gio, executable: true)) return {'opened': false};
+    if (!_trusted(args.first, executable: true)) return {'opened': false};
     // Like other desktop launchers, report dispatch. Waiting on inherited
     // stdout/stderr can otherwise block the core for the lifetime of the app.
     unawaited(
       Process.start(
-        _gio,
+        args.first,
         args.skip(1).toList(),
         workingDirectory: identity.home,
         environment: {...identity.environment, 'PATH': _bin.join(':')},

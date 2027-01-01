@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 
 import 'agent_benchmark.dart';
 import 'comparison_evidence.dart';
+import 'model_guard.dart';
+import 'provider_ops.dart' show portOf;
 import 'provider_scans.dart';
 import 'read_service.dart';
 import 'setup_diagnostics.dart';
@@ -17,8 +19,18 @@ typedef Trial = Future<Candidate> Function(Candidate, void Function(double));
 
 bool validComparison(Map params) {
   final rows = params['candidates'];
+  final replay = params['replay'];
+  if (params.containsKey('replay') &&
+      (replay is! String ||
+          replay.isEmpty ||
+          replay.length > 4096 ||
+          replay.trim().isEmpty ||
+          RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]').hasMatch(replay) ||
+          params['goal'] != 'balanced')) {
+    return false;
+  }
   if (params['goal'] == 'session' ||
-      params.length != 2 ||
+      params.length != (replay == null ? 2 : 3) ||
       rows is! List ||
       rows.length < 2 ||
       rows.length > 6) {
@@ -36,7 +48,11 @@ bool validComparison(Map params) {
           'model': row['model'],
           'goal': params['goal'],
         }) ||
-        !seen.add((row['key'], row['agent'], row['model']))) {
+        !seen.add((
+          row['key'],
+          replay == null ? row['agent'] : '',
+          row['model'],
+        ))) {
       return false;
     }
   }
@@ -107,19 +123,26 @@ Future<Candidate> compareSetups(
         if (w is num && w.isFinite && w > 0) power.add(w.toDouble());
       }
 
-      // Only the quiet goal needs additional samples on short runs.
-      // CoreTasks owns the independent thermal stop throughout the job.
-      final timer = request['goal'] == 'quiet'
-          ? Timer.periodic(const Duration(milliseconds: 250), (_) => sample())
-          : null;
-      try {
-        final result = await benchmarkAgent(
-          reads,
-          request,
-          relay,
-          report,
-          comparison: true,
+      Timer? timer;
+      void measure() {
+        timer = Timer.periodic(
+          const Duration(milliseconds: 250),
+          (_) => sample(),
         );
+      }
+
+      // CoreTasks owns the independent thermal stop throughout the job.
+      if (request['goal'] == 'quiet') measure();
+      try {
+        final result = request['replay'] is String
+            ? await _replay(reads, request, measure)
+            : await benchmarkAgent(
+                reads,
+                request,
+                relay,
+                report,
+                comparison: true,
+              );
         return {
           ...result,
           if (power.length >= 3)
@@ -138,6 +161,50 @@ Future<Candidate> compareSetups(
       }
     },
   );
+}
+
+/// A replay visits a verified provider directly. Recheck the selected
+/// revision and its listener just before sending any text. Skip setup
+/// time when sampling power. The parent still owns cancellation and heat.
+Future<Candidate> _replay(
+  ReadService reads,
+  Candidate request,
+  void Function() measure,
+) async {
+  final id = {
+    for (final k in ['agent', 'model', 'key']) k: request[k],
+  };
+  final scans = ProviderScans(reads.files);
+  int port() => portOf(
+    scans.scan().singleWhere(
+      (r) => r.key == id['key'] && r.installed && r.running,
+    ),
+  );
+  try {
+    final gpu = GpuUsage(reads.files, scans);
+    if ((await gpu.busy() ?? 0) >= GpuUsage.busyPercent) {
+      return {'refused': 'busy'};
+    }
+    final target = port();
+    final run = BenchmarkRun(
+      target,
+      gpu.uid,
+      id['model'],
+      ollama: id['key'] == 'ollama',
+      ready: () async {
+        final facts = await comparisonEvidence(reads, id);
+        if (request['revision'] != comparisonRevision(id, facts) ||
+            target != port()) {
+          return false;
+        }
+        measure();
+        return true;
+      },
+    );
+    return await run.runDirect(replay: request['replay']);
+  } on Object {
+    return {'refused': 'unavailable'};
+  }
 }
 
 /// Three rounds, rotating the first setup to avoid always giving one CLI
@@ -173,6 +240,23 @@ Future<Candidate> runComparison(
   // Reject stale input before sending a prompt to any provider.
   for (var i = 0; i < rows.length; i++) {
     if (await current(i) == null) return {'refused': 'unavailable'};
+  }
+  if (params['replay'] case final String text) {
+    final answers = <Candidate>[];
+    for (final (i, row) in rows.indexed) {
+      if (i > 0) await Future<void>.delayed(pause);
+      if (await current(i) == null) return {'refused': 'unavailable'};
+      final result = await trial({
+        ...row,
+        'goal': goal,
+        'replay': text,
+      }, (_) {});
+      if (result['refused'] != null) return {'refused': result['refused']};
+      if (await current(i) == null) return {'refused': 'unavailable'};
+      answers.add({...row, ...result});
+      progress((i + 1) / rows.length);
+    }
+    return {'goal': goal, 'rows': answers};
   }
   final total = rows.length * 3;
   for (var step = 0; step < total; step++) {

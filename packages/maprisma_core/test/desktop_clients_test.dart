@@ -52,6 +52,32 @@ void main() {
           )['opened']
           as bool;
 
+  test('companions use only installed fixed programs and recheck on click', () {
+    const id = 'maprisma-llm-monitor';
+    final path = program(id);
+    final app = File(
+      '$home/.local/lib/maprisma-playground/maprisma-playground',
+    );
+    app.parent.createSync(recursive: true);
+    File(program('maprisma-playground')).renameSync(app.path);
+    expect(
+      service.list({})['companions'],
+      containsAll([id, 'maprisma-playground']),
+    );
+    expect(open(id, 'companion'), isTrue);
+    expect(open('maprisma-playground', 'companion'), isTrue);
+    expect(calls, [
+      [path, '--window'],
+      [app.path],
+    ]);
+    File(path).deleteSync();
+    Link(path).createSync('/usr/bin/true');
+    expect(open(id, 'companion'), isFalse);
+    expect(() => open('../other', 'companion'), throwsFormatException);
+    expect(() => open(id, 'web'), throwsFormatException);
+    expect(calls, hasLength(2));
+  });
+
   test('web launch only uses fixed URLs and requires an explicit request', () {
     const links = {
       'codex': 'https://chatgpt.com/codex',
