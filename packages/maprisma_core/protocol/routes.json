@@ -1138,11 +1138,17 @@
   "details.mcp": {
    "area": "details",
    "kind": "read",
-   "note": "name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name.",
+   "note": "name: the map's id of the server (its name, or name~2 for another server of that name). server: that id; title: its name. Identity-matched cache only. Tools and prompts are [name, description] rows. Parameters parallel tools. A missing cache gives unchecked, empty strings and arrays.",
    "params": {
     "name": "string"
    },
    "result": {
+    "agents": ["string"],
+    "cache_status": "string",
+    "checked": "string",
+    "implementation": "string",
+    "parameters": [["string"]],
+    "prompts": [["string"]],
     "intro": "string",
     "missing": "string",
     "missing_title": "string",
@@ -1159,18 +1165,31 @@
     "server": "string",
     "text": "string",
     "title": "string",
-    "tools": []
+    "tools": [["string"]]
    },
    "source": "manual"
   },
   "details.skills": {
    "area": "details",
    "kind": "read",
-   "note": "",
+   "note": "Members use set-relative paths. instructions is the SKILL.md byte count or null. bytes includes instructions. Partial counts are lower bounds for the measured regular files only.",
    "params": {
     "path": "string"
    },
    "result": {
+    "members": [
+     {
+      "path": "string",
+      "description": "string",
+      "instructions": "int|null",
+      "files": "int",
+      "bytes": "int",
+      "partial": "bool",
+      "scripts": "int",
+      "references": "int",
+      "assets": "int"
+     }
+    ],
     "intro": "string",
     "missing": "string",
     "missing_title": "string",
@@ -1188,7 +1207,7 @@
     "title": "string",
     "tools": []
    },
-   "source": "observed"
+   "source": "manual"
   },
   "dictation.run": {
    "area": "dictation",
