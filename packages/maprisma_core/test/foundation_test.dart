@@ -335,6 +335,8 @@ void main() {
             'priority_columns': ['agents', 'models'],
             'dim_lines': false,
             'three_d': false,
+            'three_d_cards': true,
+            'three_d_group_cards': false,
             'wheel_zoom': true,
           },
         },
@@ -343,7 +345,12 @@ void main() {
         core.settings.snapshot()['flutter_map_layout']['wheel_zoom'],
         true,
       );
+      final layout = core.settings.snapshot()['flutter_map_layout'];
+      expect(layout['three_d_cards'], true);
+      expect(layout['three_d_group_cards'], false);
       for (final bad in [
+        for (final key in ['three_d_cards', 'three_d_group_cards'])
+          for (final value in [1, null, 'false']) {key: value},
         {'wheel_zoom': 1},
         {'wheel_zoom': null},
         {'wheel_zoom': 'true'},

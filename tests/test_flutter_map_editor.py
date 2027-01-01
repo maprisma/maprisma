@@ -183,12 +183,15 @@ class MapEditorTest(unittest.TestCase):
         for bad in ('no', 0, None):
             with self.subTest(dim_lines=bad):self.assertFalse(api.valid_layout({'dim_lines':bad}))
         # Settings › Map › 3D map layout: a plain bool.
-        self.assertTrue(api.valid_layout({'three_d':False}))
-        self.assertTrue(api.valid_layout({'three_d':True}))
+        for key in ('three_d', 'three_d_cards', 'three_d_group_cards'):
+            for enabled in (True, False):
+                self.assertTrue(api.valid_layout({key: enabled}))
+            for bad in ('no', 0, None):
+                with self.subTest(key=key, bad=bad):
+                    self.assertFalse(api.valid_layout({key: bad}))
         for enabled in (True, False):
             self.assertTrue(api.valid_layout({'wheel_zoom': enabled}))
         for bad in ('no', 0, None):
-            with self.subTest(three_d=bad):self.assertFalse(api.valid_layout({'three_d':bad}))
             with self.subTest(wheel_zoom=bad):self.assertFalse(api.valid_layout({'wheel_zoom':bad}))
 
     def test_wire_v3_validates_actions_and_keeps_v1_v2_compatibility(self):

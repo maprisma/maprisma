@@ -114,6 +114,8 @@ bool validLayout(dynamic v) {
           'line_colors',
           'dim_lines',
           'three_d',
+          'three_d_cards',
+          'three_d_group_cards',
           'wheel_zoom',
         ].contains(k),
       )) {
@@ -152,7 +154,9 @@ bool validLayout(dynamic v) {
     return false;
   }
   if (v.containsKey('dim_lines') && v['dim_lines'] is! bool) return false;
-  if (v.containsKey('three_d') && v['three_d'] is! bool) return false;
+  for (final key in const ['three_d', 'three_d_cards', 'three_d_group_cards']) {
+    if (v.containsKey(key) && v[key] is! bool) return false;
+  }
   if (v.containsKey('wheel_zoom') && v['wheel_zoom'] is! bool) return false;
   final lines = v.containsKey('line_colors')
       ? v['line_colors']
