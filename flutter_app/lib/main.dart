@@ -1303,25 +1303,19 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
     );
   }
 
-  static String _readInstalledAppVersion({String fallback = maprismaVersion}) {
-    if (Platform.isLinux) return readInstalledAppVersion(fallback: fallback);
-    try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
-      final file = File('$exeDir/data/flutter_assets/version.json');
-      if (file.existsSync()) {
-        final decoded = jsonDecode(file.readAsStringSync());
-        if (decoded is Map) {
-          final raw = decoded['version'];
-          if (raw is String && raw.trim().isNotEmpty) {
-            return raw.trim().split('+').first;
-          }
-        }
-      }
-    } on Object {
-      // Fall back to compile-time fallback (e.g. under flutter_tester).
-    }
-    return fallback;
-  }
+  // The updater must not interrupt a project, a report or a running terminal.
+  bool _canUpdateWindows() =>
+      mounted &&
+      !_closing &&
+      !_departing &&
+      !_keysBlocked &&
+      !_showReports &&
+      !(_projectCenterKey.currentState?.projectOpen ?? false) &&
+      !(_projectCenterKey.currentState?.busy ?? false) &&
+      !(_projectCenterKey.currentState?.hasActive ?? false) &&
+      !_terminals.any((terminal) => !terminal.ended) &&
+      (_projectSummary['running'] as num? ?? 0) == 0 &&
+      (_projectSummary['pausing'] as num? ?? 0) == 0;
 
   @override
   void initState() {
@@ -1334,9 +1328,13 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
             id: 'maprisma',
             repo: 'maprisma/maprisma',
             assetPrefix: 'Maprisma',
-            version: _readInstalledAppVersion(),
+            version: readInstalledAppVersion(fallback: maprismaVersion),
           ),
           language: _locale?.languageCode ?? 'en',
+          canUpdate: Platform.isWindows ? _canUpdateWindows : null,
+          onExit: Platform.isWindows
+              ? () => unawaited(_closeWindow(forUpdate: true))
+              : null,
         );
     if (widget.startUpdater) {
       unawaited(_updater.start());
@@ -1397,8 +1395,11 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   @override
-  void onWindowClose() async {
+  void onWindowClose() => unawaited(_closeWindow());
+
+  Future<void> _closeWindow({bool forUpdate = false}) async {
     final hideToTray =
+        !forUpdate &&
         Platform.isWindows &&
         await WindowsTrayClient.defaultClient.shouldHideOnClose();
     if (!_closing && hideToTray) {
