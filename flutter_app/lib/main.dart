@@ -1304,6 +1304,7 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
   }
 
   static String _readInstalledAppVersion({String fallback = maprismaVersion}) {
+    if (Platform.isLinux) return readInstalledAppVersion(fallback: fallback);
     try {
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final file = File('$exeDir/data/flutter_assets/version.json');
