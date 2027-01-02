@@ -6,7 +6,7 @@
 
 Follow a connection from an agent to its model, tools and skills. Check what it can access, preview a change and undo it if you change your mind.
 
-[**Download Maprisma 3.2.2 for Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.2.2) · [**Download Maprisma 3.2.2 for Windows**](https://github.com/maprisma/maprisma/releases/tag/v3.2.2)
+[**Download Maprisma 3.2.3 for Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.2.3) · [**Download Maprisma 3.2.2 for Windows**](https://github.com/maprisma/maprisma/releases/tag/v3.2.2)
 
 ![Maprisma AI Map with sample agents, tools and models](docs/releases/images/map.png)
 

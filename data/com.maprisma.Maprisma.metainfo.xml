@@ -25,6 +25,9 @@
   <url type="bugtracker">https://github.com/maprisma/maprisma/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.2.3" date="2027-01-02">
+      <description><p>On Linux, reopening Maprisma immediately after closing it now waits for shutdown to finish.</p></description>
+    </release>
     <release version="3.2.2" date="2027-01-02">
       <description><p>Windows checks for compatible releases and verifies downloads before updating.</p></description>
     </release>

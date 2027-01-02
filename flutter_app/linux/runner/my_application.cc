@@ -172,6 +172,19 @@ static void choose_folder(MyApplication* self, FlMethodCall* call) {
   gtk_widget_show(dialog);
 }
 
+// The secondary process sees the action state when it registers on D-Bus.
+// Mark the window before window_manager forwards the delete event to Dart,
+// including the time spent asking whether pending work can be discarded.
+static void set_close_pending(MyApplication* self, gboolean pending) {
+  GAction* toggle = g_action_map_lookup_action(G_ACTION_MAP(self), "toggle");
+  g_simple_action_set_enabled(G_SIMPLE_ACTION(toggle), !pending);
+}
+
+static gboolean close_requested(GtkWidget*, GdkEvent*, gpointer data) {
+  set_close_pending(MY_APPLICATION(data), TRUE);
+  return FALSE;  // window_manager still owns the close decision.
+}
+
 // "titlebar": GTK draws the title bar, so it takes the app's light or dark
 // (a bool) or {dark, background, foreground, border} with its colours.
 static void window_call_cb(FlMethodChannel* channel, FlMethodCall* call,
@@ -196,6 +209,12 @@ static void window_call_cb(FlMethodChannel* channel, FlMethodCall* call,
       if (bg != nullptr && fg != nullptr) {
         set_header_colors(bg, fg, border != nullptr ? border : bg);
       }
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(fl_method_call_get_name(call), "closePending") == 0) {
+    FlValue* args = fl_method_call_get_args(call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      set_close_pending(MY_APPLICATION(user_data), fl_value_get_bool(args));
     }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(fl_method_call_get_name(call), "chooseFolder") == 0) {
@@ -231,6 +250,7 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 static void main_window_destroyed_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   self->quitting = TRUE;
+  set_close_pending(self, TRUE);
   self->main_window = nullptr;
   if (self->folder_dialog != nullptr || self->folder_call != nullptr) {
     folder_dialog_finish(self, nullptr);
@@ -354,6 +374,7 @@ static void my_application_activate(GApplication* application) {
     }
   }
   gtk_window_set_default_size(window, width, height);
+  g_signal_connect(window, "delete-event", G_CALLBACK(close_requested), self);
   g_signal_connect(window, "hide", G_CALLBACK(window_hidden_cb), self);
   self->main_window = window;
   g_signal_connect(window, "destroy", G_CALLBACK(main_window_destroyed_cb),
@@ -414,6 +435,12 @@ static gboolean my_application_local_command_line(GApplication* application,
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
+    // The previous owner may unexport org.gtk.Actions between RequestName
+    // and DescribeAll. Treat that short gap like a disabled toggle.
+    if (maprisma_owner_left(error)) {
+      *exit_status = MAPRISMA_RETRY_LAUNCH;
+      return TRUE;
+    }
     g_warning("Failed to register: %s", error->message);
     *exit_status = 1;
     return TRUE;
@@ -421,6 +448,17 @@ static gboolean my_application_local_command_line(GApplication* application,
 
   // Another instance runs: it shows or hides its window. Else this one
   // starts as usual (shown).
+  if (g_application_get_is_remote(application)) {
+    // A closing primary still owns the name. An action sent to it now would
+    // be silently lost. Re-register after it exits or cancels instead.
+    gboolean enabled = FALSE;
+    if (!g_action_group_query_action(G_ACTION_GROUP(application), "toggle",
+                                     &enabled, nullptr, nullptr, nullptr, nullptr) ||
+        !enabled) {
+      *exit_status = MAPRISMA_RETRY_LAUNCH;
+      return TRUE;
+    }
+  }
   if (toggle && g_application_get_is_remote(application)) {
     g_action_group_activate_action(G_ACTION_GROUP(application), "toggle",
                                    nullptr);

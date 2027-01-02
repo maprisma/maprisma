@@ -534,8 +534,17 @@ void main() {
     tester,
   ) async {
     mockWindow(tester, []);
+    final pending = <bool>[];
+    const channel = MethodChannel('maprisma/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'closePending') pending.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await mountApp(
       tester,
+      finishLinuxFrame: () async {},
       beforeStart: (dir) =>
           projects(dir, summary: {'running': 1, 'total': 1, 'connected': true}),
     );
@@ -553,8 +562,10 @@ void main() {
     await settleService(tester);
     expect(find.text('Save project changes?'), findsNothing);
     expect(find.byType(AlertDialog), findsOneWidget);
+    if (Platform.isLinux) expect(pending, [true]);
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await settleService(tester);
+    if (Platform.isLinux) expect(pending, [true, false]);
     expect(find.text('Website relaunch, changed'), findsOneWidget);
     await unmountApp(tester);
   });

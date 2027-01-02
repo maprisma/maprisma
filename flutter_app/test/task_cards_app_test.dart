@@ -353,6 +353,7 @@ Future<Directory> mountApp(
   bool interrupted = false,
   bool waitForReplies = true,
   bool? supportsModelTuning,
+  Future<void> Function()? finishLinuxFrame,
   double? areaWidth,
   void Function(Directory dir)? beforeStart,
 }) async {
@@ -388,6 +389,7 @@ Future<Directory> mountApp(
   final app = MaprismaApp(
     key: UniqueKey(),
     connectBackend: () async => backend,
+    finishLinuxFrame: finishLinuxFrame,
     supportsModelTuning: supportsModelTuning,
     windowShots: WindowShots('${dir.path}/shots'),
   );

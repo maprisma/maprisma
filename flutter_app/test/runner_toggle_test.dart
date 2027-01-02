@@ -15,12 +15,17 @@ void main() {
     final flags = await Process.run('pkg-config', [
       '--cflags',
       '--libs',
-      'glib-2.0',
+      'gio-2.0',
     ]);
     if (flags.exitCode != 0) return;
     File('${dir.path}/main.c').writeAsStringSync(
       '#include <stdlib.h>\n#include "$header"\n'
-      'int main(int argc, char** argv) { return maprisma_toggle_step('
+      'int main(int argc, char** argv) { '
+      'if (argc == 2) { '
+      'GError* e = g_error_new_literal(G_DBUS_ERROR, '
+      'atoi(argv[1]) ? G_DBUS_ERROR_UNKNOWN_METHOD : G_DBUS_ERROR_ACCESS_DENIED, "test"); '
+      'return maprisma_owner_left(e); } '
+      'return maprisma_toggle_step('
       'atoi(argv[1]), atoll(argv[2]), atoll(argv[3])); }\n',
     );
     final cc = await Process.run('cc', [
@@ -32,6 +37,18 @@ void main() {
     if (cc.exitCode == 0) exe = '${dir.path}/check';
   });
   tearDownAll(() => dir.deleteSync(recursive: true));
+
+  test(
+    'retry when the owner unexports its actions, never on access denied',
+    () {
+      if (exe == null) {
+        markTestSkipped('no C compiler or GIO');
+        return;
+      }
+      expect(Process.runSync(exe!, ['1']).exitCode, 1);
+      expect(Process.runSync(exe!, ['0']).exitCode, 0);
+    },
+  );
 
   // 0 hide, 1 show, 2 stay
   int step(bool visible, int hiddenAt, int now) => Process.runSync(exe!, [

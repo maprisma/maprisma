@@ -1411,6 +1411,24 @@ class _MaprismaAppState extends State<MaprismaApp> with WindowListener {
       return;
     }
     _closing = true;
+    if (!Platform.isLinux || widget.finishLinuxFrame == null) {
+      return _finishClose();
+    }
+    try {
+      // Updates can start a close without a GTK delete-event.
+      await windowChannel.invokeMethod<void>('closePending', true);
+      await _finishClose();
+    } catch (_) {
+      _closing = false;
+      rethrow;
+    } finally {
+      if (!_closing) {
+        await windowChannel.invokeMethod<void>('closePending', false);
+      }
+    }
+  }
+
+  Future<void> _finishClose() async {
     // A departure, a step or one of the page's own questions under way: the
     // close does not queue behind it (checked before the summary's wait,
     // and again after it).

@@ -3,6 +3,8 @@
 
 #include <gtk/gtk.h>
 
+constexpr int MAPRISMA_RETRY_LAUNCH = 75;
+
 G_DECLARE_FINAL_TYPE(MyApplication,
                      my_application,
                      MY,
