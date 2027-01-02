@@ -6,20 +6,24 @@
 
 Follow a connection from an agent to its model, tools and skills. Check what it can access, preview a change and undo it if you change your mind.
 
-[**Download Maprisma 3.1.0 for Windows and Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.1.0)
+[**Download Maprisma 3.2.0 for Windows and Linux**](https://github.com/maprisma/maprisma/releases/tag/v3.2.0)
 
 ![Maprisma AI Map with sample agents, tools and models](docs/releases/images/map.png)
 
-## Try the development preview
+## New in 3.2 for Windows and Linux
 
-These examples use the [source build](#from-source-preview). The 3.1.0 download above predates these controls.
+The interface and built-in PDF Help are available in English, German, Spanish, French, Italian, Dutch, Polish and Portuguese.
 
 1. Open **AI Map → Discover → Quick start**. Choose **Organize my documents**, check the hardware suggestion and practice with **Preview → Connect → Undo**. The sample never touches your files.
 2. In **Discover**, try “Organize my documents”, “Review commits” or “Remember my preferences”. Maprisma recognizes these tasks locally in eight languages. Check the suggested tool and its permissions before going online.
 3. Press **Ctrl+Shift+L** on the map. Jump to an open terminal, check a subscription or choose **Context usage**. Select an agent to estimate how much space its tool and skill descriptions take and spot possible overlaps.
 4. On Linux, choose **Replay a task**. Edit a completed project’s brief or paste a task. Remove private details before sending it to two to six loaded local models. Servers may log the text. Compare the answers and response times, plus estimated GPU energy and electricity cost when available. You choose the preferred answer.
 
-## New in 3.1 for Windows and Linux
+## Navigate the AI Map
+
+Drag the background to pan. Use Ctrl+wheel to zoom, or switch the wheel behaviour in **Settings → Map**. Press **Ctrl+0** to fit the visible cards again. You can turn off 3D effects for individual cards or groups and match the hover colour to the window border.
+
+## Find tools and skills
 
 Open **Discover** from AI Map or Connections and type **invoices**. The first results come from saved items and built-in recommendations. Choose **Filesystem** to review folder access, or inspect a skill’s instructions and files before installing it. Online search starts only when you request it.
 
@@ -124,8 +128,10 @@ that fails is restarted on its own and the rest keeps working.
 
 ## Install
 
-Maprisma runs on x86_64 Linux with glibc 2.34 and GLib 2.68 or newer (Arch, Fedora, Debian 12+,
-Ubuntu 22.04+, Pop!_OS, Rocky/Alma 9 …); tested on fresh Arch installs of COSMIC, KDE Plasma and
+**Windows x64** · Download the setup program or extract the portable ZIP. Keep the executable and its supporting files together.
+
+**Linux x86_64** · Maprisma runs on x86_64 Linux with glibc 2.34 and GLib 2.68 or newer (Arch, Fedora, Debian 12+,
+Ubuntu 22.04+, Pop!_OS, Rocky/Alma 9 …); previous versions were tested on fresh Arch installs of COSMIC, KDE Plasma and
 Hyprland, and on Rocky Linux 9. Download from
 the [releases](https://github.com/maprisma/maprisma/releases) and check the download:
 `sha256sum -c <file>.sha256`.

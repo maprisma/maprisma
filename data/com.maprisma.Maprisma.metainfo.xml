@@ -25,6 +25,11 @@
   <url type="bugtracker">https://github.com/maprisma/maprisma/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.2.0" date="2027-01-02">
+      <description>
+        <p>Practice a connection in Quick start, return to running sessions with Live agents and inspect context estimates. Zoom and resize large maps more smoothly. On Linux, compare answers from local models by replaying a task.</p>
+      </description>
+    </release>
     <release version="3.1.0" date="2027-01-01">
       <description>
         <p>Find MCP servers and skills in Discover. Search locally first, review folder access and inspect skill instructions before installing. Return to your search with Escape.</p>
